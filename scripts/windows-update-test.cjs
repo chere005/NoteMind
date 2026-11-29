@@ -164,12 +164,16 @@ async function launch(label, { later = false } = {}) {
     prompts.set(entry.n, entry);
     say(`    [${label}] "${entry.message}"${entry.detail ? ` (${entry.detail.replace(/\s+/g, ' ')})` : ''} -> ${entry.buttons[entry.response]}`);
   };
-  let pending = '';
+  let pending = '', stackLines = 0;
   child.stderr?.on('data', data => {
     pending += data.toString();
     const parts = pending.split(/\r?\n/);
     pending = parts.pop();
-    for (const line of parts) if (line.startsWith(MARK)) try { record(JSON.parse(line.slice(MARK.length))); } catch {}
+    for (const line of parts) {
+      if (line.startsWith(MARK)) try { record(JSON.parse(line.slice(MARK.length))); } catch {}
+      // Electron prints a failed ipcMain.handle with its main-process stack; keep it, since the renderer sees only the message.
+      else if (/Error occurred in handler|Error:|^\s+at /.test(line) && stackLines++ < 200) say(`    [${label} stderr] ${line.trim()}`);
+    }
   });
   await app.evaluate(({ dialog }, { later, mark }) => {
     const seen = globalThis.__updateTestPrompts = [];
