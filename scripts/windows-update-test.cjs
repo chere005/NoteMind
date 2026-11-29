@@ -233,6 +233,10 @@ async function versionOnStart(label) {
   await stopApp();
   const session = await launch(label);
   const version = await session.app.evaluate(({ app }) => app.getVersion());
+  // Let the window load as a person would before closing it: a close during start-up waits on a renderer that is not there yet.
+  const window = await session.app.firstWindow({ timeout: 60_000 });
+  await window.waitForLoadState('load', { timeout: 60_000 });
+  await sleep(5000);
   await quit(session);
   return version;
 }
