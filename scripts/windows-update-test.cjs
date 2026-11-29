@@ -175,7 +175,7 @@ async function launch(label, { later = false, closeAnyway = false } = {}) {
       else if (/Error occurred in handler|Error:|^\s+at /.test(line) && stackLines++ < 200) say(`    [${label} stderr] ${line.trim()}`);
     }
   });
-  await app.evaluate(({ dialog }, { later, mark }) => {
+  await app.evaluate(({ dialog }, { later, closeAnyway, mark }) => {
     const seen = globalThis.__updateTestPrompts = [];
     const answer = args => {
       const options = args.find(arg => arg && typeof arg === 'object' && 'message' in arg) || {};
