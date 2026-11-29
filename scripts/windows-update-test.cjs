@@ -152,7 +152,7 @@ function serve(dir) {
 }
 
 /** Starts the installed app with every message box answered: the first button, or "Later" for the restart prompt when asked. */
-async function launch(label, { later = false } = {}) {
+async function launch(label, { later = false, closeAnyway = false } = {}) {
   const { _electron: electron } = require('playwright-core');
   const app = await electron.launch({ executablePath: exe, args: [], timeout: 120_000 });
   const child = app.process();
@@ -182,6 +182,7 @@ async function launch(label, { later = false } = {}) {
       const buttons = Array.isArray(options.buttons) && options.buttons.length ? options.buttons.map(String) : ['OK'];
       let response = 0;
       if (later && buttons.some(button => /restart/i.test(button))) response = Math.max(0, buttons.findIndex(button => /later/i.test(button)));
+      if (closeAnyway && buttons.some(button => /close without saving/i.test(button))) response = buttons.findIndex(button => /close without saving/i.test(button));
       const entry = { n: seen.length, message: String(options.message ?? ''), detail: String(options.detail ?? ''), buttons, response };
       seen.push(entry);
       try { process.stderr.write(mark + JSON.stringify(entry) + '\n'); } catch {}
@@ -189,12 +190,12 @@ async function launch(label, { later = false } = {}) {
     };
     dialog.showMessageBox = async (...args) => ({ response: answer(args), checkboxChecked: false });
     dialog.showMessageBoxSync = (...args) => answer(args);
-  }, { later, mark: MARK });
+  }, { later, closeAnyway, mark: MARK });
   const poll = async () => {
     if (!exited) try { for (const entry of await app.evaluate(() => globalThis.__updateTestPrompts)) record(entry); } catch {}
     return [...prompts.values()];
   };
-  return { app, poll, exited: () => exited };
+  return { app, poll, exited: () => exited, closeAnyway };
 }
 
 /** What the archive tools hold when a close fails: the error a save reports is only their latched summary. */
@@ -215,7 +216,7 @@ async function diagnose(session) {
 /** Has the app exited? A failed save on close is a failure at once, not a wait for a timeout. */
 async function closed(session) {
   const failed = (await session.poll()).find(p => /could not be saved/i.test(p.message));
-  if (failed) throw Error(`closing failed: "${failed.message}" ${failed.detail}`);
+  if (failed && !session.closeAnyway) throw Error(`closing failed: "${failed.message}" ${failed.detail}`);
   return session.exited();
 }
 
@@ -267,7 +268,9 @@ async function expectUpdate(session, version, { later = false } = {}) {
 async function githubCheck(from, latest) {
   const installed = await freshInstall(from);
   say(`github: installed ${installed}; the latest release is ${latest}; asking GitHub through Help > Check for Updates…`);
-  const session = await launch('github');
+  // An older starting version may itself be unable to save on close (1.2.0 on Windows could not): a person then has to choose
+  // "Close without saving sheets" for the update to install, and the summary says so.
+  const session = await launch('github', { closeAnyway: installed !== latest });
   await session.app.evaluate(({ Menu }) => {
     const find = items => {
       for (const item of items) {
@@ -289,6 +292,7 @@ async function githubCheck(from, latest) {
   } else {
     if (!/is available/i.test(answer.message)) throw Error(`GitHub check said "${answer.message}" ${answer.detail}`);
     await expectUpdate(session, latest);
+    if ((await session.poll()).some(p => /could not be saved/i.test(p.message))) say(`github: ${installed} could not save on close; the update installed after "Close without saving sheets"`);
   }
   say('github: passed');
 }
