@@ -86,8 +86,13 @@ function withAssetContext(hooks,run){return assetContext.run(hooks,run);}
 function remember(cache,hash,stat){cache.delete(hash);cache.set(hash,{dev:stat.dev,ino:stat.ino,size:stat.size,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs});while(cache.size>CACHE_ENTRIES)cache.delete(cache.keys().next().value);}
 const sameStat=(a,b)=>a&&b&&['dev','ino','size','mtimeMs','ctimeMs'].every(key=>a[key]===b[key]);
 async function mapLimit(values,limit,run){let next=0,failure;await Promise.all(Array.from({length:Math.min(limit,values.length)},async()=>{while(!failure&&next<values.length){const value=values[next++];try{await run(value);}catch(error){failure ||= error;}}}));if(failure)throw failure;}
+const escapes=(base,target)=>{const relative=path.relative(base,target);return relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative);};
 async function syncHierarchy(root,directory,options){
- const base=path.resolve(root),target=path.resolve(directory),relative=path.relative(base,target);if(relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))throw Error('Invalid durability directory.');
+ let base=path.resolve(root),target=path.resolve(directory);
+ // One folder can have two spellings, e.g. Windows' 8.3 C:\Users\RUNNER~1 from os.tmpdir() and the long name a realpath gives:
+ // compare their real paths before refusing. A directory that is really outside the root is still refused.
+ if(escapes(base,target)){const real=await Promise.all([fs.realpath(base),fs.realpath(target)]).catch(()=>null);if(real)[base,target]=real;}
+ if(escapes(base,target))throw Error('Invalid durability directory.');
  // Confirm directory entries through root's parent, including a newly created root.
  const stop=path.dirname(base);let status={synced:true,unsupported:false};for(let current=target;;current=path.dirname(current)){const result=await require('./fs-durability.cjs').syncDirectory(current,options);if(result.unsupported)status=result;if(current===stop||current===path.dirname(current))break;}return status;
 }

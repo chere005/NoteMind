@@ -6,3 +6,14 @@ test('hierarchy propagates explicit Windows capability across validated parents 
 test('actual host directory and read-only-file durability follow the declared platform capability',async t=>{const directory=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-durability-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));assert.equal((await syncDirectory(directory)).unsupported,process.platform==='win32');const file=path.join(directory,'written');let handle=await fs.open(file,'wx');await handle.writeFile('durable');await handle.sync();await handle.close();handle=await fs.open(file,'r');try{assert.equal((await syncReadOnlyHandle(handle)).unsupported,process.platform==='win32')}finally{await handle.close()}});
 
 test('drawing pack directory durability shares strict POSIX and explicit Windows capability handling',async()=>{const packs=require('../src/sheet-pack-store.cjs');for(const code of ['EINVAL','ENOTSUP','EISDIR','EPERM','EBADF','EIO'])await assert.rejects(packs.syncDirectory('/packs',{platform:'linux',io:{open:async()=>{throw Object.assign(Error(code),{code})}}}),error=>error.code===code);assert.equal((await packs.syncDirectory('C:\\packs',{platform:'win32',io:{stat:async()=>({isDirectory:()=>true})}})).unsupported,true);});
+
+test('a root and a directory spelled differently for one folder are one hierarchy; a real escape is still refused',async t=>{
+ // Windows names one folder both C:\Users\RUNNER~1 (os.tmpdir()) and C:\Users\runneradmin (realpath); a symlink alias plays that here.
+ const real=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-spelling-'));t.after(()=>fs.rm(real,{recursive:true,force:true}));
+ const alias=real+'-alias';await fs.symlink(real,alias,'dir');t.after(()=>fs.rm(alias,{force:true}));
+ const child=path.join(await fs.realpath(real),'archive-temp');await fs.mkdir(child);
+ const result=await syncHierarchy(alias,child,{platform:'win32'});
+ assert.equal(result.unsupported,true);
+ const outside=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-outside-'));t.after(()=>fs.rm(outside,{recursive:true,force:true}));
+ await assert.rejects(syncHierarchy(alias,outside,{platform:'win32'}),/Invalid durability directory/);
+});
