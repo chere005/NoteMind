@@ -193,9 +193,36 @@ async function launch(label, { later = false } = {}) {
   return { app, poll, exited: () => exited };
 }
 
+/** What the archive tools hold when a close fails: the error a save reports is only their latched summary. */
+async function diagnose(session) {
+  if (session.exited()) return;
+  const state = await session.app.evaluate(() => {
+    const fs = process.mainModule.require('node:fs');
+    const codec = process.mainModule.require('./archive-codec.cjs');
+    const error = e => e && { message: e.message, code: e.code, errors: e.errors?.map(x => `${x.code || ''} ${x.message}`), stack: String(e.stack || '').split('\n').slice(0, 8).join(' | ') };
+    const dirs = [...codec.spoolOwners.values(), ...codec.unstartedSpools].map(owner => owner?.directory).filter(Boolean);
+    return { stopFailure: error(codec.stopFailure), lastCleanupFailure: codec.lastCleanupFailure, cleanupFailures: codec.cleanupFailures,
+      stopping: !!codec.stopping, stoppingWorker: !!codec.stoppingWorker, worker: !!codec.worker,
+      dirs: dirs.map(dir => { try { return { dir, entries: fs.readdirSync(dir, { recursive: true }).slice(0, 20) }; } catch (e) { return { dir, error: e.code }; } }) };
+  }).catch(e => ({ unavailable: e.message }));
+  say(`    archive state: ${JSON.stringify(state)}`);
+}
+
+/** Has the app exited? A failed save on close is a failure at once, not a wait for a timeout. */
+async function closed(session) {
+  const failed = (await session.poll()).find(p => /could not be saved/i.test(p.message));
+  if (failed) throw Error(`closing failed: "${failed.message}" ${failed.detail}`);
+  return session.exited();
+}
+
 async function quit(session) {
   await session.app.evaluate(({ app }) => { setTimeout(() => app.quit(), 0); }).catch(() => {});
-  await until(`${NAME} to quit`, async () => { await session.poll(); return session.exited(); }, 120_000);
+  try {
+    await until(`${NAME} to quit`, () => closed(session), 120_000);
+  } catch (error) {
+    await diagnose(session);
+    throw error;
+  }
 }
 
 async function versionOnStart(label) {
@@ -213,7 +240,12 @@ async function expectUpdate(session, version, { later = false } = {}) {
     await sleep(3000);
     await quit(session);
   } else {
-    await until(`${NAME} to quit and install`, async () => { await session.poll(); return session.exited(); }, 300_000);
+    try {
+      await until(`${NAME} to quit and install`, () => closed(session), 300_000);
+    } catch (error) {
+      await diagnose(session);
+      throw error;
+    }
   }
   await until(`the installed app to become ${version} (it is ${installedVersion()})`, () => installedVersion() === version, 180_000);
   await until('the update installer to finish', () => !installerRunning(), 120_000);
