@@ -12,6 +12,7 @@
 #
 #   gh workflow run windows-update-test.yml --ref main
 #   gh workflow run windows-update-test.yml --ref main -f from=v1.2.0
+#   gh workflow run windows-update-test.yml --ref <branch> -f from=build   (a fix before its release: both versions built here)
 #
 # QUIET CI (AgentSuite/ci.md; `python3 ../AgentSuite/tools/check-workflows.py .` checks it). A person's run only hands off to
 # github-actions[bot], whose run does the work, so nobody is mailed whatever happens. Every job is continue-on-error: read
@@ -22,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: "The release tag whose installer is installed first, e.g. v1.2.0 (default: the latest release)"
+        description: "The release tag whose installer is installed first, e.g. v1.2.0 (default: the latest release), or 'build' to build it from this commit"
         required: false
         type: string
 
@@ -103,21 +104,36 @@ jobs:
         run: |
           set -euo pipefail
           latest="$(gh release view --repo "$GH_REPO" --json tagName --jq .tagName)"
+          echo "latest=${latest#v}" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/from"
+          if [ "${FROM:-}" = build ]; then
+            echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           tag="${FROM:-$latest}"
           for t in "$tag" "$latest"; do
             printf '%s' "$t" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error title=Not a version tag::'$t'"; exit 1; }
           done
           version="${tag#v}"
-          mkdir -p "$RUNNER_TEMP/from"
           gh release download "$tag" --repo "$GH_REPO" --dir "$RUNNER_TEMP/from" \
             --pattern "NoteMind-${version}-win-x64-setup.exe" --pattern "NoteMind-${version}-win-x64-setup.exe.blockmap"
           ls -l "$RUNNER_TEMP/from"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "latest=${latest#v}" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
       - run: node node_modules/electron/install.js
+
+      - name: The starting version, built from this commit (from=build only)
+        if: steps.from.outputs.build == 'true'
+        env:
+          FROM_VERSION: ${{ steps.from.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm run build
+          npm run package:win
+          cp "dist/installer/NoteMind-${FROM_VERSION}-win-x64-setup.exe" "dist/installer/NoteMind-${FROM_VERSION}-win-x64-setup.exe.blockmap" "$RUNNER_TEMP/from/"
+          ls -l "$RUNNER_TEMP/from"
 
       # One minor above both the checked-out version and `from`, so it is newer than either. Built here, never published.
       - name: A newer version, built from this commit

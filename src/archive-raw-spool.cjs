@@ -1,11 +1,11 @@
 // A worker-only immutable file cache. Records are branded objects; paths never leave this owner.
 const fs=require('node:fs'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
-const {createSpoolDirectory,RawSpoolJournal,ownerLost}=require('./archive-raw-owner.cjs');
+const {createSpoolDirectory,RawSpoolJournal,ownerLost,shared}=require('./archive-raw-owner.cjs');
 const changed=cause=>Object.assign(Error('Private archive asset storage changed.'),{code:'ARCHIVE_RAW_SPOOL_CHANGED',cause});
 const cancelled=()=>Object.assign(Error('Archive asset read cancelled.'),{name:'AbortError'});
 const discard=bytes=>{if(bytes?.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength&&typeof bytes.buffer.transfer==='function')try{bytes.buffer.transfer(0)}catch{}};
 const signature=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':');
-const directoryIdentity=(io,directory)=>{const stat=io.lstatSync(directory,{bigint:true});if(!stat.isDirectory()||stat.isSymbolicLink()||(stat.mode&0o077n)||process.getuid&&stat.uid!==BigInt(process.getuid()))throw changed();return{dev:stat.dev,ino:stat.ino,realpath:io.realpathSync(directory)};};
+const directoryIdentity=(io,directory)=>{const stat=io.lstatSync(directory,{bigint:true});if(!stat.isDirectory()||stat.isSymbolicLink()||shared(stat)||process.getuid&&stat.uid!==BigInt(process.getuid()))throw changed();return{dev:stat.dev,ino:stat.ino,realpath:io.realpathSync(directory)};};
 function checkDirectory(io,directory,identity){const current=directoryIdentity(io,directory);if(current.dev!==identity.dev||current.ino!==identity.ino||current.realpath!==identity.realpath)throw changed();}
 function unlinkOwned(io,file,expected){const stat=io.lstatSync(file,{bigint:true});if(!stat.isFile()||stat.isSymbolicLink()||signature(stat)!==signature(expected))throw changed();io.unlinkSync(file);}
 class RawAssetSpool{
