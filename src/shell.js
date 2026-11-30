@@ -13,7 +13,8 @@
     syncing: '<path d="M12.5 6A5 5 0 1 0 13 9M13 3v3H10"/>',
     error: '<path d="M8 4v4m0 3v.2"/><circle cx="8" cy="8" r="6"/>',
     copied: '<path d="M5 12h7a2.5 2.5 0 0 0 0-5h-.5A3.5 3.5 0 0 0 5 7a2.5 2.5 0 0 0 0 5Z"/>',
-    waiting: '<circle cx="8" cy="8" r="4.5"/><path d="M8 5.5V8l1.5 1"/>'
+    waiting: '<circle cx="8" cy="8" r="4.5"/><path d="M8 5.5V8l1.5 1"/>',
+    conflict: '<path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3m0 1.8v.2"/>'
   };
   let syncSnapshot;
   function syncState(row) {
@@ -22,7 +23,7 @@
     const id=row.dataset.noteId,file=row.dataset.path;
     if(file&&!/\.(nm|wm|md|txt|py)$/i.test(file))return null;
     const local=id?copy.drafts[id]:copy.files[file];
-    if(local?.state==='error')return local;
+    if(local?.state==='error'||local?.state==='conflict')return local;
     if(local?.state==='syncing'||(id&&copy.draftsPending))return {state:'syncing',message:'Updating the iCloud Drive copy'};
     if(id&&copy.draftsFailed)return {state:'error',message:'Could not read drafts for iCloud sync'};
     if(!local)return {state:'waiting',message:'Waiting for an iCloud Drive copy'};
