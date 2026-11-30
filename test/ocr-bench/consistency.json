@@ -1,0 +1,63 @@
+[
+ {
+  "label": "node t2 vs web t2 (native CPU vs wasm)",
+  "same": 25,
+  "total": 25,
+  "maxBoxShift": 0,
+  "maxConfidenceShift": 0.000001237,
+  "diffs": []
+ },
+ {
+  "label": "node t2 vs node t1",
+  "same": 25,
+  "total": 25,
+  "maxBoxShift": 0,
+  "maxConfidenceShift": 2.921e-7,
+  "diffs": []
+ },
+ {
+  "label": "node t2 vs node t4",
+  "same": 25,
+  "total": 25,
+  "maxBoxShift": 0,
+  "maxConfidenceShift": 4.768e-7,
+  "diffs": []
+ },
+ {
+  "label": "web t1 vs web t4",
+  "same": 25,
+  "total": 25,
+  "maxBoxShift": 0,
+  "maxConfidenceShift": 1.89e-7,
+  "diffs": []
+ },
+ {
+  "label": "node t2 vs itself (run to run)",
+  "same": 25,
+  "total": 25,
+  "maxBoxShift": 0,
+  "maxConfidenceShift": 0,
+  "diffs": []
+ },
+ {
+  "label": "node 1.30 vs node 1.24.3",
+  "same": 25,
+  "total": 25,
+  "maxBoxShift": 0,
+  "maxConfidenceShift": 1.863e-7,
+  "diffs": []
+ },
+ {
+  "label": "photos decoded by ImageIO vs libjpeg (PIL)",
+  "same": 2,
+  "total": 6,
+  "maxBoxShift": 0.00683,
+  "maxConfidenceShift": 0.03097,
+  "diffs": [
+   "  photo-recipe-hand-noteworthy: \"1/4 cups milk\" vs \"1%4 cups milk\"; \"l egg\" vs \"legg\"; \"2. Whisk in milk, egg and butter.\" vs \"2 Whisk in milk, egg and butter.\"",
+   "  photo-recipe-print-banana: \"11/2 cups flour\" vs \"1 1/2 cups flour\"; \"5. Bake 6o min in a greased loaf pan.\" vs \"5. Bake 60 min in a greased loaf pan.\"",
+   "  photo-ja-recipe: \"砂糖大さ2\" vs \"砂糖大さじ2\"",
+   "  photo-note-bradley: \"Return library books by the 14th\" vs \"Return library bookes by the 14th\"; \"Total so far: $42.75 (3 items)\" vs \"Total s0 far: $42.75 (3 items)\""
+  ]
+ }
+]

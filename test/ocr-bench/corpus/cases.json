@@ -1,0 +1,127 @@
+[
+ {
+  "id": "en-print-note",
+  "kind": "print",
+  "script": "latin"
+ },
+ {
+  "id": "en-print-small",
+  "kind": "print",
+  "script": "latin"
+ },
+ {
+  "id": "recipe-print-banana",
+  "kind": "print",
+  "script": "latin"
+ },
+ {
+  "id": "recipe-print-columns",
+  "kind": "print",
+  "script": "latin"
+ },
+ {
+  "id": "recipe-hand-bradley",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "note-hand-bradley",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "recipe-hand-noteworthy",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "note-hand-noteworthy",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "recipe-hand-marker",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "note-hand-marker",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "recipe-hand-chalkboard",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "note-hand-chalkboard",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "recipe-hand-snell",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "note-hand-snell",
+  "kind": "handwriting",
+  "script": "latin"
+ },
+ {
+  "id": "ja-print-note",
+  "kind": "print",
+  "script": "japanese"
+ },
+ {
+  "id": "ja-print-recipe",
+  "kind": "print",
+  "script": "japanese"
+ },
+ {
+  "id": "ja-maru-recipe",
+  "kind": "print",
+  "script": "japanese"
+ },
+ {
+  "id": "mixed-en-ja",
+  "kind": "print",
+  "script": "mixed"
+ },
+ {
+  "id": "photo-recipe-hand-noteworthy",
+  "kind": "photo",
+  "script": "latin"
+ },
+ {
+  "id": "photo-recipe-print-banana",
+  "kind": "photo",
+  "script": "latin"
+ },
+ {
+  "id": "photo-recipe-columns",
+  "kind": "photo",
+  "script": "latin"
+ },
+ {
+  "id": "photo-ja-recipe",
+  "kind": "photo",
+  "script": "japanese"
+ },
+ {
+  "id": "photo-note-bradley",
+  "kind": "photo",
+  "script": "latin"
+ },
+ {
+  "id": "photo-page-marker",
+  "kind": "photo",
+  "script": "latin"
+ },
+ {
+  "id": "real-scan-handwriting",
+  "kind": "handwriting",
+  "script": "latin"
+ }
+]
