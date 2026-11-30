@@ -1,4 +1,5 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs');
+// macOS release tooling (codesign, notarytool, stapler, hdiutil and an /Applications link): it runs only on macOS.
+const nodeTest=require('node:test'),MAC_ONLY=process.platform!=='darwin'&&'macOS release tooling runs only on macOS',test=(name,fn)=>nodeTest.test(name,{skip:MAC_ONLY},fn),assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs');
 const {signMacApp,auditMacSignature,resolveIdentity,teamOf,ENTITLEMENTS}=require('../scripts/mac-signing.cjs');
 const DEVELOPER_ID='Developer ID Application: Example Dev (TEAMID0000)',TEAM='TEAMID0000';
 const APP='/build/NoteMind.app',FW=APP+'/Contents/Frameworks',MACHO='cffaedfe';

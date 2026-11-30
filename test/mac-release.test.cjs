@@ -1,4 +1,5 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+// macOS release tooling (codesign, notarytool, stapler, hdiutil and an /Applications link): it runs only on macOS.
+const nodeTest=require('node:test'),MAC_ONLY=process.platform!=='darwin'&&'macOS release tooling runs only on macOS',test=(name,fn)=>nodeTest.test(name,{skip:MAC_ONLY},fn),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {packageRelease,names,DEFAULT_PROFILE}=require('../scripts/mac-release.cjs');
 const GOOD='Authority=Developer ID Application: Example Dev (TEAMID0000)\nTeamIdentifier=TEAMID0000\nCodeDirectory v=20500 flags=0x10000(runtime)\nTimestamp=Nov 23, 2026\n';
 
