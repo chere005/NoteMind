@@ -1,4 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
+// Electron's Chromium has Uint8Array.fromBase64; Node 24 does not, so install the spec polyfill where it is missing.
+const {installFromBase64}=require('./helpers/base64.cjs');installFromBase64();
 const {imageDimensions,render,toMarkdown}=require('../src/document-renderer.cjs'),{create}=require('../src/image-previews.js');
 test('preview dimensions are cached with the blob URL and reserve responsive image space',()=>{
  const cache=create(),name='assets/picture.svg',data=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"><rect width="600" height="900"/></svg>').toString('base64');

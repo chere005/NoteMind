@@ -1,6 +1,8 @@
 const{test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),{randomUUID}=require('node:crypto'),factory=require('../src/document-byte-tools.js');
+// Electron's Chromium has Uint8Array.fromBase64; Node 24 does not, so install the spec polyfill where it is missing.
+const {installFromBase64}=require('./helpers/base64.cjs');installFromBase64();
 function fixture({fast=true,intrinsic=true,owned=true,custom}={}){
- const calls={intrinsic:0,atob:0,from:0},decoded=[],context=vm.createContext({crypto:{randomUUID},setTimeout,clearTimeout,btoa,atob:value=>{calls.atob++;return atob(value);}}),Original=vm.runInContext('Uint8Array',context);
+ const calls={intrinsic:0,atob:0,from:0},decoded=[],context=vm.createContext({crypto:{randomUUID},setTimeout,clearTimeout,btoa,atob:value=>{calls.atob++;return atob(value);}}),Original=vm.runInContext('Uint8Array',context);installFromBase64(Original);
  context.Uint8Array=new Proxy(Original,{get(target,key,receiver){if(key==='fromBase64')return intrinsic?(...args)=>{calls.intrinsic++;const bytes=Reflect.apply(target.fromBase64,target,args);decoded.push(bytes);return bytes;}:undefined;if(key==='from')return(...args)=>{calls.from++;const bytes=Reflect.apply(target.from,receiver,args);decoded.push(bytes);return bytes;};return Reflect.get(target,key,receiver);}});
  const make=vm.runInContext('('+factory.toString()+')',context),options={consumeOwned:owned,decodeOwnedBase64:fast,uuid:randomUUID};if(custom)options.decode=custom;
  return{bytes:make(options),calls,decoded,Original};
