@@ -1,11 +1,13 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const projects=require('./projectfile.cjs');
-const {keyPath}=require('./path-key.cjs');
+const {keyPath,physicalPath:physicalSpelling}=require('./path-key.cjs');
 const revisionOf=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const freshProjects=new WeakSet();
 const conflict=()=>Error('The project changed outside this window. Reopen it before saving your project changes.');
 async function physicalPath(file){const absolute=path.resolve(file);try{return await fs.realpath(absolute);}catch(error){if(error.code!=='ENOENT')throw error;try{return path.join(await fs.realpath(path.dirname(absolute)),path.basename(absolute));}catch{return absolute;}}}
-const physicalReference=file=>path.isAbsolute(file)&&!(process.platform==='win32'&&/^\/(?!\/)/.test(file))?keyPath(file):file;
+const localAbsolute=file=>path.isAbsolute(file)&&!(process.platform==='win32'&&/^\/(?!\/)/.test(file));
+// A written link keeps its on-disk spelling; Windows keys are lower-cased, so they are only compared, never written.
+const physicalReference=file=>localAbsolute(file)?physicalSpelling(file):file,referenceKey=file=>localAbsolute(file)?keyPath(file):file;
 
 function valid(workspace){return workspace && /^[a-zA-Z0-9-]+$/.test(workspace.id) && typeof workspace.name==='string' && Array.isArray(workspace.folders) && workspace.folders.every(x=>typeof x==='string') && (!workspace.files || (Array.isArray(workspace.files)&&workspace.files.every(x=>typeof x==='string')));}
 
@@ -129,7 +131,7 @@ async function readProject(file,known){
 // Opening an older `.wm` workspace converts it: `<stem>.wmpr` is written beside it and the old file is left as it was.
 async function convertLegacy(file,buffer){
  const old=decode(buffer),stem=path.join(path.dirname(path.resolve(file)),path.basename(file,path.extname(file)));
- const sameLinks=project=>['folders','files','excluded'].every(key=>{const links=value=>[...new Set(projects.resolvePaths(value[key]||[],project.file).map(physicalReference))].sort();return JSON.stringify(links(project))===JSON.stringify(links(old));});
+ const sameLinks=project=>['folders','files','excluded'].every(key=>{const links=value=>[...new Set(projects.resolvePaths(value[key]||[],project.file).map(referenceKey))].sort();return JSON.stringify(links(project))===JSON.stringify(links(old));});
  let target=stem+'.wmpr';
  for(let n=2;;n++){
   try{const text=await fs.readFile(target,'utf8');if(projects.parse(text)){const existing=await readProject(target);if(existing.extra?.notemindLegacy?.id===old.id||sameLinks(existing))return {...existing,id:old.id};}}catch(e){if(e.code!=='ENOENT')throw e;break;}
