@@ -4,10 +4,10 @@
 // them and frees what it owns as soon as the core says it is done with it.
 //
 // The same code drives either runtime package, because both expose the same
-// API: onnxruntime-node (native CPU kernels, what NoteMind runs on macOS,
-// Windows and Linux) and onnxruntime-web (wasm, kept as the fallback where the
-// native binding cannot load, e.g. macOS 13). Both use the CPU provider only
-// and give the same text (docs/OCR-BENCH.md, section 4).
+// API: onnxruntime-node (native CPU kernels, what NoteMind runs on macOS arm64)
+// and onnxruntime-web (wasm: what it runs on Windows and Linux, and the fallback
+// where the native binding cannot load, e.g. macOS 13). Both use the CPU
+// provider only and give the same text on macOS arm64 (docs/OCR-BENCH.md 1b).
 
 import { createHash } from "node:crypto"
 import { existsSync, promises as fs } from "node:fs"
@@ -120,6 +120,11 @@ export async function loadEngine(ort: OrtLike, models: string, options: LoadOpti
       if (name !== "det" && !alphabet) throw new Error(`${config.models[name].file} carries no character list`)
       if (disposed) throw new Error("The text reader engine was released.")
       const session = await ort.InferenceSession.create(bytes, settings)
+      // dispose() may have run while create() was pending; that session is no one's to release but this load's.
+      if (disposed) {
+        await session.release?.()
+        throw new Error("The text reader engine was released.")
+      }
       created.push(session)
       return { session, alphabet }
     } finally { retire(bytes) }

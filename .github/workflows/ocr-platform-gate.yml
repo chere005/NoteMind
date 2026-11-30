@@ -1,0 +1,93 @@
+# OCR platform gate: NoteMind's own reader (TextReader with the bundled worker) reads every PNG corpus picture on
+# onnxruntime-node and on the wasm runtime, on each OS and architecture below, and each text must equal the committed
+# version-2 text (test/ocr-bench/expected-v2.json) byte for byte (test/ocr-bench/platform-gate.cjs). The reads turn on
+# float cut-offs, so a platform joins NATIVE_PLATFORMS in src/ocr-config.cjs only after its `native` row passes here.
+# It builds, publishes and uploads nothing.
+#
+#   gh workflow run ocr-platform-gate.yml --ref <branch>
+#
+# QUIET CI (AgentSuite/ci.md; `python3 ../AgentSuite/tools/check-workflows.py .` checks it). A person's run only hands off to
+# github-actions[bot], whose run does the work, so nobody is mailed whatever happens. Every job is continue-on-error: read
+# each `gate` job's summary, not the run's colour. Retry by dispatching, never `gh run rerun`.
+name: OCR platform gate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A person's run (handoff only) gets a group of its own: it must never queue behind, or be cancelled by, the bot's run.
+concurrency:
+  group: ${{ github.triggering_actor != 'github-actions[bot]' && format('handoff-{0}', github.run_id) || format('ocr-gate-{0}', github.ref_name) }}
+  cancel-in-progress: false
+
+jobs:
+  # A person's run does only this: hand the same work to the bot (see QUIET CI above). Identical in every workflow.
+  handoff:
+    name: Hand off to the bot
+    if: github.triggering_actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUTS: ${{ toJSON(inputs) }}
+      PUSH_INPUTS: '{}'
+    steps:
+      - name: Dispatch this workflow as github-actions[bot]
+        shell: bash
+        run: |
+          set -euo pipefail
+          wf="${GITHUB_WORKFLOW_REF%%@*}"; wf="${wf##*/}"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then json="$INPUTS"; else json="$PUSH_INPUTS"; fi
+          [ -n "$json" ] && [ "$json" != null ] || json='{}'
+          json=$(jq -c 'with_entries(select(.value != null) | .value |= tostring)' <<< "$json")
+          echo "dispatching $wf at $GITHUB_REF_NAME with $json"
+          for i in 1 2 3 4 5; do
+            if gh workflow run "$wf" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" --json <<< "$json"; then
+              echo "### Handed off to github-actions[bot]" >> "$GITHUB_STEP_SUMMARY"
+              echo "The work runs in the bot's run of $wf on $GITHUB_REF_NAME (Actions tab)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep $((i * 10))
+          done
+          echo "::error title=Handoff failed::could not dispatch $wf; nothing was tested"
+          exit 1
+
+  gate:
+    name: gate ${{ matrix.os }}
+    if: github.triggering_actor == 'github-actions[bot]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Pinned to the same commits as windows-release.yml.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: npm
+      # No install scripts: the gate needs no Electron download, and onnxruntime-node ships its CPU binaries in the package.
+      - run: npm ci --ignore-scripts
+      - name: Read the corpus on onnxruntime-node and wasm
+        run: |
+          set -uo pipefail
+          npm run --silent ocr:platform-gate | tee gate.txt
+          status=${PIPESTATUS[0]}
+          { echo "### OCR platform gate, $RUNNER_OS $RUNNER_ARCH"; echo '```'; cat gate.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

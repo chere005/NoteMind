@@ -1,5 +1,6 @@
 // Copies the OCR runtime into a built app: onnxruntime-node with only this
-// platform's native binaries, and onnxruntime-common. Its other dependencies
+// platform's native binaries, and onnxruntime-common. Platforms where the app
+// reads with the wasm runtime only (src/ocr-config.cjs nativeRuntime) get none. Its other dependencies
 // (adm-zip, global-agent) and script/ serve only its npm install step.
 const fs=require('node:fs'),path=require('node:path');
 function ocrRuntimeFiles(root,{platform=process.platform,arch=process.arch}={}){
@@ -14,9 +15,11 @@ function ocrRuntimeFiles(root,{platform=process.platform,arch=process.arch}={}){
  return files;
 }
 function copyOcrRuntime(target,{from=process.cwd(),...options}={}){
+ if(!require('../src/ocr-config.cjs').nativeRuntime(options.platform,options.arch))return false;
  const packageRoot=require('./package-root.cjs');
  const node=packageRoot('onnxruntime-node',from).root,common=packageRoot('onnxruntime-common',node).root;
  for(const file of ocrRuntimeFiles(node,options)){const to=path.join(target,'onnxruntime-node',file);fs.mkdirSync(path.dirname(to),{recursive:true});fs.copyFileSync(path.join(node,file),to);}
  fs.cpSync(common,path.join(target,'onnxruntime-common'),{recursive:true});
+ return true;
 }
 module.exports={ocrRuntimeFiles,copyOcrRuntime};

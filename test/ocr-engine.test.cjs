@@ -79,13 +79,13 @@ test('every tensor the read builds or receives is freed after use; the caller ke
 });
 
 // The worker with fake runtimes, the real bundled models and a real PNG.
-function worker({nativeFails=false,runtime}={}){
+function worker({nativeFails=false,runtime,createRequire:realRequire}={}){
  const replies=[],used=[];let receive;
  const fakeRuntime=name=>{const kinds={};for(const kind of['det','rec','recMulti'])kinds[kind]=fs.readFileSync(path.join(realModels,core.OCR_CONFIG.models[kind].file));const f=fakeOrt(kinds);const create=f.ort.InferenceSession.create;f.ort.InferenceSession.create=async(bytes,settings)=>{used.push(name);return create(bytes,settings)};return f.ort;};
  const native=fakeRuntime('native'),web=fakeRuntime('wasm');
  const parentPort={on(_event,fn){receive=fn},postMessage(packet){replies.push(packet)}};
  const fakeRequire=name=>name==='node:worker_threads'?{...require(name),parentPort,workerData:{folder:path.dirname(realModels),threads:2,...(runtime?{runtime}:{})}}
-  :name==='node:module'?{...require(name),createRequire:()=>id=>{assert.equal(id,'onnxruntime-node');if(nativeFails)throw Error('dlopen failed: needs macOS 14');return native}}
+  :name==='node:module'?{...require(name),createRequire:()=>realRequire||(id=>{assert.equal(id,'onnxruntime-node');if(nativeFails)throw Error('dlopen failed: needs macOS 14');return native})}
   :name==='onnxruntime-web'?web:require(name);
  load(workerCode,{require:fakeRequire});
  return{replies,used,send:job=>receive(job)};
@@ -105,4 +105,24 @@ test('the worker retires an owned PNG and its decoder scratch before asking for 
  for(let i=0;i<50&&!w.replies.length;i++)await new Promise(setImmediate);
  assert.equal(w.replies[0].phase,'decoded');assert.equal(w.replies[0].encodedReleased,true);assert.equal(source.byteLength,0);assert.deepEqual(w.used,[]);
  await w.send({id:71,admit:true});await pending;assert.deepEqual(w.used,['native']);assert.deepEqual(Array.from(w.replies.at(-1).lines),[]);assert.equal(w.replies.at(-1).encodedReleased,true);assert.equal(w.replies.at(-1).error,undefined);
+});
+
+test('a session whose create() settles after dispose() is released, not kept',async()=>{
+ const m=fakeModels(),entered=deferred(),gate=deferred();
+ const f=fakeOrt(m.bytes,{holdCreate:kind=>{if(kind==='rec'){entered.resolve();return gate.promise}}}),{loadEngine}=load(engineCode);
+ const engine=await loadEngine(f.ort,m.folder,{runtime:'native',config:config(core,m.models)}),pending=engine.alphabets.rec();
+ await entered.promise;await engine.dispose();assert.deepEqual(f.released,['det']);
+ gate.resolve();await assert.rejects(pending,/released/);assert.deepEqual(f.released.sort(),['det','rec']);
+});
+
+test('the fallback reports why the native binding did not load; a real dlopen failure is a catchable require error',{timeout:60000},async()=>{
+ const png=makePNG({width:8,height:8}).bytes,w=worker({nativeFails:true});await w.send({id:3,bytes:Uint8Array.from(png),japanese:false});
+ assert.equal(w.replies[0].timing.runtime,'wasm');assert.match(w.replies[0].timing.nativeError,/macOS 14/);
+ const ok=worker();await ok.send({id:4,bytes:Uint8Array.from(png),japanese:false});assert.equal(ok.replies[0].timing.nativeError,undefined);
+ // A package whose binding is not a loadable library, as dyld refuses a binary built for a newer macOS.
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-bad-binding-')),pkg=path.join(dir,'node_modules/onnxruntime-node');
+ try{fs.mkdirSync(pkg,{recursive:true});fs.writeFileSync(path.join(pkg,'package.json'),'{"name":"onnxruntime-node","main":"index.js"}');fs.writeFileSync(path.join(pkg,'index.js'),"module.exports=require('./binding.node')");fs.writeFileSync(path.join(pkg,'binding.node'),Buffer.alloc(64,7));
+  const real=worker({createRequire:require('node:module').createRequire(path.join(dir,'worker.mjs'))});await real.send({id:5,bytes:Uint8Array.from(png),japanese:false});
+  assert.equal(real.replies[0].error,undefined);assert.equal(real.replies[0].timing.runtime,'wasm');assert.ok(real.replies[0].timing.nativeError.length>0);assert.doesNotMatch(real.replies[0].timing.nativeError,/Cannot find module/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

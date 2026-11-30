@@ -516,6 +516,9 @@ async function recogniseAll(run: RunModel, readers: Reader[], shapes: StripShape
     const width = Math.max(...group.map(i => shapes[i]!.padded)), plane = REC_HEIGHT * width
     const strips = group.map(i => sampleStrip(image, shapes[i]!))
     let input: Float32Array
+    // A single unpadded strip IS the input: one buffer with two names, read by
+    // every reader and released once, as `input`, after the group. Release a
+    // strip early only in the batched branch below, where it was copied.
     if (group.length === 1 && strips[0]!.padded === width) input = strips[0]!.data
     else {
       input = new Float32Array(group.length * 3 * plane)

@@ -13,10 +13,13 @@ interface Job { id: number; file?: string; bytes?: Uint8Array; pixels?: Rgba; ow
 
 const { folder, threads, runtime: wanted } = workerData as { folder: string; threads: number; runtime?: RuntimeKind }
 let engine: Promise<Engine> | null = null
+// Why the native binding did not load, when the wasm fallback reads instead; reported in every reply's timing.
+let nativeError: string | undefined
 
-// onnxruntime-node (native CPU) on macOS, Windows and Linux; the bundled wasm
-// runtime only where the native binding cannot load (e.g. macOS 13). Both give
-// the same text, so the fallback changes speed, never results.
+// onnxruntime-node (native CPU) where the parent allows it (macOS arm64, see
+// src/ocr-config.cjs); the bundled wasm runtime where it asks for wasm or the
+// native binding cannot load (e.g. macOS 13). Both give the same text there, so
+// the fallback changes speed, never results.
 const requireNative = createRequire(path.join(folder, "worker.mjs"))
 async function start(): Promise<Engine> {
   const models = path.join(folder, "models"), wasmFolder = path.join(folder, "ort")
@@ -26,6 +29,7 @@ async function start(): Promise<Engine> {
       return await loadEngine(native, models, { runtime: "native", threads })
     } catch (error) {
       if (wanted === "native") throw error
+      nativeError = String((error as Error)?.message ?? error).slice(0, 500)
     }
   }
   return loadEngine(web as unknown as OrtLike, models, { runtime: "wasm", threads, wasmFolder })
@@ -109,7 +113,7 @@ parentPort!.on("message", async (job: Job) => {
     const loaded = performance.now()
     const reading = await readPicture(guarded(ready), image, { japanese: job.japanese !== false, shouldStop: () => stopping })
     retireImage()
-    parentPort!.postMessage({ id: job.id, lines: reading.lines, timing: { ...reading.timing, decode: decoded - started, load: loaded - decoded, runtime: ready.runtime, config: OCR_CONFIG.version }, japanese: ready.japanese, ...(job.ownedPixels ? { pixelsReleased } : {}), ...(job.ownedPNG ? { encodedReleased } : {}) })
+    parentPort!.postMessage({ id: job.id, lines: reading.lines, timing: { ...reading.timing, decode: decoded - started, load: loaded - decoded, runtime: ready.runtime, config: OCR_CONFIG.version, ...(nativeError && ready.runtime === "wasm" ? { nativeError } : {}) }, japanese: ready.japanese, ...(job.ownedPixels ? { pixelsReleased } : {}), ...(job.ownedPNG ? { encodedReleased } : {}) })
   } catch (error) {
     let failure = error
     try { retireImage() } catch (cleanup) { failure = new Error("Pixel cleanup failed: " + (cleanup as Error).message) }

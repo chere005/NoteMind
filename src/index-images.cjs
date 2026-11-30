@@ -3,7 +3,8 @@ const codec=require('./archive-codec.cjs'),{releaseDocumentInputs}=require('./do
 const {prepareIndexSources,imageInputs,sameInputs,abort,check}=require('./image-index-source.cjs');
 const {waitWorking:acquireImageWorking}=require('./image-index-working.cjs');
 const {isMarkedAsUntransferable}=require('node:worker_threads');
-const sameValues=(a,b)=>{const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(name=>a[name]?.hash===b[name]?.hash&&a[name]?.text===b[name]?.text)};
+const {OCR_VERSION}=require('./ocr-config.cjs');
+const sameValues=(a,b)=>{const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(name=>a[name]?.hash===b[name]?.hash&&a[name]?.text===b[name]?.text&&a[name]?.ocr===b[name]?.ocr)};
 const discard=bytes=>{if(ArrayBuffer.isView(bytes)&&!bytes.byteOffset&&bytes.byteLength===bytes.buffer.byteLength&&!isMarkedAsUntransferable?.(bytes.buffer)&&typeof bytes.buffer.transfer==='function')try{bytes.buffer.transfer(0)}catch{}};
 // A verified source snapshot needs no document permit/raw lease while OCR runs.
 // Each image is one fair scheduling unit; foreground work pauses background jobs.
@@ -17,7 +18,8 @@ function createIndexer({store,documentIO,send,storage=codec,tempRoot,maxPending=
  const stop=state=>{state.cancelled=true;state.prepareController?.abort();state.job?.controller?.abort();enqueue(state)};
  function finish(state,error,value){if(state.finished)return;state.finished=true;states.delete(state);if(state.ownerStates.get(state.id)===state)state.ownerStates.delete(state.id);for(const off of state.listeners)off();state.listeners=[];state.input=null;state.job=null;if(![...states].some(other=>other.id===state.id))revisions.delete(state.id);error?state.reject(error):state.resolve(value);}
  async function finishJob(state,job){
-  const values=Object.create(null);for(const row of job.sources.rows)if(row.text!==undefined)Object.defineProperty(values,row.name,{value:{hash:row.hash,text:row.text},enumerable:true,writable:true,configurable:true});
+  // Every stored entry records the OCR version it was read under (cached rows already passed that check), so the next run reuses it.
+  const values=Object.create(null);for(const row of job.sources.rows)if(row.text!==undefined)Object.defineProperty(values,row.name,{value:{hash:row.hash,text:row.text,ocr:OCR_VERSION},enumerable:true,writable:true,configurable:true});
   if(!state.cancelled&&state.job===job&&revisions.get(state.id)===job.revision&&!sameValues(state.stored,values)){const valid=()=>!closed&&!state.cancelled&&state.job===job&&revisions.get(state.id)===job.revision&&(state.owner===legacy||!state.owner.isDestroyed?.()),published=await store.indexText(state.id,values,{valid});if(published!==false&&valid()){state.stored=values;send();}}
   await cleanup(job);if(state.job===job)finish(state,state.cancelled?abort():null,{count:Object.keys(values).length,errors:job.errors});
  }
@@ -30,7 +32,7 @@ function createIndexer({store,documentIO,send,storage=codec,tempRoot,maxPending=
    const pixels=converted?.pixels,bytes=pixels?.data||converted?.bytes||converted?.data;if(!ArrayBuffer.isView(bytes))throw Error('Image search conversion returned invalid pixels.');await phase?.beforeOCR(bytes.byteLength);check(signal);
    const options={id:'index-'+randomUUID(),language:'auto',priority:job.background?'background':'foreground',textOnly:true,signal};
    const value=pixels?await documentIO.reader.readPixels(pixels,{...options,takeOwnership:true,onPreempt:()=>job.controller.abort()}):await documentIO.reader.read(bytes,options);
-   check(signal);row.text=value.text;job.byHash.set(row.hash,value.text);state.cached[row.name]={hash:row.hash,text:value.text,ocr:require('./ocr-config.cjs').OCR_VERSION};job.cursor++;}
+   check(signal);row.text=value.text;job.byHash.set(row.hash,value.text);state.cached[row.name]={hash:row.hash,text:value.text,ocr:OCR_VERSION};job.cursor++;}
   catch(error){if(signal.aborted)throw error;job.errors.push(row.name+': '+error.message);job.cursor++;}
   finally{await documentIO.reader.awaitStopped?.();discard(converted?.pixels?.data||converted?.bytes||converted?.data);converted=null;await phase?.afterOCR();}
  }

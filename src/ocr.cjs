@@ -4,15 +4,18 @@ const path=require('node:path');
 const {createHash}=require('node:crypto');
 const {isMarkedAsUntransferable}=require('node:worker_threads');
 const folder=path.join(__dirname,'helpers','text-ocr');
-const {OCR_VERSION}=require('./ocr-config.cjs');
-// The worker runs onnxruntime-node and falls back to the bundled wasm runtime (ort/) where the native binding cannot load.
+const {OCR_VERSION,nativeRuntime}=require('./ocr-config.cjs');
+// Where the native text is verified (ocr-config.cjs NATIVE_PLATFORMS) the worker runs onnxruntime-node and falls back to the
+// bundled wasm runtime (ort/) where the native binding cannot load (macOS 13); everywhere else it runs the wasm runtime only.
 const files=['worker.mjs','ort/ort-wasm-simd-threaded.mjs','ort/ort-wasm-simd-threaded.wasm','models/ch_PP-OCRv5_det_mobile.onnx','models/en_PP-OCRv5_rec_mobile.onnx','models/ch_PP-OCRv5_rec_mobile.onnx'];
 const available=()=>files.every(f=>existsSync(path.join(folder,f)));
 const aborted=()=>Object.assign(Error('Reading cancelled.'),{name:'AbortError'});
 // onnxruntime-node aborts the whole process when a worker is terminated inside a
 // native model call. Stopping therefore asks the worker first; it answers once
 // no model call is running (it starts no new one), and only then is it ended.
-// A worker that does not answer within the grace period is ended anyway.
+// A worker that does not answer within the grace period is ended anyway; if a
+// native model call were still running then (one takes about a second, so a
+// 30 s overrun means the worker is stuck), that end could still abort the app.
 const STOP_GRACE_MS=30000;
 class OcrWorker extends Worker{
  terminate(){
@@ -23,7 +26,7 @@ class OcrWorker extends Worker{
 
 class TextReader {
  constructor({workerFactory=(file,options)=>new OcrWorker(file,options),threads=Math.max(1,Math.min(2,require('node:os').availableParallelism()-1)),maxPending=64,maxBytes=128*1024*1024,idleMs=15000,maxCacheBytes=8*1024*1024,runtime}={}){
-  if(!Number.isSafeInteger(maxCacheBytes)||maxCacheBytes<0)throw Error('Invalid OCR cache budget.');this.formats=new Set();this.maxCacheBytes=maxCacheBytes;this.cacheBytes=0;this.cachePending=null;this.cacheCounting=false;this.queue=[];this.workers=new Set();this.jobs=new Map();this.cache=new Map();this.next=0;this.wireSequence=0;this.bytes=0;this.workerFactory=workerFactory;this.runtime=runtime==='native'||runtime==='wasm'?runtime:undefined;this.threads=Math.max(1,Math.min(2,threads));this.maxPending=maxPending;this.maxBytes=maxBytes;this.idleMs=Math.max(0,idleMs);this.records=new Map();this.idleWorker=null;this.idleTimer=null;this.idleGeneration=0;this.stopFailure=null;
+  if(!Number.isSafeInteger(maxCacheBytes)||maxCacheBytes<0)throw Error('Invalid OCR cache budget.');this.formats=new Set();this.maxCacheBytes=maxCacheBytes;this.cacheBytes=0;this.cachePending=null;this.cacheCounting=false;this.queue=[];this.workers=new Set();this.jobs=new Map();this.cache=new Map();this.next=0;this.wireSequence=0;this.bytes=0;this.workerFactory=workerFactory;this.runtime=runtime==='native'||runtime==='wasm'?runtime:nativeRuntime()?undefined:'wasm';this.threads=Math.max(1,Math.min(2,threads));this.maxPending=maxPending;this.maxBytes=maxBytes;this.idleMs=Math.max(0,idleMs);this.records=new Map();this.idleWorker=null;this.idleTimer=null;this.idleGeneration=0;this.stopFailure=null;
  }
  read(bytes,{id=String(++this.next),language='auto',signal,priority='foreground',textOnly=false,onProgress=()=>{},retireOnCompletion=false,takeOwnership=false,onDecoded}={}){
   if(this.disposed)return Promise.reject(Error('The text reader is closing.'));
