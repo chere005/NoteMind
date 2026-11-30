@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {skipWithoutSymlinks}=require('./helpers/symlinks.cjs');
 const source=fs.readFileSync(require.resolve('../src/document-io.cjs'),'utf8'),tick=()=>new Promise(resolve=>setImmediate(resolve)),deferred=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);return{promise,resolve};};
 function fixture({writeGate,writeStarted,prepareGate,guard,renderGate,renderStarted,pathKey,saveChoice,onWarning}={}){
  const handlers=new Map(),calls=[],app={on(){},getPath:()=>'/virtual-owned'},output={};let publicCreates=0,publicReads=0;
@@ -49,7 +50,7 @@ test('PDF export preserves a target edited while asynchronous preparation is pen
  const io=require('node:fs/promises'),folder=await io.mkdtemp(path.join(require('node:os').tmpdir(),'notemind-pdf-export-conflict-'));t.after(()=>io.rm(folder,{recursive:true,force:true}));const file=path.join(folder,'output.pdf');await io.writeFile(file,'original');const prepareGate=deferred(),value=fixture({prepareGate,guard:require('../src/guarded-write.cjs')}),pending=value.api.exportFile({text:'',assets:{}},file),rejected=assert.rejects(pending,/changed while/);
  for(let n=0;n<30&&!value.calls.includes('prepare-print');n++)await tick();assert.ok(value.calls.includes('prepare-print'));await io.writeFile(file,'external edit');prepareGate.resolve();await rejected;assert.equal(await io.readFile(file,'utf8'),'external edit');assert.deepEqual(await io.readdir(folder),['output.pdf']);await value.api.dispose();
 });
-test('PDF export follows the selected physical alias and preserves the link itself',async t=>{
+test('PDF export follows the selected physical alias and preserves the link itself',{skip:skipWithoutSymlinks()},async t=>{
  const io=require('node:fs/promises'),folder=await io.mkdtemp(path.join(require('node:os').tmpdir(),'notemind-pdf-export-alias-'));t.after(()=>io.rm(folder,{recursive:true,force:true}));const file=path.join(folder,'output.pdf'),alias=path.join(folder,'alias.pdf');await io.writeFile(file,'original');await io.symlink(file,alias);const value=fixture({guard:require('../src/guarded-write.cjs'),pathKey:require('../src/path-key.cjs')});assert.equal(await value.api.exportFile({text:'',assets:{}},alias),alias);assert.equal(await io.readFile(file,'utf8'),'pdf');assert.equal((await io.lstat(alias)).isSymbolicLink(),true);await value.api.dispose();
 });
 test('cancelling while PDF rendering finishes cannot publish over the original target',async t=>{

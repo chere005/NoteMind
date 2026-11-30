@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {symlinkCases}=require('./helpers/symlinks.cjs');
 const {SheetPackStore,validateRef}=require('../src/sheet-pack-store.cjs');
 async function fixture(t,options={}){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-sheet-packs-')),store=new SheetPackStore(root,options);t.after(async()=>{await store.dispose();await fs.rm(root,{recursive:true,force:true});});return {root,store};}
 test('many small immutable ranges share bounded physical packs and survive restart',async t=>{
@@ -19,7 +20,7 @@ test('a partial failed append leaves previous ranges readable and later publicat
  await assert.rejects(store.publish(Buffer.from('unfinished')),/Disk full/);assert.equal((await store.read(first)).toString(),'old');const last=await store.publish(Buffer.from('new'));assert.notEqual(last.pack,first.pack);await store.sync();assert.equal((await store.read(last)).toString(),'new');
 });
 test('published packs reject external changes before an append and symbolic links on read',async t=>{
- const {root,store}=await fixture(t),ref=await store.publish(Buffer.from('old')),file=store.file(ref.pack);await fs.appendFile(file,'external');await assert.rejects(store.publish(Buffer.from('new')),/outside/);await store.closeActive();const other=path.join(root,'other');await fs.writeFile(other,'old');await fs.unlink(file);await fs.symlink(other,file);await assert.rejects(store.read(ref),/damaged/);
+ const {root,store}=await fixture(t),ref=await store.publish(Buffer.from('old')),file=store.file(ref.pack);await fs.appendFile(file,'external');await assert.rejects(store.publish(Buffer.from('new')),/outside/);await store.closeActive();if(symlinkCases(t)){const other=path.join(root,'other');await fs.writeFile(other,'old');await fs.unlink(file);await fs.symlink(other,file);await assert.rejects(store.read(ref),/damaged/);}
 });
 test('concurrent publications cannot overlap their immutable ranges',async t=>{
  const {store}=await fixture(t),refs=await Promise.all(Array.from({length:12},(_,i)=>store.publish(Buffer.from('value '+i))));for(let i=0;i<refs.length;i++)assert.equal((await store.read(refs[i])).toString(),'value '+i);assert.equal(new Set(refs.map(ref=>ref.pack+':'+ref.offset)).size,refs.length);
