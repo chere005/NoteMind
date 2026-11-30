@@ -1,0 +1,9 @@
+// The main process's mirror of the shared OCR configuration (src/ocr-config.cjs)
+// must equal OCR_CONFIG in src/ocr/ppocr-core.ts, and the bundled models must be
+// the ones OCR_CONFIG names.
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{transformSync}=require('esbuild');
+const root=path.resolve(__dirname,'..'),load=file=>{const code=transformSync(fs.readFileSync(path.join(root,file),'utf8'),{loader:'ts',format:'cjs',target:'es2022'}).code,module={exports:{}};new Function('module','exports','require',code)(module,module.exports,require);return module.exports;};
+const core=load('src/ocr/ppocr-core.ts'),mirror=require('../src/ocr-config.cjs');
+test('the main-process mirror matches OCR_CONFIG',()=>{assert.equal(mirror.OCR_VERSION,core.OCR_CONFIG.version);assert.deepEqual(mirror.DETECTOR,{maxSide:core.OCR_CONFIG.det.maxSide,minSide:core.OCR_CONFIG.det.minSide});for(const[w,h]of[[1,1],[100,4000],[1800,2400],[4000,4000],[640,200],[33,9000]])assert.deepEqual(mirror.detectorSize(w,h),core.detectorSize(w,h,core.OCR_CONFIG.det));});
+test('models.json lists exactly the models OCR_CONFIG names',()=>{const listed=JSON.parse(fs.readFileSync(path.join(root,'src/helpers/text-ocr/models.json'),'utf8')).models,role={det:'det',rec:'rec',recJapanese:'recMulti'};assert.equal(listed.length,3);for(const model of listed){const want=core.OCR_CONFIG.models[role[model.role]];assert.deepEqual({file:model.file,sha256:model.sha256,bytes:model.bytes},want);}});
+test('every OCR cache key carries the configuration version',()=>{const {pixelKey}=require('../src/ocr-pixels.cjs'),pixels={width:1,height:1,data:new Uint8Array(4)};assert.match(fs.readFileSync(path.join(root,'src/ocr.cjs'),'utf8'),/'\\0ocr-v'\+OCR_VERSION/);assert.notEqual(pixelKey(pixels,'auto'),require('node:crypto').createHash('sha256').update('notemind-index-rgba8\0'+'1,1\0').update(pixels.data).update('\0auto').digest('hex'));});

@@ -2,13 +2,14 @@
 // with its default worker threads, language 'auto', and the bundled worker
 // (src/helpers/text-ocr/worker.mjs). The result cache is off so repeated reads
 // are timed rather than answered from memory.
-//   app-runner.cjs '<{"repeat":N}>' file.png...
+//   [NOTEMIND_OCR_SRC=<another src/ folder>] app-runner.cjs '<{"repeat":N,"runtime":"native|wasm"}>' file.png...
+// NOTEMIND_OCR_SRC runs another NoteMind's OCR (bench.cjs exports 1.3.0 there for the paired before/after).
 'use strict';
 const fs = require('node:fs'), path = require('node:path');
-const { TextReader } = require(path.resolve(__dirname, '../../src/ocr.cjs'));
+const { TextReader } = require(path.resolve(process.env.NOTEMIND_OCR_SRC || path.join(__dirname, '../../src'), 'ocr.cjs'));
 (async () => {
-  const [configText, ...files] = process.argv.slice(2), { repeat = 1 } = JSON.parse(configText);
-  const reader = new TextReader({ maxCacheBytes: 0 });
+  const [configText, ...files] = process.argv.slice(2), { repeat = 1, runtime } = JSON.parse(configText);
+  const reader = new TextReader({ maxCacheBytes: 0, ...(runtime ? { runtime } : {}) });
   for (const file of files) for (let run = 0; run < repeat; run++) {
     const bytes = fs.readFileSync(file), started = performance.now();
     const value = await reader.read(bytes, { language: 'auto' });

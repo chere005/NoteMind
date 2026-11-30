@@ -4,13 +4,26 @@ const path=require('node:path');
 const {createHash}=require('node:crypto');
 const {isMarkedAsUntransferable}=require('node:worker_threads');
 const folder=path.join(__dirname,'helpers','text-ocr');
+const {OCR_VERSION}=require('./ocr-config.cjs');
+// The worker runs onnxruntime-node and falls back to the bundled wasm runtime (ort/) where the native binding cannot load.
 const files=['worker.mjs','ort/ort-wasm-simd-threaded.mjs','ort/ort-wasm-simd-threaded.wasm','models/ch_PP-OCRv5_det_mobile.onnx','models/en_PP-OCRv5_rec_mobile.onnx','models/ch_PP-OCRv5_rec_mobile.onnx'];
 const available=()=>files.every(f=>existsSync(path.join(folder,f)));
 const aborted=()=>Object.assign(Error('Reading cancelled.'),{name:'AbortError'});
+// onnxruntime-node aborts the whole process when a worker is terminated inside a
+// native model call. Stopping therefore asks the worker first; it answers once
+// no model call is running (it starts no new one), and only then is it ended.
+// A worker that does not answer within the grace period is ended anyway.
+const STOP_GRACE_MS=30000;
+class OcrWorker extends Worker{
+ terminate(){
+  this.stopRequest??=new Promise(resolve=>{let done=false,timer;const finish=()=>{if(done)return;done=true;clearTimeout(timer);this.off('message',answer);this.off('exit',finish);resolve();},answer=message=>{if(message?.kind==='notemind-ocr-stop-ready')finish();};timer=setTimeout(finish,STOP_GRACE_MS);timer.unref?.();this.on('message',answer);this.once('exit',finish);try{this.postMessage({kind:'notemind-ocr-stop'});}catch{finish();}}).then(()=>super.terminate());
+  return this.stopRequest;
+ }
+}
 
 class TextReader {
- constructor({workerFactory=(file,options)=>new Worker(file,options),threads=Math.max(1,Math.min(2,require('node:os').availableParallelism()-1)),maxPending=64,maxBytes=128*1024*1024,idleMs=15000,maxCacheBytes=8*1024*1024}={}){
-  if(!Number.isSafeInteger(maxCacheBytes)||maxCacheBytes<0)throw Error('Invalid OCR cache budget.');this.formats=new Set();this.maxCacheBytes=maxCacheBytes;this.cacheBytes=0;this.cachePending=null;this.cacheCounting=false;this.queue=[];this.workers=new Set();this.jobs=new Map();this.cache=new Map();this.next=0;this.wireSequence=0;this.bytes=0;this.workerFactory=workerFactory;this.threads=Math.max(1,Math.min(2,threads));this.maxPending=maxPending;this.maxBytes=maxBytes;this.idleMs=Math.max(0,idleMs);this.records=new Map();this.idleWorker=null;this.idleTimer=null;this.idleGeneration=0;this.stopFailure=null;
+ constructor({workerFactory=(file,options)=>new OcrWorker(file,options),threads=Math.max(1,Math.min(2,require('node:os').availableParallelism()-1)),maxPending=64,maxBytes=128*1024*1024,idleMs=15000,maxCacheBytes=8*1024*1024,runtime}={}){
+  if(!Number.isSafeInteger(maxCacheBytes)||maxCacheBytes<0)throw Error('Invalid OCR cache budget.');this.formats=new Set();this.maxCacheBytes=maxCacheBytes;this.cacheBytes=0;this.cachePending=null;this.cacheCounting=false;this.queue=[];this.workers=new Set();this.jobs=new Map();this.cache=new Map();this.next=0;this.wireSequence=0;this.bytes=0;this.workerFactory=workerFactory;this.runtime=runtime==='native'||runtime==='wasm'?runtime:undefined;this.threads=Math.max(1,Math.min(2,threads));this.maxPending=maxPending;this.maxBytes=maxBytes;this.idleMs=Math.max(0,idleMs);this.records=new Map();this.idleWorker=null;this.idleTimer=null;this.idleGeneration=0;this.stopFailure=null;
  }
  read(bytes,{id=String(++this.next),language='auto',signal,priority='foreground',textOnly=false,onProgress=()=>{},retireOnCompletion=false,takeOwnership=false,onDecoded}={}){
   if(this.disposed)return Promise.reject(Error('The text reader is closing.'));
@@ -21,7 +34,7 @@ class TextReader {
   if(takeOwnership&&(!(bytes instanceof Uint8Array)||!(bytes.buffer instanceof ArrayBuffer)||bytes.byteOffset||bytes.byteLength!==bytes.buffer.byteLength||isMarkedAsUntransferable(bytes.buffer)||priority==='background'))return Promise.reject(Error('Private PNG reading requires exclusive foreground ownership.'));
   if(!Buffer.isBuffer(bytes))bytes=takeOwnership?Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength):Buffer.from(bytes);
   if(bytes.length>40*1024*1024||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return Promise.reject(Error('The text reader needs a PNG image of up to 40 MB.'));
-  const key=createHash('sha256').update(bytes).update(language).digest('hex');
+  const key=createHash('sha256').update(bytes).update(language).update('\0ocr-v'+OCR_VERSION).digest('hex');
   if(onDecoded!==undefined&&(!takeOwnership||typeof onDecoded!=='function'))return Promise.reject(Error('PNG phase admission requires private ownership.'));
   return this.enqueue({bytes,key,inputBytes:bytes.length,...(takeOwnership?{ownedPNG:true,onDecoded}:{})},{id,language,signal,priority,textOnly,onProgress,retireOnCompletion});
  }
@@ -92,7 +105,7 @@ class TextReader {
   if(this.disposed||this.stopFailure||this.formats.size||(this.workers.size&&!this.idleWorker)||!this.queue.length)return;
   const next=this.queue.findIndex(job=>job.priority==='foreground'),job=this.queue.splice(next<0?0:next,1)[0];if(this.jobs.get(job.id)!==job){this.pump();return;}
   let worker=this.idleWorker;if(worker){this.idleWorker=null;this.clearIdleTimer();}
-  else try{worker=this.workerFactory(path.join(folder,'worker.mjs'),{workerData:{folder,threads:this.threads}});this.attach(worker);}catch(error){this.complete(job,error);return;}
+  else try{worker=this.workerFactory(path.join(folder,'worker.mjs'),{workerData:{folder,threads:this.threads,...(this.runtime?{runtime:this.runtime}:{})}});this.attach(worker);}catch(error){this.complete(job,error);return;}
   job.worker=worker;job.wireId=++this.wireSequence;this.records.get(worker).job=job;this.progress(job,'Reading text');
   job.timer=setTimeout(()=>{if(job.worker===worker)this.complete(job,Error('Text reading timed out. Try a smaller image.'));},120000);
   try{if(job.pixels)worker.postMessage({id:job.wireId,requestId:job.id,pixels:job.pixels,ownedPixels:true,japanese:job.language!=='en'},[job.pixels.data.buffer]);else worker.postMessage({id:job.wireId,requestId:job.id,bytes:job.bytes,japanese:job.language!=='en',...(job.ownedPNG?{ownedPNG:true,phaseAdmission:!!job.onDecoded}:{})},job.ownedPNG?[job.bytes.buffer]:undefined);}catch(error){this.complete(job,error);}
@@ -102,4 +115,4 @@ class TextReader {
  awaitStopped(){return Promise.allSettled([...this.records.values()].filter(record=>record.stopping).map(record=>record.exitPromise).concat([...this.formats])).then(()=>{});}
  dispose(){this.disposed=true;for(const[worker,record]of this.records)if(record.stopping&&record.stopFailed)this.release(worker,{retry:true});if(this.disposing)return this.disposing;this.cache.clear();this.cacheBytes=0;this.clearIdleTimer();for(const id of [...this.jobs.keys()])this.cancel(id);if(this.idleWorker)this.release(this.idleWorker);return this.disposing=Promise.allSettled([this.awaitStopped(),this.cachePending]).then(()=>{});}
 }
-module.exports={TextReader,available};
+module.exports={OcrWorker,TextReader,available};

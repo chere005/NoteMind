@@ -7,5 +7,5 @@ function validatePixels(value,{owned=false}={}){
  if(owned&&(!(data.buffer instanceof ArrayBuffer)||data.byteOffset||data.byteLength!==data.buffer.byteLength||isMarkedAsUntransferable(data.buffer)||typeof data.buffer.transfer!=='function'))throw Error('The private text reader needs an exclusively owned pixel backing.');
  return{width,height,data};
 }
-function pixelKey(pixels,language){return createHash('sha256').update('notemind-index-rgba8\0'+pixels.width+','+pixels.height+'\0').update(pixels.data).update('\0'+language).digest('hex');}
+function pixelKey(pixels,language){return createHash('sha256').update('notemind-index-rgba8\0'+pixels.width+','+pixels.height+'\0').update(pixels.data).update('\0'+language+'\0ocr-v'+require('./ocr-config.cjs').OCR_VERSION).digest('hex');}
 module.exports={validatePixels,pixelKey};

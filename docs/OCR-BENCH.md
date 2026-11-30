@@ -10,7 +10,7 @@ PaddleOCR PP-OCRv5 mobile through ONNX Runtime on every platform. Apple Vision, 
 
 | Platform | Runtime package | Version | Threads |
 |---|---|---|---|
-| NoteMind desktop (macOS, Windows, Linux) | `onnxruntime-web` (wasm, what NoteMind ships) or `onnxruntime-node` (native CPU) | 1.30.0 | 2 (web) / up to 4 (node) |
+| NoteMind desktop (macOS, Windows, Linux) | `onnxruntime-node` (native CPU; shipped since this branch), `onnxruntime-web` wasm as the fallback where the native binding cannot load | 1.30.0 | 2 |
 | MealMind iOS, Android | `onnxruntime-react-native` | 1.24.3 (the newest on npm) | 2 |
 | MealMind web | `onnxruntime-web` wasm, CPU (no WebGPU/WebGL) | 1.30.0 | as many as `crossOriginIsolated` allows, else 1 |
 | MealMind desktop | same as MealMind web | 1.30.0 | 2 |
@@ -83,27 +83,30 @@ type ModelName = "det" | "rec" | "recMulti"
 type RunModel = (model: ModelName, input: Float32Array, dims: number[]) =>
   Promise<{ data: Float32Array; dims: readonly number[] }>          // first output of one float32 NCHW run
 interface Rgba { width: number; height: number; data: Uint8Array | Uint8ClampedArray }  // RGBA8, alpha over white
-interface Alphabets { rec: string[]; recMulti?: string[] }           // from ctcAlphabet(modelBytes)
+type AlphabetSource = string[] | (() => Promise<string[]>)          // or a loader, called when a line first needs it
+interface Alphabets { rec: AlphabetSource; recMulti?: AlphabetSource } // from ctcAlphabet(modelBytes)
 const OCR_CONFIG: OcrConfig                                          // version 2, the table above
 function ctcAlphabet(model: Uint8Array): string[] | null
 function readText(image: Rgba, run: RunModel, alphabets: Alphabets,
-  options?: { config?: OcrConfig; language?: "auto" | "en"; shouldStop?: () => boolean; now?: () => number }
+  options?: { config?: OcrConfig; language?: "auto" | "en"; shouldStop?: () => boolean; now?: () => number;
+              release?: (data: Float32Array) => void }  // told about each tensor/output it no longer reads
 ): Promise<OcrResult>
 interface OcrResult { lines: OcrLine[]; text: string; timing: { detect; recognise; boxes; recCalls } }
 interface OcrLine { text; confidence; x; y; width; height; words: OcrWord[] }   // boxes are 0..1 fractions, top-left origin
-// also exported for tests and tools: withConfig, stretchContrast, detectorSize, detectorInput, linesInMap,
-// minAreaRect, convexHull, cutStrip, ctcDecode, lineFrom, pickReading, hasJapanese, readingOrder, alphabetFromKeys
+// also exported for tests and tools: withConfig, contrastMap, stretchContrast, detectorSize, detectorInput, linesInMap,
+// minAreaRect, convexHull, stripShape, sampleStrip, cutStrip, ctcDecode, lineFrom, pickReading, hasJapanese,
+// readingOrder, alphabetFromKeys
 ```
 
-An app supplies only `run`: create one `InferenceSession` per model (CPU provider, `graphOptimizationLevel: "all"`), and `run = (m, data, dims) => session[m].run({[inputName]: new ort.Tensor("float32", data, dims)})` returning the first output. `test/ocr-bench/core-runner.ts` is a complete 30-line example for both `onnxruntime-node` and `-web`. Load `recMulti` lazily (only when `language` is `auto`). `OCR_CONFIG.version` belongs in any OCR result cache key.
+An app supplies only `run`: create one `InferenceSession` per model (CPU provider, `graphOptimizationLevel: "all"`), and `run = (m, data, dims) => session[m].run({[inputName]: new ort.Tensor("float32", data, dims)})` returning the first output. `test/ocr-bench/core-runner.ts` is a complete 30-line example for both `onnxruntime-node` and `-web`. Pass alphabet loaders to load recognisers lazily: a picture without text loads neither, `language: "en"` never loads `recMulti`. `OCR_CONFIG.version` belongs in any OCR result cache key.
+
+Memory (2026-11-29, NoteMind integration): `readText` holds at most one group of strips (`batch` lines; one with the v2 config), read by every recogniser before the next group is sampled, and the contrast stretch reads the picture through a 256-entry tone map instead of a stretched copy. Both are byte-identical to the earlier all-strips-then-copy form (`test/ocr-core.test.cjs`, and the committed v2 texts). An app that owns its tensors frees them on `release`.
 
 Determinism rules the module keeps (enforced by `test/ocr-core.test.cjs`): only `+ - * /`, `Math.sqrt/floor/ceil/round/min/max/abs` (exactly rounded in every JS engine: V8, JavaScriptCore, Hermes); no `Math.exp/pow/hypot/sin/cos/atan2/log`; explicit tie-breaks in every sort; greedy CTC with lowest-class ties.
 
-### Builder A: NoteMind
+### Builder A: NoteMind — done 2026-11-29 (branch `ocr/quality`)
 
-1. Replace the body of `src/ocr/pipeline.ts` (and its use in `src/ocr/engine.ts` / `worker.ts`) with calls to `readText` from `src/ocr/ppocr-core.ts`, keeping the worker, cancellation and the `TextReader` API (`src/ocr.cjs`) unchanged. The tests prove v1 settings through the core give byte-identical tensors, boxes and text to today's pipeline, so the switch to v2 is the only behaviour change.
-2. Bump the OCR cache key with `OCR_CONFIG.version` (old cached v1 text should be re-read), and the search index (`src/index-images.cjs`) if it stores OCR text with a version.
-3. Keep `onnxruntime-web` as the shipped runtime (one wasm build on all three desktop OSes; `onnxruntime-node` is a devDependency used by the benchmark). Optionally raise threads from 2 to `min(4, cores − 1)`: identical text, warm read about 40 % faster on the native runtime.
+NoteMind reads through `readText` with `OCR_CONFIG` v2 (`src/ocr/pipeline.ts`, `engine.ts`, `worker.ts`); `TextReader`, the worker protocol, cancellation, the PNG/pixel admission paths and the reading-order formatter (`src/ocr-reading-order.cjs`) are unchanged. The runtime is `onnxruntime-node` 1.30.0 (CPU provider, 2 intra-op threads, arena and memory patterns off) on macOS, Windows and Linux, packaged per platform by `scripts/ocr-runtime.cjs` (43 MB on macOS arm64, against the 14 MB wasm runtime); the bundled `onnxruntime-web` wasm runtime stays as the fallback where the native binding cannot load (its macOS binary needs macOS 14; NoteMind supports 13). Models are sha256-checked on load. Terminating a worker inside a native `onnxruntime-node` call aborts the process (`libc++abi … Napi::Error`, found by `test/tablet-two-bars.test.cjs`, reproduced by `test/ocr-native-stop.test.cjs`), so `TextReader` asks its worker to stop and ends it only when no model call is running. MealMind's runtimes need the same care if they can cancel by killing a JS thread mid-call. `OCR_CONFIG.version` is in the `TextReader` cache key, the pixel key (`src/ocr-pixels.cjs`) and every stored image-search entry (`ocr` field; older entries are read again). The detector memory plan (`src/ocr-public.cjs`) follows the 1280 px detector (`src/ocr-config.cjs`, checked against `OCR_CONFIG` by `test/ocr-config.test.cjs`). Results: section 1b.
 
 ### Builder B: MealMind (iOS, Android, web, desktop)
 
@@ -118,6 +121,28 @@ Determinism rules the module keeps (enforced by `test/ocr-core.test.cjs`): only 
 1. JPEG decoder: add `jpeg-js` (or vendor a decoder) to the shared module — needed for identical results on photos.
 2. MealMind phone app size: ship `recMulti` (+16.6 MB, Japanese recipes) or English only.
 3. Removing Apple Vision from MealMind/CalMind iOS lowers photo CER slightly in Vision's favour (0.6 % vs 2.0 % on photos) in exchange for identical results everywhere and Japanese that Vision reads poorly in English-first mode (76 % CER as MealMind configures it today).
+
+## 1b. NoteMind after the switch (2026-11-29)
+
+NoteMind now reads with the shared core, `OCR_CONFIG` v2, on `onnxruntime-node` (section 1, Builder A). Re-run of the harness on the same machine, the three app engines one after another in one session (`bench.cjs --engines ppocr-app-1.3.0,ppocr-app,ppocr-app-wasm --repeat 3 --cold 3`; 1.3.0 is exported from its tag):
+
+| NoteMind | CER all | CER print | CER hand | CER ja | CER photo | WER all | Line order | Warm ms (mean/page) | Cold ms small / page | Peak MB |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 1.3.0 (before) | 2.1 | 0.3 | 2.3 | 1.2 | 3.4 | 8.7 | 98.7 | 1172 | 1453 / 2464 | 596 |
+| **now (onnxruntime-node)** | **0.9** | **0.0** | **1.0** | **0.7** | **2.0** | **3.9** | **99.4** | **838** | **913 / 1634** | **394** |
+| now, wasm fallback forced | 0.9 | 0.0 | 1.0 | 0.7 | 2.0 | 3.9 | 99.4 | 1025 | 1370 / 2211 | 531 |
+
+- Text: the app's text equals the committed v2 texts (`expected-v2.json`) on 25/25 pictures, on the native runtime and on the wasm fallback alike (25/25 identical to each other).
+- The signed, hardened-runtime build (`npm run build`, Electron 44.11.3) loads the native binding from the bundle and reads the same text (three corpus pictures checked); `codesign --verify --deep --strict` passes.
+- 100-photo app workload (`real-raster-index-completion`, the 2400 px synthetic photo note, 4 GiB test guard as in `docs/audit/LIMITS-IN-PRACTICE.md`), 1.3.0 and now run back to back under the heavy lock:
+
+| 100 photos + OCR | Pages | OCR replies / errors | OCR phase | Whole workload | Peak, all processes | Peak main process | 60 s after |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| 1.3.0 | 100 | 101 / 0 | 409.6 s | 445.3 s | 1,130.0 MiB | 733.4 MiB | 656.2 MiB |
+| now | 100 | 101 / 0 | 346.5 s (−15 %) | 375.4 s | 1,054.1 MiB | 586.0 MiB | 603.0 MiB |
+
+  The 1 GiB default aggregate guard is still exceeded by both (display of 100 photos dominates), as recorded for 1.3.0 on 2026-11-18.
+- Memory changes that make this possible: one strip group at a time, the contrast stretch through a tone map (no picture copy), every tensor freed as soon as the core releases it, native sessions with the CPU arena and memory patterns off, recognisers loaded only when a line needs them.
 
 ## 2. The benchmark
 
@@ -140,7 +165,9 @@ Metrics: CER = character edit distance / truth length on NFKC-normalised text (`
 
 | Engine | CER all | CER print | CER hand | CER ja | CER photo | WER all | Line order | Warm ms (mean/page) | Cold ms small / page | Peak MB |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| ppocr-app | 2.1 | 0.3 | 2.3 | 1.2 | 3.4 | 8.7 | 98.7 | 3349 | 1496 / 3512 | 473 |
+| ppocr-app-1.3.0 | 2.1 | 0.3 | 2.3 | 1.2 | 3.4 | 8.7 | 98.7 | 1172 | 1453 / 2464 | 596 |
+| ppocr-app | 0.9 | 0.0 | 1.0 | 0.7 | 2.0 | 3.9 | 99.4 | 838 | 913 / 1634 | 394 |
+| ppocr-app-wasm | 0.9 | 0.0 | 1.0 | 0.7 | 2.0 | 3.9 | 99.4 | 1025 | 1370 / 2211 | 531 |
 | vision-accurate-en | 15.5 | 0.3 | 0.3 | 76.0 | 15.3 | 4.0 | 96.0 | 155 | 265 / 419 | 130 |
 | vision-accurate-en-nocorr | 15.7 | 0.3 | 0.6 | 76.2 | 15.5 | 4.4 | 94.9 | 156 | 246 / 415 | 113 |
 | vision-accurate-enja | 15.5 | 0.3 | 0.3 | 76.0 | 15.3 | 4.0 | 96.0 | 157 | 264 / 410 | 132 |
@@ -198,9 +225,9 @@ Metrics: CER = character edit distance / truth length on NFKC-normalised text (`
 | final-node-t4 | 0.9 | 0.0 | 1.0 | 0.7 | 2.0 | 3.9 | 99.4 | 1660 | 945 / 1491 | 805 |
 | final-node-b4 | 0.9 | 0.0 | 1.0 | 0.7 | 2.0 | 4.0 | 99.4 | 972 | 1438 / 5553 | 1080 |
 
-Engines: `ppocr-app` = NoteMind 1.3.0's own OCR (`TextReader`, 2 wasm threads); `core-*` = the shared core with v1 settings plus one change (`core-web-<variant>`) or several (`S-…` = stretch + changes); `final-*` = v2. `-t1/-t4` = threads. `vision-*` = Apple Vision `VNRecognizeTextRequest` (`docs` = `RecognizeDocumentsRequest`), reference only; `mealmind-ios-current` = Vision as MealMind's iOS module calls it today (accurate, correction on, en-US, lines sorted by bottom edge). Latency columns in this table are unpaired single runs on a loaded machine; use the paired numbers below for speed.
+Engines: `ppocr-app` = NoteMind's own OCR as the app runs it (`TextReader`, OCR_CONFIG v2, onnxruntime-node, 2 threads), `ppocr-app-wasm` = the same with its wasm fallback forced, `ppocr-app-1.3.0` = NoteMind 1.3.0's (v1, 2 wasm threads, exported from the `v1.3.0` tag; the three `ppocr-app*` rows were re-measured together on 2026-11-29 after the switch, the study's earlier 1.3.0 row read 3349 ms warm under heavier load); `core-*` = the shared core with v1 settings plus one change (`core-web-<variant>`) or several (`S-…` = stretch + changes); `final-*` = v2. `-t1/-t4` = threads. `vision-*` = Apple Vision `VNRecognizeTextRequest` (`docs` = `RecognizeDocumentsRequest`), reference only; `mealmind-ios-current` = Vision as MealMind's iOS module calls it today (accurate, correction on, en-US, lines sorted by bottom edge). Latency columns in this table are unpaired single runs on a loaded machine; use the paired numbers below for speed.
 
-`core-web` (v1 through the shared core) equals `ppocr-app` exactly on every picture: the core reproduces the shipped pipeline before any tuning.
+`core-web` (v1 through the shared core) equals `ppocr-app-1.3.0` exactly on every picture: the core reproduces the shipped pipeline before any tuning.
 
 ### Paired latency, v1 vs v2
 

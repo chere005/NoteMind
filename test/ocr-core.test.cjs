@@ -11,7 +11,7 @@ const load = file => {
   new Function('module', 'exports', 'require', code)(module, module.exports, require);
   return module.exports;
 };
-const core = load('src/ocr/ppocr-core.ts'), shipped = load('src/ocr/pipeline.ts');
+const core = load('src/ocr/ppocr-core.ts'), shipped = load('test/helpers/ocr-pipeline-v1.ts');
 const { readingOrder: shippedOrder } = require('../src/ocr-reading-order.cjs');
 const source = fs.readFileSync(path.join(root, 'src/ocr/ppocr-core.ts'), 'utf8');
 const bytes = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
@@ -167,4 +167,52 @@ test('a stop request cancels a read', async () => {
   const { run, alphabets } = fakeRuntime([]);
   const img = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(255) };
   await assert.rejects(core.readText(img, run, alphabets, { shouldStop: () => true }), { name: 'AbortError' });
+});
+
+test('the contrast stretch read through its tone map gives the same tensors as the stretched copy, without the copy', () => {
+  const bytes = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
+  for (const [w, h, alpha] of [[37, 23, 255], [64, 48, 0], [90, 31, -1]]) {
+    const data = new Uint8Array(w * h * 4);
+    let seed = w * 31 + h;
+    for (let p = 0; p < w * h; p++) {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      const v = 70 + (seed >>> 24) % 110;
+      data.set([v, v + (p % 7), v - (p % 5), alpha < 0 ? [0, 90, 200, 255][p % 4] : alpha || 255], p * 4);
+    }
+    const image = { width: w, height: h, data }, map = core.contrastMap(image);
+    assert.ok(map, 'the picture needs a stretch');
+    const copy = core.stretchContrast(image), mapped = { ...image, map }, size = core.detectorSize(w, h);
+    assert.deepEqual(bytes(core.detectorInput(mapped, size)), bytes(core.detectorInput(copy, size)));
+    const box = { center: { x: w / 2, y: h / 2 }, u: { x: 0.96, y: 0.28 }, v: { x: -0.28, y: 0.96 }, halfWidth: w / 3, halfHeight: 4.5, score: 0.9 };
+    assert.deepEqual(bytes(core.cutStrip(mapped, box, 160).data), bytes(core.cutStrip(copy, box, 160).data));
+  }
+});
+
+test('recogniser alphabets load only when a line needs them, and every tensor is released before the next group', async () => {
+  const calls = [], { run, alphabets } = fakeRuntime(calls), loads = [], live = new Set(), events = [];
+  let empty = true;
+  const lazy = { rec: async () => { loads.push('rec'); return alphabets.rec; }, recMulti: async () => { loads.push('recMulti'); return alphabets.recMulti; } };
+  const tracked = async (model, input, dims) => {
+    assert.ok([...live].every(data => data === input), 'only the current input is still held');
+    live.add(input); events.push('run:' + model);
+    const out = empty ? { data: new Float32Array(dims[2] * dims[3]), dims: [1, 1, dims[2], dims[3]] } : await run(model, input, dims);
+    live.add(out.data); return out;
+  };
+  const release = data => { assert.ok(live.delete(data), 'released once, and only what the read was given or made'); events.push('release'); };
+  const blank = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(255) };
+  assert.equal((await core.readText(blank, tracked, lazy, { release })).text, '');
+  assert.deepEqual(loads, []);
+  empty = false;
+  events.length = 0;
+  const img = { width: 640, height: 200, data: new Uint8Array(640 * 200 * 4).fill(255) };
+  const result = await core.readText(img, tracked, lazy, { release });
+  assert.equal(result.lines.length, 2);
+  assert.match(result.text, /牛乳 2/);
+  assert.deepEqual(loads, ['rec', 'recMulti']);
+  assert.equal(live.size, 0);
+  // One group at a time: both recognisers read a strip before the next strip is sampled.
+  assert.deepEqual(events.filter(e => e.startsWith('run:')), ['run:det', 'run:rec', 'run:recMulti', 'run:rec', 'run:recMulti']);
+  loads.length = 0;
+  assert.doesNotMatch((await core.readText(img, tracked, lazy, { release, language: 'en' })).text, /牛乳/);
+  assert.deepEqual(loads, ['rec']);
 });

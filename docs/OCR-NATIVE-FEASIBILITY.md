@@ -1,5 +1,9 @@
 # Native OCR feasibility
 
+## 2026-11-29 — shipped as the OCR runtime (branch `ocr/quality`)
+
+`onnxruntime-node` 1.30.0 now runs NoteMind's OCR in the existing worker thread (not a separate process), with the wasm runtime as the fallback where the binding cannot load (macOS 13). The 100-photo app workload with the 4 GiB test guard completed 100/100 pages: OCR phase 346.5 s against 409.6 s for 1.3.0's wasm engine in the paired run, peak aggregate 1,054.1 MiB against 1,130.0 MiB, peak main process 586.0 MiB against 733.4 MiB. Text equals the wasm runtime's on all 25 benchmark pictures. Details: `docs/OCR-BENCH.md`, section 1b. The child-process experiment below is superseded; its diagnostics (`test/ocr-native-*`, `test/ocr-quality-corpus-prepare.cjs`, `test/prepare-native-owned-fixture.cjs`) patch seams of the old engine and no longer apply.
+
 ## 2026-11-18
 
 The current 100-photo app run used the native child with the original 1 GiB aggregate guard. It displayed all 100 photos and delivered the first 1,800 × 2,400 RGBA input to the child. The guard stopped the run before the first OCR reply. Exit code 1, 0/100 pages, peak 1,046.1 MiB. The child and all observed processes exited.

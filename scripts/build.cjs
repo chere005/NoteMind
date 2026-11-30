@@ -38,6 +38,7 @@ if (fs.existsSync(runtime)) {
   for (const name of ['koffi', '@koromix']) if (fs.existsSync(`node_modules/${name}`) && !fs.existsSync(`${appDir}/node_modules/${name}`)) fs.cpSync(`node_modules/${name}`, `${appDir}/node_modules/${name}`, { recursive: true });
   const dependencies=new Set();function copyDependency(name,from=process.cwd()){if(name.startsWith("@types/")||require("node:module").isBuiltin(name))return;const {root:folder,pkg}=require('./package-root.cjs')(name,from);if(dependencies.has(pkg.name))return;dependencies.add(pkg.name);fs.cpSync(folder,`${appDir}/node_modules/${pkg.name}`,{recursive:true});for(const child of Object.keys(pkg.dependencies||{}))copyDependency(child,folder);}
   for(const name of ['docx','mammoth','markdown-it','turndown','turndown-plugin-gfm','image-size','highlight.js','utif','stream-json','pdf-lib'])copyDependency(name);
+  require('./ocr-runtime.cjs').copyOcrRuntime(`${appDir}/node_modules`);
   // Only the Windows installer updates through electron-updater; the Mac app updates through Squirrel.Mac and does not carry it.
   if(process.platform==='win32')copyDependency('electron-updater');
   if (process.platform === 'linux') refreshLinuxEntry('dist/NoteMind');

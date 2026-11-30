@@ -9,6 +9,8 @@ const same=(stat,identity)=>String(stat.dev)===identity.dev&&String(stat.ino)===
 function imageInputs(doc){return [...Object.entries(doc.assets||{}).filter(([name])=>mime(name)&&!name.endsWith('.preview.png')),...Object.entries(doc.meta?.attachments||{}).filter(([,info])=>info?.text).map(([name,info])=>[name,info.text])];}
 function sameInputs(a,b){return a.length===b.length&&a.every(([name,data],i)=>name===b[i][0]&&data===b[i][1]);}
 async function write(handle,bytes,signal){for(let at=0;at<bytes.length;){check(signal);const result=await handle.write(bytes,at,bytes.length-at);if(!result.bytesWritten)throw Error('Image search source write stopped.');at+=result.bytesWritten;}}
+// Stored text counts only when it was read from these exact bytes under the current OCR configuration.
+const current=(entry,hash)=>entry?.hash===hash&&entry.ocr===require('./ocr-config.cjs').OCR_VERSION;
 async function prepareIndexSources(doc,{storage,cached={},signal,tempRoot=os.tmpdir(),reserve=()=>()=>{},yieldTask=task}={}){
  let owner,journal,released=false,total=0,cleaning;const rows=[],files=new Map(),claims=[];
  const assertDirectory=async()=>{if(!owner)return;const stat=await fs.lstat(owner.directory,{bigint:true});if(!stat.isDirectory()||stat.isSymbolicLink()||!same(stat,owner.authority.directory)||await fs.realpath(owner.directory)!==owner.authority.directory.real)throw Error('Image search source ownership changed.');};
@@ -28,7 +30,7 @@ async function prepareIndexSources(doc,{storage,cached={},signal,tempRoot=os.tmp
  try{check(signal);for(const [name,data]of Object.entries(doc.assets||{})){
   if(!mime(name)||name.endsWith('.preview.png'))continue;check(signal);const raw=isRawAsset(data),bytes=raw?data.bytes:typeof data==='string'?data.length/4*3-(data.endsWith('==')?2:data.endsWith('=')?1:0):NaN;
   if(!Number.isSafeInteger(bytes)||bytes<1||bytes>ENTRY_BYTES||(total+=bytes)>TOTAL_BYTES)throw Error('Image search sources exceed the Notepad image limits.');
-  let expected;if(raw){const info=await storage.rawAssetInfo(data);check(signal);expected=info.sha256;if(!/^[a-f0-9]{64}$/.test(expected))throw Error('Image search source digest is unavailable.');if(cached[name]?.hash===expected){rows.push({name,hash:expected,text:cached[name].text||''});continue;}}
+  let expected;if(raw){const info=await storage.rawAssetInfo(data);check(signal);expected=info.sha256;if(!/^[a-f0-9]{64}$/.test(expected))throw Error('Image search source digest is unavailable.');if(current(cached[name],expected)){rows.push({name,hash:expected,text:cached[name].text||''});continue;}}
   const duplicate=expected&&files.get(expected+'\0'+mime(name));if(duplicate){rows.push({name,hash:expected,source:duplicate,type:mime(name)});continue;}
   const claim={release:reserve(bytes),released:false};claims.push(claim);await ensureOwner();await assertDirectory();journal.check();const file=path.join(owner.directory,randomUUID()+'.raw');let handle,header;
   try{handle=await fs.open(file,'wx+',0o600);claim.handle=handle;claim.file=file;const stat=await handle.stat({bigint:true});claim.identity={dev:String(stat.dev),ino:String(stat.ino)};journal.claim(file,stat);const hash=createHash('sha256');header=Buffer.allocUnsafeSlow(Math.min(bytes,65536));
@@ -41,7 +43,7 @@ async function prepareIndexSources(doc,{storage,cached={},signal,tempRoot=os.tmp
    check(signal);const actual=hash.digest('hex');if(expected&&actual!==expected)throw Error('Image search source digest changed.');expected=actual;
    const dimensions=imageDimensions(header)||(header[0]===255&&header[1]===216?await require('./image-index-dimensions.cjs').jpegDimensions(handle,file,bytes,signal):mime(name)==='image/svg+xml'?await require('./image-index-dimensions.cjs').svgDimensions(handle,file,bytes,signal):null);claim.source=Object.freeze({file,root:owner.directory,bytes,sha256:expected,...(dimensions?{dimensions}:{}),workingBytes:imageWorkingBytes(bytes,dimensions),workingPlan:imageWorkingPlan(bytes,dimensions)});
   }finally{discard(header);await closeClaim(claim);}
-  if(cached[name]?.hash===expected){await drop(claim);rows.push({name,hash:expected,text:cached[name].text||''});continue;}
+  if(current(cached[name],expected)){await drop(claim);rows.push({name,hash:expected,text:cached[name].text||''});continue;}
   const existing=files.get(expected+'\0'+mime(name));if(existing){await drop(claim);rows.push({name,hash:expected,source:existing,type:mime(name)});continue;}
   files.set(expected+'\0'+mime(name),claim.source);rows.push({name,hash:expected,source:claim.source,type:mime(name)});
  }

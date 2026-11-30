@@ -52,7 +52,10 @@ const CORE_VARIANTS = {
   'row0.3': { rowOverlap: 0.3 }, 'row0.6': { rowOverlap: 0.6 },
 };
 const ENGINES = {
+  // NoteMind's own OCR as the app calls it: today's (onnxruntime-node, its wasm fallback) and 1.3.0's, exported from git.
   'ppocr-app': { kind: 'app' },
+  'ppocr-app-wasm': { kind: 'app', runtime: 'wasm' },
+  'ppocr-app-1.3.0': { kind: 'app', release: 'v1.3.0' },
   // The recommended shared configuration (OCR_CONFIG version 2).
   'final-web': core('web', FINAL),
   'final-web-t1': core('web', FINAL, 1),
@@ -87,12 +90,22 @@ function bundleCore() {
 }
 let coreBundled;
 
+// An earlier release's src/ (its OCR is self-contained: worker bundle, wasm runtime, models), exported once.
+function releaseSource(tag) {
+  const out = path.join(work, 'app-' + tag)
+  if (!fs.existsSync(path.join(out, 'src/ocr.cjs'))) {
+    fs.mkdirSync(out, { recursive: true })
+    cp.execFileSync('/bin/sh', ['-c', 'git -C "$1" archive "$2" src | tar -x -C "$3"', 'export', path.resolve(here, '../..'), tag, out])
+  }
+  return path.join(out, 'src')
+}
+
 
 function command(name, repeat) {
   const engine = ENGINES[name];
   if (!engine) throw Error('unknown engine ' + name);
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
-  if (engine.kind === 'app') return { exe: electron, args: [path.join(here, 'app-runner.cjs'), JSON.stringify({ repeat })], env };
+  if (engine.kind === 'app') return { exe: electron, args: [path.join(here, 'app-runner.cjs'), JSON.stringify({ repeat, ...(engine.runtime ? { runtime: engine.runtime } : {}) })], env: engine.release ? { ...env, NOTEMIND_OCR_SRC: releaseSource(engine.release) } : env };
   if (engine.kind === 'core') return { exe: electron, args: [coreBundled ??= bundleCore(), JSON.stringify({ ...engine.settings, repeat })], env };
   return { exe: swift('vision-ocr'), args: [...engine.args, '--repeat', String(repeat)], env: process.env };
 }

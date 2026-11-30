@@ -2,59 +2,59 @@
  "engines": {
   "ppocr-app": {
    "engine": "ppocr-app",
-   "maxRSS": 496353280,
+   "maxRSS": 413384704,
    "cold": {
-    "en-print-note": 1495.5992500000284,
-    "photo-page-marker": 3511.9426669999957
+    "en-print-note": 912.8391249999986,
+    "photo-page-marker": 1633.6962919999787
    },
    "groups": {
     "all": {
      "n": 25,
-     "cer": 0.020792170703762273,
-     "wer": 0.0870733207644059,
-     "order": 0.9866493506493507,
-     "found": 0.9963636363636365,
-     "warmMs": 3348.8334974600016
+     "cer": 0.008974638766659828,
+     "wer": 0.038516038826597834,
+     "order": 0.9942857142857143,
+     "found": 1,
+     "warmMs": 838.0557641199997
     },
     "print-en": {
      "n": 4,
-     "cer": 0.002631578947368421,
-     "wer": 0.007352941176470588,
+     "cer": 0,
+     "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 4979.192135375
+     "warmMs": 1208.6147447499998
     },
     "hand-en": {
      "n": 11,
-     "cer": 0.022686368023699357,
-     "wer": 0.0829842752767654,
-     "order": 0.9787485242030698,
+     "cer": 0.009687013555079522,
+     "wer": 0.05099070889584723,
+     "order": 0.987012987012987,
      "found": 1,
-     "warmMs": 4530.439679954544
+     "warmMs": 781.9267064545453
     },
     "japanese": {
      "n": 5,
-     "cer": 0.011594202898550725,
-     "wer": 0.1875,
+     "cer": 0.007317073170731707,
+     "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 976.984116500002
+     "warmMs": 531.4530833000005
     },
     "photo": {
      "n": 6,
-     "cer": 0.03362614817518945,
-     "wer": 0.13976018866044443,
-     "order": 0.9833333333333334,
-     "found": 0.9848484848484849,
-     "warmMs": 1653.9461630833393
+     "cer": 0.01963480334343683,
+     "wer": 0.04958780350084698,
+     "order": 1,
+     "found": 1,
+     "warmMs": 915.1642498333318
     },
     "recipes": {
      "n": 14,
-     "cer": 0.02408051902331079,
-     "wer": 0.10438023574503462,
-     "order": 0.9863636363636364,
-     "found": 0.9935064935064934,
-     "warmMs": 3874.7674389642875
+     "cer": 0.012044678545208768,
+     "wer": 0.05210204814947897,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1024.6256234642847
     }
    },
    "cases": {
@@ -63,175 +63,175 @@
      "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 960
+     "warmMs": 639
     },
     "en-print-small": {
      "cer": 0,
      "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 1796
+     "warmMs": 1177
     },
     "recipe-print-banana": {
      "cer": 0,
      "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 9871
+     "warmMs": 2056
     },
     "recipe-print-columns": {
-     "cer": 0.0105,
-     "wer": 0.0294,
+     "cer": 0,
+     "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 7290
+     "warmMs": 963
     },
     "recipe-hand-bradley": {
-     "cer": 0.0123,
-     "wer": 0.0909,
+     "cer": 0.0154,
+     "wer": 0.1061,
      "order": 1,
      "found": 1,
-     "warmMs": 2596
+     "warmMs": 1221
     },
     "note-hand-bradley": {
      "cer": 0.0049,
      "wer": 0.0286,
      "order": 1,
      "found": 1,
-     "warmMs": 2867
+     "warmMs": 667
     },
     "recipe-hand-noteworthy": {
-     "cer": 0.1217,
-     "wer": 0.3913,
-     "order": 0.909,
-     "found": 1,
-     "warmMs": 2209
-    },
-    "note-hand-noteworthy": {
-     "cer": 0.0345,
-     "wer": 0.0857,
+     "cer": 0.0391,
+     "wer": 0.2174,
      "order": 1,
      "found": 1,
-     "warmMs": 1112
+     "warmMs": 795
+    },
+    "note-hand-noteworthy": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 532
     },
     "recipe-hand-marker": {
      "cer": 0,
      "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 6800
+     "warmMs": 1124
     },
     "note-hand-marker": {
+     "cer": 0.0049,
+     "wer": 0.0286,
+     "order": 1,
+     "found": 1,
+     "warmMs": 577
+    },
+    "recipe-hand-chalkboard": {
      "cer": 0,
      "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 8572
-    },
-    "recipe-hand-chalkboard": {
-     "cer": 0.0043,
-     "wer": 0.0217,
-     "order": 1,
-     "found": 1,
-     "warmMs": 8093
+     "warmMs": 835
     },
     "note-hand-chalkboard": {
-     "cer": 0.0296,
-     "wer": 0.1143,
+     "cer": 0,
+     "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 10199
+     "warmMs": 637
     },
     "recipe-hand-snell": {
      "cer": 0.0062,
      "wer": 0.0303,
      "order": 1,
      "found": 1,
-     "warmMs": 5335
+     "warmMs": 1183
     },
     "note-hand-snell": {
      "cer": 0,
      "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 1437
+     "warmMs": 583
     },
     "ja-print-note": {
      "cer": 0,
      "wer": null,
      "order": 1,
      "found": 1,
-     "warmMs": 581
+     "warmMs": 370
     },
     "ja-print-recipe": {
      "cer": 0,
      "wer": null,
      "order": 1,
      "found": 1,
-     "warmMs": 1113
+     "warmMs": 612
     },
     "ja-maru-recipe": {
      "cer": 0,
      "wer": null,
      "order": 1,
      "found": 1,
-     "warmMs": 1766
+     "warmMs": 660
     },
     "mixed-en-ja": {
-     "cer": 0.058,
-     "wer": 0.1875,
+     "cer": 0,
+     "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 586
+     "warmMs": 382
     },
     "photo-recipe-hand-noteworthy": {
-     "cer": 0.1522,
-     "wer": 0.4348,
-     "order": 0.9,
-     "found": 0.909,
-     "warmMs": 3359
+     "cer": 0.0652,
+     "wer": 0.1739,
+     "order": 1,
+     "found": 1,
+     "warmMs": 802
     },
     "photo-recipe-print-banana": {
-     "cer": 0.0154,
-     "wer": 0.0758,
+     "cer": 0.0062,
+     "wer": 0.0455,
      "order": 1,
      "found": 1,
-     "warmMs": 1577
+     "warmMs": 1153
     },
     "photo-recipe-columns": {
-     "cer": 0.0053,
-     "wer": 0.0588,
+     "cer": 0,
+     "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 1311
+     "warmMs": 934
     },
     "photo-ja-recipe": {
-     "cer": 0,
+     "cer": 0.0366,
      "wer": null,
      "order": 1,
      "found": 1,
-     "warmMs": 839
+     "warmMs": 633
     },
     "photo-note-bradley": {
-     "cer": 0.0197,
-     "wer": 0.1143,
+     "cer": 0.0099,
+     "wer": 0.0286,
      "order": 1,
      "found": 1,
-     "warmMs": 749
+     "warmMs": 595
     },
     "photo-page-marker": {
-     "cer": 0.0092,
-     "wer": 0.0152,
+     "cer": 0,
+     "wer": 0,
      "order": 1,
      "found": 1,
-     "warmMs": 2088
+     "warmMs": 1374
     },
     "real-scan-handwriting": {
      "cer": 0.036,
      "wer": 0.15,
      "order": 0.857,
      "found": 1,
-     "warmMs": 615
+     "warmMs": 450
     }
    }
   },
@@ -13392,6 +13392,476 @@
      "order": 0.857,
      "found": 1,
      "warmMs": 455
+    }
+   }
+  },
+  "ppocr-app-1.3.0": {
+   "engine": "ppocr-app-1.3.0",
+   "maxRSS": 624885760,
+   "cold": {
+    "en-print-note": 1452.8512079999928,
+    "photo-page-marker": 2464.274332999994
+   },
+   "groups": {
+    "all": {
+     "n": 25,
+     "cer": 0.020792170703762273,
+     "wer": 0.0870733207644059,
+     "order": 0.9866493506493507,
+     "found": 0.9963636363636365,
+     "warmMs": 1171.6562941199995
+    },
+    "print-en": {
+     "n": 4,
+     "cer": 0.002631578947368421,
+     "wer": 0.007352941176470588,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1259.5251351250001
+    },
+    "hand-en": {
+     "n": 11,
+     "cer": 0.022686368023699357,
+     "wer": 0.0829842752767654,
+     "order": 0.9787485242030698,
+     "found": 1,
+     "warmMs": 1062.3469999999995
+    },
+    "japanese": {
+     "n": 5,
+     "cer": 0.011594202898550725,
+     "wer": 0.1875,
+     "order": 1,
+     "found": 1,
+     "warmMs": 670.0013917000003
+    },
+    "photo": {
+     "n": 6,
+     "cer": 0.03362614817518945,
+     "wer": 0.13976018866044443,
+     "order": 0.9833333333333334,
+     "found": 0.9848484848484849,
+     "warmMs": 1667.7566041666657
+    },
+    "recipes": {
+     "n": 14,
+     "cer": 0.02408051902331079,
+     "wer": 0.10438023574503462,
+     "order": 0.9863636363636364,
+     "found": 0.9935064935064934,
+     "warmMs": 1429.8696130357134
+    }
+   },
+   "cases": {
+    "en-print-note": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 796
+    },
+    "en-print-small": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1495
+    },
+    "recipe-print-banana": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1454
+    },
+    "recipe-print-columns": {
+     "cer": 0.0105,
+     "wer": 0.0294,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1293
+    },
+    "recipe-hand-bradley": {
+     "cer": 0.0123,
+     "wer": 0.0909,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1512
+    },
+    "note-hand-bradley": {
+     "cer": 0.0049,
+     "wer": 0.0286,
+     "order": 1,
+     "found": 1,
+     "warmMs": 788
+    },
+    "recipe-hand-noteworthy": {
+     "cer": 0.1217,
+     "wer": 0.3913,
+     "order": 0.909,
+     "found": 1,
+     "warmMs": 972
+    },
+    "note-hand-noteworthy": {
+     "cer": 0.0345,
+     "wer": 0.0857,
+     "order": 1,
+     "found": 1,
+     "warmMs": 663
+    },
+    "recipe-hand-marker": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1473
+    },
+    "note-hand-marker": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 720
+    },
+    "recipe-hand-chalkboard": {
+     "cer": 0.0043,
+     "wer": 0.0217,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1066
+    },
+    "note-hand-chalkboard": {
+     "cer": 0.0296,
+     "wer": 0.1143,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1810
+    },
+    "recipe-hand-snell": {
+     "cer": 0.0062,
+     "wer": 0.0303,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1431
+    },
+    "note-hand-snell": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 707
+    },
+    "ja-print-note": {
+     "cer": 0,
+     "wer": null,
+     "order": 1,
+     "found": 1,
+     "warmMs": 537
+    },
+    "ja-print-recipe": {
+     "cer": 0,
+     "wer": null,
+     "order": 1,
+     "found": 1,
+     "warmMs": 759
+    },
+    "ja-maru-recipe": {
+     "cer": 0,
+     "wer": null,
+     "order": 1,
+     "found": 1,
+     "warmMs": 762
+    },
+    "mixed-en-ja": {
+     "cer": 0.058,
+     "wer": 0.1875,
+     "order": 1,
+     "found": 1,
+     "warmMs": 502
+    },
+    "photo-recipe-hand-noteworthy": {
+     "cer": 0.1522,
+     "wer": 0.4348,
+     "order": 0.9,
+     "found": 0.909,
+     "warmMs": 1881
+    },
+    "photo-recipe-print-banana": {
+     "cer": 0.0154,
+     "wer": 0.0758,
+     "order": 1,
+     "found": 1,
+     "warmMs": 3535
+    },
+    "photo-recipe-columns": {
+     "cer": 0.0053,
+     "wer": 0.0588,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1220
+    },
+    "photo-ja-recipe": {
+     "cer": 0,
+     "wer": null,
+     "order": 1,
+     "found": 1,
+     "warmMs": 789
+    },
+    "photo-note-bradley": {
+     "cer": 0.0197,
+     "wer": 0.1143,
+     "order": 1,
+     "found": 1,
+     "warmMs": 710
+    },
+    "photo-page-marker": {
+     "cer": 0.0092,
+     "wer": 0.0152,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1871
+    },
+    "real-scan-handwriting": {
+     "cer": 0.036,
+     "wer": 0.15,
+     "order": 0.857,
+     "found": 1,
+     "warmMs": 543
+    }
+   }
+  },
+  "ppocr-app-wasm": {
+   "engine": "ppocr-app-wasm",
+   "maxRSS": 556941312,
+   "cold": {
+    "en-print-note": 1369.5592919999908,
+    "photo-page-marker": 2210.693292000011
+   },
+   "groups": {
+    "all": {
+     "n": 25,
+     "cer": 0.008974638766659828,
+     "wer": 0.038516038826597834,
+     "order": 0.9942857142857143,
+     "found": 1,
+     "warmMs": 1024.5763675199998
+    },
+    "print-en": {
+     "n": 4,
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1308.4529843750001
+    },
+    "hand-en": {
+     "n": 11,
+     "cer": 0.009687013555079522,
+     "wer": 0.05099070889584723,
+     "order": 0.987012987012987,
+     "found": 1,
+     "warmMs": 991.9960662727266
+    },
+    "japanese": {
+     "n": 5,
+     "cer": 0.007317073170731707,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 673.2304667000011
+    },
+    "photo": {
+     "n": 6,
+     "cer": 0.01963480334343683,
+     "wer": 0.04958780350084698,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1147.6232119166677
+    },
+    "recipes": {
+     "n": 14,
+     "cer": 0.012044678545208768,
+     "wer": 0.05210204814947897,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1224.7978230000008
+    }
+   },
+   "cases": {
+    "en-print-note": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 836
+    },
+    "en-print-small": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1549
+    },
+    "recipe-print-banana": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1560
+    },
+    "recipe-print-columns": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1288
+    },
+    "recipe-hand-bradley": {
+     "cer": 0.0154,
+     "wer": 0.1061,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1568
+    },
+    "note-hand-bradley": {
+     "cer": 0.0049,
+     "wer": 0.0286,
+     "order": 1,
+     "found": 1,
+     "warmMs": 828
+    },
+    "recipe-hand-noteworthy": {
+     "cer": 0.0391,
+     "wer": 0.2174,
+     "order": 1,
+     "found": 1,
+     "warmMs": 985
+    },
+    "note-hand-noteworthy": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 687
+    },
+    "recipe-hand-marker": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1442
+    },
+    "note-hand-marker": {
+     "cer": 0.0049,
+     "wer": 0.0286,
+     "order": 1,
+     "found": 1,
+     "warmMs": 748
+    },
+    "recipe-hand-chalkboard": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1078
+    },
+    "note-hand-chalkboard": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 797
+    },
+    "recipe-hand-snell": {
+     "cer": 0.0062,
+     "wer": 0.0303,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1446
+    },
+    "note-hand-snell": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 746
+    },
+    "ja-print-note": {
+     "cer": 0,
+     "wer": null,
+     "order": 1,
+     "found": 1,
+     "warmMs": 477
+    },
+    "ja-print-recipe": {
+     "cer": 0,
+     "wer": null,
+     "order": 1,
+     "found": 1,
+     "warmMs": 803
+    },
+    "ja-maru-recipe": {
+     "cer": 0,
+     "wer": null,
+     "order": 1,
+     "found": 1,
+     "warmMs": 830
+    },
+    "mixed-en-ja": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 472
+    },
+    "photo-recipe-hand-noteworthy": {
+     "cer": 0.0652,
+     "wer": 0.1739,
+     "order": 1,
+     "found": 1,
+     "warmMs": 994
+    },
+    "photo-recipe-print-banana": {
+     "cer": 0.0062,
+     "wer": 0.0455,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1433
+    },
+    "photo-recipe-columns": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1241
+    },
+    "photo-ja-recipe": {
+     "cer": 0.0366,
+     "wer": null,
+     "order": 1,
+     "found": 1,
+     "warmMs": 783
+    },
+    "photo-note-bradley": {
+     "cer": 0.0099,
+     "wer": 0.0286,
+     "order": 1,
+     "found": 1,
+     "warmMs": 739
+    },
+    "photo-page-marker": {
+     "cer": 0,
+     "wer": 0,
+     "order": 1,
+     "found": 1,
+     "warmMs": 1695
+    },
+    "real-scan-handwriting": {
+     "cer": 0.036,
+     "wer": 0.15,
+     "order": 0.857,
+     "found": 1,
+     "warmMs": 586
     }
    }
   }

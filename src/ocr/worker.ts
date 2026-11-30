@@ -1,20 +1,58 @@
 
-
 import { promises as fs } from "node:fs"
+import { createRequire } from "node:module"
 import path from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
-import * as ort from "onnxruntime-web"
-import { loadEngine } from "./engine"
-import { DEFAULT_TUNING, readPicture, type Engine, type RecogniserSource } from "./pipeline"
+import * as web from "onnxruntime-web"
+import { loadEngine, type Engine, type OrtLike, type RuntimeKind } from "./engine"
+import { readPicture } from "./pipeline"
+import { OCR_CONFIG } from "./ppocr-core"
 import { decodePng, isPng, type Rgba } from "./png"
 
 interface Job { id: number; file?: string; bytes?: Uint8Array; pixels?: Rgba; ownedPixels?: boolean; ownedPNG?: boolean; phaseAdmission?: boolean; admit?: boolean; japanese?: boolean }
 
-const { folder, threads } = workerData as { folder: string; threads: number }
-let engine: Promise<Engine<RecogniserSource>> | null = null
+const { folder, threads, runtime: wanted } = workerData as { folder: string; threads: number; runtime?: RuntimeKind }
+let engine: Promise<Engine> | null = null
+
+// onnxruntime-node (native CPU) on macOS, Windows and Linux; the bundled wasm
+// runtime only where the native binding cannot load (e.g. macOS 13). Both give
+// the same text, so the fallback changes speed, never results.
+const requireNative = createRequire(path.join(folder, "worker.mjs"))
+async function start(): Promise<Engine> {
+  const models = path.join(folder, "models"), wasmFolder = path.join(folder, "ort")
+  if (wanted !== "wasm") {
+    try {
+      const native = requireNative("onnxruntime-node") as OrtLike
+      return await loadEngine(native, models, { runtime: "native", threads })
+    } catch (error) {
+      if (wanted === "native") throw error
+    }
+  }
+  return loadEngine(web as unknown as OrtLike, models, { runtime: "wasm", threads, wasmFolder })
+}
 const admissions = new Map<number, () => void>()
 
+// Stopping (src/ocr.cjs, OcrWorker): terminating a worker inside a native model
+// call aborts the process, so the parent asks first. Model calls and loads are
+// counted; once asked, no new one starts, the current read stops at its next
+// check, and the answer goes out when none is running.
+let stopping = false, busy = 0
+const stopReady = () => parentPort!.postMessage({ kind: "notemind-ocr-stop-ready" })
+const cancelled = () => Object.assign(new Error("cancelled"), { name: "AbortError" })
+async function modelCall<T>(work: () => Promise<T>): Promise<T> {
+  if (stopping) throw cancelled()
+  busy += 1
+  try { return await work() } finally { busy -= 1; if (stopping && !busy) stopReady() }
+}
+function guarded(ready: Engine): Engine {
+  const loader = (source: Engine["alphabets"]["rec"] | undefined) => typeof source === "function" ? () => modelCall(source) : source
+  const recMulti = loader(ready.alphabets.recMulti)
+  return { ...ready, run: (model, data, dims) => modelCall(() => ready.run(model, data, dims)),
+    alphabets: { rec: loader(ready.alphabets.rec)!, ...(recMulti ? { recMulti } : {}) } }
+}
+
 parentPort!.on("message", async (job: Job) => {
+  if ((job as { kind?: string }).kind === "notemind-ocr-stop") { stopping = true; if (!busy) stopReady(); return }
   if (job.admit) { const next = admissions.get(job.id); admissions.delete(job.id); next?.(); return }
   let ownedImage: Rgba | undefined = job.ownedPixels ? job.pixels : undefined
   let pixelsReleased = !job.ownedPixels
@@ -65,13 +103,13 @@ parentPort!.on("message", async (job: Job) => {
       parentPort!.postMessage({ id: job.id, phase: "decoded", encodedReleased, width: image.width, height: image.height })
       await admitted
     }
-    engine ??= loadEngine(ort, path.join(folder, "models"), { threads, wasmFolder: path.join(folder, "ort"), lazyRecognisers: true })
+    engine ??= modelCall(start)
     // Validate/decode before loading model sessions; the engine is reused for the next queued picture.
     const ready = await engine.catch((error: unknown) => { engine = null; throw error })
     const loaded = performance.now()
-    const reading = await readPicture(ready, image, DEFAULT_TUNING, { japanese: job.japanese !== false })
+    const reading = await readPicture(guarded(ready), image, { japanese: job.japanese !== false, shouldStop: () => stopping })
     retireImage()
-    parentPort!.postMessage({ id: job.id, lines: reading.lines, timing: { ...reading.timing, decode: decoded - started, load: loaded - decoded }, japanese: ready.japanese !== undefined, ...(job.ownedPixels ? { pixelsReleased } : {}), ...(job.ownedPNG ? { encodedReleased } : {}) })
+    parentPort!.postMessage({ id: job.id, lines: reading.lines, timing: { ...reading.timing, decode: decoded - started, load: loaded - decoded, runtime: ready.runtime, config: OCR_CONFIG.version }, japanese: ready.japanese, ...(job.ownedPixels ? { pixelsReleased } : {}), ...(job.ownedPNG ? { encodedReleased } : {}) })
   } catch (error) {
     let failure = error
     try { retireImage() } catch (cleanup) { failure = new Error("Pixel cleanup failed: " + (cleanup as Error).message) }

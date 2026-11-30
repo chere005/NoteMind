@@ -30,7 +30,7 @@ function createIndexer({store,documentIO,send,storage=codec,tempRoot,maxPending=
    const pixels=converted?.pixels,bytes=pixels?.data||converted?.bytes||converted?.data;if(!ArrayBuffer.isView(bytes))throw Error('Image search conversion returned invalid pixels.');await phase?.beforeOCR(bytes.byteLength);check(signal);
    const options={id:'index-'+randomUUID(),language:'auto',priority:job.background?'background':'foreground',textOnly:true,signal};
    const value=pixels?await documentIO.reader.readPixels(pixels,{...options,takeOwnership:true,onPreempt:()=>job.controller.abort()}):await documentIO.reader.read(bytes,options);
-   check(signal);row.text=value.text;job.byHash.set(row.hash,value.text);state.cached[row.name]={hash:row.hash,text:value.text};job.cursor++;}
+   check(signal);row.text=value.text;job.byHash.set(row.hash,value.text);state.cached[row.name]={hash:row.hash,text:value.text,ocr:require('./ocr-config.cjs').OCR_VERSION};job.cursor++;}
   catch(error){if(signal.aborted)throw error;job.errors.push(row.name+': '+error.message);job.cursor++;}
   finally{await documentIO.reader.awaitStopped?.();discard(converted?.pixels?.data||converted?.bytes||converted?.data);converted=null;await phase?.afterOCR();}
  }
