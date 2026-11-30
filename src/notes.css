@@ -68,3 +68,4 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
 .note-row .note-sync { display:inline-flex; flex:none; width:13px; height:13px; color:var(--wm-muted); }
 .note-row .note-sync svg { width:100%; height:100%; }
 .note-row .note-sync[data-state="error"] { color:var(--wm-danger,#b64034); }
+.note-row .note-sync[data-state="conflict"] { color:var(--wm-warning,#b7791f); }
