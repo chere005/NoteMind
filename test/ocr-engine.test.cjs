@@ -45,7 +45,8 @@ test('models are verified by size and sha256 before a session is made from them'
 test('the wasm fallback uses the same models with its own thread and file settings',async()=>{
  const m=fakeModels(),f=fakeOrt(m.bytes),{loadEngine}=load(engineCode);
  await loadEngine(f.ort,m.folder,{runtime:'wasm',threads:2,wasmFolder:'/owned/ort',config:config(core,m.models)});
- assert.equal(f.ort.env.wasm.numThreads,2);assert.equal(f.ort.env.wasm.wasmPaths.wasm,'file:///owned/ort/ort-wasm-simd-threaded.wasm');assert.deepEqual(plain(f.options[0]),{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+ assert.equal(f.ort.env.wasm.numThreads,2);assert.equal(f.ort.env.wasm.wasmPaths.wasm,require('node:url').pathToFileURL('/owned/ort/ort-wasm-simd-threaded.wasm').href);// file:///owned/... (Windows adds the current drive)
+ assert.deepEqual(plain(f.options[0]),{executionProviders:['wasm'],graphOptimizationLevel:'all'});
 });
 
 test('a picture without text loads no recogniser; English-only never loads the multilingual one',async()=>{

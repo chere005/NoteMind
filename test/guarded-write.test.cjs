@@ -19,7 +19,9 @@ test('large-file revision guards stream verification without reading the whole t
 test('digest guards reject a same-sized replacement published during streamed verification',async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-save-stream-race-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
  const file=path.join(root,'note.nm'),original=Buffer.alloc(256*1024,17),replacement=path.join(root,'external.nm');await fs.writeFile(file,original);await fs.writeFile(replacement,Buffer.alloc(original.length,23));
- const open=fs.open;let replaced=false;t.mock.method(fs,'open',async(target,...args)=>{const handle=await open(target,...args);if(target===file){const read=handle.read.bind(handle);handle.read=async(...parameters)=>{const result=await read(...parameters);if(!replaced){replaced=true;await fs.rename(replacement,file);}return result;};}return handle;});
+ const open=fs.open;let replaced=false;t.mock.method(fs,'open',async(target,...args)=>{const handle=await open(target,...args);if(target===file){const read=handle.read.bind(handle);handle.read=async(...parameters)=>{const result=await read(...parameters);if(!replaced){replaced=true;await publish();}return result;};}return handle;});
+ // Windows cannot rename over a file another handle has open; an external writer there rewrites it in place.
+ const publish=process.platform==='win32'?async()=>fs.writeFile(file,await fs.readFile(replacement)):()=>fs.rename(replacement,file);
  await assert.rejects(replaceIfUnchanged(file,'stale overwrite',revision(original)),/changed while/);assert.equal((await fs.readFile(file))[0],23);
 });
 test('concurrent windows cannot both commit against the same old revision',async()=>{
