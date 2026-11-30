@@ -26,4 +26,10 @@ function symlinksAllowed() {
 }
 /** A node:test `skip` value: false where symlinks work, the reason where they are refused. */
 const skipWithoutSymlinks = () => (symlinksAllowed() ? false : REASON);
-module.exports = {symlinksAllowed, skipWithoutSymlinks, SYMLINK_REASON: REASON};
+/** Inside a test: true where its symlink cases can run; otherwise notes the skipped cases on the test and returns false. */
+function symlinkCases(t) {
+  if (symlinksAllowed()) return true;
+  t.diagnostic('symlink cases skipped: ' + REASON);
+  return false;
+}
+module.exports = {symlinksAllowed, skipWithoutSymlinks, symlinkCases, SYMLINK_REASON: REASON};
