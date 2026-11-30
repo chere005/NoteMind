@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomBytes,createHash,randomUUID}=require('node:crypto'),{Worker}=require('node:worker_threads');
+const {symlinkCases}=require('./helpers/symlinks.cjs');
 const {directorySyncs,DIRECTORY_SYNC_REASON}=require('./helpers/directory-sync.cjs');
 const snapshots=require('../src/snapshot-store.cjs'),{publishVersion}=require('../src/version-publisher.cjs'),{ArchiveCodec}=require('../src/archive-codec.cjs'),format=require('../src/notepad-format.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -55,7 +56,7 @@ test('streamed object directory sync and manifest failures leave prior versions 
  }
 });
 test('manifest publication rejects replacement, in-place changes and symlinks without deleting foreign temp data',async t=>{
- for(const mode of ['inode','bytes','symlink']){const root=await fixture(t),prepared=await snapshots.prepareSnapshotSources({text:'Intended immutable snapshot',assets:{}});let temp,foreign;
+ for(const mode of symlinkCases(t)?['inode','bytes','symlink']:['inode','bytes']){const root=await fixture(t),prepared=await snapshots.prepareSnapshotSources({text:'Intended immutable snapshot',assets:{}});let temp,foreign;
   await assert.rejects(snapshots.publishSnapshot(root,'unsafe',prepared,new Map(),{beforePublish:async()=>{const directory=path.join(root,'versions');temp=path.join(directory,(await fs.readdir(directory)).find(name=>name.endsWith('.tmp')));if(mode==='bytes'){foreign=Buffer.alloc(prepared.manifestBytes.length,0x61);await fs.writeFile(temp,foreign);}else{await fs.rename(temp,temp+'.owned');foreign=Buffer.from('foreign replacement');if(mode==='symlink'){await fs.writeFile(temp+'.foreign',foreign);await fs.symlink(temp+'.foreign',temp);}else await fs.writeFile(temp,foreign);}}}),/ownership/);
   assert.deepEqual(await fs.readFile(temp),foreign);if(mode==='symlink')assert.ok((await fs.lstat(temp)).isSymbolicLink());await assert.rejects(fs.stat(snapshots.manifestFile(root,'unsafe')),{code:'ENOENT'});
  }
