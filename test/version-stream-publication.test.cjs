@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomBytes,createHash,randomUUID}=require('node:crypto'),{Worker}=require('node:worker_threads');
+const {directorySyncs,DIRECTORY_SYNC_REASON}=require('./helpers/directory-sync.cjs');
 const snapshots=require('../src/snapshot-store.cjs'),{publishVersion}=require('../src/version-publisher.cjs'),{ArchiveCodec}=require('../src/archive-codec.cjs'),format=require('../src/notepad-format.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-version-stream-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return root;}
@@ -48,7 +49,7 @@ test('streamed partial writes preserve bytes and existing-object verification re
  await snapshots.publishSnapshot(root,'partial',prepared,new Map());assert.ok(scratch.length);assert.ok(scratch.every(value=>value.byteLength===0));t.mock.restoreAll();assert.deepEqual(await snapshots.readSnapshot(root,'partial'),{...doc,assets:{'assets/a.jpg':bytes.toString('base64')}});assert.equal(bytes.toString(),'exact checked source across partial writes');
 });
 test('streamed object directory sync and manifest failures leave prior versions readable and no unsafe new manifest',async t=>{
- for(const mode of ['object-directory','manifest-link']){const root=await fixture(t),bytes=Buffer.from('exact durable source'),data={'assets/a.jpg':bytes},doc=sourceDocument(data),prepared=await snapshots.withAssetContext(hooksFor(data),()=>snapshots.prepareSnapshotSources(doc)),open=fs.open,link=fs.link;let failed=false;
+ if(!directorySyncs())t.diagnostic('object-directory case skipped: '+DIRECTORY_SYNC_REASON);for(const mode of directorySyncs()?['object-directory','manifest-link']:['manifest-link']){const root=await fixture(t),bytes=Buffer.from('exact durable source'),data={'assets/a.jpg':bytes},doc=sourceDocument(data),prepared=await snapshots.withAssetContext(hooksFor(data),()=>snapshots.prepareSnapshotSources(doc)),open=fs.open,link=fs.link;let failed=false;
   if(mode==='object-directory')t.mock.method(fs,'open',async(...args)=>{const handle=await open(...args);if(args[0]===path.dirname(snapshots.objectFile(root,sha(bytes))))handle.sync=async()=>{failed=true;throw Error('object directory sync failure');};return handle;});else t.mock.method(fs,'link',async(from,to)=>{if(to===snapshots.manifestFile(root,'unsafe')){failed=true;throw Error('manifest link failure');}return link(from,to);});
   await assert.rejects(snapshots.publishSnapshot(root,'unsafe',prepared),/failure/);t.mock.restoreAll();assert.equal(failed,true);await assert.rejects(fs.stat(snapshots.manifestFile(root,'unsafe')),{code:'ENOENT'});await snapshots.publishSnapshot(root,'retry',prepared);assert.equal((await snapshots.readSnapshot(root,'retry')).assets['assets/a.jpg'],bytes.toString('base64'));
  }
