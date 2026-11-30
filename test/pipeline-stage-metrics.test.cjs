@@ -42,7 +42,7 @@ test('CJS probe instruments an exact allowed source file and restores it', async
   const { ArchiveCodec } = require('../src/archive-codec.cjs');
   try {
     const codec = new ArchiveCodec({ workerFactory() { throw Error('expected-no-worker'); } });
-    assert.equal(probe.receipts.some(row => row.file.endsWith('/archive-codec.cjs')), true);
+    assert.equal(probe.receipts.some(row => path.basename(row.file) === 'archive-codec.cjs'), true);
     assert.equal(typeof ArchiveCodec.prototype.encode, 'function');
     await assert.rejects(codec.encode({ text: 'probe', assets: {} }), /expected-no-worker/);
     assert.equal(probe.snapshot().groups.some(row => row.name === 'archive-codec.cjs:ArchiveCodec.encode'), true);
