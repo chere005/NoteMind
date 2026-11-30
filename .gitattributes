@@ -1,0 +1,14 @@
+# Check out text as LF on every platform: tests read and slice source text.
+* text=auto eol=lf
+
+# Binary assets: never convert.
+*.bcmap binary
+*.icns binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.onnx binary
+*.pfb binary
+*.png binary
+*.ttf binary
+*.wasm binary
