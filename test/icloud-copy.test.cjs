@@ -545,6 +545,71 @@ test('a copy evicted from this Mac is downloaded before a change here goes out, 
  assert.equal(read(more[0]),'edited on the Mac');
 });
 
+test('an evicted copy waits passes, not saves; at most one "(this computer)" while it stays evicted; a copy that comes down unchanged takes this computer\'s version',async()=>{
+ const t=setup(),files=await synced(t,6),copy=path.join(t.target,'A.nm'),placeholder=path.join(t.target,'.A.nm.icloud');
+ fs.rmSync(copy);t.write(placeholder,'placeholder');
+ for(let i=0;i<DEFER_LIMIT*3;i++){t.write(files[0],'save '+i,at(2+i%5));t.copy.saved(files[0]);await t.runTimers();}
+ assert.equal(fs.existsSync(path.join(t.notes,'A (this computer).nm')),false,'many saves are not passes');
+ for(let i=0;i<DEFER_LIMIT;i++)await t.copy.check();
+ assert.equal((await t.copy.check()).conflicts,1,'passes are counted');
+ assert.equal(read(path.join(t.notes,'A (this computer).nm')),'save 14');
+ for(let i=0;i<DEFER_LIMIT*2;i++){t.write(files[0],'more '+i,at(10+i%5));t.copy.saved(files[0]);await t.runTimers();assert.equal((await t.copy.check()).conflicts,0);}
+ assert.deepEqual(list(t.notes).filter(name=>name.startsWith('A ')),['A (this computer).nm'],'only one side file while the copy stays evicted');
+ fs.rmSync(placeholder);t.write(copy,'note 0',at(1));   // comes down as it was last synced: nobody changed it elsewhere
+ const result=await t.copy.check();
+ assert.equal(result.pulled,0,'the old baseline is not taken as a change elsewhere');
+ assert.equal(result.copied,1);
+ assert.equal(read(files[0]),'more 9','the Notepad keeps its edits');
+ assert.equal(read(copy),'more 9','and they go out');
+ assert.deepEqual(t.pulled,[]);
+ assert.deepEqual(await t.copy.check(),none,'settled');
+ // Changed here again after its version was kept beside, and changed elsewhere: both kept, nothing pulled over the edits.
+ const u=setup(),more=await synced(u,6),other=path.join(u.target,'A.nm');
+ fs.rmSync(other);u.write(path.join(u.target,'.A.nm.icloud'),'placeholder');
+ u.write(more[0],'edited here',at(2));
+ for(let i=0;i<=DEFER_LIMIT;i++)await u.copy.check();
+ u.write(more[0],'edited again',at(3));
+ fs.rmSync(path.join(u.target,'.A.nm.icloud'));u.write(other,'edited on the Mac',at(4));
+ const both=await u.copy.check();
+ assert.equal(both.pulled,0);assert.equal(both.conflicts,1);
+ assert.equal(read(more[0]),'edited again');
+ assert.equal(read(path.join(u.notes,'A (iCloud).nm')),'edited on the Mac');
+});
+
+test('a folder renamed in iCloud Drive while its copies are evicted holds their originals until they download, then moves them',async()=>{
+ const t=setup(),files=await synced(t,10);
+ const a=t.write(path.join(t.notes,'Projects','A.nm'),'project a',at(1));
+ await t.copy.sweep();
+ // Optimize Mac Storage: only the placeholder is here, and it moves with the folder renamed elsewhere.
+ fs.mkdirSync(path.join(t.target,'Work'));
+ fs.rmSync(path.join(t.target,'Projects'),{recursive:true});t.write(path.join(t.target,'Work','.A.nm.icloud'),'placeholder');
+ for(let i=0;i<3;i++){t.advance(MISSING_MS);const result=await t.copy.check();assert.equal(result.trashed,0);assert.equal(result.imported,0);}
+ assert.deepEqual(t.trashed,[],'never recycled while the new placeholder has not downloaded');
+ assert.equal(read(a),'project a');
+ assert.ok(t.downloads.includes(path.join(t.target,'Work','A.nm')),'iCloud is asked for it');
+ assert.equal(fs.existsSync(path.join(t.target,'Projects','A.nm')),false,'nor is the old copy made again');
+ fs.rmSync(path.join(t.target,'Work','.A.nm.icloud'));t.write(path.join(t.target,'Work','A.nm'),'project a',at(1));
+ const result=await t.copy.check();
+ assert.equal(result.trashed,0);assert.equal(result.imported,0);
+ assert.equal(fs.existsSync(a),false);
+ assert.equal(read(path.join(t.notes,'Work','A.nm')),'project a','once it is here, the Notepad follows it');
+ assert.equal(files.length,10);
+});
+
+test('unsaved edits that start while the original is being hashed stop a copy from being brought back over them',async()=>{
+ let inLock=false,looks=0;
+ const t=setup({open:()=>inLock&&looks++>0?'dirty':'clean',lock:async(f,job)=>{inLock=true;looks=0;try{return await job();}finally{inLock=false;}}});
+ const file=t.write(path.join(t.notes,'Week.nm'),'v1',at(1));
+ await t.copy.sweep();
+ fs.utimesSync(file,at(2),at(2));   // same content, new time: the check has to hash it
+ t.write(path.join(t.target,'Week.nm'),'from the Mac',at(3));
+ const result=await t.copy.check();
+ assert.equal(result.pulled,0);assert.equal(result.conflicts,1);
+ assert.equal(read(file),'v1','never replaced under the edits');
+ assert.equal(read(path.join(t.notes,'Week (iCloud).nm')),'from the Mac');
+ assert.deepEqual(t.pulled,[]);
+});
+
 test('a save that lands while a copy is being brought back wins: the original is checked again under the save lock, and the iCloud version is kept beside',async()=>{
  let during=()=>{};const locked=[];
  const t=setup({lock:async(file,job)=>{locked.push(file);during(file);return job();}});
