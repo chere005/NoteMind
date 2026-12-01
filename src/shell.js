@@ -17,21 +17,30 @@
     conflict: '<path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3m0 1.8v.2"/>'
   };
   let syncSnapshot;
+  /** Is this file in the NoteMind folder Sync with iCloud keeps (Mac and Windows ignore case)? */
+  function insideRoot(file,root){
+    if(!file||!root)return false;
+    const fold=value=>String(value).replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
+    return fold(file).startsWith(fold(root)+'/');
+  }
   function syncState(row) {
-    const copy=syncSnapshot?.copy,web=syncSnapshot?.web;
-    if(!copy?.enabled)return null;
+    const copy=syncSnapshot?.copy,cloud=syncSnapshot?.cloud;
     const id=row.dataset.noteId,file=row.dataset.path;
     if(file&&!/\.(nm|wm|md|txt|py)$/i.test(file))return null;
+    if(cloud?.signedIn){
+      // Sync with iCloud: saved Notepads in the NoteMind folder; unsaved ones and files elsewhere are not synced.
+      if(id||!insideRoot(file,cloud.root))return null;
+      const known=cloud.files[file]||Object.entries(cloud.files).find(([key])=>key.toLowerCase()===file.toLowerCase())?.[1];
+      if(known?.state==='error'||known?.state==='synced')return known;
+      return cloud.busy?{state:'syncing',message:'Sending to iCloud'}:{state:'waiting',message:cloud.schema?'Waiting until NoteMind\'s storage in iCloud is set up':'Waiting to sync with iCloud'};
+    }
+    if(!copy?.enabled)return null;
     const local=id?copy.drafts[id]:copy.files[file];
     if(local?.state==='error'||local?.state==='conflict')return local;
     if(local?.state==='syncing'||(id&&copy.draftsPending))return {state:'syncing',message:'Updating the iCloud Drive copy'};
     if(id&&copy.draftsFailed)return {state:'error',message:'Could not read drafts for iCloud sync'};
     if(!local)return {state:'waiting',message:'Waiting for an iCloud Drive copy'};
-    if(!web?.signedIn)return {state:'copied',message:'Copied to iCloud Drive. Sign in to publish to the web viewer.'};
-    const remote=web.files[local.rel];
-    if(remote?.state==='synced'&&remote.size===local.size&&remote.mtime===local.mtime)return {state:'synced',message:'Copied to iCloud Drive and available in the web viewer.'};
-    if(remote?.state==='error'||web.error)return {state:'error',message:'Copied to iCloud Drive. Could not update the web viewer.'};
-    return web.busy?{state:'syncing',message:'Sending to the web viewer'}:{state:'waiting',message:'Waiting to send to the web viewer'};
+    return {state:'copied',message:'Copied to iCloud Drive.'};
   }
   function paintSync(row) {
     const state=syncState(row);

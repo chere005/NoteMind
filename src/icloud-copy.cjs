@@ -85,7 +85,7 @@ function markdownFolders(file){const {sidecarFolder,legacyFolder}=require('./mar
  * rewritten or recycled. `trash(file)` moves a file or folder to the Recycle Bin / Trash; without it nothing is recycled.
  * `watch(dir, listener)` watches the copied folder recursively; `pollMs` looks again that often (0: never).
  */
-function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirname(target):null,prefsFile,stateFile,drafts=async()=>[],registeredFiles=async()=>[],openState=()=>null,trash=null,platform=process.platform,download=file=>requestDownload(file,platform),lock=(file,job)=>job(),onPulled=()=>{},onLocal=()=>{},onChange=()=>{},onActivity=()=>{},log=()=>{},now=()=>Date.now(),settleMs=SETTLE_MS,retryMs=DRAFT_RETRY_MS,watch=null,watchMs=WATCH_SETTLE_MS,pollMs=0,timers={setTimeout,clearTimeout}}={}){
+function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirname(target):null,prefsFile,stateFile,drafts=async()=>[],registeredFiles=async()=>[],openState=()=>null,trash=null,platform=process.platform,download=file=>requestDownload(file,platform),lock=(file,job)=>job(),onPulled=()=>{},onLocal=()=>{},onChange=()=>{},onActivity=()=>{},log=()=>{},now=()=>Date.now(),settleMs=SETTLE_MS,retryMs=DRAFT_RETRY_MS,watch=null,watchMs=WATCH_SETTLE_MS,pollMs=0,timers={setTimeout,clearTimeout},paused=()=>false}={}){
  if(!home||!notesFolder||!prefsFile||!stateFile)throw Error('iCloud copy needs its folders.');
  let enabled=readJson(prefsFile)?.enabled===true;
  const listings=new Map(),pending=new Map(),inFlight=new Map(),fileErrors=new Set(),draftErrors=new Set(),conflicts=new Map(),missing=new Set(),reported=new Set();
@@ -120,6 +120,9 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  const matches=(name,entry)=>typeof entry?.source==='string'&&(fold(copyName(entry.source))===fold(name)||typeof entry.alias==='string'&&fold(copyName(entry.source))===fold(entry.alias)&&fold(name)!==fold(entry.alias));
 
  const available=()=>!!target&&!!iCloudRoot&&fsSync.existsSync(iCloudRoot);
+ /** Sync with iCloud (src/icloud-sync.cjs) is on: it keeps the Notepads in sync, and this copy waits, so the two never pass
+  * the same change back and forth or bring back a deletion the other made. The setting stays; the copy carries on when it is off. */
+ const copying=()=>enabled&&available()&&!paused();
  /** Where a Notepad's copy goes: its place in the NoteMind folder, else its place under the home folder, else under Other. */
  function copyName(file){
   const abs=path.resolve(file);
@@ -334,7 +337,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  }
 
  async function copyFiles(files){
-  if(!enabled||!available())return 0;
+  if(!copying())return 0;
   const state=readState(),tally=tallyOf();
   await syncFiles(files,state,tally);
   await finish(state,tally);
@@ -483,7 +486,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   if(withDrafts){draftsInFlight++;activity();}
   return serial(async()=>{
    const tally=tallyOf(true);
-   if(!enabled||!available())return counts(tally);
+   if(!copying())return counts(tally);
    if(withDrafts){timers.clearTimeout(draftTimer);draftTimer=null;}
    missing.clear();
    const found=[];let visited=0;
@@ -560,7 +563,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
 
  /** A Notepad was saved: sync it once saving settles (autosave can save often). */
  function saved(file){
-  if(disposed||!enabled||!file||!wanted(file))return;
+  if(disposed||!enabled||paused()||!file||!wanted(file))return;
   const abs=path.resolve(file);
   conflicts.delete(abs);
   timers.clearTimeout(pending.get(abs));
@@ -593,7 +596,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  function syncDrafts(){
   draftsInFlight++;activity();
   return serial(async()=>{
-   if(!enabled||!available())return {copied:0,removed:0};
+   if(!copying())return {copied:0,removed:0};
    const state=readState(),result=await copyDrafts(state);
    await writeJson(stateFile,state);
    if(result.copied||result.removed){log('iCloud copy: '+result.copied+' copied, '+result.removed+' removed (drafts)');changedFolder();}
@@ -636,7 +639,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  /** Local sync state by original path or draft ID. Fingerprints distinguish older uploads. */
  function status(){
   const files=Object.create(null),drafts=Object.create(null);
-  if(!enabled)return {enabled:false,files,drafts};
+  if(!enabled||paused())return {enabled:false,paused:enabled&&paused(),files,drafts};
   for(const [name,entry]of Object.entries(readState().copies)){
    const destination=path.resolve(target||notesFolder,name);
    if(!target||!inside(destination,target))continue;
@@ -655,7 +658,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   return {enabled:true,files,drafts,draftsPending:!!draftTimer||draftsInFlight>0,draftsFailed:draftFailures>DRAFT_RETRIES};
  }
 
- return {status,saved,afterSave,deleted,libraryChanged,sweep,check,focused,syncDrafts,flush,setEnabled,isEnabled:()=>enabled,isAvailable:available,copyName,wanted,target,dispose:()=>{disposed=true;timers.clearTimeout(draftTimer);draftTimer=null;stopWatching();}};
+ return {status,saved,afterSave,deleted,libraryChanged,sweep,check,focused,syncDrafts,flush,setEnabled,isEnabled:()=>enabled,isPaused:()=>enabled&&paused(),isAvailable:available,copyName,wanted,target,dispose:()=>{disposed=true;timers.clearTimeout(draftTimer);draftTimer=null;stopWatching();}};
 }
 
 module.exports={createICloudCopy,iCloudDriveRoot,libraryDrafts,draftFileName,WORKING_FOLDERS,DRAFTS_FOLDER,POLL_MS,MISSING_MS,DEFER_LIMIT};

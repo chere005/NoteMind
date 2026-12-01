@@ -14,7 +14,7 @@ if (process.env.NOTEMIND_DATA) app.setPath('userData', path.resolve(process.env.
 const {NotesStore,digest,resolveTitleOf}=require('./notes-store.cjs');
 const notesStore=new NotesStore(path.join(process.env.NOTEMIND_HOME||app.getPath('userData'),'notes-library'),path.join(app.getPath('userData'),'note-recovery'));
 /** Delete a Notepad the way NoteMind does: kept in Recently Deleted, moved to the Recycle Bin / Trash. */
-const trashNotepad=async file=>{const item=await notesStore.captureDeleted(file);await shell.trashItem(file);await notesStore.finishDeleted(item);icloudCopy.deleted(file);};
+const trashNotepad=async file=>{const item=await notesStore.captureDeleted(file);await shell.trashItem(file);await notesStore.finishDeleted(item);icloudCopy.deleted(file);icloudSync.changed();};
 const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'),'file-history'),trashNotepad);
 const fileOperationRequests=new(require('./file-operation-requests.cjs').FileOperationRequests)();
 let win, padController;
@@ -23,7 +23,7 @@ const welcome=require('./welcome.cjs')(()=>win,openPath,projectService);
 const pdfReferences=require('./pdf-reference-service.cjs').register();
 const documentIO=require('./document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();})));
 const notepadFormat=require('./notepad-format.cjs');
-const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,saveDocument:(...args)=>saveDocument(...args).then(icloudCopy.afterSave),documentIO,pdfReferences,onLibraryChange:()=>icloudCopy.libraryChanged()});
+const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,saveDocument:(...args)=>saveDocument(...args).then(icloudCopy.afterSave).then(syncAfterSave),documentIO,pdfReferences,onLibraryChange:()=>{icloudCopy.libraryChanged();icloudSync.changed();}});
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 const features=require('./features.cjs')(() => win, projectService);
@@ -38,47 +38,49 @@ app.on('will-quit',()=>updater.dispose());
 // the window closes. Changes made elsewhere are found by watching the folder, every couple of minutes and on focus; a
 // Notepad it rewrote is reloaded in a window that has it open without edits, and one open with edits is never written over
 // (the renderer reports its open files). A test run (NOTEMIND_DATA or
-// NOTEMIND_HOME) never reaches the real iCloud Drive: only NOTEMIND_ICLOUD_DIR gives it a place to copy to.
-let icloudWebChanged=()=>{},icloudStatusChanged=()=>{};
+// NOTEMIND_HOME) never reaches the real iCloud Drive: only NOTEMIND_ICLOUD_DIR gives it a place to copy to. While Sync with
+// iCloud is signed in, the iCloud Drive copy waits (paused): one two-way sync at a time.
+let icloudStatusChanged=()=>{},rebuildMenu=()=>{};
 /** Each window's open files, by path key: true when it has unsaved edits. A Notepad being saved counts as edited. */
 const openFiles=new WeakMap();
 // A write NoteMind's own iCloud sync holds (syncWrites) is not unsaved work; a save waiting behind it is.
 const syncWrites=new WeakSet();
 const openFileState=file=>{const key=keyPath(file),write=documentWrites.get(key);if(write&&!syncWrites.has(write))return 'dirty';let state=null;for(const w of BrowserWindow.getAllWindows()){if(w.isDestroyed())continue;const dirty=openFiles.get(w.webContents)?.get(key);if(dirty===true)return 'dirty';if(dirty===false)state='clean';}return state;};
 ipcMain.handle('notemind:open-files',(event,list)=>{if(!Array.isArray(list)||list.length>1000)throw Error('Invalid open files.');openFiles.set(event.sender,new Map(list.filter(item=>Array.isArray(item)&&typeof item[0]==='string').map(([file,dirty])=>[keyPath(file),dirty===true])));});
+const notesFolder=process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind');
+/** The per-file lock saving takes: the iCloud Drive copy and Sync with iCloud change a Notepad only under it. */
+const syncLock=(file,job)=>{const key=keyPath(file),next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(job);syncWrites.add(next);documentWrites.set(key,next);return next.finally(()=>{if(documentWrites.get(key)===next)documentWrites.delete(key);});};
+const syncTrash=item=>/\.(nm|wm|md|txt|py)$/i.test(item)?trashNotepad(item):shell.trashItem(item);
+const syncPulled=file=>{const key=keyPath(file);for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed()&&openFiles.get(w.webContents)?.get(key)===false)w.webContents.send('notemind:file-replaced',file);};
+const syncLog=message=>{void fs.appendFile(path.join(app.getPath('userData'),'icloud-copy.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});};
+/** A save's result passes through: Sync with iCloud looks again once saving settles. */
+const syncAfterSave=result=>{if(result&&typeof result.path==='string')icloudSync.changed();return result;};
 const icloudCopy=(()=>{const {createICloudCopy,iCloudDriveRoot,libraryDrafts,POLL_MS}=require('./icloud-copy.cjs'),home=app.getPath('home'),given=process.env.NOTEMIND_ICLOUD_DIR,testing=!!(process.env.NOTEMIND_DATA||process.env.NOTEMIND_HOME),root=given?path.dirname(path.resolve(given)):testing?null:iCloudDriveRoot(home);
- return createICloudCopy({home,notesFolder:process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind'),target:given?path.resolve(given):root&&path.join(root,'NoteMind'),iCloudRoot:root,prefsFile:path.join(app.getPath('userData'),'icloud-copy.json'),stateFile:path.join(app.getPath('userData'),'icloud-copy-state.json'),drafts:()=>libraryDrafts(notesStore),
+ return createICloudCopy({home,notesFolder,target:given?path.resolve(given):root&&path.join(root,'NoteMind'),iCloudRoot:root,prefsFile:path.join(app.getPath('userData'),'icloud-copy.json'),stateFile:path.join(app.getPath('userData'),'icloud-copy-state.json'),drafts:()=>libraryDrafts(notesStore),
   registeredFiles:async()=>Object.values((await notesStore.readIndex()).records).filter(record=>!record.deleted&&typeof record.path==='string'&&path.isAbsolute(record.path)).map(record=>record.path),
-  openState:openFileState,lock:(file,job)=>{const key=keyPath(file),next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(job);syncWrites.add(next);documentWrites.set(key,next);return next.finally(()=>{if(documentWrites.get(key)===next)documentWrites.delete(key);});},trash:item=>/\.(nm|wm|md|txt|py)$/i.test(item)?trashNotepad(item):shell.trashItem(item),
-  onPulled:file=>{const key=keyPath(file);for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed()&&openFiles.get(w.webContents)?.get(key)===false)w.webContents.send('notemind:file-replaced',file);},
+  openState:openFileState,lock:syncLock,trash:syncTrash,onPulled:syncPulled,paused:()=>icloudSync.isOn(),
   onLocal:()=>{try{notesIPC.send();}catch{}},watch:(dir,listener)=>require('node:fs').watch(dir,{recursive:true},listener),pollMs:POLL_MS,
-  onChange:()=>icloudWebChanged(),onActivity:()=>icloudStatusChanged(),log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'icloud-copy.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});})();
+  onActivity:()=>icloudStatusChanged(),log:syncLog});})();
 app.on('will-quit',()=>icloudCopy.dispose());
-// Notepads on the web (src/icloud-web.cjs, src/icloud-web-bridge.cjs): what the iCloud copy puts in iCloud Drive/NoteMind is
-// mirrored into the private iCloud database of the Apple ID signed in under File > Show Notepads on the Web, where the
-// MindSuite NoteMind reader reads it. Nothing happens until an Apple ID signs in; a test run never has a place for it.
-const icloudWeb=(()=>{
- const inert={changed(){},show(){},startup(){},dispose(){},status:()=>({files:{}})};
- if(!icloudCopy.target)return inert;
- const {createWebPublisher,CLOUD}=require('./icloud-web.cjs'),{createWebBridge}=require('./icloud-web-bridge.cjs'),log=message=>{void fs.appendFile(path.join(app.getPath('userData'),'icloud-copy.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});};
- const readFacts=async file=>{const ext=path.extname(file).toLowerCase();if(ext==='.nm'||ext==='.wm'){const doc=(await require('./archive-codec.cjs').inspectFile(file,{files:'metadata'})).doc||{};return {text:doc.text,meta:doc.meta,id:doc.id,kind:doc.kind};}return {text:(await require('./read-limited.cjs').readLimited(file,4*1024*1024,'This file is too large.')).toString('utf8'),meta:{},kind:ext.slice(1)};};
- let publisher=null,bridge=null;
- const getBridge=()=>bridge||(bridge=createWebBridge({config:CLOUD,icon:path.join(__dirname,'icon.png'),summary:()=>publisher.summary(),log,openReader:()=>{void shell.openExternal('https://seancheren.com/MindSuite/#notemind').catch(()=>{});},
-  onState:(state,before)=>{icloudStatusChanged();if(!before)return;if(state.signedIn&&!before.signedIn)void publisher.publish().then(()=>bridge?.sendSummary());else if(!state.signedIn&&before.signedIn)void publisher.forget();}}));
- const lazy={appleId:()=>getBridge().appleId(),save:(record,id)=>getBridge().save(record,id),remove:(names,id)=>getBridge().remove(names,id)};
- publisher=createWebPublisher({target:icloudCopy.target,stateFile:path.join(app.getPath('userData'),'icloud-web-state.json'),bridge:lazy,readFacts,app:app.getVersion(),log,onActivity:()=>{icloudStatusChanged();bridge?.sendSummary();}});
- return {
-  status:()=>publisher.status(),
-  changed:()=>{if(publisher.wasSignedIn())publisher.changed();},
-  async show(){if(!icloudCopy.isEnabled()){await icloudCopy.setEnabled(true);const item=Menu.getApplicationMenu()?.getMenuItemById('icloud-copy');if(item)item.checked=true;}getBridge().show();},
-  startup:()=>{if(publisher.wasSignedIn())void publisher.publish();},
-  dispose:()=>{publisher.dispose();bridge?.dispose();bridge=null;},
- };
-})();
-app.on('will-quit',()=>icloudWeb.dispose());
-icloudWebChanged=()=>icloudWeb.changed();
+// Sync with iCloud (src/icloud-sync.cjs, src/icloud-sync-service.cjs, src/icloud-web-bridge.cjs): the Notepads in the NoteMind
+// folder kept the same on every Mac and PC through the private CloudKit database of the Apple ID signed in under File > Sync with
+// iCloud (in the browser), without iCloud Drive; the MindSuite NoteMind reader reads the same records. It replaces 1.6.0's
+// one-way "Notepads on the web". Nothing happens until an Apple ID signs in.
+const icloudSync=require('./icloud-sync-service.cjs').createSyncService({
+ notesFolder,dataDirectory:app.getPath('userData'),config:require('./icloud-web.cjs').CLOUD,icon:path.join(__dirname,'icon.png'),log:syncLog,
+ host:{
+  lock:syncLock,openState:openFileState,trash:syncTrash,onPulled:syncPulled,deletedItems:()=>notesStore.deleted(),
+  readFacts:async file=>{const ext=path.extname(file).toLowerCase();if(ext==='.nm'||ext==='.wm'){const doc=(await require('./archive-codec.cjs').inspectFile(file,{files:'metadata'})).doc||{};return {text:doc.text,meta:{...(doc.meta||{}),id:doc.id,kind:doc.kind}};}return {text:(await require('./read-limited.cjs').readLimited(file,4*1024*1024,'This file is too large.')).toString('utf8'),meta:{kind:ext.slice(1)}};},
+ },
+ openReader:()=>{void shell.openExternal('https://seancheren.com/MindSuite/#notemind').catch(()=>{});},
+ onChanged:()=>{try{notesIPC.send();}catch{}},
+ onStatus:()=>icloudStatusChanged(),
+ // Signed in: the iCloud Drive copy waits; signed out: it carries on where it was.
+ onSignedIn:on=>{rebuildMenu();if(!on&&icloudCopy.isEnabled())void icloudCopy.sweep();},
+});
+app.on('will-quit',()=>{void icloudSync.dispose();});
 // Send the sidebar the latest per-file states without re-rendering the workspace.
-const syncSnapshot=()=>({copy:icloudCopy.status(),web:icloudWeb.status()});
+const syncSnapshot=()=>({copy:icloudCopy.status(),cloud:icloudSync.status()});
 let syncStatusTimer;
 icloudStatusChanged=()=>{
  if(syncStatusTimer)return;
@@ -194,8 +196,8 @@ if (instance&&!closeOnly) app.whenReady().then(() => {
       {type:'separator'},
       {label:'Import',submenu:[{label:'Markdown as Notepad…',click:command('importMarkdown')},{label:'Word or PDF…',click:command('importDocument')},{label:'Read Text from Image…',click:command('readImage')}]},
       {label:'Export',submenu:[{label:'Export as PDF…',accelerator:'CmdOrCtrl+Shift+E',click:command('exportPDF')},{label:'Word…',click:command('exportWord')},{label:'Drawing…',click:command('exportDrawing')}]},
-      {id:'icloud-copy',label:'Sync Notepads with iCloud Drive',type:'checkbox',checked:icloudCopy.isEnabled(),visible:icloudCopy.isAvailable(),click:item=>{void icloudCopy.setEnabled(item.checked);}},
-      {id:'icloud-web',label:'Show Notepads on the Web…',visible:icloudCopy.isAvailable(),click:()=>{void icloudWeb.show();}},
+      {id:'icloud-sync',label:'Sync with iCloud…',click:()=>icloudSync.show()},
+      {id:'icloud-copy',label:icloudSync.isOn()&&icloudCopy.isEnabled()?'Sync Notepads with iCloud Drive (paused while Sync with iCloud is on)':'Sync Notepads with iCloud Drive',type:'checkbox',checked:icloudCopy.isEnabled(),enabled:!icloudSync.isOn(),visible:icloudCopy.isAvailable(),click:item=>{void icloudCopy.setEnabled(item.checked);}},
       {type:'separator'},
       {label:'Close Tab',accelerator:'CmdOrCtrl+W',click:command('closeTab')},
       {label:'Close Window',click:()=>win.close()},
@@ -248,7 +250,7 @@ if (instance&&!closeOnly) app.whenReady().then(() => {
     {label:'Window',submenu:[{label:'Minimize',click:()=>win.minimize()},{label:'Zoom Window',click:()=>win.isMaximized()?win.unmaximize():win.maximize()},{type:'separator'},{label:'Move Tab Left',click:command('moveTabLeft')},{label:'Move Tab Right',click:command('moveTabRight')}]},
 
   ]));
-  buildMenu();updater.start();setTimeout(()=>{void icloudCopy.sweep();},20000).unref();win.on('focus',()=>icloudCopy.focused());setTimeout(()=>icloudWeb.startup(),45000).unref();win.once('closed',()=>{void icloudCopy.flush();icloudWeb.dispose();});setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
+  rebuildMenu=buildMenu;buildMenu();updater.start();setTimeout(()=>{void icloudCopy.sweep();},20000).unref();win.on('focus',()=>icloudCopy.focused());setTimeout(()=>{void icloudSync.startup();},15000).unref();win.once('closed',()=>{void icloudCopy.flush();void icloudSync.dispose();});setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
   const refreshRecents=async()=>{const all=await projectService.recents.read();recentFiles.splice(0,recentFiles.length,...all.files.map(x=>x.path));recentProjects.splice(0,recentProjects.length,...all.projects.map(x=>x.path));buildMenu();};
   projectService.recents.onChange(refreshRecents);refreshRecents();
 

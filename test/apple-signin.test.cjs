@@ -140,10 +140,10 @@ test('the token is kept in the cookie CloudKit JS\'s own persisted sign-in used,
 function pageWorld({stored=null}={}){
  const sent={state:[],put:[],signIn:0,cancel:0},handlers={};
  const els={};
- const el=id=>(els[id]??={id,hidden:false,textContent:'',listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},click(){this.listeners.click?.();}});
- for(const id of ['notemind-web-status','notemind-web-error','notemind-web-sign-in','notemind-web-cancel','notemind-web-sign-out','notemind-web-reader'])el(id);
+ const el=id=>(els[id]??={id,hidden:false,textContent:'',listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},click(){this.listeners.click?.();},replaceChildren(){}});
+ for(const id of ['notemind-web-status','notemind-web-error','notemind-web-sign-in','notemind-web-cancel','notemind-web-sign-out','notemind-web-reader','notemind-web-sync','notemind-web-conflicts'])el(id);
  els['notemind-web-config']={textContent:JSON.stringify({container:'iCloud.example',environment:'development',apiToken:'api'})};
- const bridge={state:v=>sent.state.push(v),result(){},upload(){},openReader(){},token:async()=>stored,putToken:v=>sent.put.push(v),signIn:()=>sent.signIn++,cancelSignIn:()=>sent.cancel++,
+ const bridge={state:v=>sent.state.push(v),result(){},upload(){},openReader(){},syncNow(){},token:async()=>stored,putToken:v=>sent.put.push(v),signIn:()=>sent.signIn++,cancelSignIn:()=>sent.cancel++,
   onToken:fn=>handlers.token=fn,onSignin:fn=>handlers.signin=fn,onJob:fn=>handlers.job=fn,onSummary:fn=>handlers.summary=fn};
  let configured=null,signsIn,signsOut;const calls={signsIn:0,signsOut:0};
  const CloudKit={
