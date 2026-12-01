@@ -153,7 +153,7 @@ test('Notepad text is cut to what a record can hold; folders and placeholders ar
  assert.deepEqual((await listFiles(t.target)).map(file=>file.rel),['a/b/c.nm']);
 });
 
-test('the sign-in page is NoteMind\'s own, with only the container settings put in, and the sign-in window only goes to Apple',()=>{
+test('the sign-in page is NoteMind\'s own, with only the container settings put in, Apple\'s button only in a hidden holder, and Apple\'s hosts recognised (never opened there)',()=>{
  const html=pageHTML(CLOUD);
  assert.ok(html.includes('"container":"iCloud.com.seancheren.acctmind"'));
  assert.ok(html.includes('https://cdn.apple-cloudkit.com/ck/2/cloudkit.js'));
@@ -162,6 +162,9 @@ test('the sign-in page is NoteMind\'s own, with only the container settings put 
  assert.equal((html.match(/<script/g)||[]).length,3);
  for(const ok of ['https://idmsa.apple.com/IDMSWebAuth/auth','https://appleid.apple.com/x','https://api.apple-cloudkit.com/'])assert.ok(isApple(new URL(ok)),ok);
  for(const bad of ['https://apple.com.example.com/','https://notapple.com/','https://seancheren.com/'])assert.ok(!isApple(new URL(bad)),bad);
+ assert.match(html,/<div id="notemind-web-apple" hidden aria-hidden="true"><div id="notemind-web-apple-in"><\/div><div id="notemind-web-apple-out"><\/div><\/div>/,'Apple\'s buttons are drawn where nobody sees them');
+ assert.match(html,/<button type="button" id="notemind-web-sign-in" class="primary" hidden>Sign in with Apple ID…<\/button>/);
+ assert.equal(CLOUD.site,'https://seancheren.com');
 });
 
 test('a large Notepad uploads in ordered parts and becomes synced only after the web index is saved',async()=>{

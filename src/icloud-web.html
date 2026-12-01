@@ -18,7 +18,7 @@ p{margin:0 0 12px}
 button{font:inherit;padding:6px 14px;border-radius:7px;border:1px solid var(--line);background:transparent;color:var(--fg);cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 [hidden]{display:none!important}
-#notemind-web-sign-in,#notemind-web-sign-out{min-height:40px}
+#notemind-web-sign-in,#notemind-web-sign-out,#notemind-web-cancel{min-height:32px}
 </style>
 </head>
 <body>
@@ -28,11 +28,13 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 <p id="notemind-web-status" class="muted">Starting…</p>
 <p id="notemind-web-error" class="error" hidden></p>
 <div class="row">
-<div id="notemind-web-sign-in"></div>
-<div id="notemind-web-sign-out"></div>
+<button type="button" id="notemind-web-sign-in" class="primary" hidden>Sign in with Apple ID…</button>
+<button type="button" id="notemind-web-cancel" hidden>Cancel</button>
+<button type="button" id="notemind-web-sign-out" hidden>Sign Out</button>
 <button type="button" id="notemind-web-reader" class="primary" hidden>Open the reader</button>
 </div>
 </main>
+<div id="notemind-web-apple" hidden aria-hidden="true"><div id="notemind-web-apple-in"></div><div id="notemind-web-apple-out"></div></div>
 <script type="application/json" id="notemind-web-config">/*CONFIG*/</script>
 <script src="https://cdn.apple-cloudkit.com/ck/2/cloudkit.js"></script>
 <script>/*PAGE*/</script>
