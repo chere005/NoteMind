@@ -14,7 +14,7 @@ if (process.env.NOTEMIND_DATA) app.setPath('userData', path.resolve(process.env.
 const {NotesStore,digest,resolveTitleOf}=require('./notes-store.cjs');
 const notesStore=new NotesStore(path.join(process.env.NOTEMIND_HOME||app.getPath('userData'),'notes-library'),path.join(app.getPath('userData'),'note-recovery'));
 /** Delete a Notepad the way NoteMind does: kept in Recently Deleted, moved to the Recycle Bin / Trash. */
-const trashNotepad=async file=>{const item=await notesStore.captureDeleted(file);await shell.trashItem(file);await notesStore.finishDeleted(item);};
+const trashNotepad=async file=>{const item=await notesStore.captureDeleted(file);await shell.trashItem(file);await notesStore.finishDeleted(item);icloudCopy.deleted(file);};
 const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'),'file-history'),trashNotepad);
 const fileOperationRequests=new(require('./file-operation-requests.cjs').FileOperationRequests)();
 let win, padController;
@@ -42,12 +42,14 @@ app.on('will-quit',()=>updater.dispose());
 let icloudWebChanged=()=>{},icloudStatusChanged=()=>{};
 /** Each window's open files, by path key: true when it has unsaved edits. A Notepad being saved counts as edited. */
 const openFiles=new WeakMap();
-const openFileState=file=>{const key=keyPath(file);if(documentWrites.has(key))return 'dirty';let state=null;for(const w of BrowserWindow.getAllWindows()){if(w.isDestroyed())continue;const dirty=openFiles.get(w.webContents)?.get(key);if(dirty===true)return 'dirty';if(dirty===false)state='clean';}return state;};
+// A write NoteMind's own iCloud sync holds (syncWrites) is not unsaved work; a save waiting behind it is.
+const syncWrites=new WeakSet();
+const openFileState=file=>{const key=keyPath(file),write=documentWrites.get(key);if(write&&!syncWrites.has(write))return 'dirty';let state=null;for(const w of BrowserWindow.getAllWindows()){if(w.isDestroyed())continue;const dirty=openFiles.get(w.webContents)?.get(key);if(dirty===true)return 'dirty';if(dirty===false)state='clean';}return state;};
 ipcMain.handle('notemind:open-files',(event,list)=>{if(!Array.isArray(list)||list.length>1000)throw Error('Invalid open files.');openFiles.set(event.sender,new Map(list.filter(item=>Array.isArray(item)&&typeof item[0]==='string').map(([file,dirty])=>[keyPath(file),dirty===true])));});
 const icloudCopy=(()=>{const {createICloudCopy,iCloudDriveRoot,libraryDrafts,POLL_MS}=require('./icloud-copy.cjs'),home=app.getPath('home'),given=process.env.NOTEMIND_ICLOUD_DIR,testing=!!(process.env.NOTEMIND_DATA||process.env.NOTEMIND_HOME),root=given?path.dirname(path.resolve(given)):testing?null:iCloudDriveRoot(home);
  return createICloudCopy({home,notesFolder:process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind'),target:given?path.resolve(given):root&&path.join(root,'NoteMind'),iCloudRoot:root,prefsFile:path.join(app.getPath('userData'),'icloud-copy.json'),stateFile:path.join(app.getPath('userData'),'icloud-copy-state.json'),drafts:()=>libraryDrafts(notesStore),
   registeredFiles:async()=>Object.values((await notesStore.readIndex()).records).filter(record=>!record.deleted&&typeof record.path==='string'&&path.isAbsolute(record.path)).map(record=>record.path),
-  openState:openFileState,trash:item=>/\.(nm|wm|md|txt|py)$/i.test(item)?trashNotepad(item):shell.trashItem(item),
+  openState:openFileState,lock:(file,job)=>{const key=keyPath(file),next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(job);syncWrites.add(next);documentWrites.set(key,next);return next.finally(()=>{if(documentWrites.get(key)===next)documentWrites.delete(key);});},trash:item=>/\.(nm|wm|md|txt|py)$/i.test(item)?trashNotepad(item):shell.trashItem(item),
   onPulled:file=>{const key=keyPath(file);for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed()&&openFiles.get(w.webContents)?.get(key)===false)w.webContents.send('notemind:file-replaced',file);},
   onLocal:()=>{try{notesIPC.send();}catch{}},watch:(dir,listener)=>require('node:fs').watch(dir,{recursive:true},listener),pollMs:POLL_MS,
   onChange:()=>icloudWebChanged(),onActivity:()=>icloudStatusChanged(),log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'icloud-copy.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});})();

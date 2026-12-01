@@ -5,9 +5,14 @@
 // the Notepad is open with unsaved edits, neither is overwritten: the iCloud version is saved beside the original as
 // "Name (iCloud).ext", an ordinary Notepad from then on, and the conflict is logged and shown beside the filename. A Notepad
 // that appears in iCloud Drive/NoteMind comes into the NoteMind folder at the same place (never over an existing file). A
-// copy deleted elsewhere moves its unchanged original to the Recycle Bin / Trash, never a permanent delete (nothing happens
-// without iCloud Drive, an evicted ".Name.ext.icloud" placeholder counts as present, and when many go missing at once none
-// are moved); a Notepad deleted here removes its copy. Unsaved Notepads (drafts kept only in the app's library) are copied
+// copy deleted elsewhere moves its unchanged original to the Recycle Bin / Trash once it has stayed missing for ten minutes
+// and two looks, never a permanent delete (nothing happens without iCloud Drive, an evicted ".Name.ext.icloud" placeholder
+// counts as present, and when many go missing within an hour none are moved); a copy moved or renamed in iCloud Drive
+// (the same content under a new name) moves its original the same way. A Notepad deleted here removes its copy (not while
+// its folder or drive is unreachable). The first sync of a Notepad (also after updating from 1.4) keeps both when the copy
+// differs. An evicted copy is downloaded before a change here goes out (after a few tries, the change is kept beside the
+// Notepad as "Name (this computer).ext" instead). Names that differ only in case are one Notepad on Mac and Windows; two
+// Notepads that would share a copy name get "Name (2).ext". Unsaved Notepads (drafts kept only in the app's library) are copied
 // one way, by title, into iCloud Drive/NoteMind/Drafts: Drafts never comes back. What was synced, with a fingerprint of the
 // content last synced (size, time, SHA-256), is per computer in the app's data folder. Remote changes are noticed by
 // watching the folder, every couple of minutes, when the window is focused and at startup. Off until turned on
@@ -24,7 +29,11 @@ const DRAFTS_FOLDER='Drafts',NAME_BYTES=120,DRAFT_RETRY_MS=30000,DRAFT_RETRIES=5
 /** Looking for changes made elsewhere: after the folder settles, every couple of minutes, on focus at most this often. */
 const WATCH_SETTLE_MS=4000,POLL_MS=120000,FOCUS_GAP_MS=30000;
 /** More originals than this to recycle in one pass (or more than this share of the synced ones) looks like iCloud, not a person: recycle none. */
-const RECYCLE_LIMIT=3,RECYCLE_SHARE=0.2;
+const RECYCLE_LIMIT=3,RECYCLE_SHARE=0.2,RECYCLE_WINDOW_MS=3600000;
+/** A copy has to stay missing this long, over this many passes, before its original is recycled (iCloud can hide files for a moment). */
+const MISSING_MS=600000,MISSING_PASSES=2;
+/** Passes a change here waits for an evicted copy to download before it is kept beside the Notepad instead. */
+const DEFER_LIMIT=5;
 const BIN=process.platform==='darwin'?'Trash':'Recycle Bin';
 
 /** Where iCloud Drive lives on this computer, or null when it does not. */
@@ -38,6 +47,11 @@ const isNote=file=>NOTE_EXTENSIONS.has(path.extname(file).toLowerCase())&&!path.
 const exists=file=>fsSync.existsSync(file);
 /** macOS keeps a file iCloud has evicted from this Mac as a hidden ".Name.ext.icloud" placeholder. */
 const placeholderOf=file=>path.join(path.dirname(file),'.'+path.basename(file)+'.icloud');
+/** Ask iCloud to bring an evicted copy back to this Mac (best effort; Windows downloads on access). */
+function requestDownload(file,platform=process.platform){
+ if(platform!=='darwin')return;
+ try{const child=require('node:child_process').spawn('brctl',['download',file],{stdio:'ignore'});child.on('error',()=>{});child.unref();}catch{}
+}
 const hashFile=file=>new Promise((resolve,reject)=>{const hash=crypto.createHash('sha256');fsSync.createReadStream(file).on('error',reject).on('data',data=>hash.update(data)).on('end',()=>resolve(hash.digest('hex')));});
 
 /** A file name for an unsaved Notepad's copy, from its title. */
@@ -70,20 +84,37 @@ function markdownFolders(file){const {sidecarFolder,legacyFolder}=require('./mar
  * rewritten or recycled. `trash(file)` moves a file or folder to the Recycle Bin / Trash; without it nothing is recycled.
  * `watch(dir, listener)` watches the copied folder recursively; `pollMs` looks again that often (0: never).
  */
-function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirname(target):null,prefsFile,stateFile,drafts=async()=>[],registeredFiles=async()=>[],openState=()=>null,trash=null,onPulled=()=>{},onLocal=()=>{},onChange=()=>{},onActivity=()=>{},log=()=>{},now=()=>Date.now(),settleMs=SETTLE_MS,retryMs=DRAFT_RETRY_MS,watch=null,watchMs=WATCH_SETTLE_MS,pollMs=0,timers={setTimeout,clearTimeout}}={}){
+function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirname(target):null,prefsFile,stateFile,drafts=async()=>[],registeredFiles=async()=>[],openState=()=>null,trash=null,platform=process.platform,download=file=>requestDownload(file,platform),lock=(file,job)=>job(),onPulled=()=>{},onLocal=()=>{},onChange=()=>{},onActivity=()=>{},log=()=>{},now=()=>Date.now(),settleMs=SETTLE_MS,retryMs=DRAFT_RETRY_MS,watch=null,watchMs=WATCH_SETTLE_MS,pollMs=0,timers={setTimeout,clearTimeout}}={}){
  if(!home||!notesFolder||!prefsFile||!stateFile)throw Error('iCloud copy needs its folders.');
  let enabled=readJson(prefsFile)?.enabled===true;
- const pending=new Map(),inFlight=new Map(),fileErrors=new Set(),draftErrors=new Set(),conflicts=new Map(),missing=new Set();
+ const listings=new Map(),pending=new Map(),inFlight=new Map(),fileErrors=new Set(),draftErrors=new Set(),conflicts=new Map(),missing=new Set(),reported=new Set();
  let running=Promise.resolve(),disposed=false,draftTimer=null,draftFailures=0,draftsInFlight=0,watcher=null,checkTimer=null,pollTimer=null,lastPass=0;
  const activity=()=>{try{onActivity();}catch{}};
 
  function readJson(file){try{return JSON.parse(fsSync.readFileSync(file,'utf8'));}catch{return null;}}
  async function writeJson(file,value){await fs.mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(temp,JSON.stringify(value)+'\n');await fs.rename(temp,file);}
  /** What this computer synced, by path inside the target: {source, fp} or {draft}. fp is the content last synced: {size,
-  * sha256, mtime (the original's), copyMtime (the copy's)}. An entry without fp (made before two-way sync) is never pulled
-  * or recycled: its first pass makes the original the baseline. Kept in the app's data, never in the copied folder. */
+  * sha256, mtime (the original's), copyMtime (the copy's)}; alias, the copy name another Notepad already had; waits, passes a
+  * change here has waited for an evicted copy. An entry without fp (made before two-way sync) is a first sync: never pulled or
+  * recycled, and a differing copy is kept beside the original. `missing` notes copies seen gone (since, passes) and `recycled`
+  * the times originals were recycled within the last hour. Kept in the app's data, never in the copied folder. */
  const readState=()=>{const state=readJson(stateFile);return state&&typeof state.copies==='object'&&state.copies?state:{copies:{}};};
  const syncedFp=entry=>entry&&typeof entry.fp?.sha256==='string'&&Number.isFinite(entry.fp.size)?entry.fp:null;
+ /** Mac and Windows file names ignore case: "Week.nm" and "week.nm" are one Notepad there. */
+ const fold=platform==='darwin'||platform==='win32'?name=>String(name).normalize('NFC').toLowerCase():name=>String(name);
+ const samePath=(a,b)=>typeof a==='string'&&typeof b==='string'&&fold(path.resolve(a))===fold(path.resolve(b));
+ /** The state's key for this copy name, whatever its case, or null. */
+ function keyOf(state,name){if(Object.hasOwn(state.copies,name))return name;const f=fold(name);for(const key of Object.keys(state.copies))if(fold(key)===f)return key;return null;}
+ /** Record a copy, never leaving a second entry for the same name in another case. */
+ function setEntry(state,name,value){const f=fold(name);for(const key of Object.keys(state.copies))if(key!==name&&fold(key)===f)delete state.copies[key];state.copies[name]=value;}
+ /** The name as it is spelled on disk (a Notepad renamed in case only is found by its old spelling too). */
+ function spelled(abs){
+  if(fold('A')!==fold('a'))return abs;
+  const dir=path.dirname(abs),want=fold(path.basename(abs));
+  try{let names=listings.get(dir);if(!names){names=new Map(fsSync.readdirSync(dir).map(name=>[fold(name),name]));listings.set(dir,names);}const found=names.get(want);return found?path.join(dir,found):abs;}catch{return abs;}
+ }
+ /** Does this entry still belong to its Notepad (its place, or the other name it was given when that place was taken)? */
+ const matches=(name,entry)=>typeof entry?.source==='string'&&(fold(copyName(entry.source))===fold(name)||typeof entry.alias==='string'&&fold(copyName(entry.source))===fold(entry.alias)&&fold(name)!==fold(entry.alias));
 
  const available=()=>!!target&&!!iCloudRoot&&fsSync.existsSync(iCloudRoot);
  /** Where a Notepad's copy goes: its place in the NoteMind folder, else its place under the home folder, else under Other. */
@@ -100,6 +131,16 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   if(iCloudRoot&&(abs===iCloudRoot||inside(abs,iCloudRoot)))return false;   // already synced: copying would make a second one
   if(inside(abs,notesFolder)){const first=path.relative(notesFolder,abs).split(path.sep)[0].toLowerCase();if(WORKING_FOLDERS.has(first))return false;}
   return true;
+ }
+ /** The copy name this Notepad syncs under: its own entry's, else its place; when another Notepad here already has that
+  * place (say Documents/NoteMind/Desktop/A.md and Desktop/A.md), "Name (2).ext" and on. */
+ function nameFor(abs,state){
+  for(const [key,entry]of Object.entries(state.copies))if(samePath(entry?.source,abs)&&matches(key,entry))return {name:key,alias:entry.alias};
+  const base=copyName(abs),taken=keyOf(state,base),other=taken&&state.copies[taken];
+  if(!other||typeof other.source!=='string'||samePath(other.source,abs)||!exists(other.source)||!matches(taken,other))return {name:base};
+  const ext=path.extname(base),stem=base.slice(0,base.length-ext.length);
+  for(let n=2;n<1000;n++){const name=stem+' ('+n+')'+ext;if(!keyOf(state,name)&&remoteState(path.join(target,name))==='gone'&&!exists(path.join(notesFolder,name)))return {name,alias:base};}
+  throw Error('No free copy name for '+abs);
  }
  /** A copy is 'present', 'evicted' (only its placeholder is here: present, contents unknown) or 'gone'. */
  function remoteState(copy){try{fsSync.statSync(copy);return 'present';}catch{}return exists(placeholderOf(copy))?'evicted':'gone';}
@@ -142,9 +183,9 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  async function sameContent(a,b){const [x,y]=await Promise.all([fs.stat(a),fs.stat(b)]);return x.size===y.size&&await hashFile(a)===await hashFile(b);}
 
  /** "Name (iCloud).ext" beside the original, or "Name (iCloud 2).ext" and on: free here and in iCloud Drive. */
- function conflictPath(abs){
+ function conflictPath(abs,label='iCloud'){
   const ext=path.extname(abs),base=path.basename(abs,ext);
-  for(let n=1;n<1000;n++){const file=path.join(path.dirname(abs),base+(n>1?' (iCloud '+n+')':' (iCloud)')+ext);if(!exists(file)&&remoteState(path.join(target,copyName(file)))==='gone')return file;}
+  for(let n=1;n<1000;n++){const file=path.join(path.dirname(abs),base+(n>1?' ('+label+' '+n+')':' ('+label+')')+ext);if(!exists(file)&&remoteState(path.join(target,copyName(file)))==='gone')return file;}
   throw Error('No free name beside '+abs);
  }
 
@@ -152,41 +193,78 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  const tallyOf=()=>({copied:0,removed:0,pulled:0,imported:0,trashed:0,conflicts:0,pulledFiles:new Set(),localChanged:false});
  const counts=tally=>({copied:tally.copied,removed:tally.removed,pulled:tally.pulled,imported:tally.imported,trashed:tally.trashed,conflicts:tally.conflicts});
 
- /** Both changed (or the Notepad is open with unsaved edits): keep the original as it is and save the iCloud version beside it. */
+ /** Both changed (or the Notepad is open with unsaved edits): keep the original as it is and save the iCloud version beside it.
+  * Not when both now hold the same content: false, nothing to keep. */
  async function keepBoth(copy,abs,state,tally){
+  if(await sameContent(copy,abs))return false;
   const file=conflictPath(abs);
   await copyOne(copy,file,true);await carrySidecars(copy,file);
-  conflicts.set(abs,path.basename(file));tally.conflicts++;tally.localChanged=true;
+  conflicts.set(abs,'Changed here and in iCloud Drive. The iCloud version was kept as “'+path.basename(file)+'”.');tally.conflicts++;tally.localChanged=true;
   log('iCloud copy: '+copyName(abs)+' changed here and in iCloud Drive; the iCloud version was kept as '+path.basename(file));
   await syncNote(file,state,tally);
+  return true;
  }
- /** Changed in iCloud Drive only: write the copy into the original (atomically, keeping the copy's time so nothing goes back). */
- async function pull(copy,abs,name,state,tally){
-  await copyOne(copy,abs,true);await carrySidecars(copy,abs);
-  state.copies[name]={source:abs,fp:await fingerprint(abs,copy)};
+ /** Changed here while its copy stayed evicted from this Mac too long: this computer's version is kept beside the Notepad as
+  * "Name (this computer).ext" (synced like any other), and the Notepad takes the iCloud version once it downloads. */
+ async function keepHere(abs,name,alias,state,tally){
+  const file=conflictPath(abs,'this computer');
+  await copyOne(abs,file,true);await carrySidecars(abs,file);
+  const stat=await fs.stat(abs);
+  setEntry(state,name,{source:abs,fp:{size:stat.size,sha256:await hashFile(abs),mtime:stat.mtimeMs,copyMtime:-1},...(alias?{alias}:{})});
+  conflicts.set(abs,'iCloud Drive did not download this Notepad\'s copy. Your changes were kept as “'+path.basename(file)+'”.');tally.conflicts++;tally.localChanged=true;
+  log('iCloud copy: '+name+' changed here but its copy stayed in iCloud Drive only; this computer\'s version was kept as '+path.basename(file));
+  await syncNote(file,state,tally);
+ }
+ /** Changed in iCloud Drive only: write the copy into the original (atomically, keeping the copy's time so nothing goes back).
+  * The copy is staged first; the original is checked again (fingerprint, unsaved edits) right before it is replaced, under the
+  * same per-file lock saving takes. False when a save landed meanwhile: nothing was replaced. */
+ async function pull(copy,abs,name,fp,alias,state,tally){
+  const stat=await fs.stat(copy),temp=path.join(path.dirname(abs),'.'+path.basename(abs)+'.'+crypto.randomUUID()+'.tmp');
+  let landed=false;
+  try{
+   await fs.copyFile(copy,temp);await fs.utimes(temp,stat.atime,stat.mtime);
+   await lock(abs,async()=>{if(!exists(abs)||openState(abs)==='dirty'||await changedSince(abs,fp,'mtime'))return;await fs.rename(temp,abs);landed=true;});
+  }finally{if(!landed)await fs.rm(temp,{force:true});}
+  if(!landed){log('iCloud copy: '+name+' changed here while it was being brought back from iCloud Drive');return false;}
+  await carrySidecars(copy,abs);
+  setEntry(state,name,{source:abs,fp:await fingerprint(abs,copy),...(alias?{alias}:{})});
   tally.pulled++;tally.pulledFiles.add(abs);tally.localChanged=true;fileErrors.delete(abs);
   log('iCloud copy: brought back '+name+' from iCloud Drive');
+  return true;
  }
 
  /** Sync one Notepad that is here: bring back a copy changed elsewhere, keep both when both changed, else copy it out. */
  async function syncNote(file,state,tally){
-  const abs=path.resolve(file),name=copyName(abs),copy=path.join(target,name),known=state.copies[name],mine=known?.source===abs,fp=mine?syncedFp(known):null;
+  const abs=spelled(path.resolve(file)),base=copyName(abs);let {name,alias}=nameFor(abs,state);
+  if(!alias&&name!==base&&fold(name)===fold(base)){   // renamed here in case only: the copy follows
+   const from=path.join(target,name),to=path.join(target,base);
+   if(inside(from,target)&&inside(to,target)&&remoteState(from)==='present')try{await fs.rename(from,to);}catch(error){report(error);}
+   state.copies[base]=state.copies[name];delete state.copies[name];name=base;
+  }
+  const copy=path.join(target,name),known=state.copies[name],mine=samePath(known?.source,abs),fp=mine?syncedFp(known):null;
+  const record=value=>setEntry(state,name,{source:abs,fp:value,...(alias?{alias}:{})});
   const remote=remoteState(copy),here=fp?await changedSince(abs,fp,'mtime'):true;
-  let push=true,force=false;
-  if(remote==='evicted'){if(!fp||!here){fileErrors.delete(abs);return;}}   // not on this Mac now: nothing to compare until iCloud brings it back
-  else if(remote==='present'){
+  let push=true,force=false,refresh=!fp;
+  if(remote==='evicted'){
+   if(!fp){try{download(copy);}catch{}fileErrors.delete(abs);return;}   // a first sync: nothing to compare until iCloud brings it back
+   if(!here){fileErrors.delete(abs);return;}   // not on this Mac now, and nothing to send
+   // Changed here: never write over a copy this Mac cannot see. Ask for it, and wait a few passes.
+   const waits=(Number.isFinite(known.waits)?known.waits:0)+1;
+   if(waits<=DEFER_LIMIT){try{download(copy);}catch{}setEntry(state,name,{...known,waits});fileErrors.delete(abs);return;}
+   await keepHere(abs,name,alias,state,tally);fileErrors.delete(abs);return;
+  }
+  if(remote==='present'){
    if(fp){
     if(await changedSince(copy,fp,'copyMtime')){
-     if(!here&&openState(abs)!=='dirty'){await pull(copy,abs,name,state,tally);return;}
-     await keepBoth(copy,abs,state,tally);force=true;
+     if(!here&&openState(abs)!=='dirty'&&await pull(copy,abs,name,fp,alias,state,tally))return;
+     if(await keepBoth(copy,abs,state,tally))force=true;else{push=false;refresh=true;}   // both now the same: that is the new baseline
     }else if(!here)push=false;   // neither side changed
-   }else if(!mine&&!await sameContent(abs,copy)){await keepBoth(copy,abs,state,tally);force=true;}   // never synced from here: what is there is kept
-   // An entry from before two-way sync (no fingerprint): the original wins, as it always did.
+   }else if(await keepBoth(copy,abs,state,tally))force=true;   // a first sync (never synced from here, or from before two-way sync): what is there is kept
   }
   let wrote=false;
   if(push)wrote=await copyOne(abs,copy,force);
   wrote=await carrySidecars(abs,copy)||wrote;
-  state.copies[name]={source:abs,fp:wrote||!fp?await fingerprint(abs,copy):fp};
+  record(wrote||refresh?await fingerprint(abs,copy):fp);
   if(wrote)tally.copied++;
   fileErrors.delete(abs);
  }
@@ -220,11 +298,13 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  const changedFolder=()=>{try{onChange();}catch{}};
 
  async function syncFiles(files,state,tally){
+  listings.clear();   // folder listings are read once per batch (spelled), never kept from an earlier one
   for(const file of new Set(files)){
    const abs=path.resolve(file);
    try{if(wanted(abs)&&exists(abs))await syncNote(abs,state,tally);}
    catch(error){fileErrors.add(abs);report(error);}
   }
+  listings.clear();
  }
  /** Save the state, then tell whoever needs to know. */
  async function finish(state,tally){
@@ -268,39 +348,12 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   return {copied,removed};
  }
 
- /** Copies this computer synced that are gone from iCloud Drive were deleted elsewhere: recycle their originals when unchanged
-  * here (changed ones are copied out again). Not while iCloud Drive/NoteMind itself is missing, not for one open in NoteMind
-  * (it waits until closed), and none at all when too many go at once or every synced copy is gone: iCloud can make files look missing. */
- async function recycleDeleted(state,tally,hold){
-  if(!trash||!exists(target))return;
-  const gone=[];let synced=0;
-  for(const [name,entry]of Object.entries(state.copies)){
-   const source=entry?.source,fp=syncedFp(entry);
-   if(typeof source!=='string'||!fp)continue;
-   synced++;
-   if(!exists(source)||copyName(source)!==name||!wanted(source)||remoteState(path.join(target,name))!=='gone')continue;
-   try{if(await changedSince(source,fp,'mtime'))continue;}catch(error){report(error);continue;}
-   if(openState(source)){hold.add(source);continue;}
-   gone.push([name,source]);
-  }
-  if(!gone.length)return;
-  if(gone.length>RECYCLE_LIMIT||gone.length>1&&gone.length>synced*RECYCLE_SHARE||gone.length===synced){
-   log('iCloud copy: '+gone.length+' of '+synced+' synced copies are missing from iCloud Drive; none of their Notepads were moved to the '+BIN+' (too many at once)');
-   for(const [,source]of gone){hold.add(source);missing.add(source);}
-   return;
-  }
-  for(const [name,source]of gone){
-   try{await recycle(source);delete state.copies[name];tally.trashed++;tally.localChanged=true;conflicts.delete(source);fileErrors.delete(source);log('iCloud copy: '+name+' was deleted from iCloud Drive; moved the Notepad to the '+BIN);}
-   catch(error){hold.add(source);fileErrors.add(source);report(error);}
-  }
- }
-
- /** Notepads that appear in iCloud Drive/NoteMind and this computer never synced come into the NoteMind folder at the same
-  * place. Not hidden files, temporaries, placeholders, NoteMind's working folders, picture folders or Drafts. A Notepad already
-  * here under that name is synced instead (both kept when they differ). */
- async function importNew(state,tally,sources){
-  if(!exists(target))return;
-  const known=new Set(Object.keys(state.copies).map(name=>name.toLowerCase()));let visited=0;
+ /** Notepads in iCloud Drive/NoteMind this computer never synced: {rel, full, size}. Not hidden files, temporaries,
+  * placeholders, NoteMind's working folders, picture folders or Drafts. */
+ async function scanNew(state){
+  const found=new Set();
+  if(!exists(target))return found;
+  const known=new Set(Object.keys(state.copies).map(fold));let visited=0;
   const walk=async(dir,depth)=>{
    let entries;try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{return;}
    const companions=new Set(entries.filter(e=>e.isFile()&&/\.md$/i.test(e.name)).flatMap(e=>markdownFolders(e.name)).map(name=>name.toLowerCase()));
@@ -309,19 +362,94 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
     const full=path.join(dir,entry.name),lower=entry.name.toLowerCase();
     if(entry.isDirectory()){if(depth<DEPTH_LIMIT&&!/\.assets$/i.test(entry.name)&&!companions.has(lower)&&!(dir===target&&(WORKING_FOLDERS.has(lower)||lower===DRAFTS_FOLDER.toLowerCase())))await walk(full,depth+1);continue;}
     const rel=path.relative(target,full);
-    if(!entry.isFile()||!isNote(full)||known.has(rel.toLowerCase()))continue;
-    const destination=path.join(notesFolder,rel);
-    if(!inside(destination,notesFolder)||!wanted(destination))continue;
-    if(exists(destination)){sources.add(destination);continue;}
-    try{
-     await copyOne(full,destination,true);await carrySidecars(full,destination);
-     state.copies[rel]={source:destination,fp:await fingerprint(destination,full)};known.add(rel.toLowerCase());
-     tally.imported++;tally.localChanged=true;log('iCloud copy: brought in '+rel+' from iCloud Drive');
-    }catch(error){report(error);}
+    if(!entry.isFile()||!isNote(full)||known.has(fold(rel)))continue;
+    try{found.add({rel,full,size:(await fs.stat(full)).size});}catch{}
    }
   };
   await walk(target,0);
+  return found;
  }
+ /** The one new file in iCloud Drive with this content (size and SHA-256), or null (none, or more than one). */
+ async function sameAs(fp,fresh){
+  const hits=[];
+  for(const item of fresh){if(item.size!==fp.size)continue;try{item.sha256??=await hashFile(item.full);}catch{continue;}if(item.sha256===fp.sha256)hits.push(item);}
+  return hits.length===1?hits[0]:null;
+ }
+ /** A copy that went from its place to a new one with the same content was moved or renamed in iCloud Drive (often with
+  * its folder): move the original to the same place in the NoteMind folder, rather than recycling it and bringing it in again. */
+ async function follow(name,entry,item,state,tally,fresh){
+  const source=entry.source,destination=path.join(notesFolder,item.rel);
+  if(!inside(destination,notesFolder)||!wanted(destination)||exists(destination))return false;
+  try{
+   await fs.mkdir(path.dirname(destination),{recursive:true});await fs.rename(source,destination);
+   if(path.extname(source).toLowerCase()==='.md'){const from=markdownFolders(source),to=markdownFolders(destination);for(let i=0;i<from.length;i++){const a=path.join(path.dirname(source),from[i]),b=path.join(path.dirname(destination),to[i]);if(exists(a)&&!exists(b))await fs.rename(a,b);}}
+  }catch(error){report(error);return false;}
+  delete state.copies[name];setEntry(state,item.rel,{source:destination,fp:await fingerprint(destination,item.full)});delete state.missing?.[name];
+  fresh.delete(item);conflicts.delete(source);fileErrors.delete(source);tally.localChanged=true;
+  log('iCloud copy: '+name+' was moved in iCloud Drive to '+item.rel+'; moved the Notepad there too');
+  return true;
+ }
+
+ /** Copies this computer synced that are gone from iCloud Drive were deleted elsewhere: recycle their originals when unchanged
+  * here (changed ones are copied out again) and gone for MISSING_MS over MISSING_PASSES passes (held until then). One whose
+  * content turns up under a new name was moved instead. Not while iCloud Drive/NoteMind itself is missing, not for one open in
+  * NoteMind (it waits until closed), and none at all when too many go within RECYCLE_WINDOW_MS (counting those already recycled)
+  * or every synced copy is gone: iCloud can make files look missing. */
+ async function recycleDeleted(state,tally,hold,fresh){
+  if(!exists(target))return;
+  const time=now(),recent=(Array.isArray(state.recycled)?state.recycled:[]).filter(at=>Number.isFinite(at)&&time-at>=0&&time-at<RECYCLE_WINDOW_MS);
+  const seen=state.missing&&typeof state.missing==='object'?state.missing:{};
+  state.recycled=recent;state.missing={};
+  const gone=[];let synced=0;
+  for(const [name,entry]of Object.entries(state.copies)){
+   const source=entry?.source,fp=syncedFp(entry);
+   if(typeof source!=='string'||!fp)continue;
+   synced++;
+   if(!exists(source)||!matches(name,entry)||!wanted(source)||remoteState(path.join(target,name))!=='gone')continue;
+   try{if(await changedSince(source,fp,'mtime'))continue;}catch(error){report(error);continue;}
+   const item=await sameAs(fp,fresh);
+   if(openState(source)){hold.add(fold(source));if(item)fresh.delete(item);continue;}   // moved or not, it waits until closed
+   if(item&&await follow(name,entry,item,state,tally,fresh))continue;
+   gone.push([name,source]);
+  }
+  if(!gone.length||!trash)return;
+  const ready=[];
+  for(const [name,source]of gone){
+   const before=seen[name],mark={since:Number.isFinite(before?.since)&&before.since<=time?before.since:time,passes:(Number.isFinite(before?.passes)?before.passes:0)+1};
+   state.missing[name]=mark;
+   if(mark.passes>=MISSING_PASSES&&time-mark.since>=MISSING_MS)ready.push([name,source]);
+   else{hold.add(fold(source));if(mark.passes===1)log('iCloud copy: '+name+' is missing from iCloud Drive; its Notepad goes to the '+BIN+' if it stays missing');}
+  }
+  const count=gone.length+recent.length;
+  if(count>RECYCLE_LIMIT||count>1&&count>(synced+recent.length)*RECYCLE_SHARE||gone.length===synced){
+   log('iCloud copy: '+gone.length+' of '+synced+' synced copies are missing from iCloud Drive'+(recent.length?' ('+recent.length+' more recycled in the last hour)':'')+'; none of their Notepads were moved to the '+BIN+' (too many at once)');
+   for(const [,source]of gone){hold.add(fold(source));missing.add(source);}
+   return;
+  }
+  for(const [name,source]of ready){
+   try{await recycle(source);delete state.copies[name];delete state.missing[name];recent.push(time);tally.trashed++;tally.localChanged=true;conflicts.delete(source);fileErrors.delete(source);log('iCloud copy: '+name+' was deleted from iCloud Drive; moved the Notepad to the '+BIN);}
+   catch(error){hold.add(fold(source));fileErrors.add(source);report(error);}
+  }
+ }
+
+ /** Notepads that appear in iCloud Drive/NoteMind and this computer never synced come into the NoteMind folder at the same
+  * place. A Notepad already here under that name is synced instead (both kept when they differ). */
+ async function importNew(state,tally,addSource,fresh){
+  for(const {rel,full}of fresh){
+   if(keyOf(state,rel))continue;
+   const destination=path.join(notesFolder,rel);
+   if(!inside(destination,notesFolder)||!wanted(destination))continue;
+   if(exists(destination)){addSource(destination);continue;}
+   try{
+    await copyOne(full,destination,true);await carrySidecars(full,destination);
+    setEntry(state,rel,{source:destination,fp:await fingerprint(destination,full)});
+    tally.imported++;tally.localChanged=true;log('iCloud copy: brought in '+rel+' from iCloud Drive');
+   }catch(error){report(error);}
+  }
+ }
+
+ /** Is the place a Notepad was in still there? A drive unplugged or a share offline is not a deletion. */
+ const reachable=source=>reported.has(fold(path.resolve(source)))||exists(path.dirname(source))||inside(path.resolve(source),notesFolder)&&exists(notesFolder);
 
  /** The full pass: deletions made elsewhere, Notepads new in iCloud Drive, then each Notepad here (the NoteMind folder and
   * every one synced before) both ways; copies whose Notepad is gone here are removed; then (on the catch-up) the drafts. */
@@ -345,14 +473,18 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
    await walk(notesFolder,0);
    try{found.push(...await registeredFiles());}catch(error){report(error);}
    await clearStaleTemporaries(target);
-   const state=readState(),sources=new Set(found.map(file=>path.resolve(file))),hold=new Set();
-   for(const {source}of Object.values(state.copies))if(typeof source==='string'&&exists(source)&&wanted(source))sources.add(source);
-   await recycleDeleted(state,tally,hold);
-   await importNew(state,tally,sources);
-   await syncFiles([...sources].filter(file=>!hold.has(file)&&exists(file)),state,tally);
+   const state=readState(),sources=new Map(),hold=new Set();
+   const addSource=file=>{const abs=path.resolve(file),key=fold(abs);if(!sources.has(key))sources.set(key,abs);};
+   for(const {source}of Object.values(state.copies))if(typeof source==='string'&&exists(source)&&wanted(source))addSource(source);
+   for(const file of found)addSource(file);
+   const fresh=await scanNew(state);
+   await recycleDeleted(state,tally,hold,fresh);
+   await importNew(state,tally,addSource,fresh);
+   await syncFiles([...sources].filter(([key,file])=>!hold.has(key)&&exists(file)).map(([,file])=>file),state,tally);
    for(const [name,entry]of Object.entries(state.copies)){
     const source=entry?.source;
-    if(typeof entry?.draft==='string'||typeof source==='string'&&exists(source)&&copyName(source)===name)continue;
+    if(typeof entry?.draft==='string'||typeof source==='string'&&exists(source)&&matches(name,entry))continue;
+    if(typeof source==='string'&&!exists(source)&&!reachable(source))continue;   // its folder or drive is not here now: keep the copy
     try{
      const fp=syncedFp(entry),copy=path.join(target,name);
      // Deleted here but changed in iCloud Drive since: keep the copy; the next pass brings it in as a Notepad again.
@@ -360,6 +492,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
      await removeCopy(name);delete state.copies[name];tally.removed++;
     }catch(error){report(error);}
    }
+   reported.clear();
    if(withDrafts){const fromDrafts=await copyDrafts(state);tally.copied+=fromDrafts.copied;tally.removed+=fromDrafts.removed;}
    await finish(state,tally);
    return counts(tally);
@@ -468,6 +601,9 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   if(enabled)return sweep();
  }
 
+ /** NoteMind deleted this Notepad: its copy is removed on the next pass even when its folder is gone too. */
+ const deleted=file=>{if(typeof file==='string'&&file)reported.add(fold(path.resolve(file)));};
+
  /** A save's result passes through: a saved Notepad's path is noted for syncing. */
  const afterSave=result=>{if(result&&typeof result.path==='string')saved(result.path);return result;};
 
@@ -487,13 +623,13 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   }
   for(const file of fileErrors)files[file]={state:'error',message:'Could not sync this file with iCloud Drive.'};
   for(const file of missing)files[file]={state:'error',message:'Missing from iCloud Drive. Kept here, because many Notepads went missing at once.'};
-  for(const [file,name]of conflicts)files[file]={...files[file],state:'conflict',message:'Changed here and in iCloud Drive. The iCloud version was kept as “'+name+'”.'};
+  for(const [file,message]of conflicts)files[file]={...files[file],state:'conflict',message};
   for(const file of [...pending.keys(),...inFlight.keys()])files[file]={state:'syncing'};
   for(const id of draftErrors)drafts[id]={state:'error',message:'Could not copy this draft to iCloud Drive.'};
   return {enabled:true,files,drafts,draftsPending:!!draftTimer||draftsInFlight>0,draftsFailed:draftFailures>DRAFT_RETRIES};
  }
 
- return {status,saved,afterSave,libraryChanged,sweep,check,focused,syncDrafts,flush,setEnabled,isEnabled:()=>enabled,isAvailable:available,copyName,wanted,target,dispose:()=>{disposed=true;timers.clearTimeout(draftTimer);draftTimer=null;stopWatching();}};
+ return {status,saved,afterSave,deleted,libraryChanged,sweep,check,focused,syncDrafts,flush,setEnabled,isEnabled:()=>enabled,isAvailable:available,copyName,wanted,target,dispose:()=>{disposed=true;timers.clearTimeout(draftTimer);draftTimer=null;stopWatching();}};
 }
 
-module.exports={createICloudCopy,iCloudDriveRoot,libraryDrafts,draftFileName,WORKING_FOLDERS,DRAFTS_FOLDER,POLL_MS};
+module.exports={createICloudCopy,iCloudDriveRoot,libraryDrafts,draftFileName,WORKING_FOLDERS,DRAFTS_FOLDER,POLL_MS,MISSING_MS,DEFER_LIMIT};

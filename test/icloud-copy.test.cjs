@@ -1,23 +1,24 @@
 'use strict';
 // Sync Notepads with iCloud Drive (src/icloud-copy.cjs), against temporary folders standing in for the home folder and iCloud Drive.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {createICloudCopy,iCloudDriveRoot,libraryDrafts,draftFileName}=require('../src/icloud-copy.cjs');
+const {createICloudCopy,iCloudDriveRoot,libraryDrafts,draftFileName,MISSING_MS,DEFER_LIMIT}=require('../src/icloud-copy.cjs');
 const {NotesStore}=require('../src/notes-store.cjs');
 const {sidecarFolder}=require('../src/markdown-files.cjs');
 
-/** `open(file)` stands in for NoteMind's open tabs; the Recycle Bin is a folder (trashed lists what went there); pulled lists the reloads asked for. */
+/** `open(file)` stands in for NoteMind's open tabs; the Recycle Bin is a folder (trashed lists what went there); pulled lists the reloads asked for;
+ * downloads lists the evicted copies iCloud was asked for; `advance(ms)` moves the clock on. */
 function setup({enabled=true,drafts,open=()=>null,recycle=true,...options}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-icloud-')),home=path.join(root,'home'),notes=path.join(home,'Documents','NoteMind'),cloud=path.join(home,'Library','Mobile Documents','com~apple~CloudDocs'),data=path.join(root,'data');
  for(const dir of [notes,cloud,data])fs.mkdirSync(dir,{recursive:true});
  const prefsFile=path.join(data,'icloud-copy.json'),stateFile=path.join(data,'icloud-copy-state.json');
  if(enabled)fs.writeFileSync(prefsFile,JSON.stringify({enabled:true}));
  const timers=[],fake={setTimeout:(fn)=>{const t={fn,unref(){}};timers.push(t);return t;},clearTimeout:t=>{const i=timers.indexOf(t);if(i>=0)timers.splice(i,1);}};
- const logs=[],trashed=[],pulled=[],bin=path.join(root,'Bin'),store=new NotesStore(path.join(data,'notes-library'),path.join(data,'note-recovery'));
+ const logs=[],trashed=[],pulled=[],downloads=[],clock={now:Date.now()},bin=path.join(root,'Bin'),store=new NotesStore(path.join(data,'notes-library'),path.join(data,'note-recovery'));
  const trash=async file=>{fs.mkdirSync(bin,{recursive:true});fs.renameSync(file,path.join(bin,trashed.length+' '+path.basename(file)));trashed.push(file);};
- const copy=createICloudCopy({home,notesFolder:notes,target:path.join(cloud,'NoteMind'),iCloudRoot:cloud,prefsFile,stateFile,drafts:drafts?()=>drafts(store):()=>libraryDrafts(store),openState:file=>open(file),trash:recycle?trash:null,onPulled:file=>pulled.push(file),log:m=>logs.push(m),timers:fake,...options});
+ const copy=createICloudCopy({home,notesFolder:notes,target:path.join(cloud,'NoteMind'),iCloudRoot:cloud,prefsFile,stateFile,drafts:drafts?()=>drafts(store):()=>libraryDrafts(store),openState:file=>open(file),trash:recycle?trash:null,onPulled:file=>pulled.push(file),log:m=>logs.push(m),timers:fake,now:()=>clock.now,download:file=>downloads.push(file),...options});
  const write=(file,text='x',time)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);if(time)fs.utimesSync(file,time,time);return file;};
  const runTimers=async()=>{while(timers.length)timers.shift().fn();await copy.flush();};
- return {root,home,notes,cloud,target:path.join(cloud,'NoteMind'),data,prefsFile,stateFile,copy,write,timers,runTimers,logs,store,trashed,pulled};
+ return {root,home,notes,cloud,target:path.join(cloud,'NoteMind'),data,prefsFile,stateFile,copy,write,timers,runTimers,logs,store,trashed,pulled,downloads,advance:ms=>{clock.now+=ms;}};
 }
 const read=file=>fs.readFileSync(file,'utf8');
 /** What a pass copied out and removed (it also counts what came back, came in, was recycled and kept both). */
@@ -234,6 +235,8 @@ test('copy status tracks the source filename independently from its neighbours',
 const at=day=>new Date(Date.UTC(2026,10,day,9));
 const none={copied:0,removed:0,pulled:0,imported:0,trashed:0,conflicts:0};
 /** n synced Notepads, A.nm, B.nm, ... (more than a few, so one or two deletions elsewhere are not "too many"). */
+/** A copy that went missing is only taken as deleted once it stays missing: look, wait ten minutes, look again. */
+async function settled(t){const first=await t.copy.check();t.advance(MISSING_MS);const second=await t.copy.check();return {first,second};}
 async function synced(t,n){const files=[];for(let i=0;i<n;i++)files.push(t.write(path.join(t.notes,String.fromCharCode(65+i)+'.nm'),'note '+i,at(1)));await t.copy.sweep();return files;}
 
 test('a copy edited on another computer comes back into its unchanged original, keeping its time, and nothing goes back and forth',async()=>{
@@ -326,7 +329,8 @@ test('a copy deleted on another computer sends its unchanged original, and a Mar
  await t.copy.sweep();
  fs.rmSync(path.join(t.target,'Trip.md'));fs.rmSync(path.join(t.target,sidecarFolder(md)),{recursive:true});
  fs.rmSync(path.join(t.target,'B.nm'));t.write(files[1],'changed here since',at(2));
- const result=await t.copy.check();
+ const {first,second:result}=await settled(t);
+ assert.equal(first.trashed,0,'not on the first look');
  assert.equal(result.trashed,1);
  assert.deepEqual(t.trashed,[md,folder],'moved to the Recycle Bin, never deleted');
  assert.equal(fs.existsSync(md),false);
@@ -378,18 +382,20 @@ test('a copy iCloud has evicted (".Name.ext.icloud") counts as present: kept, no
  assert.equal(fs.existsSync(files[0]),true);
  assert.equal(fs.existsSync(path.join(t.target,'A.nm')),false,'the placeholder is left for iCloud to bring back');
  fs.rmSync(path.join(t.target,'.A.nm.icloud'));
- assert.equal((await t.copy.check()).trashed,1,'gone for real: recycled');
+ assert.equal((await settled(t)).second.trashed,1,'gone for real: recycled');
 });
 
-test('state from before two-way sync (no fingerprints) never brings anything back or recycles: the first pass makes the originals the baseline',async()=>{
+test('state from before two-way sync (no fingerprints) never brings anything back or recycles: a differing copy is kept beside, the same one becomes the baseline',async()=>{
  const t=setup();
  const a=t.write(path.join(t.notes,'A.nm'),'here',at(1)),b=t.write(path.join(t.notes,'B.nm'),'b',at(1)),c=t.write(path.join(t.notes,'C.nm'),'c',at(1));
  t.write(path.join(t.target,'A.nm'),'different in iCloud Drive',at(2));t.write(path.join(t.target,'C.nm'),'c',at(1));
  fs.writeFileSync(t.stateFile,JSON.stringify({copies:{'A.nm':{source:a},'B.nm':{source:b},'C.nm':{source:c}}}));
  const result=await t.copy.check();
- assert.equal(result.pulled,0);assert.equal(result.trashed,0);assert.equal(result.conflicts,0);
+ assert.equal(result.pulled,0);assert.equal(result.trashed,0);assert.equal(result.conflicts,1);
  assert.equal(read(a),'here');
- assert.equal(read(path.join(t.target,'A.nm')),'here','the original wins, as before');
+ assert.equal(read(path.join(t.target,'A.nm')),'here','the original keeps its name');
+ assert.equal(read(path.join(t.notes,'A (iCloud).nm')),'different in iCloud Drive','what another computer may have edited is kept beside it, never lost');
+ assert.equal(read(path.join(t.target,'A (iCloud).nm')),'different in iCloud Drive');
  assert.equal(read(path.join(t.target,'B.nm')),'b','a missing copy is made again, not taken as deleted');
  assert.ok(Object.values(JSON.parse(read(t.stateFile)).copies).every(entry=>entry.fp?.sha256),'each entry now has a fingerprint');
  t.write(path.join(t.target,'C.nm'),'edited on the Mac',at(3));
@@ -424,4 +430,172 @@ test('changes elsewhere are noticed by watching the folder (after it settles), o
  t.copy.dispose();
  assert.equal(watchers[1].closed,true);assert.equal(t.timers.length,0);
  watchers[1].listener('change','A.nm');assert.equal(t.timers.length,0,'disposed: events are ignored');
+});
+
+// Regressions from the two-way sync review.
+const caseless=(()=>{const probe=path.join(os.tmpdir(),'notemind-Case-'+process.pid);fs.writeFileSync(probe,'');try{return fs.existsSync(probe.toLowerCase().replace(os.tmpdir().toLowerCase(),os.tmpdir()));}finally{fs.rmSync(probe,{force:true});}})();
+const entries=t=>JSON.parse(read(t.stateFile)).copies;
+
+test('updating from 1.4 (entries without fingerprints): a copy that differs is kept beside the Notepad, so another computer\'s edits are never pushed over',async()=>{
+ const t=setup(),file=t.write(path.join(t.notes,'Plan.nm'),'edited on this PC before updating',at(1));
+ t.write(path.join(t.target,'Plan.nm'),'edited on the Mac',at(2));
+ fs.writeFileSync(t.stateFile,JSON.stringify({copies:{'Plan.nm':{source:file}}}));
+ const result=await t.copy.check();
+ assert.equal(result.conflicts,1);assert.equal(result.pulled,0);
+ assert.equal(read(file),'edited on this PC before updating');
+ assert.equal(read(path.join(t.notes,'Plan (iCloud).nm')),'edited on the Mac','the Mac\'s version is kept beside it');
+ assert.equal(read(path.join(t.target,'Plan (iCloud).nm')),'edited on the Mac','and stays in iCloud Drive for the Mac');
+ assert.deepEqual(await t.copy.check(),none,'from then on a baseline: nothing more');
+});
+
+test('names that differ only in case are one Notepad on Mac and Windows: one entry, no conflict, the copy follows a case-only rename',{skip:!caseless&&'needs a case-insensitive file system'},async()=>{
+ let registered=[];
+ const t=setup({platform:'darwin',registeredFiles:async()=>registered});
+ const file=t.write(path.join(t.notes,'Week.nm'),'w',at(1));
+ await t.copy.sweep();
+ registered=[path.join(t.notes,'WEEK.NM')];
+ assert.deepEqual(await t.copy.check(),none,'the library\'s spelling of the same file is the same Notepad');
+ const lower=path.join(t.notes,'week.nm');fs.renameSync(file,path.join(t.notes,'tmp.nm'));fs.renameSync(path.join(t.notes,'tmp.nm'),lower);
+ registered=[lower];
+ const result=await t.copy.check();
+ assert.equal(result.conflicts,0);assert.equal(result.trashed,0);assert.equal(result.removed,0);
+ assert.deepEqual(Object.keys(entries(t)),['week.nm'],'one entry, never a second for the same file');
+ assert.deepEqual(fs.readdirSync(t.target),['week.nm'],'the copy is renamed too');
+ assert.deepEqual(list(t.notes),['week.nm'],'no conflict copy');
+ assert.deepEqual(await t.copy.check(),none);
+});
+
+test('when both sides changed to the same content, nothing is kept twice: that content is the new baseline',async()=>{
+ const t=setup(),file=t.write(path.join(t.notes,'Same.nm'),'base',at(1)),copy=path.join(t.target,'Same.nm');
+ await t.copy.sweep();
+ t.write(file,'the same edit',at(2));t.write(copy,'the same edit',at(3));
+ assert.deepEqual(await t.copy.check(),none);
+ assert.deepEqual(list(t.notes),['Same.nm']);
+ assert.equal(t.copy.status().files[file].state,undefined);
+ t.write(copy,'edited on the Mac',at(4));
+ assert.equal((await t.copy.check()).pulled,1,'and later changes come back');
+});
+
+test('deletions elsewhere are counted over an hour, not per pass, and a copy must stay missing for ten minutes and two looks',async()=>{
+ const t=setup(),files=await synced(t,10);
+ fs.rmSync(path.join(t.target,'A.nm'));
+ assert.equal((await t.copy.check()).trashed,0);
+ assert.equal((await t.copy.check()).trashed,0,'two looks at once are not ten minutes');
+ assert.equal(fs.existsSync(path.join(t.target,'A.nm')),false,'nor is it copied back while it waits');
+ t.advance(MISSING_MS);
+ assert.equal((await t.copy.check()).trashed,1);
+ fs.rmSync(path.join(t.target,'B.nm'));
+ const back=fs.readFileSync(path.join(t.target,'C.nm'));fs.rmSync(path.join(t.target,'C.nm'));
+ await t.copy.check();
+ fs.writeFileSync(path.join(t.target,'C.nm'),back);fs.utimesSync(path.join(t.target,'C.nm'),at(1),at(1));
+ t.advance(MISSING_MS);
+ assert.equal((await t.copy.check()).trashed,1,'B, gone for ten minutes; C came back, so it is kept');
+ assert.equal(fs.existsSync(files[2]),true);
+ fs.rmSync(path.join(t.target,'D.nm'));
+ const {second}=await settled(t);
+ assert.equal(second.trashed,0,'a third within the hour is too many, even one pass at a time');
+ assert.equal(fs.existsSync(files[3]),true);
+ assert.ok(t.logs.some(line=>/1 of 8 synced copies are missing.*2 more recycled in the last hour.*none/.test(line)),t.logs.join('\n'));
+ t.advance(3600000);
+ assert.equal((await t.copy.check()).trashed,1,'an hour on, it goes');
+ assert.deepEqual(t.trashed,[files[0],files[1],files[3]]);
+});
+
+test('a folder renamed in iCloud Drive moves its Notepads here too, instead of recycling them and bringing them in again',async()=>{
+ const t=setup(),files=await synced(t,6);
+ const rome=t.write(path.join(t.notes,'Trips','Rome.nm'),'rome',at(1)),paris=t.write(path.join(t.notes,'Trips','Paris.md'),'# Paris',at(1));
+ t.write(path.join(t.notes,'Trips',sidecarFolder(paris),'map.png'),'PNG');
+ await t.copy.sweep();
+ fs.renameSync(path.join(t.target,'Trips'),path.join(t.target,'Travel'));
+ const result=await t.copy.check();
+ assert.equal(result.trashed,0);assert.equal(result.imported,0);assert.equal(result.conflicts,0);
+ assert.deepEqual(t.trashed,[]);
+ assert.equal(fs.existsSync(rome),false);
+ assert.equal(read(path.join(t.notes,'Travel','Rome.nm')),'rome');
+ assert.equal(read(path.join(t.notes,'Travel','Paris.md')),'# Paris');
+ assert.equal(read(path.join(t.notes,'Travel',sidecarFolder(paris),'map.png')),'PNG','a Markdown Notepad\'s folder moves with it');
+ assert.ok(Object.keys(entries(t)).includes(path.join('Travel','Rome.nm')));
+ assert.ok(!Object.keys(entries(t)).some(name=>name.startsWith('Trips')));
+ assert.deepEqual(await t.copy.check(),none,'settled');
+ assert.equal(files.length,6);
+});
+
+test('a copy evicted from this Mac is downloaded before a change here goes out, never written over; after a few tries the change is kept beside',async()=>{
+ const t=setup(),files=await synced(t,6),copy=path.join(t.target,'A.nm'),placeholder=path.join(t.target,'.A.nm.icloud');
+ fs.rmSync(copy);t.write(placeholder,'placeholder');
+ t.write(files[0],'edited here',at(2));
+ assert.deepEqual(await t.copy.check(),none);
+ assert.deepEqual(t.downloads,[copy],'iCloud is asked for the copy');
+ assert.equal(fs.existsSync(copy),false,'nothing is written over a copy this Mac cannot see');
+ t.write(copy,'note 0',at(1));fs.rmSync(placeholder);
+ assert.equal((await t.copy.check()).copied,1,'once it is here and unchanged, the change goes out');
+ assert.equal(read(copy),'edited here');
+ const u=setup(),more=await synced(u,6),other=path.join(u.target,'A.nm');
+ fs.rmSync(other);u.write(path.join(u.target,'.A.nm.icloud'),'placeholder');
+ u.write(more[0],'edited here',at(2));
+ for(let i=0;i<DEFER_LIMIT;i++)assert.deepEqual(await u.copy.check(),none);
+ assert.equal(u.downloads.length,DEFER_LIMIT);
+ assert.equal((await u.copy.check()).conflicts,1,'still not here: the change is kept beside instead');
+ assert.equal(read(path.join(u.notes,'A (this computer).nm')),'edited here');
+ assert.equal(read(path.join(u.target,'A (this computer).nm')),'edited here');
+ assert.equal(fs.existsSync(other),false,'the evicted copy is still never written over');
+ assert.equal(u.copy.status().files[more[0]].state,'conflict');
+ fs.rmSync(path.join(u.target,'.A.nm.icloud'));u.write(other,'edited on the Mac',at(3));
+ assert.equal((await u.copy.check()).pulled,1,'when it comes down, the iCloud version takes the name');
+ assert.equal(read(more[0]),'edited on the Mac');
+});
+
+test('a save that lands while a copy is being brought back wins: the original is checked again under the save lock, and the iCloud version is kept beside',async()=>{
+ let during=()=>{};const locked=[];
+ const t=setup({lock:async(file,job)=>{locked.push(file);during(file);return job();}});
+ const file=t.write(path.join(t.notes,'Week.nm'),'v1',at(1)),copy=path.join(t.target,'Week.nm');
+ await t.copy.sweep();
+ t.write(copy,'from the Mac',at(2));
+ during=f=>fs.writeFileSync(f,'saved meanwhile');
+ const result=await t.copy.check();
+ assert.deepEqual(locked,[file],'the per-file lock saving uses is taken');
+ assert.equal(result.pulled,0);assert.equal(result.conflicts,1);
+ assert.equal(read(file),'saved meanwhile','the save is never overwritten');
+ assert.equal(read(path.join(t.notes,'Week (iCloud).nm')),'from the Mac');
+ assert.equal(read(copy),'saved meanwhile');
+ assert.deepEqual(t.pulled,[]);
+ assert.deepEqual(list(t.notes),['Week (iCloud).nm','Week.nm'],'no temporary left');
+ let state=null;
+ const u=setup({open:()=>state,lock:async(f,job)=>{state='dirty';return job();}});
+ const other=u.write(path.join(u.notes,'Open.nm'),'v1',at(1));
+ await u.copy.sweep();
+ u.write(path.join(u.target,'Open.nm'),'from the Mac',at(2));
+ assert.equal((await u.copy.check()).conflicts,1,'unsaved edits that appear meanwhile count too');
+ assert.equal(read(other),'v1');
+});
+
+test('a Notepad on a drive that is not here (unplugged, offline share) is not taken as deleted: its copy stays; one NoteMind deleted is removed',async()=>{
+ const t=setup(),drive=path.join(t.root,'Drive'),file=t.write(path.join(drive,'Notes','Far.nm'),'far',at(1));
+ t.copy.saved(file);await t.runTimers();
+ const name=t.copy.copyName(file),copy=path.join(t.target,name);
+ assert.equal(read(copy),'far');
+ fs.renameSync(drive,path.join(t.root,'Away'));
+ assert.equal((await t.copy.check()).removed,0);
+ assert.equal(read(copy),'far','kept: on other computers this would recycle the Notepad');
+ assert.ok(Object.keys(entries(t)).includes(name));
+ fs.renameSync(path.join(t.root,'Away'),drive);
+ assert.deepEqual(await t.copy.check(),none,'back again: nothing to do');
+ fs.rmSync(drive,{recursive:true});t.copy.deleted(file);
+ assert.equal((await t.copy.check()).removed,1,'deleted in NoteMind: the copy goes even with its folder');
+ assert.equal(fs.existsSync(copy),false);
+});
+
+test('two Notepads that would share a copy name get their own: the second is "Name (2)"',async()=>{
+ const t=setup();
+ const inNotes=t.write(path.join(t.notes,'Desktop','Idea.md'),'in the NoteMind folder',at(1)),onDesk=t.write(path.join(t.home,'Desktop','Idea.md'),'on the Desktop',at(1));
+ t.copy.saved(inNotes);await t.runTimers();
+ t.copy.saved(onDesk);await t.runTimers();
+ assert.equal(read(path.join(t.target,'Desktop','Idea.md')),'in the NoteMind folder');
+ assert.equal(read(path.join(t.target,'Desktop','Idea (2).md')),'on the Desktop');
+ assert.deepEqual(await t.copy.sweep(),none,'stable: no conflicts, nothing brought in, nothing copied');
+ assert.deepEqual(list(t.notes),['Desktop/Idea.md']);
+ t.write(onDesk,'edited on the Desktop',at(2));t.copy.saved(onDesk);await t.runTimers();
+ assert.equal(read(path.join(t.target,'Desktop','Idea (2).md')),'edited on the Desktop');
+ assert.equal(read(path.join(t.target,'Desktop','Idea.md')),'in the NoteMind folder','each keeps its own copy');
+ assert.equal(Object.keys(entries(t)).length,2);
 });
