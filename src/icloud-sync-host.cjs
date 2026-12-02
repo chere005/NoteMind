@@ -14,20 +14,41 @@ const WORKING_FOLDERS=new Set(['asset sources','backups','devices','image search
 const VISIT_LIMIT=20000,DEPTH_LIMIT=10,COMPANION_FILES=1000;
 const markdownFolders=file=>{const {sidecarFolder,legacyFolder}=require('./markdown-files.cjs');return [sidecarFolder(file),legacyFolder(file)];};
 const localError=(message,code)=>Object.assign(Error(message),{code});
+const LINK_TEXT_BYTES=8*1024*1024;
+/** Ask iCloud to bring an evicted file back to this Mac (best effort; Windows downloads on access). */
+function requestDownload(file,platform){
+ if(platform!=='darwin')return;
+ try{const child=require('node:child_process').spawn('brctl',['download',file],{stdio:'ignore'});child.on('error',()=>{});child.unref();}catch{}
+}
+/** The picture folders beside a Markdown Notepad its writing links to ("Trip-1a2b.assets/x.png"), as folder names. */
+function linkedFolders(text){
+ const out=new Set();
+ let links=[];try{links=require('./markdown-files.cjs').references(text);}catch{return [];}
+ for(const url of links){
+  if(typeof url!=='string'||/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(url))continue;
+  let decoded;try{decoded=decodeURIComponent(url.split(/[?#]/)[0]);}catch{continue;}
+  const parts=decoded.replace(/^(?:\.\/)+/,'').split('/');
+  if(parts.length>1&&/\.assets$/i.test(parts[0])&&!parts[0].startsWith('.')&&!/[\\:]/.test(parts[0]))out.add(parts[0]);
+ }
+ return [...out];
+}
 
 /**
  * `lock(file, job)` runs job under the per-file lock saving takes; `openState(file)` is 'dirty' (unsaved edits), 'clean' or null;
- * `trash(file)` deletes a Notepad the way NoteMind does (Recently Deleted, Recycle Bin / Trash); `deletedItems()` lists Recently
+ * `trash(file)` deletes a Notepad the way NoteMind does (Recently Deleted, Recycle Bin / Trash); `discard(file)` moves a picture a
+ * revision no longer has to the Recycle Bin / Trash (without it, the file is removed); `download(file)` asks iCloud Drive for an
+ * evicted picture; `deletedItems()` lists Recently
  * Deleted ({path, deletedAt}); `readFacts(file)` gives a Notepad's {text, meta, id, kind} for the web reader's list; `onPulled(file)`
  * is told when a Notepad open without edits was rewritten (its tab reloads); `onNotify(what)` after a pass changed Notepads here.
  */
-function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>job(),openState=()=>null,trash=null,deletedItems=async()=>[],readFacts=null,onPulled=()=>{},onNotify=()=>{},log=()=>{}}){
+function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>job(),openState=()=>null,trash=null,discard=null,download=requestDownload,deletedItems=async()=>[],readFacts=null,onPulled=()=>{},onNotify=()=>{},log=()=>{}}){
  if(!notesFolder)throw Error('iCloud sync needs the NoteMind folder.');
  const fold=platform==='darwin'||platform==='win32'?name=>String(name).normalize('NFC').toLowerCase():name=>String(name);
  const names=new Map();   // key → name, from the last list and every change since
  const abs=name=>path.join(notesFolder,...name.split('/'));
  const nameOf=key=>{const name=names.get(key);if(!name)throw localError('This Notepad is not in the NoteMind folder.','GONE');return name;};
  const exists=file=>fsSync.existsSync(file);
+ const drop=file=>discard?Promise.resolve(discard(file)).catch(error=>{if(exists(file))throw error;}):fs.rm(file,{force:true});
 
  /** A name this folder can hold and lists again: no hidden parts, no picture folder, not one of NoteMind's working folders. */
  function localName(name){
@@ -46,20 +67,34 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   throw Error('No free name for '+name);
  }
 
- /** The files of a Markdown Notepad's picture folders, as {rel (beside the Notepad), file}. */
- async function companionFiles(name){
+ /**
+  * The files of a Markdown Notepad's picture folders, as {rel (beside the Notepad), file}: the folders named for it and any other
+  * picture folder beside it its writing links to (one left under an old name by a rename in Finder or Explorer). A picture iCloud
+  * Drive's Optimize Storage moved off this Mac (".x.png.icloud") makes the whole Notepad unavailable until it downloads, so a
+  * revision never goes up without it.
+  */
+ async function companionFiles(name,text=null){
   if(!/\.md$/i.test(name))return [];
-  const file=abs(name),dir=path.dirname(file),out=[];
+  const file=abs(name),dir=path.dirname(file),out=[],evicted=[];
+  if(text==null)try{const stat=await fs.stat(file);if(stat.size<=LINK_TEXT_BYTES)text=await fs.readFile(file,'utf8');}catch(error){if(error.code!=='ENOENT')throw error;}
   const walk=async(folder,rel,depth)=>{
-   let entries;try{entries=await fs.readdir(folder,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return;throw error;}
+   let entries;try{entries=await fs.readdir(folder,{withFileTypes:true});}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return;throw error;}
    for(const entry of entries){
+    const placeholder=/^\.(.+)\.icloud$/.exec(entry.name);
+    if(placeholder&&!entry.isDirectory()){if(!exists(path.join(folder,placeholder[1])))evicted.push(path.join(folder,placeholder[1]));continue;}
     if(entry.name.startsWith('.')||/\.tmp$/i.test(entry.name))continue;
     const full=path.join(folder,entry.name),inner=rel+'/'+entry.name;
     if(entry.isDirectory()){if(depth<DEPTH_LIMIT)await walk(full,inner,depth+1);}
     else if(entry.isFile()){out.push({rel:inner,file:full});if(out.length>COMPANION_FILES)throw Error(name+' has too many pictures to sync.');}
    }
   };
-  for(const folder of new Set(markdownFolders(file)))await walk(path.join(dir,folder),folder,0);
+  const folders=new Map();
+  for(const folder of [...markdownFolders(file),...(text==null?[]:linkedFolders(text))])if(!folders.has(fold(folder)))folders.set(fold(folder),folder);
+  for(const folder of folders.values())await walk(path.join(dir,folder),folder,0);
+  if(evicted.length){
+   for(const picture of evicted)try{download(picture,platform);}catch{}
+   throw localError('Pictures of '+name+' are not downloaded from iCloud Drive yet.','UNAVAILABLE');
+  }
   return out.sort((a,b)=>a.rel<b.rel?-1:a.rel>b.rel?1:0);
  }
 
@@ -73,7 +108,8 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   const name=nameOf(key);
   const bytes=new Uint8Array(await fs.readFile(abs(name)));
   const companions=[];
-  for(const {rel,file} of await companionFiles(name))companions.push({rel,bytes:new Uint8Array(await fs.readFile(file))});
+  const text=/\.md$/i.test(name)&&bytes.length<=LINK_TEXT_BYTES?Buffer.from(bytes).toString('utf8'):null;
+  for(const {rel,file} of await companionFiles(name,text))companions.push({rel,bytes:new Uint8Array(await fs.readFile(file))});
   return {bytes,companions};
  }
 
@@ -92,7 +128,7 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    keep.add(fold(rel));
    await writeWhole(target,bytes);
   }
-  for(const {rel,file} of await companionFiles(name))if(!keep.has(fold(rel)))await fs.rm(file,{force:true});
+  for(const {rel,file} of await companionFiles(name))if(!keep.has(fold(rel)))await drop(file);
  }
 
  async function list(){
@@ -156,7 +192,7 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    else{await writeWhole(abs(target),payload.bytes);await fs.rm(file,{force:true});}
    await writeCompanions(target,payload.companions);
    const written=new Set((payload.companions||[]).map(c=>fold(path.join(path.dirname(abs(target)),...c.rel.split('/')))));
-   for(const {file:picture} of old)if(!written.has(fold(picture)))await fs.rm(picture,{force:true});
+   for(const {file:picture} of old)if(!written.has(fold(picture))&&exists(picture))await drop(picture);
    if(/\.md$/i.test(from))for(const folder of new Set(markdownFolders(file)))await fs.rmdir(path.join(path.dirname(file),folder)).catch(()=>{});   // only when left empty
   });
   names.delete(key);names.set(fold(target),target);
@@ -174,7 +210,11 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    if(!exists(file))throw localError(from+' is not here any more.','LOCAL_CHANGED');
    const to=abs(target);
    await fs.mkdir(path.dirname(to),{recursive:true});
-   const folders=/\.md$/i.test(from)?markdownFolders(file).map((folder,i)=>[path.join(path.dirname(file),folder),path.join(path.dirname(to),markdownFolders(to)[i])]):[];
+   // Its picture folders follow it, except one its writing links to by name (renamed in Finder or Explorer elsewhere): moving
+   // that one would break the links.
+   let linked=new Set();
+   if(/\.md$/i.test(from))try{const stat=await fs.stat(file);if(stat.size<=LINK_TEXT_BYTES)linked=new Set(linkedFolders(await fs.readFile(file,'utf8')).map(fold));}catch{}
+   const folders=/\.md$/i.test(from)?markdownFolders(file).map((folder,i)=>[folder,path.join(path.dirname(file),folder),path.join(path.dirname(to),markdownFolders(to)[i])]).filter(([folder])=>!linked.has(fold(folder))).map(([,a,b])=>[a,b]):[];
    await fs.rename(file,to);
    for(const [a,b] of folders)if(exists(a)&&(!exists(b)||fold(a)===fold(b)&&a!==b))await fs.rename(a,b).catch(error=>log('picture folder of '+target+': '+error.message));
   });

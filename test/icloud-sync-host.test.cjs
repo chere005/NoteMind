@@ -4,7 +4,7 @@
 // does) kept the same through one fake CloudKit (test/icloud-fake-cloud.cjs), including a rename in case only on disk. Then the
 // service (src/icloud-sync-service.cjs) as 1.6.0 left a computer, and the iCloud Drive copy waiting while sync is on.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {createSync}=require('../src/icloud-sync.cjs');
+const {createSync,parseSyncIndex,SYNC_INDEX}=require('../src/icloud-sync.cjs');
 const {createSyncHost,digest,jsonStore}=require('../src/icloud-sync-host.cjs');
 const {createSyncService}=require('../src/icloud-sync-service.cjs');
 const {createICloudCopy}=require('../src/icloud-copy.cjs');
@@ -25,11 +25,12 @@ function tree(root){
 
 /** One computer: a real NoteMind folder, NoteMind's delete standing in as a move into a recycle folder. */
 function computer(t,cloud,name,{platform='win32',open=new Map(),legacyRemove=[]}={}){
- const notes=folder(t,name+'-notes'),data=folder(t,name+'-data'),bin=folder(t,name+'-bin'),deleted=[];
+ const notes=folder(t,name+'-notes'),data=folder(t,name+'-data'),bin=folder(t,name+'-bin'),deleted=[],discarded=[],downloads=[];
  const trash=async file=>{const target=path.join(bin,path.basename(file)+'-'+deleted.length);fs.renameSync(file,target);deleted.push({path:file,deletedAt:new Date().toISOString(),saved:target});};
- const host=createSyncHost({notesFolder:notes,platform,trash,openState:file=>open.get(file)??null,deletedItems:async()=>deleted});
+ const discard=async file=>{fs.renameSync(file,path.join(bin,'picture-'+discarded.length+'-'+path.basename(file)));discarded.push(path.relative(notes,file).split(path.sep).join('/'));};
+ const host=createSyncHost({notesFolder:notes,platform,trash,discard,download:file=>downloads.push(file),openState:file=>open.get(file)??null,deletedItems:async()=>deleted});
  const sync=createSync({host,cloud,store:jsonStore(path.join(data,'icloud-sync-state.json')),digest,device:name,legacyRemove});
- return {notes,data,bin,deleted,host,sync,open,trash};
+ return {notes,data,bin,deleted,discarded,downloads,host,sync,open,trash};
 }
 
 test('a Notepad is a .nm, .wm, .md, .txt or .py in the NoteMind folder: not hidden files, temporaries, picture folders or NoteMind\'s working folders',async t=>{
@@ -128,6 +129,60 @@ test('two computers\' NoteMind folders: new, edited, renamed in case only on dis
  assert.deepEqual(tree(mac.notes),tree(pc.notes));
  assert.equal(fs.readdirSync(pc.notes).filter(n=>/^IDEAS/.test(n)).length,2);
  // Nothing left to do on either side.
+ for(const side of [mac,pc]){const quiet=await side.sync.run();assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
+});
+
+test('a picture iCloud Drive moved off this Mac (".x.png.icloud") holds its Markdown Notepad back whole: nothing goes up without it, and nothing is removed elsewhere',async t=>{
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+ const sidecar=sidecarFolder(path.join(mac.notes,'Trip.md'));
+ write(mac.notes,'Trip.md','![x]('+sidecar+'/x.png) ![y]('+sidecar+'/y.png)');
+ write(mac.notes,sidecar+'/x.png','PNG-X');write(mac.notes,sidecar+'/y.png','PNG-Y');
+ assert.deepEqual((await mac.sync.run()).errors,[]);
+ assert.deepEqual((await pc.sync.run()).errors,[]);
+ // Optimize Storage evicts y.png on the Mac, and the writing changes there too.
+ fs.renameSync(path.join(mac.notes,sidecar,'y.png'),path.join(mac.notes,sidecar,'.y.png.icloud'));
+ fs.writeFileSync(path.join(mac.notes,'Trip.md'),'![x]('+sidecar+'/x.png) ![y]('+sidecar+'/y.png) edited');
+ const held=await mac.sync.run();
+ assert.equal(held.sent,0,'nothing goes up while a picture is not here');
+ assert.deepEqual(held.errors,[]);
+ assert.deepEqual(mac.downloads,[path.join(mac.notes,sidecar,'y.png')],'iCloud Drive is asked for the picture');
+ assert.deepEqual((await pc.sync.run()).errors,[]);
+ assert.equal(read(pc.notes,sidecar+'/y.png'),'PNG-Y','the other computer keeps the picture');
+ assert.deepEqual(pc.discarded,[]);
+ // Back on the Mac: the edit goes up with both pictures.
+ fs.rmSync(path.join(mac.notes,sidecar,'.y.png.icloud'));write(mac.notes,sidecar+'/y.png','PNG-Y');
+ assert.equal((await mac.sync.run()).sent,1);
+ await pc.sync.run();
+ assert.match(read(pc.notes,'Trip.md'),/edited$/);
+ assert.equal(read(pc.notes,sidecar+'/y.png'),'PNG-Y');
+ // A picture removed in a later revision goes to the Recycle Bin / Trash on the other computer, never deleted outright.
+ fs.rmSync(path.join(mac.notes,sidecar,'x.png'));
+ assert.equal((await mac.sync.run()).sent,1);
+ await pc.sync.run();
+ assert.equal(read(pc.notes,sidecar+'/x.png'),null);
+ assert.deepEqual(pc.discarded,[sidecar+'/x.png']);
+});
+
+test('a Markdown Notepad renamed in Finder or Explorer keeps the pictures its writing links to on every computer',async t=>{
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+ const sidecar=sidecarFolder(path.join(mac.notes,'Trip.md'));
+ write(mac.notes,'Trip.md','![x]('+sidecar+'/x.png)');
+ write(mac.notes,sidecar+'/x.png','PNG');
+ await mac.sync.run();await pc.sync.run();
+ fs.renameSync(path.join(mac.notes,'Trip.md'),path.join(mac.notes,'Trip 2024.md'));
+ const renamed=await mac.sync.run();
+ assert.deepEqual(renamed.errors,[]);
+ assert.equal(renamed.sent,1);
+ const entry=[...parseSyncIndex(cloud.record(SYNC_INDEX).fields.files).values()].find(e=>!e.deleted);
+ assert.equal(entry.name,'Trip 2024.md');
+ assert.deepEqual(entry.companions.map(c=>c[0]),[sidecar+'/x.png'],'the linked picture folder travels under its own name');
+ assert.deepEqual((await pc.sync.run()).errors,[]);
+ assert.equal(read(pc.notes,'Trip.md'),null);
+ assert.equal(read(pc.notes,'Trip 2024.md'),'![x]('+sidecar+'/x.png)');
+ assert.equal(read(pc.notes,sidecar+'/x.png'),'PNG','the picture the Notepad links to is still there');
+ assert.deepEqual(pc.discarded,[]);
  for(const side of [mac,pc]){const quiet=await side.sync.run();assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
 });
 

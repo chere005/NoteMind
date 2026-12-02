@@ -69,7 +69,7 @@ app.on('will-quit',()=>icloudCopy.dispose());
 const icloudSync=require('./icloud-sync-service.cjs').createSyncService({
  notesFolder,dataDirectory:app.getPath('userData'),config:require('./icloud-web.cjs').CLOUD,icon:path.join(__dirname,'icon.png'),log:syncLog,
  host:{
-  lock:syncLock,openState:openFileState,trash:syncTrash,onPulled:syncPulled,deletedItems:()=>notesStore.deleted(),
+  lock:syncLock,openState:openFileState,trash:syncTrash,discard:file=>shell.trashItem(file),onPulled:syncPulled,deletedItems:()=>notesStore.deleted(),
   readFacts:async file=>{const ext=path.extname(file).toLowerCase();if(ext==='.nm'||ext==='.wm'){const doc=(await require('./archive-codec.cjs').inspectFile(file,{files:'metadata'})).doc||{};return {text:doc.text,meta:{...(doc.meta||{}),id:doc.id,kind:doc.kind}};}return {text:(await require('./read-limited.cjs').readLimited(file,4*1024*1024,'This file is too large.')).toString('utf8'),meta:{kind:ext.slice(1)}};},
  },
  openReader:()=>{void shell.openExternal('https://seancheren.com/MindSuite/#notemind').catch(()=>{});},

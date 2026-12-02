@@ -411,6 +411,60 @@ test('a Notepad open with unsaved edits is never written over, and one open at a
  assert.deepEqual(pc.names(),['A.md','C2.md','D.md']);
 });
 
+test('deleted elsewhere but written here, with pictures: the pictures go back up with it, so every computer can bring it down',async()=>{
+ const cloud=createFakeCloud();
+ const mac=computer(cloud,'Mac'),pc=computer(cloud,'PC'),laptop=computer(cloud,'Laptop');
+ mac.add('Trip.md','![a](trip-1.assets/a.png)',[['trip-1.assets/a.png','PNG-A']]);
+ await mac.sync.run();await pc.sync.run();
+ mac.del('Trip.md');pc.write('Trip.md','![a](trip-1.assets/a.png) edited on the PC');
+ await mac.sync.run();   // the tombstone drops the picture's record
+ assert.deepEqual((await pc.sync.run()).errors,[]);
+ const entry=[...index(cloud).values()].find(e=>!e.deleted);
+ assert.ok(cloud.record(entry.companions[0][1]),'the picture is in iCloud again');
+ for(const side of [mac,laptop]){
+  assert.deepEqual((await side.sync.run()).errors,[]);
+  assert.equal(side.text('Trip.md'),'![a](trip-1.assets/a.png) edited on the PC');
+  assert.deepEqual(side.files.get('trip.md').companions.map(c=>[c.rel,textOf(c.bytes)]),[['trip-1.assets/a.png','PNG-A']]);
+ }
+});
+
+test('a picture not downloaded here holds its Notepad back: no error, nothing sent, nothing taken as deleted',async()=>{
+ const cloud=createFakeCloud();
+ const mac=computer(cloud,'Mac'),pc=computer(cloud,'PC');
+ mac.add('Trip.md','t',[['trip-1.assets/a.png','PNG-A']]);mac.add('Other.md','o');
+ await mac.sync.run();await pc.sync.run();
+ const {fingerprint,read}=mac.host,away=Object.assign(Error('Pictures of Trip.md are not downloaded from iCloud Drive yet.'),{code:'UNAVAILABLE'});
+ mac.host.fingerprint=async k=>{if(k==='trip.md')throw away;return fingerprint(k);};
+ mac.host.read=async k=>{if(k==='trip.md')throw away;return read(k);};
+ mac.write('Trip.md','t, edited');
+ mac.add('New.md','new',[['new-1.assets/b.png','PNG-B']]);
+ const original=mac.host.read;mac.host.read=async k=>{if(k==='new.md')throw away;return original(k);};
+ const held=await mac.sync.run();
+ assert.deepEqual(held.errors,[]);
+ assert.equal(held.sent+held.removed,0);
+ await pc.sync.run();
+ assert.equal(pc.text('Trip.md'),'t');
+ assert.deepEqual(pc.names(),['Other.md','Trip.md']);
+ mac.host.fingerprint=fingerprint;mac.host.read=read;
+ assert.equal((await mac.sync.run()).sent,2);
+ await pc.sync.run();
+ assert.deepEqual(pc.names(),['New.md','Other.md','Trip.md']);
+ assert.equal(pc.text('Trip.md'),'t, edited');
+});
+
+test('first sync with two Notepads of the same writing here: the one with the cloud Notepad\'s name is adopted, the other is its own',async()=>{
+ const cloud=createFakeCloud();
+ const mac=computer(cloud,'Mac'),pc=computer(cloud,'PC');
+ mac.add('X.md','same');
+ await mac.sync.run();
+ pc.add('X copy.md','same');pc.add('X.md','same');
+ assert.deepEqual((await pc.sync.run()).errors,[]);
+ assert.deepEqual(pc.names(),['X copy.md','X.md'],'nothing renamed here');
+ assert.deepEqual([...index(cloud).values()].map(e=>e.name).sort(),['X copy.md','X.md']);
+ await mac.sync.run();
+ assert.deepEqual(mac.names(),['X copy.md','X.md']);
+});
+
 test('the same Notepad on two computers before either synced (say from the iCloud Drive copy) is one Notepad, not two',async()=>{
  const cloud=createFakeCloud();
  const mac=computer(cloud,'Mac'),pc=computer(cloud,'PC');

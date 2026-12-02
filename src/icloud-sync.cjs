@@ -318,9 +318,13 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    const doc=locals.get(key);
    if(!doc)return {present:false,missing:true};
    if(doc.unavailable)return {present:false,unavailable:true};
-   const fingerprint=await host.fingerprint(key);
-   if(known&&fingerprint!=null&&fingerprint===known.fingerprint)return {present:true,doc,fingerprint,hash:known.content,changed:false,nameChanged:doc.name!==known.local};
-   const payload=await host.read(key);
+   // A picture not downloaded here (iCloud Drive's Optimize Storage): the Notepad waits whole, never goes up without it.
+   let fingerprint,payload;
+   try{
+    fingerprint=await host.fingerprint(key);
+    if(known&&fingerprint!=null&&fingerprint===known.fingerprint)return {present:true,doc,fingerprint,hash:known.content,changed:false,nameChanged:doc.name!==known.local};
+    payload=await host.read(key);
+   }catch(error){if(error?.code==='UNAVAILABLE')return {present:false,unavailable:true};throw error;}
    const hash=await hashOf(payload);
    return {present:true,doc,fingerprint,payload,hash,changed:!known||hash!==known.content,nameChanged:!known||doc.name!==known.local};
   }
@@ -338,7 +342,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
   for(const [key,doc] of locals){
    if(doc.unavailable||state.keys[key])continue;
    try{const payload=await host.read(key);if(isEmpty(payload))continue;const described=await describe(payload);unmapped.push({key,doc,hash:described.content,sha:described.sha});}
-   catch(error){fail(doc.name,error);}
+   catch(error){if(error?.code==='UNAVAILABLE')log(doc.name+': '+error.message);else fail(doc.name,error);}
   }
   // Synced Notepads this computer no longer lists. One whose writing is a new file's was renamed or moved here (in NoteMind, Explorer
   // or Finder): it keeps its id. A Markdown Notepad renamed in NoteMind gets its picture folder's metadata rewritten under the new
@@ -370,10 +374,14 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
   const work=new Set(Object.keys(state.docs));
   // A Notepad here with exactly the writing of one iCloud already has (synced from here before under a state since lost, or the
   // same file on another computer, say through the iCloud Drive copy) is that Notepad, not a new one: adopted, nothing sent twice.
+  // The one with its name when several have that writing ("X.md" and "X copy.md"); by writing alone only when one does.
+  const folded=name=>host.fold?host.fold(name):name;
   for(const [syncId,entry] of index.entries){
    if(state.docs[syncId]||entry.deleted||!entry.content)continue;
-   const at=unmapped.findIndex(item=>item.hash===entry.content);
-   if(at<0)continue;
+   const same=unmapped.filter(item=>item.hash===entry.content);
+   const pick=same.find(item=>folded(item.doc.name)===folded(entry.name))??(same.length===1?same[0]:null);
+   if(!pick)continue;
+   const at=unmapped.indexOf(pick);
    const [{key,doc,hash}]=unmapped.splice(at,1);
    state.docs[syncId]={key,local:doc.name,name:doc.name,record:entry.record,tag:null,revision:entry.revision,content:hash,remoteContent:entry.content,fingerprint:null,adopting:true,seen:now()};
    state.keys[key]=syncId;
@@ -595,8 +603,11 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    const name=local.doc.name;
    const revision=(remote?.revision??known.revision??0)+1;
    const built=await recordsFor({syncId,record:known.record,name,revision,payload,key:known.key});
+   // Only the record this one replaces vouches for a picture in iCloud: one this computer last saw may since have been dropped
+   // elsewhere (the Notepad deleted, or that picture removed), and a revision must never list a picture iCloud lacks.
+   const there=new Set((remote&&!remote.deleted?remote.companions:[]).map(c=>c[1]));
+   for(const picture of built.pictures)if(!there.has(picture.recordName))await cloud.save(picture,{mode:'force',...pass()});
    const have=new Set([...(known.companions||[]),...(remote?.companions||[])].map(c=>c[1]));
-   for(const picture of built.pictures)if(!have.has(picture.recordName))await cloud.save(picture,{mode:'force',...pass()});
    const tag=await cloud.save(built.record,remote?{mode,tag:remote.tag,...pass()}:{mode:'create',...pass()});
    const keep=new Set(built.companions.map(c=>c[1]));
    Object.assign(known,{local:name,name,tag,revision,content:built.content,remoteContent:built.content,fingerprint:local.fingerprint??await fingerprintOf(known.key),
