@@ -499,7 +499,9 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
  async function facts(key,payload){
   const name=nameOf(key);
   if(readFacts)return readFacts(abs(name));
-  return {text:/\.(md|txt|py)$/i.test(name)?Buffer.from(payload.bytes).toString('utf8'):'',meta:{kind:name.slice(name.lastIndexOf('.')+1).toLowerCase()}};
+  const kind=name.slice(name.lastIndexOf('.')+1).toLowerCase(),text=/\.(md|txt|py)$/i.test(name)?Buffer.from(payload.bytes).toString('utf8'):'';
+  if(kind==='md'){const parsed=require('./markdown-metadata.cjs').parse(text);return {text:parsed.text,meta:{...parsed.meta,id:parsed.id,kind}};}
+  return {text,meta:{kind}};
  }
 
  return {list,fingerprint,read,create,replace,rename,renamed,identity,remove,facts,notify:what=>onNotify(what),fileOf:abs,fold,localName};

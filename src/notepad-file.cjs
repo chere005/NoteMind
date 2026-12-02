@@ -13,7 +13,7 @@ async function writeNotepadFile(doc,{kind='notepad',extra={}}={},target,{hooks={
  const metadata=[],entries=[],index=Object.create(null);let total=0;
  const add=(name,bytes)=>{metadata.push(bytes);validateEntry(name,bytes);total+=bytes.length;if(total>TOTAL_BYTES)throw Error('This Notepad is too large. Use fewer or smaller images.');index[name]={bytes:bytes.length,sha256:hash(bytes)};entries.push({name,data:bytes});};
  try{
-  check();add('document.md',utf8(doc.text));
+  check();doc=require('./notepad-format.cjs').toArchive(doc);add('document.md',utf8(doc.text));
   const assets=Object.entries(doc.assets||{}),extras=Object.entries(extra);if(assets.length+extras.length+1>9999)throw Error('Too many archive entries.');
   for(const[name,value]of assets){
    check();if(!assetName(name))throw Error('Invalid image path: '+name);

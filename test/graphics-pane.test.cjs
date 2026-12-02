@@ -53,8 +53,8 @@ test('library recovery and Markdown exports preserve pane metadata and preview-s
   const registered = await store.draft(original), recovered = await store.loadDraft(registered.id);
   assert.deepEqual(recovered.meta.graphicsPanes, original.meta.graphicsPanes);
   const file = path.join(root, 'Export.md'), saved = await markdown.prepare(recovered, file);
-  await fs.writeFile(file, saved.text);
-  const reopened = await markdown.read(file, saved.text), canonical = markdown.canonical(reopened);
+  await fs.writeFile(file, markdown.fileText(saved));
+  const reopened = await markdown.read(file, markdown.fileText(saved)), canonical = markdown.canonical(reopened);
   for (const doc of [reopened, canonical]) {
     const preview = markdown.references(doc.text)[0];
     assert.equal(doc.meta.graphicsPanes[preview].version, 1);

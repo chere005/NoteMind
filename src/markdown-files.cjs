@@ -53,7 +53,9 @@ function sidecarFolder(file){const name=path.basename(file),stem=legacyFolder(fi
 async function read(file,text){
  const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0,metadata={};
  for(const folder of [sidecarFolder(file),legacyFolder(file)]){try{const input=await require('./read-limited.cjs').readLimited(path.join(base,folder,'notemind.json'),ENTRY_BYTES,'Notepad metadata is too large.'),value=await codec.parseJson(input);if(!value||typeof value!=='object'||Array.isArray(value))continue;if(value.sourceName&&value.sourceName!==path.basename(file))continue;if(folder===legacyFolder(file)&&!value.sourceName){const siblings=await fs.readdir(base);if(siblings.some(name=>name!==path.basename(file)&&/\.md$/i.test(name)&&legacyFolder(name)===folder))break;}metadata=value;break;}catch(error){if(scoped)codec.hasRawAssetScope();}}
- const links=references(text),refs=new Set([...links,...links.map(url=>url+'.json'),...Object.keys(metadata.meta?.attachments||{}),...Object.values(metadata.meta?.attachments||{}).map(i=>i?.thumbnail).filter(Boolean),...(metadata.extraAssets||[])]);
+ // The Markdown is the truth for what the person set (FORMAT.md); notemind.json only adds caches or an older layout's values.
+ const parsed=require('./markdown-metadata.cjs').read(text,metadata.meta||{},{id:metadata.id});text=parsed.text;
+ const links=references(text),refs=new Set([...links,...links.map(url=>url+'.json'),...Object.keys(parsed.meta.attachments||{}),...Object.values(parsed.meta.attachments||{}).map(i=>i?.thumbnail).filter(Boolean),...require('./markdown-metadata.cjs').referencedAssets(parsed.meta),...(metadata.extraAssets||[])]);
  for(const url of refs){if(typeof url!=='string'||/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(url))continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
   try{
    const requested=path.resolve(base,decoded),admitted=await require('./archive-version-source.cjs').linkedAssetPath(requested,{root:base});if(!admitted)continue;const target=admitted.file,name='assets/linked'+path.extname(decoded).toLowerCase().replace(/[^.a-z0-9]/g,''),maximum=/\.json$/i.test(decoded)?GRAPHICS_BYTES:ENTRY_BYTES;
@@ -64,9 +66,13 @@ async function read(file,text){
    else{const bytes=await require('./read-limited.cjs').readLimited(target,maximum,'Linked attachment is too large.');validateEntry(name,bytes);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;}
   }catch(error){if(scoped&&(!error.code||!['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code)))throw error;}
  }
- return {path:file,text,assets,id:metadata.id,title:metadata.title,created:metadata.created,meta:metadata.meta||{}};
+ return {path:file,text,assets,id:parsed.id,title:metadata.title,created:metadata.created,meta:parsed.meta};
 }
-async function writeMetadata(doc,file){await require('./notes-store.cjs').atomic(path.join(path.dirname(file),sidecarFolder(file),'notemind.json'),JSON.stringify({sourceName:path.basename(file),id:doc.id,title:doc.title,created:doc.created,meta:doc.meta,extraAssets:Object.keys(doc.assets||{}).filter(n=>n.endsWith('.json'))}));}
+// A Markdown Notepad's file text: its body with the person's metadata in front matter and {…} attributes.
+const fileText=doc=>require('./markdown-metadata.cjs').serialize(doc.text,doc.meta,{id:doc.id}).text;
+// notemind.json beside the file is only a cache (attachment sizes, pages, previews, search text, the strokes files list)
+// plus a copy of the front matter id, so sync still recognises a moved Notepad by its old folder.
+async function writeMetadata(doc,file){await require('./notes-store.cjs').atomic(path.join(path.dirname(file),sidecarFolder(file),'notemind.json'),JSON.stringify({sourceName:path.basename(file),id:doc.id,title:doc.title,created:doc.created,meta:require('./markdown-metadata.cjs').serialize(doc.text,doc.meta,{id:doc.id}).cache,extraAssets:Object.keys(doc.assets||{}).filter(n=>n.endsWith('.json'))}));}
 async function prepare(doc,file,{metadata=true}={}){const assets={},dir=path.dirname(file),folder=sidecarFolder(file),input={...doc.assets},mapping=await assetMappingAsync(input,async name=>folder+'/'+(await assetHashAsync(input,name)).slice(0,24)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,''));
  if(Object.keys(input).length)await fs.mkdir(path.join(dir,folder),{recursive:true});
  for(const [name,data]of Object.entries(input)){const targetName=mapping[name];await writeAsset(path.join(dir,targetName),data);assets[targetName]=data;}
@@ -82,7 +88,7 @@ async function scopedAssets(run){
  finally{try{await lease.release();await codec.releaseRawAssets(owner);}catch(error){if(!failed&&!['ARCHIVE_RAW_LEASE_LOST','ARCHIVE_RAW_ASSET_MISSING'].includes(error.code))throw error;}}
 }
 async function absent(file){if(await readExisting(file)!==null)throw Object.assign(Error('An item already exists at '+file),{code:'EEXIST'});}
-async function writeDocument(doc,target){await absent(target);const prepared=await prepare(doc,target,{metadata:false});await replaceIfUnchanged(target,Buffer.from(prepared.text),null,{afterCommit:()=>writeMetadata(prepared,target)});return prepared;}
+async function writeDocument(doc,target){await absent(target);const prepared=await prepare(doc,target,{metadata:false});await replaceIfUnchanged(target,Buffer.from(fileText(prepared)),null,{afterCommit:()=>writeMetadata(prepared,target)});return prepared;}
 async function copyInScope(source,target,{duplicate=false,move=false}={}){
  if(duplicate&&/\.(nm|wm)$/i.test(source)&&/\.(nm|wm)$/i.test(target)){
   const bytes=await require('./read-limited.cjs').readLimited(source,200*1024*1024,'The Notepad is too large to duplicate.'),input=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength?bytes:Uint8Array.from(bytes),duplicated=await require('./archive-codec.cjs').duplicateArchiveOwned(input,{id:crypto.randomUUID()});
@@ -100,7 +106,7 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   await absent(target);const prepared=await prepare(doc,target,{metadata:false});let publication;
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&stat.ino===publication.ino&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('./source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   await checkSource();
-  await replaceIfUnchanged(target,Buffer.from(prepared.text),null,{afterCommit:async receipt=>{publication=receipt;if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');await writeMetadata(prepared,target);}});
+  await replaceIfUnchanged(target,Buffer.from(fileText(prepared)),null,{afterCommit:async receipt=>{publication=receipt;if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');await writeMetadata(prepared,target);}});
   if(move){try{await checkSource();if(!await targetOwned())throw Error('The move destination changed outside NoteMind. Both files remain in place.');await checkSource();await fs.unlink(source);}catch(error){try{if(await targetOwned())await fs.unlink(target);}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}}
  });
 }
@@ -124,7 +130,7 @@ async function restoreInScope(saved,target){
  await fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true});
 }
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target)=>scopedAssets(()=>restoreInScope(saved,target));
-module.exports={read,prepare,writeMetadata,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,restore};
+module.exports={read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,restore};
 module.exports.legacyFolder=legacyFolder;
 module.exports.remapMeta=remapMeta;
 module.exports.assetMapping=assetMapping;

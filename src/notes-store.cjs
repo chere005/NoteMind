@@ -62,7 +62,9 @@ class NotesStore {
    const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(doc.text);
    const entry={...previous, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
    if(!doc.path)entry.recoveryRoot=this.recoveryRoot;index.records[id]=entry;
-   return {...doc, id, title:entry.title, meta, created:entry.created};
+   // The library keeps a summary; the open document keeps every value (picture widths, drawing panes, front matter).
+   const full=require('./markdown-metadata.cjs').withDefaults({...(options.meta ?? doc.meta ?? previous.meta ?? {}),tags:meta.tags,pinned:meta.pinned,collapsed:meta.collapsed,attachments:meta.attachments});
+   return {...doc, id, title:entry.title, meta:full, created:entry.created};
  }
  async register(doc, options={}) { return this.transaction(index=>this.registerInIndex(index,doc,options)); }
  async list(filter={}) {

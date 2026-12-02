@@ -2,10 +2,14 @@ const {pack,unpack}=require('./zip.cjs');
 const {createHash,randomUUID}=require('node:crypto');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const {ENTRY_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs');
+const metadata=require('./markdown-metadata.cjs');
+// The person's metadata lives in document.md (FORMAT.md); manifest.meta keeps only rebuildable caches.
+const toArchive=doc=>{const written=metadata.serialize(doc.text,doc.meta);return {...doc,text:written.text,meta:written.cache};};
+const fromArchive=(text,manifest,assets)=>metadata.read(text,manifest?.meta||{},{assetNames:Object.keys(assets)});
 const assetName=name=>/^assets\/[\w./ -]+$/.test(name)&&!name.split('/').some(p=>p==='..'||p==='.'||!p);
 function encode(doc,{kind='notepad',extra={}}={},hooks={}){
  if(!['notepad','drawing','workspace'].includes(kind)||typeof doc.text!=='string')throw Error('Invalid Notepad document.');
- const files={'document.md':Buffer.from(doc.text,'utf8')};
+ doc=toArchive(doc);const files={'document.md':Buffer.from(doc.text,'utf8')};
  for(const [name,value] of Object.entries(doc.assets||{})){if(!assetName(name))throw Error('Invalid image path: '+name);const resolved=hooks.assetBytes?.(name,value);if(resolved!==undefined){if(!(resolved instanceof Uint8Array))throw Error('Invalid raw archive asset.');files[name]=Buffer.from(resolved.buffer,resolved.byteOffset,resolved.byteLength);}else{if(typeof value!=='string')throw Error('Invalid archive asset.');files[name]=Buffer.from(value,'base64');}}
  for(const [name,value] of Object.entries(extra)){if(!['drawing.json','workspace.json','recovery.json'].includes(name))throw Error('Invalid attachment');files[name]=Buffer.from(JSON.stringify(value));}
  return encodeFiles(doc,files,kind,hooks);
@@ -19,7 +23,7 @@ function encodeFiles(doc,files,kind,hooks={}){
 function encodeDrawingOwned(packet){
  if(!packet||typeof packet!=='object'||Object.keys(packet).length!==2||!['graphics','image'].every(key=>Object.hasOwn(packet,key)&&ArrayBuffer.isView(packet[key])&&packet[key].buffer instanceof ArrayBuffer))throw Error('Invalid drawing assets.');
  const graphics=Buffer.from(packet.graphics.buffer,packet.graphics.byteOffset,packet.graphics.byteLength),image=Buffer.from(packet.image.buffer,packet.image.byteOffset,packet.image.byteLength);const geometry=require('./graphics-pane.js');if(!geometry.isBinary(graphics))throw Error('Invalid binary drawing assets.');geometry.validateBinary(graphics);
- const doc={text:'![Drawing](assets/drawing.svg)\n',meta:{graphicsPanes:{'assets/drawing.svg':{version:1}}}},files={'document.md':Buffer.from(doc.text),'assets/drawing.svg':image,'assets/drawing.svg.json':graphics,'drawing.json':Buffer.from(JSON.stringify({sheet:'assets/drawing.svg.json',image:'assets/drawing.svg'}))};return encodeFiles(doc,files,'drawing');
+ const doc=toArchive({text:'![Drawing](assets/drawing.svg)\n',meta:{graphicsPanes:{'assets/drawing.svg':{version:1}}}}),files={'document.md':Buffer.from(doc.text),'assets/drawing.svg':image,'assets/drawing.svg.json':graphics,'drawing.json':Buffer.from(JSON.stringify({sheet:'assets/drawing.svg.json',image:'assets/drawing.svg'}))};return encodeFiles(doc,files,'drawing');
 }
 
 function validatedFiles(bytes){
@@ -37,7 +41,8 @@ function validatedFiles(bytes){
 function decode(bytes,hooks={}){
  const {files,manifest,kind}=validatedFiles(bytes);
  const assets={};for(const [name,value]of Object.entries(files)){if(name.startsWith('assets/')){if(!assetName(name))throw Error('Invalid image path.');assets[name]=hooks.asset?.(name,value,manifest?.files[name]||{bytes:value.length,sha256:hash(value)})??value.toString('base64');}}
- return {text:files['document.md'].toString('utf8'),assets,id:manifest?.id,title:manifest?.title,meta:manifest?.meta||{},created:manifest?.created,kind,files};
+ const parsed=fromArchive(files['document.md'].toString('utf8'),manifest,assets);
+ return {text:parsed.text,assets,id:manifest?.id??parsed.id,title:manifest?.title,meta:parsed.meta,created:manifest?.created,kind,files};
 }
 function duplicateArchiveOwned(bytes,{id}={}){
  if(typeof id!=='string'||!id||id.length>1000)throw Error('Invalid duplicate Notepad identity.');
@@ -45,4 +50,4 @@ function duplicateArchiveOwned(bytes,{id}={}){
  const next=manifest?{...manifest,id,created:now,modified:now}:{format:'notemind',version:1,kind,id,title:'',created:now,modified:now,meta:{},content:'document.md',files:Object.fromEntries(Object.entries(files).map(([name,data])=>[name,{bytes:data.length,sha256:hash(data)}]))};
  const index=Buffer.from(JSON.stringify(next,null,2));if(index.length>ENTRY_BYTES)throw Error('The Notepad manifest is too large.');files['manifest.json']=index;if(Object.values(files).reduce((total,data)=>total+data.length,0)>200*1024*1024)throw Error('The duplicated Notepad exceeds the archive reader size limit.');return pack(files);
 }
-module.exports={encode,decode,encodeDrawingOwned,duplicateArchiveOwned};
+module.exports={encode,decode,encodeDrawingOwned,duplicateArchiveOwned,toArchive,fromArchive};
