@@ -244,30 +244,42 @@ app.on('browser-window-created', (_, w) => {
       // A two-entry horizontal timeline hugs its entries: no full-column frame around a small drawing.
       await open('Intro\n\n```timeline\nlayout: horizontal\n- 2020-02-01: Covid\n- 2026-12-02: Today\n```\n\nAfter');
       check(await svgWidth() < 450 && await oneFrame() && await js(`rich.querySelector('.notemind-graphic').getBoundingClientRect().width<rich.clientWidth-100`), 'a two-entry horizontal timeline hugs its entries: ' + await svgWidth());
-      // A wide timeline (data-wide, scrolls sideways): its frame is the editor's width, so the handle is on screen
-      // unscrolled; dragging it left lays it out narrower than the column, and it no longer scrolls.
-      const wide = 'Intro\n\n```timeline\nlayout: horizontal\n' + Array.from({length: 20}, (_, i) => '- ' + (2000 + i) + ': Entry ' + i + '\n').join('') + '```\n\nAfter';
+      // A timeline whose narrowest layout is wider than the column (data-wide) keeps its own width and scrolls
+      // sideways at full size; its handle is on the visible frame, and dragging it changes nothing (any width it could
+      // write would still scroll).
+      const wide = 'Intro\n\n```timeline\nlayout: horizontal\n' + Array.from({length: 40}, (_, i) => '- ' + (2000 + i) + ': Entry ' + i + '\n').join('') + '```\n\nAfter';
       await open(wide);
-      check(await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await svgWidth() > 1500, 'the wide timeline is drawn at full size: ' + await svgWidth());
+      const wideColumn = await js(`rich.querySelector('.notemind-graphic').getBoundingClientRect().width`), wideLeast = await js(`NoteMindDocument.graphics.minWidthOf(NoteMindDocument.graphics.kinds.timeline,rich.querySelector('.notemind-graphic').getAttribute('data-source'))`);
+      check(wideLeast > wideColumn && await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await svgWidth() > 3000 && await drawScale() === 1, 'the wide timeline is drawn at full size and scrolls: ' + await svgWidth() + ' / ' + wideLeast);
       r = await rect('.notemind-graphic');
       await click(r.x + 100, r.y + r.h / 2);
-      const wideColumn = await js(`rich.querySelector('.notemind-graphic').getBoundingClientRect().width`);
       h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
       check(Math.abs(hx - (r.x + wideColumn)) < 3 && await js(`document.elementFromPoint(${hx},${hy})?.classList.contains('picture-resize-handle')`), 'a selected wide timeline\'s handle is on the visible frame and can be pressed: ' + hx + ' / ' + wideColumn);
       await press(hx, hy);
-      for (let step = 1; step <= 5; step++) await moveHeld(hx - step * 40, hy);
-      await release(hx - 200, hy);
-      const wideSaved = Number((await text()).match(/\nwidth: (\d+)\n/)?.[1]), wideLeast = await js(`NoteMindDocument.graphics.minWidthOf(NoteMindDocument.graphics.kinds.timeline,rich.querySelector('.notemind-graphic').getAttribute('data-source'))`);
-      check(wideSaved === wideLeast && wideLeast > wideColumn && await svgWidth() <= wideColumn + 1 && await oneFrame(), 'twenty entries stop at their narrowest layout, shown within the column: ' + wideSaved + ' / ' + wideColumn);
-      await key('z', ['meta']);
-      await pause(250);
-      check(await text() === wide && await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await svgWidth() > 1500, 'one Undo restores the wide timeline: ' + JSON.stringify(await text()));
-      // Six entries are wider than the column, so they are shown at the column's width; dragging the frame narrower
-      // lays them out at that width with text at its normal size.
+      for (let step = 1; step <= 5; step++) await moveHeld(hx - step * 20, hy);
+      await pause(60);
+      const wideLive = {w: await svgWidth(), scale: await drawScale()};
+      await release(hx - 100, hy);
+      check(wideLive.w > 3000 && wideLive.scale === 1 && await text() === wide && await svgWidth() > 3000 && await drawScale() === 1, 'dragging a timeline that cannot fit the column neither shrinks it nor writes a width: ' + JSON.stringify(wideLive));
+      // Any timeline that can fit the column is laid out at the width it is shown, never shrunk: five entries,
+      // spacing by date, a saved width wider than the column, long vertical ones; and again when the window narrows.
+      const five = 'Intro\n\n```timeline\nlayout: horizontal\n' + Array.from({length: 5}, (_, i) => '- ' + (2000 + i) + ': Entry ' + i + '\n').join('') + '```\n\nAfter';
+      const editorColumn = () => js(`(()=>{const s=getComputedStyle(rich),z=Number(getComputedStyle(rich).zoom)||1;return Math.floor(rich.getBoundingClientRect().width/z-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight));})()`);
+      const atColumn = async name => { const c = await editorColumn(), w = await svgWidth(); check(await drawScale() === 1 && Math.abs(w - c) <= 2 && !await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await oneFrame(), name + ' is laid out at the column, text at its size: ' + w + ' / ' + c); };
+      await open(five); await atColumn('five horizontal entries');
+      await open(five.replace('layout: horizontal\n', 'layout: horizontal\nwidth: 700\n')); await atColumn('a saved width wider than the column');
+      w.setContentSize(820, 800); await pause(400);
+      await atColumn('after the window narrows, the saved width');
+      w.setContentSize(1100, 800); await pause(400);
+      await open('Intro\n\n```timeline\nlayout: horizontal\nscale: time\ntoday: true\n- 2020: Start\n- 2021-02 .. 2022-05: Build\n- 2024: Ship\n```\n\nAfter'); await atColumn('spacing by date');
+      await open('Intro\n\n```timeline\n' + Array.from({length: 40}, (_, i) => '- ' + (2000 + i) + ': Entry number ' + i + ' with a fairly long title to wrap\n').join('') + '```\n\nAfter');
+      check(await drawScale() === 1 && await svgWidth() <= await editorColumn() + 1, 'forty vertical entries are not shrunk: ' + await svgWidth());
+      // Six entries are wider than the column at their natural spacing, so they are laid out at the column's width;
+      // dragging the frame narrower lays them out at that width with text at its normal size.
       const six = 'Intro\n\n```timeline\nlayout: horizontal\n' + Array.from({length: 6}, (_, i) => '- ' + (2000 + i) + ': Entry ' + i + '\n').join('') + '```\n\nAfter';
       await open(six);
       r = await rect('.notemind-graphic');
-      check(await drawScale() < 1 && await oneFrame(), 'six entries are shown at the column width: ' + r.w);
+      await atColumn('six entries');
       await click(r.x + 100, r.y + r.h / 2);
       h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
       await press(hx, hy);
@@ -279,13 +291,16 @@ app.on('browser-window-created', (_, w) => {
 
       // Pictures of the rendered timeline in both appearances.
       const sample = 'Project notes\n\n```timeline\ntitle: NoteMind timeline\ntoday: true\n- 2025-03: First sketch\n  note: Paper prototype\n  icon: ✏️\n- 2025-09-14: Launch\n  note: Shipped 1.0 to everyone who asked for it, with a much longer note that has to wrap onto a second line\n  color: green\n- 2026-01 .. 2026-03: Beta of the next big thing with a very long title that wraps\n  color: #222222\n- 2026-06: Later\n  color: purple\n```\n\n```timeline\nlayout: horizontal\nscale: time\n- 2025-01: Start\n- 2025-02 .. 2025-05: Build\n  color: orange\n- 2025-05-31: Review\n- 2025-09: Ship\n  color: green\nstray line\n```\n\nAfter the timelines.';
+      const wider = 'Five entries, then twelve at their narrowest\n\n```timeline\nlayout: horizontal\n' + Array.from({length: 5}, (_, i) => '- ' + (2000 + i) + '-0' + (i + 1) + ': Entry ' + i + ' title\n  note: A note for entry ' + i + '\n').join('') + '```\n\n```timeline\nlayout: horizontal\nwidth: 160\n' + Array.from({length: 12}, (_, i) => '- 2004-' + String(i + 1).padStart(2, '0') + ': Entry number ' + i + ' long title\n').join('') + '```\n\n```timeline\n- 2020-02-01: Covid\n```\n\nAfter.';
       for (const theme of ['light', 'dark']) {
         nativeTheme.themeSource = theme;
-        await open(sample);
-        await pause(500);
-        const file = path.join(process.env.NOTEMIND_SHOTS || root, 'timeline-' + theme + '.png');
-        fs.writeFileSync(file, (await w.webContents.capturePage()).toPNG());
-        report.pictures.push(file);
+        for (const [name, doc] of [['timeline', sample], ['timeline-fit', wider]]) {
+          await open(doc);
+          await pause(500);
+          const file = path.join(process.env.NOTEMIND_SHOTS || root, name + '-' + theme + '.png');
+          fs.writeFileSync(file, (await w.webContents.capturePage()).toPNG());
+          report.pictures.push(file);
+        }
       }
       nativeTheme.themeSource = 'system';
       report.ok = true;

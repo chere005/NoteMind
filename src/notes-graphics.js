@@ -130,12 +130,13 @@
   event.preventDefault();event.stopPropagation();
   const node=chosen,svg=svgIn(node);if(!svg)return;
   const r=node.getBoundingClientRect(),zoom=Number(getComputedStyle(rich).zoom)||1;if(!(r.width>0&&r.height>0))return;
-  try{handle.setPointerCapture(event.pointerId);}catch{return;}
   const source=sourceOf(node),kind=G.kindOf(node.getAttribute('data-graphic'));
-  // A drag starts from the frame the reader sees (a wide graphic's is the editor's width) and stops at the
-  // narrowest width this graphic can lay itself out in, and at the editor's width (wider would only be shrunk to fit).
-  const parent=node.parentElement,style=getComputedStyle(parent),least=G.minWidthOf(kind,source);
-  const column=Math.floor(parent.getBoundingClientRect().width/zoom-parseFloat(style.paddingLeft||0)-parseFloat(style.paddingRight||0));
+  // A drag starts from the frame the reader sees and stops at the narrowest width this graphic can lay itself out
+  // in, and at the editor's width (wider would only be shrunk or scroll). A timeline whose narrowest layout is wider
+  // than the column already scrolls at its own width; no width the drag could write would show it any better.
+  const least=G.minWidthOf(kind,source),column=columnOf(node);
+  if(kind?.layoutWidth&&least>column)return;
+  try{handle.setPointerCapture(event.pointerId);}catch{return;}
   drag={pointerId:event.pointerId,node,svg,tab:owner,source,x:event.clientX,y:event.clientY,width:r.width/zoom,zoom,ratio:r.width/r.height,wide:node.hasAttribute('data-wide'),least,most:Math.min(G.WIDTH_MAX,Math.max(least,column)),next:null,shown:null,frame:0};
   window.addEventListener('keydown',escape,true);
  };
@@ -162,6 +163,43 @@
   place();
  }
  handle.onpointerup=event=>finish(event,false);handle.onpointercancel=event=>finish(event,true);handle.onlostpointercapture=event=>finish(event,true);
+
+ // ---- Laying a timeline out at the width it is shown ----
+ // The rendered Markdown does not know the editor's width, so a graphic that lays itself out (kind.layoutWidth) is
+ // drawn again here at min(its saved or natural width, the column), text at its normal size, never shrunk by CSS. When
+ // even its narrowest layout is wider than the column it keeps its own width and scrolls sideways (data-wide).
+ // Other kinds are still scaled by CSS. Only the drawing changes; the source, and so the saved file, do not.
+ function columnOf(node){
+  const parent=node.parentElement;if(!parent)return 0;
+  const zoom=Number(getComputedStyle(rich).zoom)||1,style=getComputedStyle(parent),edge=name=>parseFloat(style[name]||0)||0;
+  return Math.floor(parent.getBoundingClientRect().width/zoom-edge('paddingLeft')-edge('paddingRight')-edge('borderLeftWidth')-edge('borderRightWidth'));
+ }
+ const sizes=new Map();
+ function sizesOf(kind,source){
+  let found=sizes.get(source);
+  if(!found){if(sizes.size>200)sizes.clear();found={want:G.renderKind(kind,source,{theme:'auto'}).width,least:G.minWidthOf(kind,source)};sizes.set(source,found);}
+  return found;
+ }
+ const fitted=new WeakMap();
+ function fit(node){
+  const kind=G.kindOf(node.getAttribute('data-graphic'));if(!kind?.layoutWidth||drag?.node===node)return;
+  const source=sourceOf(node),column=columnOf(node);if(!(column>0))return;
+  const key=column+'\n'+source;if(fitted.get(node)===key)return;fitted.set(node,key);
+  const {want,least}=sizesOf(kind,source),width=want<=column?want:least<=column?column:want;
+  if(width>column)node.setAttribute('data-wide','');else node.removeAttribute('data-wide');
+  const svg=svgIn(node),drawn=Number(svg?.getAttribute('viewBox')?.split(/\s+/)[2]);
+  if(svg&&Math.abs(drawn-width)<1)return;
+  let next;
+  try{const t=document.createElement('template');t.innerHTML=G.renderKind(kind,width===want?source:G.withWidth(kind,source,width),{theme:'auto'}).svg;next=t.content.firstElementChild;}catch{return;}
+  if(!next)return;if(svg)svg.replaceWith(next);else node.prepend(next);
+ }
+ function fitAll(){for(const node of rich.querySelectorAll('.notemind-graphic[data-graphic]'))fit(node);}
+ // New blocks are laid out before they are painted (a MutationObserver runs before the next frame); a column that
+ // changes width lays them out again, once per frame.
+ const holdsGraphic=node=>node.nodeType===1&&(node.matches('.notemind-graphic[data-graphic]')||!!node.querySelector('.notemind-graphic[data-graphic]'));
+ new MutationObserver(records=>{if(records.some(record=>[...record.addedNodes].some(holdsGraphic)))fitAll();}).observe(rich,{childList:true,subtree:true});
+ let fitFrame=0;
+ if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(!fitFrame)fitFrame=requestAnimationFrame(()=>{fitFrame=0;fitAll();});}).observe(rich);
 
  // ---- Timeline editor popup ----
  const COLOR_NAMES={'':'Default',blue:'Blue',green:'Green',orange:'Orange',red:'Red',purple:'Purple',teal:'Teal',gray:'Gray'};
@@ -234,5 +272,5 @@
  });}
  editors.timeline=timelineEditor;
 
- window.NoteMindGraphicBlocks={editors,edit,create,insert,replace,items,svgOf,markdownOf,timelineEditor,setWidth,editSize,selected:()=>chosen?.isConnected&&owner===activeTab?chosen:null,select:choose,clear:unchoose};
+ window.NoteMindGraphicBlocks={editors,edit,create,insert,replace,items,svgOf,markdownOf,timelineEditor,setWidth,editSize,fit:fitAll,selected:()=>chosen?.isConnected&&owner===activeTab?chosen:null,select:choose,clear:unchoose};
 })();

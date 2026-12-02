@@ -312,7 +312,7 @@ function svgDocument(width, height, body, { title, desc, theme, scale = 1 }) {
 
 // The layout width: `width` (the block's `width: N`, graphic-blocks.cjs) is the frame the drawing lays itself out in,
 // with text at its normal size; without it the drawing hugs its content. Neither goes below what the layout can fit.
-const MIN_TEXT = 80, NATURAL_VERTICAL = 640, NATURAL_MIN = 320;
+const MIN_TEXT = 80, NATURAL_VERTICAL = 640, NATURAL_MIN = 320; // NATURAL_MIN: horizontal only
 const target = options => Number.isFinite(options.width) && options.width > 0 ? options.width : null;
 // Text measured on at most 400 characters: wider than any room, and cheap for a megabyte title.
 const capped = (text, size, bold) => textWidth(clampChars(text || '', 400).text, size, bold);
@@ -321,9 +321,11 @@ function renderVertical(model, items, options) {
  const pad = 24, gap = 20;
  // The date column is as wide as the longest date label needs, up to 116 (longer ones wrap).
  const dateW = items.length ? Math.min(116, Math.max(40, Math.ceil(Math.max(...items.map(item => capped(whenLabel(item.when, item.entry.date), 13)))))) : 116;
- const dateRight = pad + dateW, axisX = dateRight + 20, textX = axisX + 20, least = Math.max(160, textX + MIN_TEXT + pad);
  const longest = Math.max(0, ...items.map(item => Math.max(capped(item.entry.title, 15, true), capped(item.entry.note, 13))));
- const natural = Math.min(NATURAL_VERTICAL, Math.max(NATURAL_MIN, Math.ceil(textX + longest + pad + 8), Math.ceil(capped(model.title, 20, true) + 2 * pad + 8)));
+ // The text column needs MIN_TEXT to wrap in, or less when every line is shorter than that.
+ const dateRight = pad + dateW, axisX = dateRight + 20, textX = axisX + 20, least = Math.max(160, textX + Math.min(MIN_TEXT, Math.ceil(longest) + 8) + pad);
+ // Natural: as wide as the longest line (or the title) plus margins, never wider than NATURAL_VERTICAL.
+ const natural = Math.min(NATURAL_VERTICAL, Math.max(least, Math.ceil(textX + longest + pad + 8), Math.ceil(capped(model.title, 20, true) + 2 * pad + 8)));
  const W = Math.max(least, Math.round(target(options) ?? natural)), textW = W - pad - textX;
  const today = model.today ? nowTime(options.now) : null;
  let body = '', y = pad;
@@ -399,7 +401,14 @@ function renderVertical(model, items, options) {
 
 const H_PAD = 24, H_SLOT = 150, TODAY_GAP = 40;
 // The narrowest spacing a horizontal layout uses: labels alternate above and below, so each still gets about 56 px (twice the spacing, less 16).
-const minSlot = model => model.scale === 'time' ? 72 : 36;
+// It is also wide enough that every date label shows in full (titles and notes may be shortened, dates never): a
+// label's stretch is at least 1.5 spacings less 8 (an end entry, beside the frame margin or the Today line) with even
+// spacing, and 1.05 spacings less 8 by date (neighbours at least 0.55 spacings apart).
+const DATE_ROOM = 240;
+const minSlot = (model, items = []) => {
+ const date = Math.min(DATE_ROOM, Math.max(0, ...items.map(item => textWidth(whenLabel(item.when, item.entry.date), 12))));
+ return model.scale === 'time' ? Math.max(72, Math.ceil((date + 16) / 1.05)) : Math.max(36, Math.ceil((date + 8) / 1.5));
+};
 // Marker positions for a slot (the spacing per entry) in a frame `width` wide; returns the positions and the width
 // they need, which is more than `width` only when the slot does not fit.
 function horizontalPlace(model, items, k, slot, width) {
@@ -424,21 +433,22 @@ function renderHorizontal(model, items, options) {
  if (want === null) {
   // Natural: today's spacing per entry, as wide as that needs (a long title widens it, up to 720).
   const titleW = model.title ? Math.min(720, Math.ceil(capped(model.title, 20, true) + 2 * pad + 8)) : 0;
+  slot = Math.max(H_SLOT, minSlot(model, items));
   // By date keeps the old 720 so the gaps between dates can show.
   placed = horizontalPlace(model, items, k, slot, Math.max(model.scale === 'time' && n > 1 ? 720 : NATURAL_MIN, titleW, 2 * pad + slot * n + (k >= 0 ? todayGap : 0)));
  } else if (!(model.scale === 'time' && n > 1)) {
   // Even spacing across the frame; below the narrowest spacing the frame grows to fit it.
-  slot = n ? Math.max(minSlot(model), (want - 2 * pad - (k >= 0 ? todayGap : 0)) / n) : slot;
+  slot = n ? Math.max(minSlot(model, items), (want - 2 * pad - (k >= 0 ? todayGap : 0)) / n) : slot;
   placed = horizontalPlace(model, items, k, slot, want);
  } else {
   // By date: the widest spacing (up to the natural one) whose layout fits the frame.
   const fits = s => horizontalPlace(model, items, k, s, want).W <= want;
-  if (fits(minSlot(model))) {
-   slot = largest(minSlot(model), H_SLOT, fits);
+  if (fits(minSlot(model, items))) {
+   slot = largest(minSlot(model, items), H_SLOT, fits);
    placed = horizontalPlace(model, items, k, slot, want);
   } else {
    // Narrower still: the dates' span shrinks until the narrowest spacing fits, centred in the frame.
-   slot = minSlot(model);
+   slot = minSlot(model, items);
    const squeeze = w => horizontalPlace(model, items, k, slot, w).W <= want;
    placed = horizontalPlace(model, items, k, slot, squeeze(1) ? largest(1, Math.floor(want), squeeze) : 1);
    if (placed.W < want) { const shift = (want - placed.W) / 2; placed = { W: want, xs: placed.xs.map(x => x + shift) }; }

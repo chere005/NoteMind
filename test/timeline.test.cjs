@@ -56,7 +56,7 @@ test('SVG escapes every piece of user text',()=>{
 
 test('standalone SVG: transparent, viewBox, system fonts, both colour schemes, no external references',()=>{
  const {svg,width,height}=T.render(T.parse(SPEC),{now:NOW});
- assert.ok(width>=320&&width<640,'a vertical timeline with short lines hugs them: '+width);assert.match(svg,new RegExp('viewBox="0 0 '+width+' '+height+'"'));assert.match(svg,/xmlns="http:\/\/www.w3.org\/2000\/svg"/);
+ assert.ok(width>=T.minWidth(T.parse(SPEC))&&width<640,'a vertical timeline with short lines hugs them: '+width);assert.match(svg,new RegExp('viewBox="0 0 '+width+' '+height+'"'));assert.match(svg,/xmlns="http:\/\/www.w3.org\/2000\/svg"/);
  assert.match(svg,/@media \(prefers-color-scheme: dark\)/);assert.match(svg,/-apple-system/);assert.doesNotMatch(svg,/href|url\(|@import|<image|background/);
  assert.match(svg,/stroke-dasharray/,'today marker is dashed');assert.match(svg,/<rect [^>]*rx="5"/,'ranges are bars');
  assert.doesNotMatch(T.render(T.parse(SPEC),{theme:'light'}).svg,/prefers-color-scheme/);
@@ -106,7 +106,7 @@ test('Word export sees each graphic as a light-theme SVG picture and keeps other
  assert.equal(doc.text.includes('```timeline'),true,'input untouched');
  assert.doesNotMatch(out.text,/```timeline/);assert.match(out.text,/!\[Timeline: NoteMind\]\(assets\/notemind-timeline-\d+\.svg\)/);assert.match(out.text,/> !\[Timeline\]\(assets\/notemind-timeline-\d+\.svg\)/);assert.match(out.text,/```js\nkeep\(\)\n```/);
  const names=Object.keys(out.assets).filter(n=>n!=='assets/notemind-timeline-1.svg');assert.equal(names.length,2);assert.equal(out.assets['assets/notemind-timeline-1.svg'],'x');
- const svg=Buffer.from(out.assets[names[0]],'base64').toString();assert.doesNotMatch(svg,/prefers-color-scheme/);assert.equal(Number(svg.match(/<svg [^>]*? width="([^"]*)"/)[1]),2*T.render(T.parse(SPEC),{now:NOW}).width,'twice the pixels');
+ const svg=names.map(n=>Buffer.from(out.assets[n],'base64').toString()).find(s=>s.includes('aria-label="Timeline: NoteMind"'));assert.doesNotMatch(svg,/prefers-color-scheme/);assert.equal(Number(svg.match(/<svg [^>]*? width="([^"]*)"/)[1]),2*T.render(T.parse(SPEC),{now:NOW}).width,'twice the pixels');
  assert.equal(G.graphicsAsImages(renderer.md,{text:'plain',assets:{}}).text,'plain');
 });
 
@@ -288,7 +288,23 @@ test('the natural size hugs a horizontal timeline; vertical keeps its reading wi
  assert.equal(T.render(T.parse('layout: horizontal\n- 2025: A\n'),{now:NOW}).width,320,'a sensible minimum');
  const twelve=T.render(T.parse('layout: horizontal\n'+Array.from({length:12},(_,i)=>'- '+(2000+i)+': E'+i).join('\n')),{now:NOW});assert.equal(twelve.width,24*2+150*12,'today\'s spacing per entry');
  const long=T.render(T.parse('- 2025: '+'A long title '.repeat(20)+'\n'),{now:NOW});assert.equal(long.width,640);
- const short=T.render(T.parse('- 2025: A\n- 2026: B\n'),{now:NOW});assert.equal(short.width,320,'short lines hug');
+ const short=T.render(T.parse('- 2025: A\n- 2026: B\n'),{now:NOW});assert.ok(short.width<320&&short.width===T.minWidth(T.parse('- 2025: A\n- 2026: B\n')),'short lines hug, no 320 floor: '+short.width);
+ // One short entry: the frame ends a margin after its text, not at a fixed minimum.
+ const one=T.render(T.parse('- 2020-02-01: Covid\n'),{now:NOW}),right=Math.max(...boxes(one.svg).map(b=>b.right));
+ assert.ok(one.width-right<=40,'no empty strip on the right: '+right+' / '+one.width);
+});
+test('the narrowest horizontal layout never shortens a date, only titles and notes',()=>{
+ const texts=svg=>[...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map(m=>m[1].replace(/&amp;/g,'&'));
+ const cases=[
+  'layout: horizontal\n'+Array.from({length:12},(_,i)=>'- 2004-'+String(i+1).padStart(2,'0')+': Entry number '+i+' long title').join('\n'),
+  'layout: horizontal\ntoday: true\n'+Array.from({length:9},(_,i)=>'- 20'+(10+i)+'-03-1'+i+': Event '+i).join('\n'),
+  'layout: horizontal\nscale: time\ntoday: true\n'+Array.from({length:8},(_,i)=>'- 20'+(10+i)+'-0'+(1+i)+'-1'+i+': Event '+i+' with title').join('\n'),
+  'layout: horizontal\n'+Array.from({length:7},(_,i)=>'- 20'+(10+i)+'-01 .. 20'+(11+i)+'-02: R'+i).join('\n')];
+ for(const source of cases){
+  const model=T.parse(source),least=T.minWidth(model,{now:NOW}),d=T.render(model,{now:NOW,width:least}),shown=texts(d.svg);
+  for(const entry of model.entries){const date=T.whenLabel(T.parseWhen(entry.date),entry.date);assert.ok(shown.includes(date),'"'+date+'" is whole at '+least);}
+  assertNoOverlap(d.svg,d.width,'dates at '+least);
+ }
 });
 test('width: N relays out horizontally and vertically, text at its size, height following the content',()=>{
  const sean='layout: horizontal\ntoday: true\n- 2020-02-01: Covid\n- 2026-12-02: Today\n',model=T.parse(sean),least=T.minWidth(model,{now:NOW});
@@ -296,8 +312,8 @@ test('width: N relays out horizontally and vertically, text at its size, height 
  for(const width of [least,200,260,348,500,900,2400]){const d=T.render(model,{now:NOW,width});assert.equal(d.width,Math.max(least,width));assertNoOverlap(d.svg,d.width,'2 at '+width);}
  assert.equal(T.render(model,{now:NOW,width:20}).width,least,'below the minimum draws at the minimum');
  const many=T.parse('layout: horizontal\ntoday: true\n'+Array.from({length:12},(_,i)=>'- '+(2010+i)+'-0'+(1+i%9)+'-1'+i%9+': Event number '+i+' with a long title\n  note: and a fairly long note too').join('\n'));
- const manyLeast=T.minWidth(many,{now:NOW});assert.ok(manyLeast<700,'12 entries fit in '+manyLeast);
- for(const width of [manyLeast,700,1000,1500,2400]){const d=T.render(many,{now:NOW,width});assert.equal(d.width,width);assertNoOverlap(d.svg,d.width,'12 at '+width);}
+ const manyLeast=T.minWidth(many,{now:NOW});assert.ok(manyLeast<800,'12 entries with whole day dates fit in '+manyLeast);
+ for(const width of [manyLeast,800,1000,1500,2400]){const d=T.render(many,{now:NOW,width});assert.equal(d.width,width);assertNoOverlap(d.svg,d.width,'12 at '+width);}
  const timed=T.parse('layout: horizontal\nscale: time\ntoday: true\n- 2020: A first entry\n- 2021: B second\n- 2030: C third one\n- 2030-06: D close by\n'),timedLeast=T.minWidth(timed,{now:NOW});
  for(const width of [timedLeast,400,720,1600]){const d=T.render(timed,{now:NOW,width});assert.equal(d.width,Math.max(timedLeast,width));assertNoOverlap(d.svg,d.width,'by date at '+width);}
  const vertical=T.parse('title: A vertical timeline with a title long enough to wrap\n- 2020: '+'A long title that wraps '.repeat(3)+'\n  note: '+'and a note that wraps too '.repeat(3)+'\n- 2021 .. 2022: Short\n'),vLeast=T.minWidth(vertical);
