@@ -3,6 +3,7 @@ const Turndown=require('turndown');
 const {gfm}=require('turndown-plugin-gfm');
 const {imageSize}=require('image-size');
 const syntax=require('./syntax-highlighter.cjs');
+const graphics=require('./graphic-blocks.cjs');
 function imageDimensions(bytes){try{const size=imageSize(bytes),rotated=size.orientation>=5&&size.orientation<=8,width=rotated?size.height:size.width,height=rotated?size.width:size.height;return Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0&&width<=1000000&&height<=1000000?{width,height}:null;}catch{return null;}}
 const md=new MarkdownIt({html:false,linkify:true,breaks:false,typographer:false,highlight:(text,language)=>syntax.highlight(text,language)});
 // Markdown tables use a safe, attribute-free line break for multiline entries.
@@ -12,6 +13,9 @@ md.inline.ruler.before('emphasis','highlight',(state,silent)=>{const start=state
 md.inline.ruler.before('emphasis','underline',(state,silent)=>{const rest=state.src.slice(state.pos);if(/^<u>/i.test(rest)&&/<\/u>/i.test(rest.slice(3))){if(!silent){state.push('u_open','u',1);(state.notemindUnderlines ||= []).push(state.level);}state.pos+=3;return true;}if(/^<\/u>/i.test(rest)&&state.notemindUnderlines?.at(-1)===state.level){if(!silent){state.notemindUnderlines.pop();state.push('u_close','u',-1);}state.pos+=4;return true;}return false;});
 md.core.ruler.after('inline','tasks',state=>{for(let i=0;i<state.tokens.length;i++){const t=state.tokens[i];if(t.type!=='inline'||state.tokens[i-1]?.type!=='paragraph_open'||state.tokens[i-2]?.type!=='list_item_open')continue;const first=t.children?.[0];if(first?.type!=='text'||!/^\[[ xX]\] /.test(first.content))continue;const checked=first.content[1].toLowerCase()==='x';first.content=first.content.slice(4);const input=new state.Token('task_check','input',0);input.meta={checked};t.children.unshift(input);state.tokens[i-2].attrSet('class','task-item');}});
 md.renderer.rules.task_check=(tokens,index)=>'<input type="checkbox" aria-label="Complete task"'+(tokens[index].meta.checked?' checked':'')+' contenteditable="false"> ';
+// A fence naming a graphic kind (```timeline) renders as that graphic; its source is kept for saving.
+const fenceRule=md.renderer.rules.fence;
+md.renderer.rules.fence=(tokens,index,options,env,self)=>{const t=tokens[index],kind=graphics.kindOf(t.info);return kind?graphics.html(kind,t.content,t.markup,{theme:env.graphicTheme}):fenceRule(tokens,index,options,env,self);};
 // Markdown normalizes destinations; storage keeps the exact owned filename.
 function resolveAssetName(name,...owners){
  if(typeof name!=='string')return null;
@@ -37,12 +41,15 @@ td.addRule('task',{filter:n=>n.nodeName==='INPUT'&&n.getAttribute('type')==='che
 td.addRule('underline',{filter:['u','ins'],replacement:content=>content.trim()?'<u>'+content+'</u>':content});
 td.addRule('strike',{filter:['del','s','strike'],replacement:content=>content.trim()?'~~'+content+'~~':content});
 td.addRule('highlight',{filter:'mark',replacement:content=>'=='+content+'=='});
+const graphicNode=n=>n.nodeType===1&&n.hasAttribute('data-graphic')&&n.hasAttribute('data-source'),graphicMarkdown=(_,n)=>'\n\n'+graphics.markdownOf(n)+'\n\n';td.addRule('graphic',{filter:graphicNode,replacement:graphicMarkdown});
+// A graphic without any text is still a block, never blank.
+const blankGraphic=td.rules.blankRule.replacement;td.rules.blankRule.replacement=(content,n)=>graphicNode(n)?graphicMarkdown(content,n):blankGraphic(content,n);
 td.addRule('editorControls',{filter:n=>n.hasAttribute('data-editor-control'),replacement:()=>''});
 td.addRule('attachment',{filter:n=>n.nodeName==='A'&&n.hasAttribute('data-attachment'),replacement:(_,n)=>'['+(n.getAttribute('data-title')||'Attachment').replace(/[\[\]]/g,'')+']('+md.normalizeLink(n.getAttribute('data-attachment'))+')'});
 td.addRule('tables',{filter:'table',replacement:(_,node)=>{const rows=Array.from(node.querySelectorAll('tr')).filter(row=>row.closest('table')===node).map(row=>Array.from(row.children).filter(n=>['TD','TH'].includes(n.nodeName)).map(n=>td.turndown(n.innerHTML).trim().replace(/ *\n/g,'<br>').replace(/\|/g,'\\|')));if(!rows.length)return '';const width=Math.max(...rows.map(r=>r.length));const line=row=>'| '+Array.from({length:width},(_,i)=>row[i]||'').join(' | ')+' |';return '\n\n'+[line(rows[0]),line(Array(width).fill('---')),...rows.slice(1).map(line)].join('\n')+'\n\n';}});
 const linkOpen=md.renderer.rules.link_open || ((tokens,i,opts,env,self)=>self.renderToken(tokens,i,opts));
 md.renderer.rules.link_open=(tokens,i,opts,env,self)=>{const t=tokens[i],given=t.attrGet('href'),href=resolveAssetName(given,env.assets,env.metadataAttachments?env.meta?.attachments:null)||given;if((Object.hasOwn(env.assets||{},href)&&env.assets[href]||env.metadataAttachments&&Object.hasOwn(env.meta?.attachments||{},href)&&env.meta.attachments[href])&&!mime(href)){const info=env.meta?.attachments?.[href]||{},title=info.title || tokens[i+1]?.content || href.split('/').pop();t.attrSet('data-attachment',href);t.attrSet('data-title',title);t.attrSet('contenteditable','false');t.attrSet('class','attachment-card');const thumbName=resolveAssetName(info.thumbnail,env.assets),thumb=thumbName!==null&&env.assets[thumbName],thumbUrl=thumb&&(env.imageUrl?env.imageUrl(thumbName,thumb,'image/png'):'data:image/png;base64,'+thumb),size=thumb&&env.imageSize?.(thumbName,thumb,'image/png'),dimensions=size?' width="'+size.width+'" height="'+size.height+'"':'';return linkOpen(tokens,i,opts,env,self)+(thumb?'<img alt="PDF preview" data-asset="'+md.utils.escapeHtml(thumbName)+'" src="'+md.utils.escapeHtml(thumbUrl)+'"'+dimensions+(env.imageUrl?' loading="lazy" decoding="async"':'')+'>':'')+'<span class="attachment-label">'+(info.pages?md.utils.escapeHtml(String(info.pages))+' pages · ':'');}return linkOpen(tokens,i,opts,env,self);};
 md.renderer.rules.link_close=(tokens,i,opts,env,self)=>{let depth=1,open;for(let j=i-1;j>=0;j--){if(tokens[j].type==='link_close')depth++;if(tokens[j].type==='link_open'&&!--depth){open=tokens[j];break;}}return (open?.attrGet('data-attachment')?'</span>':'')+'</a>';};
-function render(text,assets={},meta={},imageUrl,imageSize,{metadataAttachments=false}={}){return md.render(text,{assets,meta,imageUrl,imageSize,metadataAttachments});}
+function render(text,assets={},meta={},imageUrl,imageSize,{metadataAttachments=false,graphicTheme}={}){return md.render(text,{assets,meta,imageUrl,imageSize,metadataAttachments,graphicTheme});}
 function toMarkdown(html){return td.turndown(html);}
-module.exports={render,toMarkdown,md,mime,imageDimensions,imageWidth,syntax,resolveAssetName};
+module.exports={render,toMarkdown,md,mime,imageDimensions,imageWidth,syntax,resolveAssetName,graphics};

@@ -16,6 +16,8 @@ function snapshotValue(value,seen){
  for(const key of Object.keys(value))Object.defineProperty(copy,key,{value:snapshotValue(value[key],seen),enumerable:true,writable:true,configurable:true});
  return copy;
 }
+// Graphic blocks (```timeline) go to Word as pictures of their light-theme SVG.
+function graphicsAsPictures(doc){const renderer=require('./document-renderer.cjs');return renderer.graphics.graphicsAsImages(renderer.md,doc);}
 function captureWordDocument(doc){const copy={...doc,assets:{...doc.assets}},seen=new WeakMap();for(const key of Object.keys(copy))if(key!=='assets')copy[key]=snapshotValue(copy[key],seen);return copy;}
 async function write(handle, bytes) {
   let at = 0;
@@ -200,7 +202,7 @@ async function exportWordWithMedia(doc, file, options = {}, services = {}) {
   return require('./word-export-operations.cjs').operations.run(signal=>exportWordOperation(doc,file,{...options,signal},services),options.signal);
 }
 async function exportWordOperation(doc, file, options = {}, services = {}) {
-  const storage = services.storage || require("./archive-codec.cjs"), settings = { ...services, storage, tempRoot: services.tempRoot || os.tmpdir() }, snapshot = captureWordDocument(doc), expected = await (services.guard || require("./guarded-write.cjs")).fingerprintFile(file);
+  const storage = services.storage || require("./archive-codec.cjs"), settings = { ...services, storage, tempRoot: services.tempRoot || os.tmpdir() }, snapshot = graphicsAsPictures(captureWordDocument(doc)), expected = await (services.guard || require("./guarded-write.cjs")).fingerprintFile(file);
   check(options.signal);
   if (storage.hasRawAssetScope()) return exportInScope(snapshot, file, options, settings, expected);
   const owner = require("node:crypto").randomUUID(), lease = await storage.preflightRawAssets([], { owner });
