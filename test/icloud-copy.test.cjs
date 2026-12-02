@@ -323,7 +323,7 @@ test('Drafts from another computer, hidden files, temporaries, placeholders, wor
  assert.deepEqual(list(t.notes),['Rome.md',pictures+'/z.nm'].sort(),'only the Markdown Notepad, which brings its own folder');
 });
 
-test('a copy deleted on another computer sends its unchanged original, and a Markdown file\'s folder, to the Recycle Bin; a changed one is kept and copied again',async()=>{
+test('a copy deleted on another computer sends its unchanged original to the Recycle Bin, never a Markdown file\'s picture folder; a changed one is kept and copied again',async()=>{
  const t=setup(),files=await synced(t,8);
  const md=t.write(path.join(t.notes,'Trip.md'),'# Trip',at(1)),folder=path.join(t.notes,sidecarFolder(md));t.write(path.join(folder,'map.png'),'PNG');
  await t.copy.sweep();
@@ -332,8 +332,9 @@ test('a copy deleted on another computer sends its unchanged original, and a Mar
  const {first,second:result}=await settled(t);
  assert.equal(first.trashed,0,'not on the first look');
  assert.equal(result.trashed,1);
- assert.deepEqual(t.trashed,[md,folder],'moved to the Recycle Bin, never deleted');
+ assert.deepEqual(t.trashed,[md],'the Notepad file moved to the Recycle Bin, never deleted');
  assert.equal(fs.existsSync(md),false);
+ assert.equal(read(path.join(folder,'map.png')),'PNG','its picture folder stays where it is');
  assert.equal(read(path.join(t.target,'B.nm')),'changed here since','changed here: kept and copied again');
  assert.ok(!Object.keys(JSON.parse(read(t.stateFile)).copies).includes('Trip.md'),'forgotten once recycled');
  assert.deepEqual(await t.copy.check(),none);
@@ -513,7 +514,8 @@ test('a folder renamed in iCloud Drive moves its Notepads here too, instead of r
  assert.equal(fs.existsSync(rome),false);
  assert.equal(read(path.join(t.notes,'Travel','Rome.nm')),'rome');
  assert.equal(read(path.join(t.notes,'Travel','Paris.md')),'# Paris');
- assert.equal(read(path.join(t.notes,'Travel',sidecarFolder(paris),'map.png')),'PNG','a Markdown Notepad\'s folder moves with it');
+ assert.equal(read(path.join(t.notes,'Travel',sidecarFolder(paris),'map.png')),'PNG','a Markdown Notepad\'s folder is copied with it');
+ assert.equal(read(path.join(t.notes,'Trips',sidecarFolder(paris),'map.png')),'PNG','and never moved away from where it was');
  assert.ok(Object.keys(entries(t)).includes(path.join('Travel','Rome.nm')));
  assert.ok(!Object.keys(entries(t)).some(name=>name.startsWith('Trips')));
  assert.deepEqual(await t.copy.check(),none,'settled');
@@ -663,4 +665,16 @@ test('two Notepads that would share a copy name get their own: the second is "Na
  assert.equal(read(path.join(t.target,'Desktop','Idea (2).md')),'edited on the Desktop');
  assert.equal(read(path.join(t.target,'Desktop','Idea.md')),'in the NoteMind folder','each keeps its own copy');
  assert.equal(Object.keys(entries(t)).length,2);
+});
+
+test('a Markdown Notepad deleted here removes its copy in iCloud Drive, never the copy\'s picture folder',async()=>{
+ const t=setup();
+ const md=t.write(path.join(t.notes,'Trip.md'),'# Trip'),folder=sidecarFolder(md);t.write(path.join(t.notes,folder,'map.png'),'PNG');
+ await t.copy.sweep();
+ assert.equal(read(path.join(t.target,folder,'map.png')),'PNG');
+ fs.rmSync(md);
+ assert.equal((await t.copy.sweep()).removed,1);
+ assert.equal(fs.existsSync(path.join(t.target,'Trip.md')),false);
+ assert.equal(read(path.join(t.target,folder,'map.png')),'PNG','the picture folder stays in iCloud Drive');
+ assert.equal(read(path.join(t.notes,folder,'map.png')),'PNG');
 });

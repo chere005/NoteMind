@@ -453,6 +453,22 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   });
  }
 
+ /**
+  * NoteMind's own id for the Markdown Notepad of this name: the `id` in its sidecar folder's notemind.json when that names this
+  * file (sourceName). The folder stays when NoteMind moves the Notepad (markdown-files.cjs copy with move), so the old name still
+  * answers after the file is gone, and the new name answers with the same id. Null for any other Notepad.
+  */
+ async function identity(name){
+  if(!/\.md$/i.test(name))return null;
+  const file=abs(name),meta=path.join(path.dirname(file),markdownFolders(file)[0],'notemind.json');
+  try{
+   const stat=await fs.stat(meta);if(!stat.isFile()||stat.size>1024*1024)return null;
+   const value=JSON.parse(await fs.readFile(meta,'utf8'));
+   if(!value||typeof value!=='object'||typeof value.id!=='string'||!value.id||value.sourceName!==path.basename(file))return null;
+   return value.id;
+  }catch{return null;}
+ }
+
  /** A deletion from another computer: the Notepad file goes through NoteMind's own delete; its folders stay where they are. */
  async function remove(key,{fingerprint:expected=null}={}){
   const name=nameOf(key),file=abs(name);
@@ -472,7 +488,7 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   return {text:/\.(md|txt|py)$/i.test(name)?Buffer.from(payload.bytes).toString('utf8'):'',meta:{kind:name.slice(name.lastIndexOf('.')+1).toLowerCase()}};
  }
 
- return {list,fingerprint,read,create,replace,rename,renamed,remove,facts,notify:what=>onNotify(what),fileOf:abs,fold,localName};
+ return {list,fingerprint,read,create,replace,rename,renamed,identity,remove,facts,notify:what=>onNotify(what),fileOf:abs,fold,localName};
 }
 
 const digest=async bytes=>crypto.createHash('sha256').update(bytes).digest('hex');

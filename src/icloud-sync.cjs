@@ -164,7 +164,8 @@ function split(bytes,size=PART_BYTES){
  * read(key) → {bytes, companions: [{rel, bytes}]}; facts?(key, payload) → {text, meta} for the web reader's list;
  * create({name, payload}) → {key, name}; replace(key, {payload, name}, {fingerprint}) → {key, name} (refuses with code
  * LOCAL_CHANGED when the fingerprint moved or it has unsaved edits); rename(key, name) → {key, name}; renamed?(key, oldName) (a
- * rename found here: carry its folders); remove(key, {fingerprint}) (the Notepad file only, recoverable; BUSY while open); notify?({changed, created, removed, conflicts}). Keys are names as this computer compares them.
+ * rename found here: carry its folders); identity?(name) → NoteMind's own id for a Markdown Notepad of that name (its picture
+ * folder's notemind.json, there even after the file moved away) or null; remove(key, {fingerprint}) (the Notepad file only, recoverable; BUSY while open); notify?({changed, created, removed, conflicts}). Keys are names as this computer compares them.
  * cloud: appleId(); fetch(names, keys, {appleId}) → Map name → {name, tag, fields, assets: {field: [url]}}; download(urls, size) →
  * bytes; save(record, {mode: 'create'|'replace'|'force', tag, appleId}) → new tag (throws a conflict, see isConflict); remove(names).
  * store: load() → state | null; save(state). digest(bytes) → hex SHA-256.
@@ -174,7 +175,11 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
  let state=null,all=null,passId=null,pendingLegacy=[...legacyRemove];
  const facts=new WeakMap();
 
- /** A payload's SHA-256s: the file's, each picture's, and the content (the file's alone when it has no pictures). */
+ /**
+  * A payload's SHA-256s: the file's, each picture's, the content (the file's alone when it has no pictures), and its shape: the
+  * writing with every link to one of its pictures read as that picture's SHA-256. NoteMind's own Move / Rename rewrites the links
+  * to the new name's folder and the pictures' names (src/markdown-files.cjs prepare), so only the shape stays the same.
+  */
  async function describe(payload){
   if(facts.has(payload))return facts.get(payload);
   const sha=await digest(payload.bytes);
@@ -182,7 +187,14 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
   for(const item of payload.companions||[])companions.push({rel:item.rel,bytes:item.bytes,size:item.bytes.length,sha:await digest(item.bytes)});
   companions.sort((a,b)=>a.rel<b.rel?-1:a.rel>b.rel?1:0);
   const content=companions.length?await digest(encoder.encode(sha+'\n'+companions.map(c=>c.rel+'\0'+c.sha).join('\n'))):sha;
-  const out={sha,companions,content};
+  let shape=sha;
+  if(companions.length){
+   let text=Buffer.from(payload.bytes).toString('utf8');
+   const linked=companions.filter(c=>!/(^|\/)notemind\.json$/i.test(c.rel)).sort((a,b)=>b.rel.length-a.rel.length);
+   for(const c of linked)for(const form of new Set([c.rel,encodeURI(c.rel),c.rel.split('/').map(encodeURIComponent).join('/')]))text=text.split(form).join('\0'+c.sha+'\0');
+   shape=await digest(encoder.encode(text));
+  }
+  const out={sha,companions,content,shape};
   facts.set(payload,out);
   return out;
  }
@@ -285,7 +297,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
   }
   const pictures=companions.map(c=>({recordType:FILE_TYPE,recordName:c.record,fields:{path:join(dirOf(name),c.rel),format:LEGACY_FORMAT,modified:now(),bytes:c.size,sha256:c.sha},
    assets:c.size<=partBytes?{file:{list:false,items:[{bytes:c.bytes,name:baseOf(c.rel)}]}}:{parts:{list:true,items:split(c.bytes,partBytes).map((part,index)=>({bytes:part,name:'part-'+index}))}}}));
-  return {record:{recordType:FILE_TYPE,recordName:record,fields,assets},pictures,companions:companions.map(c=>[c.rel,c.record,c.size,c.sha]),content:described?.content??'',sha:described?.sha??''};
+  return {record:{recordType:FILE_TYPE,recordName:record,fields,assets},pictures,companions:companions.map(c=>[c.rel,c.record,c.size,c.sha]),content:described?.content??'',sha:described?.sha??'',shape:described?.shape??''};
  }
 
  const entryFor=(syncId,doc)=>({
@@ -348,20 +360,34 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
   const unmapped=[];
   for(const [key,doc] of locals){
    if(doc.unavailable||state.keys[key])continue;
-   try{const payload=await host.read(key);if(isEmpty(payload))continue;const described=await describe(payload);unmapped.push({key,doc,hash:described.content,sha:described.sha});}
+   try{const payload=await host.read(key);if(isEmpty(payload))continue;const described=await describe(payload);unmapped.push({key,doc,hash:described.content,sha:described.sha,shape:described.shape});}
    catch(error){if(error?.code==='UNAVAILABLE')log(doc.name+': '+error.message);else fail(doc.name,error);}
   }
-  // Synced Notepads this computer no longer lists. One whose writing is a new file's was renamed or moved here (in NoteMind, Explorer
-  // or Finder): it keeps its id. A Markdown Notepad renamed in NoteMind gets its picture folder's metadata rewritten under the new
-  // name, so the same file alone (its pictures changed) is a rename too. One deleted in NoteMind (Recently Deleted has it) is deleted. Any other is missing: deleted when
-  // few go at once, held (neither deleted in iCloud nor brought back) when many do, since that looks like a folder gone.
-  const missing=[];
+  // Synced Notepads this computer no longer lists. One that is a new file here was renamed or moved here (in NoteMind, Explorer or
+  // Finder): it keeps its id. Found by its writing and pictures (a rename in Finder), by the file alone, by NoteMind's own id for it
+  // (its picture folder's notemind.json, which NoteMind's Move / Rename carries to the new name while it rewrites the picture links
+  // and names), or by its shape (the writing with its picture links read by content: a Markdown Notepad without an id moved in
+  // NoteMind). One deleted in NoteMind (Recently Deleted has it) is deleted. Any other is missing: deleted when few go at once, held
+  // (neither deleted in iCloud nor brought back) when many do, since that looks like a folder gone.
+  const missing=[],identities=new Map();
+  const identityOf=async name=>{
+   if(!host.identity)return null;
+   if(!identities.has(name)){let id=null;try{id=await host.identity(name);}catch(error){log(name+': '+(error?.message??error));}identities.set(name,typeof id==='string'&&id?id:null);}
+   return identities.get(name);
+  };
+  const only=hits=>hits.length===1?hits[0]:-1;
   for(const [syncId,known] of Object.entries(state.docs))if(!known.isNew&&!locals.has(known.key))missing.push(syncId);
   for(const syncId of [...missing]){
    const known=state.docs[syncId],ext=known.local.slice(known.local.lastIndexOf('.')).toLowerCase();
    const sameExt=item=>item.doc.name.slice(item.doc.name.lastIndexOf('.')).toLowerCase()===ext;
    let at=unmapped.findIndex(item=>item.hash===known.content&&sameExt(item));
    if(at<0&&known.sha)at=unmapped.findIndex(item=>item.sha===known.sha&&sameExt(item));
+   if(at<0&&ext==='.md'){
+    const id=await identityOf(known.local),hits=[];
+    if(id)for(let i=0;i<unmapped.length;i++)if(sameExt(unmapped[i])&&await identityOf(unmapped[i].doc.name)===id)hits.push(i);
+    at=only(hits);
+   }
+   if(at<0&&known.shape&&known.shape!==known.sha)at=only(unmapped.flatMap((item,i)=>item.shape===known.shape&&sameExt(item)?[i]:[]));
    if(at<0)continue;
    const [item]=unmapped.splice(at,1);
    const before=known.local;
@@ -398,8 +424,8 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    const pick=same.find(item=>folded(item.doc.name)===folded(entry.name))??(same.length===1?same[0]:null);
    if(!pick)continue;
    const at=unmapped.indexOf(pick);
-   const [{key,doc,hash}]=unmapped.splice(at,1);
-   state.docs[syncId]={key,local:doc.name,name:doc.name,record:entry.record,tag:null,revision:entry.revision,content:hash,remoteContent:entry.content,fingerprint:null,adopting:true,seen:now()};
+   const [{key,doc,hash,shape}]=unmapped.splice(at,1);
+   state.docs[syncId]={key,local:doc.name,name:doc.name,record:entry.record,tag:null,revision:entry.revision,content:hash,shape,remoteContent:entry.content,fingerprint:null,adopting:true,seen:now()};
    state.keys[key]=syncId;
    work.add(syncId);
   }
@@ -481,7 +507,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
     const made=await host.create({name:remote.name,payload});
     const here=await hereOf(made,remote);
     state.docs[syncId]={key:made.key,local:made.name,name:remote.name,record:record.name,tag:remote.tag,revision:remote.revision,content:here.content,remoteContent:remote.content,
-     fingerprint:await fingerprintOf(made.key),seen:now(),modified:remote.modified,device:remote.device,companions:remote.companions,bytes:remote.bytes,sha:here.sha};
+     fingerprint:await fingerprintOf(made.key),seen:now(),modified:remote.modified,device:remote.device,companions:remote.companions,bytes:remote.bytes,sha:here.sha,shape:here.shape};
     state.keys[made.key]=syncId;
     locals.set(made.key,{key:made.key,name:made.name});
     touched.set(syncId,entryFor(syncId,state.docs[syncId]));
@@ -558,7 +584,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
     // here when the other side did not rename it (one that arrived as "X (2).md" because X.md was taken here keeps that name).
     const renamedHere=local.nameChanged&&!known.isNew,renamedThere=remote.name!==cleanName(known.name);
     const name=renamedHere||!renamedThere?local.doc.name:remote.name;
-    let at={key:known.key,name:local.doc.name},here={content:remote.content,sha:remote.sha256};
+    let at={key:known.key,name:local.doc.name},here={content:remote.content,sha:remote.sha256,shape:known.shape};
     if(remoteContentChanged&&local.hash!==remote.content){
      const payload=await downloadPayload(remote);
      at=await host.replace(known.key,{payload,name},{fingerprint:local.fingerprint});
@@ -607,8 +633,8 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    const syncId=state.keys[known.key];
    delete state.keys[known.key];known.key=key;if(syncId)state.keys[key]=syncId;
   }
-  function adopt(known,remote,{key=known.key,content,sha=remote.sha256,fingerprint,local}){
-   Object.assign(known,{key,local,name:remote.name,tag:remote.tag,revision:remote.revision,content,remoteContent:remote.content,fingerprint,deleted:false,
+  function adopt(known,remote,{key=known.key,content,sha=remote.sha256,shape=known.shape,fingerprint,local}){
+   Object.assign(known,{key,local,name:remote.name,tag:remote.tag,revision:remote.revision,content,shape,remoteContent:remote.content,fingerprint,deleted:false,
     modified:remote.modified,device:remote.device,companions:remote.companions,bytes:remote.bytes,sha,seen:now()});
   }
   /**
@@ -618,8 +644,8 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    * it by its writing.
    */
   async function hereOf(at,remote){
-   try{const described=await describe(await host.read(at.key));return {content:described.content,sha:described.sha};}
-   catch(error){log((at.name??remote.name)+': '+(error?.message??error));return {content:remote.content,sha:remote.sha256};}
+   try{const described=await describe(await host.read(at.key));return {content:described.content,sha:described.sha,shape:described.shape};}
+   catch(error){log((at.name??remote.name)+': '+(error?.message??error));return {content:remote.content,sha:remote.sha256,shape:null};}
   }
   function forget(syncId){
    const known=state.docs[syncId];
@@ -640,7 +666,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    for(const picture of built.pictures)if(!there.has(picture.recordName))await cloud.save(picture,{mode:'force',...pass()});
    const tag=await cloud.save(built.record,remote?{mode,tag:remote.tag,...pass()}:{mode:'create',...pass()});
    Object.assign(known,{local:local.doc.name,name,tag,revision,content:built.content,remoteContent:built.content,fingerprint:local.fingerprint??await fingerprintOf(known.key),
-    deleted:false,modified:built.record.fields.modified,device:String(device).slice(0,64),companions:built.companions,bytes:payload.bytes.length,sha:built.sha,seen:now()});
+    deleted:false,modified:built.record.fields.modified,device:String(device).slice(0,64),companions:built.companions,bytes:payload.bytes.length,sha:built.sha,shape:built.shape,seen:now()});
    delete known.isNew;
    touched.set(syncId,entryFor(syncId,known));
    return {sent:true};

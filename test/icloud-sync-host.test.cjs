@@ -797,3 +797,53 @@ test('a rename from elsewhere seen half-way (the old name gone here, the new one
  for(const side of [mac,pc]){const quiet=await side.sync.run();assert.deepEqual(quiet.errors,[]);assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
  assert.equal([...parseSyncIndex(cloud.record(SYNC_INDEX).fields.files).values()].filter(e=>!e.deleted).length,1);
 });
+
+/** NoteMind's own File > Move / Rename (src/file-actions.cjs): markdown-files.copy with move, which rewrites the picture links to the new name's sidecar. */
+const noteMindMove=(root,from,to)=>{fs.mkdirSync(path.dirname(path.join(root,...to.split('/'))),{recursive:true});return require('../src/markdown-files.cjs').copy(path.join(root,...from.split('/')),path.join(root,...to.split('/')),{move:true});};
+
+test('Markdown Notepads with pictures moved in NoteMind (picture links rewritten) sync as renames, never as deletions plus new Notepads',async t=>{
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+ const names=['A','B','C','D'];
+ for(const name of names){
+  const side=sidecarFolder(path.join(mac.notes,name+'.md'));
+  write(mac.notes,name+'.md','# '+name+'\n\n![p]('+side+'/p.png)\n');write(mac.notes,side+'/p.png','PNG '+name);write(mac.notes,side+'/notemind.json',meta('doc-'+name,name+'.md'));
+ }
+ assert.deepEqual((await mac.sync.run()).errors,[]);assert.deepEqual((await pc.sync.run()).errors,[]);
+ const before=pictures(pc.notes);
+ // State from a build before shapes were kept: found by NoteMind's id alone.
+ const stateFile=path.join(mac.data,'icloud-sync-state.json'),saved=JSON.parse(fs.readFileSync(stateFile,'utf8'));
+ for(const account of Object.values(saved.accounts))for(const doc of Object.values(account.docs))delete doc.shape;
+ fs.writeFileSync(stateFile,JSON.stringify(saved));
+ for(const name of names)await noteMindMove(mac.notes,name+'.md','Sub/'+name+' moved.md');
+ const moved=await mac.sync.run();
+ assert.deepEqual(moved.errors,[],'four moves at once are not "went missing"');assert.equal(moved.held,0);
+ const received=await pc.sync.run();
+ assert.deepEqual(received.errors,[]);assert.equal(received.removed,0);
+ assert.deepEqual(pc.deleted,[],'nothing sent to the Trash on the other computer');
+ for(const name of names){
+  assert.equal(read(pc.notes,name+'.md'),null,'the Notepad file moved');
+  assert.match(read(pc.notes,'Sub/'+name+' moved.md'),new RegExp('# '+name));
+ }
+ kept(pc.notes,before,'old sidecar folders stay');
+ const live=[...parseSyncIndex(cloud.record(SYNC_INDEX).fields.files).values()].filter(e=>!e.deleted);
+ assert.equal(live.length,4,'the same four Notepads, renamed');
+ assert.deepEqual(live.map(e=>e.name).sort(),names.map(n=>'Sub/'+n+' moved.md'));
+ for(const side of [mac,pc]){const quiet=await side.sync.run();assert.deepEqual(quiet.errors,[]);assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
+});
+
+test('a Markdown Notepad without a NoteMind id moved in NoteMind is still found by its writing with pictures by content',async t=>{
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+ const side=sidecarFolder(path.join(mac.notes,'X.md'));
+ write(mac.notes,'X.md','# X\n\n![p]('+side+'/p.png)\n');write(mac.notes,side+'/p.png','PNG fake');
+ assert.deepEqual((await mac.sync.run()).errors,[]);assert.deepEqual((await pc.sync.run()).errors,[]);
+ const id=[...parseSyncIndex(cloud.record(SYNC_INDEX).fields.files).keys()][0];
+ await noteMindMove(mac.notes,'X.md','Sub/Y.md');
+ assert.deepEqual((await mac.sync.run()).errors,[]);
+ const received=await pc.sync.run();
+ assert.deepEqual(received.errors,[]);assert.equal(received.removed,0);assert.deepEqual(pc.deleted,[]);
+ assert.equal(read(pc.notes,'X.md'),null);assert.match(read(pc.notes,'Sub/Y.md'),/# X/);
+ const entries=parseSyncIndex(cloud.record(SYNC_INDEX).fields.files);
+ assert.deepEqual([...entries.keys()],[id],'the same Notepad, renamed');assert.equal(entries.get(id).deleted,false);assert.equal(entries.get(id).name,'Sub/Y.md');
+});

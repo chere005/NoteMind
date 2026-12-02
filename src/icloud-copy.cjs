@@ -5,7 +5,8 @@
 // the Notepad is open with unsaved edits, neither is overwritten: the iCloud version is saved beside the original as
 // "Name (iCloud).ext", an ordinary Notepad from then on, and the conflict is logged and shown beside the filename. A Notepad
 // that appears in iCloud Drive/NoteMind comes into the NoteMind folder at the same place (never over an existing file). A
-// copy deleted elsewhere moves its unchanged original to the Recycle Bin / Trash once it has stayed missing for ten minutes
+// copy deleted elsewhere moves its unchanged original (the Notepad file alone: a Markdown file's picture folders stay where they
+// are, here and in iCloud Drive) to the Recycle Bin / Trash once it has stayed missing for ten minutes
 // and two looks, never a permanent delete (nothing happens without iCloud Drive, an evicted ".Name.ext.icloud" placeholder
 // counts as present, and when many go missing within an hour none are moved); a copy moved or renamed in iCloud Drive
 // (the same content under a new name) moves its original the same way (while a new evicted Notepad there has not downloaded,
@@ -82,7 +83,7 @@ function markdownFolders(file){const {sidecarFolder,legacyFolder}=require('./mar
 /**
  * `openState(file)` says whether NoteMind has that file open: 'dirty' (unsaved edits), 'clean', or null. `onPulled(file)` is told
  * when a Notepad was rewritten from iCloud Drive (an open one without edits reloads), `onLocal()` when Notepads here were added,
- * rewritten or recycled. `trash(file)` moves a file or folder to the Recycle Bin / Trash; without it nothing is recycled.
+ * rewritten or recycled. `trash(file)` moves a Notepad file to the Recycle Bin / Trash (never a folder); without it nothing is recycled.
  * `watch(dir, listener)` watches the copied folder recursively; `pollMs` looks again that often (0: never).
  */
 function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirname(target):null,prefsFile,stateFile,drafts=async()=>[],registeredFiles=async()=>[],openState=()=>null,trash=null,platform=process.platform,download=file=>requestDownload(file,platform),lock=(file,job)=>job(),onPulled=()=>{},onLocal=()=>{},onChange=()=>{},onActivity=()=>{},log=()=>{},now=()=>Date.now(),settleMs=SETTLE_MS,retryMs=DRAFT_RETRY_MS,watch=null,watchMs=WATCH_SETTLE_MS,pollMs=0,timers={setTimeout,clearTimeout},paused=()=>false}={}){
@@ -287,17 +288,14 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   fileErrors.delete(abs);
  }
 
+ /** The copy of a Notepad deleted here goes; a Markdown copy's picture folders stay in iCloud Drive (sync never deletes pictures). */
  async function removeCopy(name){
   const destination=path.join(target,name);
   if(!inside(destination,target))return;
   await fs.rm(destination,{force:true});await fs.rm(placeholderOf(destination),{force:true});
-  if(path.extname(name).toLowerCase()==='.md')for(const folder of markdownFolders(name))await fs.rm(path.join(path.dirname(destination),folder),{recursive:true,force:true});
  }
- /** Deleted elsewhere: the original (and a Markdown file's companion folders) goes to the Recycle Bin / Trash. */
- async function recycle(abs){
-  await trash(abs);
-  if(path.extname(abs).toLowerCase()==='.md')for(const folder of markdownFolders(abs)){const full=path.join(path.dirname(abs),folder);if(exists(full))await trash(full);}
- }
+ /** Deleted elsewhere: the original Notepad file alone goes to the Recycle Bin / Trash; a Markdown file's picture folders stay. */
+ async function recycle(abs){await trash(abs);}
 
  /** A copy cut off by quitting leaves its hidden temporary file; remove any older than ten minutes. */
  async function clearStaleTemporaries(dir,depth=0){
@@ -402,13 +400,24 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   return hits.length===1?hits[0]:null;
  }
  /** A copy that went from its place to a new one with the same content was moved or renamed in iCloud Drive (often with
-  * its folder): move the original to the same place in the NoteMind folder, rather than recycling it and bringing it in again. */
+  * its folder): move the original to the same place in the NoteMind folder, rather than recycling it and bringing it in again.
+  * A Markdown file's picture folders are copied there, never moved. */
  async function follow(name,entry,item,state,tally,fresh){
   const source=entry.source,destination=path.join(notesFolder,item.rel);
   if(!inside(destination,notesFolder)||!wanted(destination)||exists(destination))return false;
   try{
    await fs.mkdir(path.dirname(destination),{recursive:true});await fs.rename(source,destination);
-   if(path.extname(source).toLowerCase()==='.md'){const from=markdownFolders(source),to=markdownFolders(destination);for(let i=0;i<from.length;i++){const a=path.join(path.dirname(source),from[i]),b=path.join(path.dirname(destination),to[i]);if(exists(a)&&!exists(b))await fs.rename(a,b);}}
+   // Its picture folders are COPIED to the new place (only to one that has none), never moved: what was here stays.
+   if(path.extname(source).toLowerCase()==='.md'){
+    const from=markdownFolders(source),to=markdownFolders(destination),fromName=path.basename(source),toName=path.basename(destination);
+    for(let i=0;i<from.length;i++){
+     const a=path.join(path.dirname(source),from[i]),b=path.join(path.dirname(destination),to[i]);
+     if(!exists(a)||exists(b))continue;
+     await copyTree(a,b);
+     const meta=path.join(b,'notemind.json');
+     if(fromName!==toName&&exists(meta))try{const value=JSON.parse(await fs.readFile(meta,'utf8'));if(value&&typeof value==='object'&&value.sourceName===fromName){value.sourceName=toName;await fs.writeFile(meta,JSON.stringify(value));}}catch{}
+    }
+   }
   }catch(error){report(error);return false;}
   delete state.copies[name];setEntry(state,item.rel,{source:destination,fp:await fingerprint(destination,item.full)});delete state.missing?.[name];
   fresh.delete(item);conflicts.delete(source);fileErrors.delete(source);tally.localChanged=true;

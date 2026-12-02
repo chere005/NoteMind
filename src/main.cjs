@@ -50,7 +50,8 @@ ipcMain.handle('notemind:open-files',(event,list)=>{if(!Array.isArray(list)||lis
 const notesFolder=process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind');
 /** The per-file lock saving takes: the iCloud Drive copy and Sync with iCloud change a Notepad only under it. */
 const syncLock=(file,job)=>{const key=keyPath(file),next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(job);syncWrites.add(next);documentWrites.set(key,next);return next.finally(()=>{if(documentWrites.get(key)===next)documentWrites.delete(key);});};
-const syncTrash=item=>/\.(nm|wm|md|txt|py)$/i.test(item)?trashNotepad(item):shell.trashItem(item);
+// Either sync deletes a Notepad file only, never a folder: a picture folder can never reach the Trash from sync.
+const syncTrash=async item=>{if(!/\.(nm|wm|md|txt|py)$/i.test(item))throw Error('Sync deletes Notepad files only.');await trashNotepad(item);};
 const syncPulled=file=>{const key=keyPath(file);for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed()&&openFiles.get(w.webContents)?.get(key)===false)w.webContents.send('notemind:file-replaced',file);};
 const syncLog=message=>{void fs.appendFile(path.join(app.getPath('userData'),'icloud-copy.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});};
 /** A save's result passes through: Sync with iCloud looks again once saving settles. */
