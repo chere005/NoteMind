@@ -15,7 +15,7 @@ Sync uses only the record types and fields that NoteMind 1.6.0's "Notepads on th
 
 | Field | Type | Written by sync | Read by the web reader |
 |---|---|---|---|
-| `path` | String | The Notepad's place in Documents/NoteMind, `/`-separated (for a picture: its place beside the Notepad) | yes |
+| `path` | String | The Notepad's place in Documents/NoteMind, `/`-separated, with what a file name cannot hold on every computer replaced (`:` becomes `-`) so every computer reads the same name (for a picture: its place beside the Notepad) | yes |
 | `bytes` | Int(64) | The file's size (0 for a tombstone) | yes |
 | `modified` | Int(64) | Milliseconds since 1970 when this revision was written | yes |
 | `sha256` | String | SHA-256 of the file (empty for a tombstone) | yes |
@@ -25,7 +25,7 @@ Sync uses only the record types and fields that NoteMind 1.6.0's "Notepads on th
 | `file` | Asset | The file itself, when it is at most 12 MiB | yes |
 | `parts` | Asset (list) | The file in ordered 12 MiB parts, when it is larger | yes |
 
-Picture-folder files of a Markdown Notepad are `NoteMindFile` records too, with `path`, `bytes`, `modified`, `sha256`, `format` and `file`/`parts`, and no `text` or `meta`.
+Picture-folder files of a Markdown Notepad are `NoteMindFile` records too, with `path`, `bytes`, `modified`, `sha256`, `format` and `file`/`parts`, and no `text` or `meta`. Sync never removes one: a picture record that no revision lists any more stays as harmless storage, and a computer receiving a revision only adds or rewrites files in the Notepad's own sidecar folder, never deleting one there.
 
 ### `NoteMindIndex`
 

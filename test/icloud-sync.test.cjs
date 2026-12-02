@@ -484,7 +484,7 @@ test('the same Notepad on two computers before either synced (say from the iClou
  assert.deepEqual(new Set([a.text('Plan.md'),a.text('Plan (2).md')]),new Set(['mac plan','pc plan']));
 });
 
-test('a Markdown Notepad\'s pictures travel with it, the reader lists them beside it, and pictures a revision no longer uses leave iCloud',async()=>{
+test('a Markdown Notepad\'s pictures travel with it, the reader lists them beside it, and a picture a revision no longer uses stays in iCloud',async()=>{
  const cloud=createFakeCloud();
  const mac=computer(cloud,'Mac'),pc=computer(cloud,'PC');
  mac.add('Trip/Day.md','![a](day-1.assets/a.png)',[['day-1.assets/a.png','PNG-A'],['day-1.assets/notemind.json','{}']]);
@@ -495,7 +495,8 @@ test('a Markdown Notepad\'s pictures travel with it, the reader lists them besid
  const old=[...index(cloud).values()][0].companions.find(c=>c[0]==='day-1.assets/a.png')[1];
  mac.files.get('trip/day.md').companions[0].bytes=bytesOf('PNG-B');mac.files.get('trip/day.md').version++;
  assert.equal((await mac.sync.run()).sent,1);
- assert.equal(cloud.record(old),null,'the picture this revision no longer uses is gone');
+ assert.ok(cloud.record(old),'the picture this revision no longer uses stays in iCloud (sync never removes one)');
+ assert.deepEqual(cloud.calls.remove,[]);
  await pc.sync.run();
  assert.equal(textOf(pc.files.get('trip/day.md').companions[0].bytes),'PNG-B');
  assert.equal(cloud.calls.save.filter(s=>s.fields.path==='Trip/day-1.assets/notemind.json').length,1,'an unchanged picture is not sent again');

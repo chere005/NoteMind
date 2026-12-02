@@ -3,7 +3,8 @@
 // folder ('/'-separated) and its key is that name as this computer compares names (Mac and Windows ignore case). It changes files
 // the way NoteMind's iCloud Drive copy does: whole files written beside and renamed into place, under the same per-file lock saving
 // takes, never over unsaved edits; a deletion that arrives goes through NoteMind's own delete (Recently Deleted, then the Recycle
-// Bin / Trash).
+// Bin / Trash) of the Notepad file alone. Sync never deletes, trashes or moves a picture, attachment or picture folder: receiving
+// only adds files to (or rewrites them in) the Notepad's own sidecar folder, and a rename or move copies its folders to the new place.
 'use strict';
 const fs=require('node:fs/promises'),fsSync=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),os=require('node:os');
 const {cleanName}=require('./icloud-sync.cjs');
@@ -37,13 +38,11 @@ const linkedFolders=text=>[...new Set(linkedFiles(text).map(rel=>rel.split('/')[
 
 /**
  * `lock(file, job)` runs job under the per-file lock saving takes; `openState(file)` is 'dirty' (unsaved edits), 'clean' or null;
- * `trash(file)` deletes a Notepad the way NoteMind does (Recently Deleted, Recycle Bin / Trash); `discard(file)` moves a picture a
- * revision no longer has to the Recycle Bin / Trash (without it, the file is removed); `download(file)` asks iCloud Drive for an
- * evicted picture; `deletedItems()` lists Recently
- * Deleted ({path, deletedAt}); `readFacts(file)` gives a Notepad's {text, meta, id, kind} for the web reader's list; `onPulled(file)`
+ * `trash(file)` deletes a Notepad file the way NoteMind does (Recently Deleted, Recycle Bin / Trash); `download(file)` asks iCloud
+ * Drive for an evicted picture; `deletedItems()` lists Recently Deleted ({path, deletedAt}); `readFacts(file)` gives a Notepad's {text, meta, id, kind} for the web reader's list; `onPulled(file)`
  * is told when a Notepad open without edits was rewritten (its tab reloads); `onNotify(what)` after a pass changed Notepads here.
  */
-function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>job(),openState=()=>null,trash=null,discard=null,download=requestDownload,deletedItems=async()=>[],readFacts=null,onPulled=()=>{},onNotify=()=>{},log=()=>{}}){
+function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>job(),openState=()=>null,trash=null,download=requestDownload,deletedItems=async()=>[],readFacts=null,onPulled=()=>{},onNotify=()=>{},log=()=>{}}){
  if(!notesFolder)throw Error('iCloud sync needs the NoteMind folder.');
  const fold=platform==='darwin'||platform==='win32'?name=>String(name).normalize('NFC').toLowerCase():name=>String(name);
  const names=new Map();   // key → name, from the last list and every change since
@@ -143,7 +142,6 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   }
   return out;
  }
- const drop=file=>discard?Promise.resolve(discard(file)).catch(error=>{if(exists(file))throw error;}):fs.rm(file,{force:true});
 
  /** A name this folder can hold and lists again: no hidden parts, no picture folder, not one of NoteMind's working folders. */
  function localName(name){
@@ -306,21 +304,48 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   return {bytes:out,files,rewritten};
  }
  /**
-  * A Notepad's sidecar folder as the payload has it: its files written, any other file in it to the Recycle Bin / Trash. Only that
-  * one folder, named for this Notepad's name here: never an old-layout folder, a folder its writing links, or another Notepad's.
-  * Files in `keep` (paths beside it) stay.
+  * A revision's pictures written into its Notepad's sidecar folder (named for its name here): only that one folder, never an
+  * old-layout folder, a folder its writing links, or another Notepad's. A file already holding the same bytes is left as it is; any
+  * file the revision does not list stays (a stray is harmless, a lost picture is not).
   */
- async function writeCompanions(name,files,keep=[]){
+ async function writeCompanions(name,files){
   if(!/\.md$/i.test(name))return;
-  keep=new Set([...keep].map(fold));
   const dir=path.dirname(abs(name)),own=markdownFolders(abs(name))[0];
   for(const {rel,bytes} of files){
    const parts=rel.split('/');
    if(fold(parts[0])!==fold(own)||!validRel(rel))continue;
-   keep.add(fold(rel));
-   await writeWhole(path.join(dir,...parts),bytes);
+   const file=path.join(dir,...parts);
+   try{const have=await fs.readFile(file);if(have.equals(Buffer.from(bytes)))continue;}catch{}
+   await writeWhole(file,bytes);
   }
-  for(const {rel,file} of await folderFiles(dir,own))if(!keep.has(fold(rel)))await drop(file);
+ }
+ /**
+  * A Notepad moved or renamed (by sync, or found renamed in Finder or Explorer): its picture folders are COPIED to its new place,
+  * never moved, so its links resolve there and nothing is lost here. Its old sidecar goes to the new sidecar's name (its
+  * notemind.json then names the new file); on a move to another folder, each folder its writing links goes too. Only to a place
+  * that has none: nothing there already is touched. `own` is its own folders (ownFolders) at the old name.
+  */
+ async function carry(fromFile,toFile,text,own=[]){
+  if(!/\.md$/i.test(fromFile)||!/\.md$/i.test(toFile))return;
+  const fromDir=path.dirname(fromFile),toDir=path.dirname(toFile),[fromSide,fromOld]=markdownFolders(fromFile),[toSide,toOld]=markdownFolders(toFile);
+  const pairs=[[fromSide,toSide,true]];
+  // Its old-layout folder, when that is its own (not shared by name with another Notepad, not linked by one): to the new name's.
+  if(fold(fromOld)!==fold(fromSide)&&own.some(folder=>fold(folder)===fold(fromOld)))pairs.push([fromOld,toOld,true]);
+  if(fromDir!==toDir&&text!=null)for(const folder of linkedFolders(text))pairs.push([folder,folder,false]);
+  const fromName=path.basename(fromFile),toName=path.basename(toFile);
+  for(const [a,b,sidecar] of pairs){
+   const source=path.join(fromDir,a),target=path.join(toDir,b);
+   if(source===target||!isFolder(source)||exists(target))continue;
+   for(const {rel,file} of await folderFiles(fromDir,a)){
+    const inner=rel.split('/').slice(1),to=path.join(target,...inner);
+    if(exists(to))continue;
+    let bytes=await fs.readFile(file);
+    if(sidecar&&inner.length===1&&inner[0].toLowerCase()==='notemind.json'&&fromName!==toName){
+     try{const value=JSON.parse(bytes.toString('utf8'));if(value&&typeof value==='object'&&value.sourceName===fromName){value.sourceName=toName;bytes=Buffer.from(JSON.stringify(value));}}catch{}
+    }
+    await writeWhole(to,bytes);
+   }
+  }
  }
 
  async function list(){
@@ -379,56 +404,21 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    if(openState(file)==='dirty')throw localError(from+' has unsaved edits.','BUSY');   // waits: once saved, it is a change here
    if(expected!=null&&await fingerprint(key)!==expected)throw localError(from+' changed here.','LOCAL_CHANGED');
    if(target===from){
-    const before=await textAt(file),own=await ownFolders(file),text=textOf(placed.bytes),side=fold(markdownFolders(file)[0]);
-    // Its writing still links pictures elsewhere that this revision neither carries nor points into its sidecar (sent before the
-    // sender had them, or from a folder it does not own): the sidecar's pictures the writing here links stay, never emptied for it.
-    const unplaced=/\.md$/i.test(from)&&(text==null||linkedFiles(text).some(rel=>fold(rel.split('/')[0])!==side));
-    const keep=unplaced&&before!=null?linkedFiles(before).filter(rel=>fold(rel.split('/')[0])===side):[];
-    await writeCompanions(from,placed.files,keep);
+    await writeCompanions(from,placed.files);
     await writeWhole(file,placed.bytes);
-    if(text!=null)await settleOldLayout(file,own,text);
     return;
    }
-   // Renamed and rewritten elsewhere: the new version goes in at its new place with its pictures in its own folder there, then the
-   // old file goes, and the old name's own picture folders (decided before the move) unless the new writing still links one.
-   // Never a folder the old text merely linked: that may be another Notepad's.
-   const ownList=await ownFolders(file);
+   // Renamed and rewritten elsewhere: the new version goes in at its new place, its folders copied there (what it had here stays
+   // where it was), then its pictures from the revision into its own sidecar there, and the old file goes.
+   const own=await ownFolders(file);
    if(fold(target)===key){await writeWhole(file,placed.bytes);await fs.rename(file,abs(target));}
    else{await writeWhole(abs(target),placed.bytes);await fs.rm(file,{force:true});}
+   await carry(file,abs(target),textOf(placed.bytes),own).catch(error=>log('picture folder of '+target+': '+error.message));
    await writeCompanions(target,placed.files);
-   const text=textOf(placed.bytes),linked=new Set((text==null?[]:linkedFolders(text)).map(fold)),mine=fold(markdownFolders(abs(target))[0]);
-   for(const folder of new Set(ownList)){
-    if(fold(folder)===mine||linked.has(fold(folder)))continue;
-    for(const {file:picture} of await folderFiles(path.dirname(file),folder))await drop(picture);
-    await removeEmpty(path.join(path.dirname(file),folder));
-   }
   });
   names.delete(key);names.set(fold(target),target);
   if(target===from)try{onPulled(file);}catch{}
   return {key:fold(target),name:target,rewritten:placed.rewritten};
- }
- /**
-  * A Markdown Notepad's own old-layout folder once a revision placed its pictures in the sidecar and its writing no longer links
-  * it: each picture the sidecar now holds byte for byte goes to the Recycle Bin / Trash (moved, not lost); anything else stays.
-  */
- async function settleOldLayout(file,own,text){
-  if(!/\.md$/i.test(file))return;
-  const dir=path.dirname(file),side=markdownFolders(file)[0],linked=new Set(linkedFolders(text).map(fold));
-  const old=own.filter(folder=>fold(folder)!==fold(side)&&!linked.has(fold(folder)));
-  if(!old.length)return;
-  const hash=async at=>crypto.createHash('sha256').update(await fs.readFile(at)).digest('hex');
-  const held=new Set();for(const {file:at} of await folderFiles(dir,side))held.add(await hash(at));
-  if(!held.size)return;
-  for(const folder of old){
-   for(const {file:at} of await folderFiles(dir,folder))if(path.basename(at).toLowerCase()!=='notemind.json'&&held.has(await hash(at)))await drop(at);
-   await removeEmpty(path.join(dir,folder));
-  }
- }
- /** A folder and the folders inside it, when nothing is left in them (a hidden file or a stray keeps them). */
- async function removeEmpty(folder){
-  let entries;try{entries=await fs.readdir(folder,{withFileTypes:true});}catch{return;}
-  for(const entry of entries)if(entry.isDirectory())await removeEmpty(path.join(folder,entry.name));
-  await fs.rmdir(folder).catch(()=>{});
  }
 
  async function rename(key,name){
@@ -439,36 +429,40 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   const caseOnly=fold(wanted)===key,target=caseOnly?wanted:freeName(wanted,await foldersOf(file));
   await lock(file,async()=>{
    if(!exists(file))throw localError(from+' is not here any more.','LOCAL_CHANGED');
-   const to=abs(target);
+   const to=abs(target),text=await textAt(file),own=await ownFolders(file);
    await fs.mkdir(path.dirname(to),{recursive:true});
-   // Its picture folders follow it, except one its writing links to by name (renamed in Finder or Explorer elsewhere): moving
-   // that one would break the links.
-   let linked=new Set();
-   if(/\.md$/i.test(from))try{const stat=await fs.stat(file);if(stat.size<=LINK_TEXT_BYTES)linked=new Set(linkedFolders(await fs.readFile(file,'utf8')).map(fold));}catch{}
-   // Only folders that are its own go, and only to a name that is free for it: an old-layout folder another Notepad shares
-   // ("A B.md" and "A-B.md") stays where it is, and one is never moved onto a name another Notepad there would claim.
-   const mine=new Set((await ownFolders(file)).map(fold));
-   const folders=/\.md$/i.test(from)?markdownFolders(file).map((folder,i)=>[folder,path.join(path.dirname(file),folder),path.join(path.dirname(to),markdownFolders(to)[i])]).filter(([folder])=>mine.has(fold(folder))&&!linked.has(fold(folder))).map(([,a,b])=>[a,b]):[];
    await fs.rename(file,to);
-   const theirs=new Set((await ownFolders(to)).map(fold));
-   for(const [a,b] of folders)if(theirs.has(fold(path.basename(b)))&&exists(a)&&(!exists(b)||fold(a)===fold(b)&&a!==b))await fs.rename(a,b).catch(error=>log('picture folder of '+target+': '+error.message));
+   // Its folders are copied to the new place (never moved): links resolve there, and what was here stays.
+   await carry(file,to,text,own).catch(error=>log('picture folder of '+target+': '+error.message));
   });
   names.delete(key);names.set(fold(target),target);
   return {key:fold(target),name:target};
  }
+ /**
+  * A Notepad this computer found renamed or moved (in Finder or Explorer) from `oldName`: its folders are carried to the new place as
+  * a rename from another computer carries them, once no Notepad has the old name, so its notemind.json and attachments go with it.
+  */
+ async function renamed(key,oldName){
+  const name=nameOf(key),file=abs(name),from=abs(String(oldName));
+  if(!/\.md$/i.test(name)||!/\.md$/i.test(from)||exists(from))return;
+  await lock(file,async()=>{
+   const text=await textAt(file),old=markdownFolders(from)[0];
+   // Its writing still links the old sidecar beside it: that folder already goes with it as its own (strayFolders).
+   if(path.dirname(from)===path.dirname(file)&&text!=null&&linkedFolders(text).some(folder=>fold(folder)===fold(old)))return;
+   await carry(from,file,text,await ownFolders(from));
+  });
+ }
 
+ /** A deletion from another computer: the Notepad file goes through NoteMind's own delete; its folders stay where they are. */
  async function remove(key,{fingerprint:expected=null}={}){
   const name=nameOf(key),file=abs(name);
   if(!trash)throw Error('Deleting is not available here.');
   if(openState(file))throw localError(name+' is open.','BUSY');
-  let folders=[];
   await lock(file,async()=>{
-   folders=(await ownFolders(file)).map(folder=>path.join(path.dirname(file),folder));
    if(!exists(file))return;
    if(expected!=null&&await fingerprint(key)!==expected)throw localError(name+' changed here.','LOCAL_CHANGED');
   });
   await trash(file);
-  for(const folder of new Set(folders))if(exists(folder))await trash(folder).catch(error=>log('picture folder of '+name+': '+error.message));
   names.delete(key);
  }
 
@@ -478,7 +472,7 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   return {text:/\.(md|txt|py)$/i.test(name)?Buffer.from(payload.bytes).toString('utf8'):'',meta:{kind:name.slice(name.lastIndexOf('.')+1).toLowerCase()}};
  }
 
- return {list,fingerprint,read,create,replace,rename,remove,facts,notify:what=>onNotify(what),fileOf:abs,fold,localName};
+ return {list,fingerprint,read,create,replace,rename,renamed,remove,facts,notify:what=>onNotify(what),fileOf:abs,fold,localName};
 }
 
 const digest=async bytes=>crypto.createHash('sha256').update(bytes).digest('hex');

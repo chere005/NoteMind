@@ -13,8 +13,8 @@
 //   `parts`. The sync's own facts go inside `meta` (a JSON string the reader already parses for pinned, tags, id and kind) under
 //   `sync`: {format, id, revision, content, deleted (1 = tombstone, no file), device, companions}.
 // - NoteMindFile `nmf-<40 hex of sha256("sync:" + syncId + "/" + rel + "@" + sha256)>`: one file of a Markdown Notepad's picture
-//   folders (rel is its place beside the Notepad). Named by its content, so it never changes once written; a revision that no
-//   longer uses it removes it.
+//   folders (rel is its place beside the Notepad). Named by its content, so it never changes once written. Sync never removes one:
+//   a picture record no revision uses any more is harmless storage.
 // - NoteMindIndex `notemind-sync`: the list of Notepads ({format, sync: 1, files: [{id, record, name, revision, content, deleted,
 //   modified, device, bytes, companions}]}) in its `files` field, so nothing is queried. Merged by revision, written with its tag.
 // - NoteMindIndex `notemind-index`: 1.6.0's list ({format: 1, files: [[path, record, bytes, modified]]}) that the web reader reads,
@@ -24,8 +24,8 @@
 // wrote in between; the refusal is a conflict, handled by reading the record again. A Notepad changed on two computers since they
 // last agreed is kept twice: this computer's stays as it is and goes up, the other's arrives beside it as
 // "<name> (from <computer>, <date>).<ext>". A Notepad deleted here that changed elsewhere comes back; one deleted elsewhere that
-// changed here goes up again. A deletion that arrives moves the Notepad to Recently Deleted and the Recycle Bin / Trash. Nothing is
-// overwritten without its writing being somewhere.
+// changed here goes up again. A deletion that arrives moves the Notepad file to Recently Deleted and the Recycle Bin / Trash. Nothing is
+// overwritten without its writing being somewhere, and no picture or picture folder is ever deleted, trashed or moved by sync.
 'use strict';
 
 const SYNC_FORMAT=1,LEGACY_FORMAT=1;
@@ -163,8 +163,8 @@ function split(bytes,size=PART_BYTES){
  * (throws with code UNAVAILABLE when the NoteMind folder is not there); fingerprint(key) → string (cheap "has it changed");
  * read(key) → {bytes, companions: [{rel, bytes}]}; facts?(key, payload) → {text, meta} for the web reader's list;
  * create({name, payload}) → {key, name}; replace(key, {payload, name}, {fingerprint}) → {key, name} (refuses with code
- * LOCAL_CHANGED when the fingerprint moved or it has unsaved edits); rename(key, name) → {key, name}; remove(key, {fingerprint})
- * (recoverable; BUSY while open); notify?({changed, created, removed, conflicts}). Keys are names as this computer compares them.
+ * LOCAL_CHANGED when the fingerprint moved or it has unsaved edits); rename(key, name) → {key, name}; renamed?(key, oldName) (a
+ * rename found here: carry its folders); remove(key, {fingerprint}) (the Notepad file only, recoverable; BUSY while open); notify?({changed, created, removed, conflicts}). Keys are names as this computer compares them.
  * cloud: appleId(); fetch(names, keys, {appleId}) → Map name → {name, tag, fields, assets: {field: [url]}}; download(urls, size) →
  * bytes; save(record, {mode: 'create'|'replace'|'force', tag, appleId}) → new tag (throws a conflict, see isConflict); remove(names).
  * store: load() → state | null; save(state). digest(bytes) → hex SHA-256.
@@ -289,7 +289,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
  }
 
  const entryFor=(syncId,doc)=>({
-  id:syncId,record:doc.record,name:doc.name,revision:doc.revision,content:doc.remoteContent??doc.content,deleted:Boolean(doc.deleted),modified:doc.modified||0,
+  id:syncId,record:doc.record,name:cleanName(doc.name),revision:doc.revision,content:doc.remoteContent??doc.content,deleted:Boolean(doc.deleted),modified:doc.modified||0,
   device:doc.device||'',bytes:doc.bytes||0,companions:(doc.companions||[]).map(([rel,record,size])=>[rel,record,size]),
  });
 
@@ -364,13 +364,22 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    if(at<0&&known.sha)at=unmapped.findIndex(item=>item.sha===known.sha&&sameExt(item));
    if(at<0)continue;
    const [item]=unmapped.splice(at,1);
+   const before=known.local;
    delete state.keys[known.key];known.key=item.key;state.keys[item.key]=syncId;
    missing.splice(missing.indexOf(syncId),1);
+   // Renamed in Finder or Explorer: its picture folders (notemind.json and attachments the writing does not link included) are
+   // copied to the new name, so they go up with it rather than being left behind.
+   if(host.renamed)try{await host.renamed(item.key,before);}catch(error){log(item.doc.name+': '+(error?.message??error));}
   }
+  // A Notepad iCloud Drive moved off this computer under a name sync does not know may be a missing one renamed (elsewhere, or in
+  // Finder) while evicted: those of its kind are held, neither deleted in iCloud nor forgotten, until it is back.
+  const extOf=name=>name.slice(name.lastIndexOf('.')).toLowerCase();
+  const evictedKinds=new Set([...locals.values()].filter(doc=>doc.unavailable&&!state.keys[doc.key]).map(doc=>extOf(doc.name)));
   const deliberate=syncId=>{const known=state.docs[syncId];return deletions.some(item=>(item.key===known.key||item.folder&&known.key.startsWith(item.key+'/'))&&Date.parse(item.deletedAt||'')>=(known.seen||0)-1000);};
   const vanished=missing.filter(syncId=>!deliberate(syncId));
   const live=Object.values(state.docs).filter(doc=>!doc.isNew&&!doc.deleted).length;
   const hold=new Set();
+  for(const syncId of vanished)if(evictedKinds.has(extOf(state.docs[syncId].local))){hold.add(syncId);log(state.docs[syncId].local+' is missing while a Notepad here is not downloaded; held until it is');}
   if(vanished.length>MISSING_LIMIT||vanished.length>1&&vanished.length>live*MISSING_SHARE){
    for(const syncId of vanished)hold.add(syncId);
    result.held+=vanished.length;
@@ -464,6 +473,10 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    if(!known){
     // New elsewhere: bring it here.
     if(!remote||remote.deleted||remote.syncId!==syncId)return null;
+    // Its name here is a Notepad iCloud Drive moved off this computer (one renamed elsewhere while evicted, say): it waits to be
+    // recognised by its writing once it is back, never brought in twice.
+    const placeholder=locals.get(folded(host.localName?host.localName(remote.name):remote.name));
+    if(placeholder?.unavailable&&!state.keys[placeholder.key]){log(remote.name+' waits: the Notepad here under its name is not downloaded');return null;}
     const payload=await downloadPayload(remote);
     const made=await host.create({name:remote.name,payload});
     const here=await hereOf(made,remote);
@@ -489,7 +502,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
      return {...(out||{}),...(extra?{extra}:{})};
     }
     let at={key:known.key,name:local.doc.name};
-    if(local.doc.name!==remote.name)at=await host.rename(known.key,remote.name);
+    if(cleanName(local.doc.name)!==remote.name)at=await host.rename(known.key,remote.name);
     rekey(known,at.key);
     adopt(known,remote,{content:local.hash,fingerprint:await fingerprintOf(at.key),local:at.name});
     touched.set(syncId,entryFor(syncId,known));
@@ -503,14 +516,16 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    }
    const remoteChanged=remote.tag!==known.tag;
    if(!local.present){
-    // Deleted here; elsewhere at most renamed since (the writing unchanged): the deletion stands.
+    // Deleted here; elsewhere at most renamed since (the writing unchanged): the deletion stands, when it was a deletion in NoteMind.
+    // Missing without one while renamed elsewhere is that rename seen half-way (the old name gone, the new one not here yet, or here
+    // evicted): it is forgotten here, never sent as deleted over the rename, and is recognised by its writing once it arrives.
     if(!remoteChanged||!remote.deleted&&remote.content===(known.remoteContent??known.content)){
      if(remote.deleted){forget(syncId);return null;}
+     if(remoteChanged&&!deliberate(syncId)){forget(syncId);return null;}
      const {record:tomb}=await recordsFor({syncId,record:known.record,name:remote.name,revision:remote.revision+1,deleted:true});
      const tag=await cloud.save(tomb,{mode:'replace',tag:remote.tag,...pass()});
      Object.assign(known,{tag,revision:remote.revision+1,deleted:true,modified:tomb.fields.modified,device:String(device).slice(0,64),companions:[],bytes:0});
      touched.set(syncId,entryFor(syncId,known));
-     await dropPictures(remote.companions.map(c=>c[1]));
      forget(syncId);
      return null;
     }
@@ -539,20 +554,22 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    }
    const remoteContentChanged=remote.content!==(known.remoteContent??known.content);
    if(!local.changed||local.hash===remote.content){
-    // Only the other side wrote (or both wrote the same): take theirs; a name changed only here stays.
-    const name=local.nameChanged&&!known.isNew?local.doc.name:remote.name;
+    // Only the other side wrote (or both wrote the same): take theirs; a name changed only here stays, and so does the name it has
+    // here when the other side did not rename it (one that arrived as "X (2).md" because X.md was taken here keeps that name).
+    const renamedHere=local.nameChanged&&!known.isNew,renamedThere=remote.name!==cleanName(known.name);
+    const name=renamedHere||!renamedThere?local.doc.name:remote.name;
     let at={key:known.key,name:local.doc.name},here={content:remote.content,sha:remote.sha256};
     if(remoteContentChanged&&local.hash!==remote.content){
      const payload=await downloadPayload(remote);
      at=await host.replace(known.key,{payload,name},{fingerprint:local.fingerprint});
      here=await hereOf(at,remote);
-    }else if(name!==local.doc.name)at=await host.rename(known.key,name);
+    }else if(name!==local.doc.name){at=await host.rename(known.key,name);here=await hereOf(at,remote);}
     rekey(known,at.key);
     adopt(known,remote,{...here,fingerprint:await fingerprintOf(at.key),local:at.name});
     delete known.isNew;
     touched.set(syncId,entryFor(syncId,known));
-    const out={changed:at.key,received:remoteContentChanged||remote.name!==local.doc.name};
-    if(name!==remote.name){
+    const out={changed:at.key,received:remoteContentChanged||name!==local.doc.name};
+    if(renamedHere&&cleanName(at.name)!==remote.name){
      // Renamed here: that name goes up over theirs.
      const sent=await upload(syncId,known,{present:true,doc:{...local.doc,key:at.key,name:at.name},hash:known.content,fingerprint:known.fingerprint},remote,'replace');
      return {...out,...sent};
@@ -560,8 +577,8 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
     return out;
    }
    if(!remoteContentChanged){
-    // Renamed elsewhere, written here: keep both changes.
-    const name=local.nameChanged?local.doc.name:remote.name;
+    // Renamed elsewhere, written here: keep both changes (and the name here when it was not renamed elsewhere).
+    const name=local.nameChanged||remote.name===cleanName(known.name)?local.doc.name:remote.name;
     let at={key:known.key,name:local.doc.name};
     if(name!==local.doc.name){at=await host.rename(known.key,name);rekey(known,at.key);}
     return upload(syncId,known,{...local,doc:{...local.doc,key:at.key,name:at.name},fingerprint:await fingerprintOf(at.key)},remote,'replace');
@@ -609,31 +626,23 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    if(known&&state.keys[known.key]===syncId)delete state.keys[known.key];
    delete state.docs[syncId];
   }
-  /** Pictures a revision no longer uses; a failure only leaves them for later. */
-  async function dropPictures(names){
-   const gone=names.filter(name=>RECORD.test(name));
-   if(!gone.length)return;
-   try{await cloud.remove(gone,pass());}catch(error){log('old pictures stay in iCloud for now: '+(error?.message??error));}
-  }
 
   /** Send this computer's version, over the version it last saw (`remote`), or as a new record. */
   async function upload(syncId,known,local,remote,mode){
    const payload=local.payload??await host.read(known.key);
-   const name=local.doc.name;
+   // Sent under the name every computer reads back (cleanName), so the record, the sync list and the other computers agree.
+   const name=cleanName(local.doc.name);
    const revision=(remote?.revision??known.revision??0)+1;
    const built=await recordsFor({syncId,record:known.record,name,revision,payload,key:known.key});
-   // Only the record this one replaces vouches for a picture in iCloud: one this computer last saw may since have been dropped
-   // elsewhere (the Notepad deleted, or that picture removed), and a revision must never list a picture iCloud lacks.
+   // Only the record this one replaces vouches for a picture in iCloud (an earlier 1.7 development build removed unused ones), and
+   // a revision must never list a picture iCloud lacks.
    const there=new Set((remote&&!remote.deleted?remote.companions:[]).map(c=>c[1]));
    for(const picture of built.pictures)if(!there.has(picture.recordName))await cloud.save(picture,{mode:'force',...pass()});
-   const have=new Set([...(known.companions||[]),...(remote?.companions||[])].map(c=>c[1]));
    const tag=await cloud.save(built.record,remote?{mode,tag:remote.tag,...pass()}:{mode:'create',...pass()});
-   const keep=new Set(built.companions.map(c=>c[1]));
-   Object.assign(known,{local:name,name,tag,revision,content:built.content,remoteContent:built.content,fingerprint:local.fingerprint??await fingerprintOf(known.key),
+   Object.assign(known,{local:local.doc.name,name,tag,revision,content:built.content,remoteContent:built.content,fingerprint:local.fingerprint??await fingerprintOf(known.key),
     deleted:false,modified:built.record.fields.modified,device:String(device).slice(0,64),companions:built.companions,bytes:payload.bytes.length,sha:built.sha,seen:now()});
    delete known.isNew;
    touched.set(syncId,entryFor(syncId,known));
-   await dropPictures([...have].filter(name=>!keep.has(name)));
    return {sent:true};
   }
 
