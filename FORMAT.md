@@ -14,6 +14,32 @@ Every current archive has:
 
 Kinds are `notepad`, `drawing`, and `workspace`. A drawing adds `drawing.json` describing its page proportions, pressure samples, stroke colors and widths, paper, and optional background. A workspace adds `workspace.json` describing folder/file links, section order, and hidden sections. This kind is the older way to save a project: opening one writes a `.wmpr` beside it and leaves the `.wm` untouched.
 
+## Timeline blocks (NoteMind Markdown extension)
+
+A fenced code block whose info string is `timeline` is drawn as a timeline. The `.md` text always keeps the fence; NoteMind shows only the graphic, and other Markdown readers show the fence as readable text.
+
+````markdown
+```timeline
+title: NoteMind
+layout: vertical        # vertical (default) | horizontal
+scale: even             # even (default) | time
+today: true             # marker at today's date (default false)
+- 2025-03: First sketch
+- 2025-09-14: Launch
+  note: Shipped 1.0
+  color: green
+- 2026-01 .. 2026-03: Beta
+```
+````
+
+* **Header keys**, all optional, in any order, before the first entry: `title`, `layout` (`vertical` or `horizontal`), `scale` (`even` spacing, or `time` for spacing proportional to the dates) and `today` (`true`/`false`; also `yes`/`no`).
+* **Entries** are lines `- DATE: Title`. `DATE` is `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, optionally followed by ` HH:MM` (or `THH:MM`). A range is `DATE .. DATE` and is drawn as a bar; a range covers its whole last period, so `2026-01 .. 2026-03` runs to the end of March. The title is optional.
+* **Entry keys** are indented `key: value` lines under an entry: `note` (a second line of text), `color` (`blue`, `green`, `orange`, `red`, `purple`, `teal`, `gray`, or `#rrggbb`) and `icon` (one emoji or character, drawn in place of the dot; only the first character is drawn, the file keeps what was written). An indented line without a key continues the note.
+* **Comments**: `#` starts a comment at the start of a line or after whitespace, when a space or the line end follows it, so `#22aa55` and `C#` are not comments. Write `\#` for a literal `#` in that position. Comments, with the spacing before them, are kept when NoteMind rewrites the block.
+* Unknown header and entry keys are kept when NoteMind rewrites the block. Entries are drawn sorted by date (equal dates keep their order); the editor saves them in that order. An entry whose date cannot be read is drawn last with its date text as written. Lines that are neither keys nor entries are not drawn: the rendered view lists them under the graphic, and a rewrite keeps them as written, after the header or after the entry they followed. A ```` ```timeline ```` fence without its closing fence is shown as ordinary code, so it never hides the rest of the note. A rewrite keeps the fence's info string exactly (```` ```timeline extra ````).
+* The graphic is a self-contained SVG: system fonts, transparent background, `viewBox` with an intrinsic width (640 for vertical, at least 720 for horizontal), and colours in a `<style>` that follows `prefers-color-scheme`, so one file reads on light and dark pages. A `#rrggbb` colour has no dark variant, so its marks get an outline that follows the scheme. Vertical titles wrap; horizontal titles are shortened with the full text in a `<title>` tooltip. PDF export prints it in the light theme and Word export inserts it as a picture; in both, a horizontal timeline wider than 960 is drawn vertically so its text stays readable on the page; and Save as SVG writes the standalone file.
+* Other graphics may follow under their own info strings; each one is a fenced block whose source the `.md` file keeps.
+
 ## Project file, `.wmpr`
 
 A project is a name (the file's own name) and the files and folders put in it. The file is UTF-8 JSON with the keys `excluded`, `files`, `folders` and `version` (2), printed with sorted keys, two-space indent and `"key" : value`. Paths are relative to the project file's folder when they lie at or under it, absolute otherwise; a reader takes both and keeps a path from another kind of machine exactly as written. Unknown keys are kept. A version above 2 opens read-only and is never written. The project saves itself after every change. Links refer to external files; a project is not a backup of their contents.

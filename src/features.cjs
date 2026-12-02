@@ -47,9 +47,9 @@ module.exports = function installFeatures(window, projectService) {
   child.unref();
   return child.pid;
  }));
- ipcMain.handle('export-image', (_, data, extension='png') => outputWrite(async()=>{
+ ipcMain.handle('export-image', (_, data, extension='png', name) => outputWrite(async()=>{
   if(!['png','svg'].includes(extension)) throw Error('Unsupported image type');
-  const result=await dialog.showSaveDialog(win(),{defaultPath:`Drawing.${extension}`,filters:[{name:'Image',extensions:[extension]}]});
+  const result=await dialog.showSaveDialog(win(),{defaultPath:`${(typeof name==='string'&&name.replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').trim().slice(0,80))||'Drawing'}.${extension}`,filters:[{name:'Image',extensions:[extension]}]});
   if(result.canceled)return null;
   const dest=require('./path-key.cjs').physicalPath(result.filePath),guard=require('./guarded-write.cjs'),expected=await guard.fingerprintFile(dest);
   try{await guard.replaceIfUnchanged(dest,Buffer.from(data,'base64'),expected);}catch(error){if(!error.notemindFileCommitted)throw error;try{await dialog.showMessageBox?.(win(),{type:'warning',message:'The image was saved',detail:error.message});}catch{}}
