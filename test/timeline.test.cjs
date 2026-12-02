@@ -56,7 +56,7 @@ test('SVG escapes every piece of user text',()=>{
 
 test('standalone SVG: transparent, viewBox, system fonts, both colour schemes, no external references',()=>{
  const {svg,width,height}=T.render(T.parse(SPEC),{now:NOW});
- assert.equal(width,640);assert.match(svg,new RegExp('viewBox="0 0 '+width+' '+height+'"'));assert.match(svg,/xmlns="http:\/\/www.w3.org\/2000\/svg"/);
+ assert.ok(width>=320&&width<640,'a vertical timeline with short lines hugs them: '+width);assert.match(svg,new RegExp('viewBox="0 0 '+width+' '+height+'"'));assert.match(svg,/xmlns="http:\/\/www.w3.org\/2000\/svg"/);
  assert.match(svg,/@media \(prefers-color-scheme: dark\)/);assert.match(svg,/-apple-system/);assert.doesNotMatch(svg,/href|url\(|@import|<image|background/);
  assert.match(svg,/stroke-dasharray/,'today marker is dashed');assert.match(svg,/<rect [^>]*rx="5"/,'ranges are bars');
  assert.doesNotMatch(T.render(T.parse(SPEC),{theme:'light'}).svg,/prefers-color-scheme/);
@@ -67,7 +67,8 @@ test('long titles wrap vertically and ellipsize horizontally with the full text 
  const long='An entry with a very long title that keeps going and going so that it must wrap or ellipsize properly every time';
  const v=T.render(T.parse('- 2025: '+long+'\n'),{now:NOW});const lines=texts(v.svg).filter(t=>long.includes(t)&&t.length>3);
  assert.ok(lines.length>=2,'vertical wraps');assert.equal(lines.join(' '),long);
- for(const t of lines)assert.ok(T.textWidth(t,15,true)<=640-24-180+0.5,t);
+ assert.equal(v.width,640,'a long title keeps the natural reading width');const textX=+v.svg.match(/<text x="([\d.]+)"[^>]*font-size="15"/)[1];
+ for(const t of lines)assert.ok(T.textWidth(t,15,true)<=640-24-textX+0.5,t);
  const h=T.render(T.parse('layout: horizontal\n- 2025: '+long+'\n- 2026: '+long+'\n- 2027: '+long+'\n'),{now:NOW});
  assert.ok(texts(h.svg).some(t=>t.endsWith('…')),'horizontal ellipsizes');assert.ok(h.svg.includes('<title>2025: '+long+'</title>'),'full text kept in a title');
  assert.equal(T.wrap('supercalifragilisticexpialidocious',60,13,false).every(line=>T.textWidth(line,13)<=60),true);
@@ -105,7 +106,7 @@ test('Word export sees each graphic as a light-theme SVG picture and keeps other
  assert.equal(doc.text.includes('```timeline'),true,'input untouched');
  assert.doesNotMatch(out.text,/```timeline/);assert.match(out.text,/!\[Timeline: NoteMind\]\(assets\/notemind-timeline-\d+\.svg\)/);assert.match(out.text,/> !\[Timeline\]\(assets\/notemind-timeline-\d+\.svg\)/);assert.match(out.text,/```js\nkeep\(\)\n```/);
  const names=Object.keys(out.assets).filter(n=>n!=='assets/notemind-timeline-1.svg');assert.equal(names.length,2);assert.equal(out.assets['assets/notemind-timeline-1.svg'],'x');
- const svg=Buffer.from(out.assets[names[0]],'base64').toString();assert.doesNotMatch(svg,/prefers-color-scheme/);assert.match(svg,/width="1280"/);
+ const svg=Buffer.from(out.assets[names[0]],'base64').toString();assert.doesNotMatch(svg,/prefers-color-scheme/);assert.equal(Number(svg.match(/<svg [^>]*? width="([^"]*)"/)[1]),2*T.render(T.parse(SPEC),{now:NOW}).width,'twice the pixels');
  assert.equal(G.graphicsAsImages(renderer.md,{text:'plain',assets:{}}).text,'plain');
 });
 
@@ -194,10 +195,10 @@ test('Markdown keeps the fence exactly, shows unread lines, and leaves an unclos
 
 test('print and Word draw a wide horizontal timeline vertically so it stays readable',()=>{
  const wide='layout: horizontal\n'+Array.from({length:30},(_,i)=>'- '+(2000+i)+': Entry '+i).join('\n')+'\n';
- assert.ok(T.render(T.parse(wide),{now:NOW}).width>960,'wide in the app');assert.equal(T.render(T.parse(wide),{now:NOW,maxWidth:960}).width,640);
- assert.equal(T.render(T.parse('layout: horizontal\n- 2025: A\n- 2026: B\n'),{now:NOW,maxWidth:960}).width,720,'a narrow one stays horizontal');
- const out=G.graphicsAsImages(renderer.md,{text:'```timeline\n'+wide+'```\n',assets:{}},{scale:2});assert.match(Buffer.from(Object.values(out.assets)[0],'base64').toString(),/width="1280"/);
- assert.match(require('../src/documents.cjs').printHtml({text:'```timeline\n'+wide+'```\n',assets:{},meta:{}}),/<svg [^>]*class="nmtl" width="640"/);
+ assert.ok(T.render(T.parse(wide),{now:NOW}).width>960,'wide in the app');const upright=T.render(T.parse(wide),{now:NOW,maxWidth:960}).width;assert.ok(upright<=640&&/class="nmtl"/.test(T.render(T.parse(wide),{now:NOW,maxWidth:960}).svg),'drawn vertically: '+upright);
+ assert.equal(T.render(T.parse('layout: horizontal\n- 2025: A\n- 2026: B\n'),{now:NOW,maxWidth:960}).width,T.render(T.parse('layout: horizontal\n- 2025: A\n- 2026: B\n'),{now:NOW}).width,'a narrow one stays horizontal');
+ const out=G.graphicsAsImages(renderer.md,{text:'```timeline\n'+wide+'```\n',assets:{}},{scale:2});assert.match(Buffer.from(Object.values(out.assets)[0],'base64').toString(),new RegExp('width="'+2*upright+'"'));
+ assert.match(require('../src/documents.cjs').printHtml({text:'```timeline\n'+wide+'```\n',assets:{},meta:{}}),new RegExp('<svg [^>]*class="nmtl" width="'+upright+'"'));
 });
 
 test('graphic blocks are solid blocks for the caret gaps, like pictures',()=>{
@@ -238,11 +239,13 @@ test('withWidth changes only the width line; serialize writes width after the he
  assert.equal(T.unchanged(T.parse(set),set),true);
 });
 
-test('the saved width sizes the SVG, keeps the viewBox and aspect, and turns off sideways scrolling',()=>{
- const body='- 2025: A\n- 2026: B\n',natural=attrs(G.svgFile('timeline',body));
- const sized=attrs(G.svgFile('timeline','width: 320\n'+body));
- assert.equal(sized.width,320);assert.equal(sized.viewBox,natural.viewBox);
- assert.ok(Math.abs(sized.height/sized.width-natural.height/natural.width)<0.01,'aspect kept');
+test('the saved width is the frame the timeline lays itself out in, text at its normal size',()=>{
+ const body='layout: horizontal\n- 2025: A\n- 2026: B\n';
+ for(const width of [200,320,700]){
+  const sized=attrs(G.svgFile('timeline','width: '+width+'\n'+body));
+  assert.equal(sized.width,width);assert.equal(sized.viewBox.split(' ')[2],String(width),'laid out at the width, not scaled: '+sized.viewBox);
+  assert.deepEqual([...new Set([...G.svgFile('timeline','width: '+width+'\n'+body).matchAll(/font-size="(\d+)"/g)].map(m=>m[1]))].sort(),['12','14'],'text keeps its size');
+ }
  const html=renderer.render('```timeline\nwidth: 320\n'+body+'```');
  assert.match(html,/class="notemind-graphic"[^>]*data-width="320"/);assert.doesNotMatch(html,/data-wide/);
  assert.equal(attrs(html).width,320);
@@ -252,7 +255,7 @@ test('the saved width sizes the SVG, keeps the viewBox and aspect, and turns off
  const block='Intro\n\n```timeline\nlayout: horizontal\nwidth: 900 # wide\n- 2025: A\n```\n\nAfter';
  assert.equal(renderer.toMarkdown(renderer.render(block)),block,'toMarkdown round trip');
  const kind={name:'box-test',label:'Box',describe:()=>'Box',parse:text=>({text}),serialize:m=>m.text,render:()=>({svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"></svg>',width:100,height:50}),css:()=>'',sample:()=>({text:''})};
- G.register(kind);try{const s=attrs(G.svgFile('box-test','width: 400\n'));assert.deepEqual([s.width,s.height,s.viewBox],[400,200,'0 0 100 50'],'every kind takes width');}finally{delete G.kinds['box-test'];}
+ G.register(kind);try{const s=attrs(G.svgFile('box-test','width: 400\n'));assert.deepEqual([s.width,s.height,s.viewBox],[400,200,'0 0 100 50'],'a kind that does not lay itself out is scaled');}finally{delete G.kinds['box-test'];}
 });
 
 test('PDF and Word use the saved width, capped to the page',()=>{
@@ -262,8 +265,44 @@ test('PDF and Word use the saved width, capped to the page',()=>{
  const word=text=>attrs(Buffer.from(Object.values(G.graphicsAsImages(renderer.md,{text,assets:{}},{scale:2}).assets)[0],'base64').toString());
  assert.equal(word('```timeline\nwidth: 400\n'+body+'```\n').width,800,'Word: the saved width at twice the pixels');
  assert.equal(word('```timeline\nwidth: 2000\n'+body+'```\n').width,1920,'Word: capped to the page');
- // A horizontal timeline redrawn vertically for the page keeps its saved scale.
+ // A saved width wider than the page lays a horizontal timeline out at the page width; one that cannot fit the page
+ // is drawn vertically at its natural width.
+ const twelve='layout: horizontal\nwidth: 1500\n'+Array.from({length:12},(_,i)=>'- '+(2000+i)+': Entry '+i).join('\n')+'\n';
+ const page=attrs(G.svgFile('timeline',twelve,{theme:'light',maxWidth:G.PAGE_WIDTH}));assert.deepEqual([page.width,page.viewBox.split(' ')[2]],[960,'960']);
  const wide='layout: horizontal\nwidth: 1000\n'+Array.from({length:30},(_,i)=>'- '+(2000+i)+': Entry '+i).join('\n')+'\n';
- const natural=T.render(T.parse(wide),{now:NOW}).width,printed=attrs(G.svgFile('timeline',wide,{theme:'light',maxWidth:G.PAGE_WIDTH}));
- assert.equal(printed.viewBox.split(' ')[2],'640');assert.ok(Math.abs(printed.width-640*1000/natural)<0.2,'scaled like the app: '+printed.width);
+ const printed=attrs(G.svgFile('timeline',wide,{theme:'light',maxWidth:G.PAGE_WIDTH})),upright=T.render(T.parse(wide.replace('layout: horizontal','layout: vertical').replace(/width: \d+\n/,'')),{now:NOW}).width;
+ assert.equal(printed.width,upright,'vertical at its natural width: '+printed.width);
+});
+
+// ---- Layout width: the natural size hugs the content, a given width relays out, nothing overlaps ----
+const boxes=svg=>[...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)" font-size="(\d+)"([^>]*)>([^<]*)<\/text>/g)].map(m=>{const size=+m[3],w=T.textWidth(m[5].replace(/&[a-z#0-9]+;/g,'x'),size,/font-weight/.test(m[4])),anchor=(m[4].match(/text-anchor="(\w+)"/)||[])[1]||'start',x=+m[1],left=anchor==='middle'?x-w/2:anchor==='end'?x-w:x;return {text:m[5],left,right:left+w,top:+m[2]-size,bottom:+m[2]+size*0.25};});
+function assertNoOverlap(svg,width,label){
+ const list=boxes(svg);
+ for(const b of list)assert.ok(b.left>=-0.5&&b.right<=width+0.5,label+': '+b.text+' inside the frame '+[b.left,b.right,width]);
+ for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const a=list[i],b=list[j];if(a.text==='Today'||b.text==='Today')continue;assert.ok(a.right<=b.left+0.5||b.right<=a.left+0.5||a.bottom<=b.top+0.5||b.bottom<=a.top+0.5,label+': "'+a.text+'" overlaps "'+b.text+'"');}
+}
+test('the natural size hugs a horizontal timeline; vertical keeps its reading width unless its lines are short',()=>{
+ const sean=T.parse('layout: horizontal\n- 2020-02-01: Covid\n- 2026-12-02: Today\n'),natural=T.render(sean,{now:NOW});
+ assert.ok(natural.width>=320&&natural.width<450,'two entries are as wide as they need: '+natural.width);
+ const xs=[...natural.svg.matchAll(/<circle cx="([\d.]+)"/g)].map(m=>+m[1]);assert.ok(xs[0]<130&&natural.width-xs[1]<130,'no empty margins: '+xs+' / '+natural.width);
+ assert.equal(T.render(T.parse('layout: horizontal\n- 2025: A\n'),{now:NOW}).width,320,'a sensible minimum');
+ const twelve=T.render(T.parse('layout: horizontal\n'+Array.from({length:12},(_,i)=>'- '+(2000+i)+': E'+i).join('\n')),{now:NOW});assert.equal(twelve.width,24*2+150*12,'today\'s spacing per entry');
+ const long=T.render(T.parse('- 2025: '+'A long title '.repeat(20)+'\n'),{now:NOW});assert.equal(long.width,640);
+ const short=T.render(T.parse('- 2025: A\n- 2026: B\n'),{now:NOW});assert.equal(short.width,320,'short lines hug');
+});
+test('width: N relays out horizontally and vertically, text at its size, height following the content',()=>{
+ const sean='layout: horizontal\ntoday: true\n- 2020-02-01: Covid\n- 2026-12-02: Today\n',model=T.parse(sean),least=T.minWidth(model,{now:NOW});
+ assert.ok(least>=120&&least<=200,'two entries fit narrow: '+least);
+ for(const width of [least,200,260,348,500,900,2400]){const d=T.render(model,{now:NOW,width});assert.equal(d.width,Math.max(least,width));assertNoOverlap(d.svg,d.width,'2 at '+width);}
+ assert.equal(T.render(model,{now:NOW,width:20}).width,least,'below the minimum draws at the minimum');
+ const many=T.parse('layout: horizontal\ntoday: true\n'+Array.from({length:12},(_,i)=>'- '+(2010+i)+'-0'+(1+i%9)+'-1'+i%9+': Event number '+i+' with a long title\n  note: and a fairly long note too').join('\n'));
+ const manyLeast=T.minWidth(many,{now:NOW});assert.ok(manyLeast<700,'12 entries fit in '+manyLeast);
+ for(const width of [manyLeast,700,1000,1500,2400]){const d=T.render(many,{now:NOW,width});assert.equal(d.width,width);assertNoOverlap(d.svg,d.width,'12 at '+width);}
+ const timed=T.parse('layout: horizontal\nscale: time\ntoday: true\n- 2020: A first entry\n- 2021: B second\n- 2030: C third one\n- 2030-06: D close by\n'),timedLeast=T.minWidth(timed,{now:NOW});
+ for(const width of [timedLeast,400,720,1600]){const d=T.render(timed,{now:NOW,width});assert.equal(d.width,Math.max(timedLeast,width));assertNoOverlap(d.svg,d.width,'by date at '+width);}
+ const vertical=T.parse('title: A vertical timeline with a title long enough to wrap\n- 2020: '+'A long title that wraps '.repeat(3)+'\n  note: '+'and a note that wraps too '.repeat(3)+'\n- 2021 .. 2022: Short\n'),vLeast=T.minWidth(vertical);
+ assert.ok(vLeast<=260,'vertical narrows to '+vLeast);
+ let previous=0;for(const width of [1000,640,400,vLeast]){const d=T.render(vertical,{now:NOW,width});assert.equal(d.width,width);assertNoOverlap(d.svg,d.width,'vertical at '+width);assert.ok(d.height>=previous,'narrower wraps taller');previous=d.height;}
+ assert.ok(T.render(vertical,{now:NOW,width:vLeast}).height>T.render(vertical,{now:NOW,width:1000}).height);
+ assert.equal(G.minWidthOf(T,sean),Math.max(G.WIDTH_MIN,least),'the block minimum is at least WIDTH_MIN');
 });

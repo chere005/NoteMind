@@ -131,9 +131,10 @@ app.on('browser-window-created', (_, w) => {
       await key('X');
       check(/^X\n\n```timeline/.test(await text()), 'ArrowUp past a leading timeline opens a line before it: ' + JSON.stringify(await text()));
 
-      // Resizing: a click selects the timeline with the picture's box; the corner handle scales it live, letting go
-      // writes width: N into the fence as one Undo step, and Escape during the drag puts it back. Real pointer input:
-      // sendInputEvent mouse events do not make working pointer-capture drags, CDP Input.dispatchMouseEvent does.
+      // Resizing: a click selects the timeline with the picture's box, on the block's one frame (the graphic's own
+      // box); the corner handle changes the width the timeline lays itself out in, live, with text at its normal size;
+      // letting go writes width: N into the fence as one Undo step, and Escape during the drag puts it back. Real
+      // pointer input: sendInputEvent mouse events do not make working pointer-capture drags, CDP Input.dispatchMouseEvent does.
       const cdp = w.webContents.debugger;
       cdp.attach('1.3');
       const mouse = (type, x, y, extra = {}) => cdp.sendCommand('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' && !extra.buttons ? 'none' : 'left', buttons: 0, clickCount: type === 'mouseMoved' ? 0 : 1, ...extra});
@@ -143,49 +144,56 @@ app.on('browser-window-created', (_, w) => {
       const click = async (x, y) => { await press(x, y); await release(x, y); };
       const rect = selector => js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();return r&&{x:r.left,y:r.top,w:r.width,h:r.height}})()`);
       const svgWidth = () => js(`rich.querySelector('.notemind-graphic svg').getBoundingClientRect().width`);
-      const sized = 'Intro\n\n```timeline\ntitle: Resize me # keep\nfoo: bar\n- 2025-01: Start\n- 2026-01: Finish\n  note: Long enough to wrap onto a second line when the timeline is made narrower than usual\n```\n\nAfter';
+      // The drawn width over the viewBox width: 1 when the drawing is laid out at its frame (text at its normal size).
+      const drawScale = () => js(`(()=>{const s=rich.querySelector('.notemind-graphic svg');return Math.round(s.getBoundingClientRect().width/Number(s.getAttribute('viewBox').split(' ')[2])*100)/100;})()`);
+      const oneFrame = () => js(`(()=>{const b=rich.querySelector('.notemind-graphic').getBoundingClientRect(),s=rich.querySelector('.notemind-graphic svg').getBoundingClientRect();return Math.abs(b.width-s.width)<1.5&&Math.abs(b.height-s.height)<1.5&&Math.abs(b.left-s.left)<1;})()`);
+      const sized = 'Intro\n\n```timeline\ntitle: Resize me # keep\nfoo: bar\n- 2025-01: Start\n- 2026-01: Finish\n  note: Long enough to wrap when narrower\n```\n\nAfter';
       const withWidth = n => sized.replace('title: Resize me # keep\n', 'title: Resize me # keep\nwidth: ' + n + '\n');
       await open(sized);
-      const natural = await svgWidth();
-      check(natural > 300, 'the timeline is drawn: ' + natural);
-      let r = await rect('.notemind-graphic svg');
+      const natural = await svgWidth(), naturalHeight = (await rect('.notemind-graphic svg')).h;
+      check(natural > 300 && await oneFrame() && await drawScale() === 1, 'the timeline is drawn, and its block is exactly the graphic: ' + natural);
+      let r = await rect('.notemind-graphic');
       await click(r.x + r.w / 2, r.y + 30);
       const box = await rect('.graphic-selection');
-      check(box && Math.abs(box.w - r.w) < 2 && Math.abs(box.h - r.h) < 2 && !await js(`document.querySelector('.graphic-selection').hidden`), 'a click selects the timeline with the selection box');
+      check(box && Math.abs(box.w - r.w) < 2 && Math.abs(box.h - r.h) < 2 && Math.abs(box.x - r.x) < 2 && !await js(`document.querySelector('.graphic-selection').hidden`), 'a click selects the timeline with the selection box on its frame');
       let h = await rect('.graphic-selection .picture-resize-handle');
       check(Math.abs(h.x + h.w / 2 - (r.x + r.w)) < 3 && Math.abs(h.y + h.h / 2 - (r.y + r.h)) < 3, 'the resize handle sits on the bottom-right corner');
-      // Smaller.
+      // Smaller: laid out again live at the new width, text at its size, taller as the note wraps.
       let hx = h.x + h.w / 2, hy = h.y + h.h / 2;
       await press(hx, hy);
-      for (let step = 1; step <= 5; step++) await moveHeld(hx - step * 40, hy);
+      for (let step = 1; step <= 5; step++) await moveHeld(hx - step * 24, hy);
+      await pause(60);
       const live = await svgWidth();
-      check(Math.abs(live - (natural - 200)) < 3 && await text() === sized, 'the drawing follows the drag live, the source waits: ' + live);
-      await release(hx - 200, hy);
-      const smaller = Math.round(natural - 200);
+      check(Math.abs(live - (natural - 120)) < 3 && await drawScale() === 1 && await oneFrame() && await text() === sized, 'the drawing lays itself out live at the drag, text at its size, the source waits: ' + live);
+      const liveBox = await rect('.graphic-selection');
+      check(Math.abs(liveBox.w - live) < 2, 'the selection box follows the frame live');
+      await release(hx - 120, hy);
+      const smaller = Math.round(natural - 120);
       check(await text() === withWidth(smaller), 'letting go writes width into the fence and nothing else: ' + JSON.stringify(await text()));
-      check(Math.abs(await svgWidth() - smaller) < 2 && await js(`(()=>{const v=rich.querySelector('.notemind-graphic svg').getAttribute('viewBox');return v.startsWith('0 0 ')})()`), 'the timeline is drawn at the new width');
+      check(Math.abs(await svgWidth() - smaller) < 2 && await drawScale() === 1 && (await rect('.notemind-graphic svg')).h > naturalHeight, 'the timeline is laid out at the new width, taller, not scaled');
       check(!await js(`document.querySelector('.graphic-selection').hidden`), 'the resized timeline stays selected');
       await key('z', ['meta']);
       await pause(250);
       check(await text() === sized, 'one Undo restores the natural size: ' + JSON.stringify(await text()));
-      // Larger: the width is saved, the drawing stays inside the editor.
-      r = await rect('.notemind-graphic svg');
+      // Larger: the frame grows to the editor's width and no further (wider would only be shrunk to fit).
+      r = await rect('.notemind-graphic');
       await click(r.x + r.w / 2, r.y + 30);
       h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
       await press(hx, hy);
       for (let step = 1; step <= 6; step++) await moveHeld(hx + step * 150, hy + step * 5);
       await release(hx + 900, hy + 30);
       const larger = Number((await text()).match(/\nwidth: (\d+)\n/)?.[1]);
-      const column = await js(`rich.querySelector('.notemind-graphic').clientWidth`);
-      check(Math.abs(larger - Math.round(natural + 900)) <= 1 && await svgWidth() <= column + 1, 'dragging larger saves the intended width, drawn within the editor: ' + larger + ' / ' + column);
+      const column = await js(`rich.clientWidth`);
+      check(Math.abs(larger - column) <= 2 && Math.abs(await svgWidth() - larger) < 2 && await drawScale() === 1, 'dragging larger stops at the editor width, laid out there: ' + larger + ' / ' + column);
       // Escape during a drag puts it back.
-      r = await rect('.notemind-graphic svg');
+      r = await rect('.notemind-graphic');
       await click(r.x + r.w / 2, r.y + 30);
       h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
       const before = await text(), shown = await svgWidth();
       await press(hx, hy);
       for (let step = 1; step <= 4; step++) await moveHeld(hx - step * 50, hy);
-      check(await svgWidth() < shown - 100, 'the drag shrinks it live');
+      await pause(60);
+      check(await svgWidth() < shown - 100, 'the drag narrows it live');
       await cdp.sendCommand('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
       await cdp.sendCommand('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
       await pause(60);
@@ -197,11 +205,27 @@ app.on('browser-window-created', (_, w) => {
       await pause(150);
       await js(`(()=>{const d=document.querySelector('dialog.graphic-size-dialog[open]');d.querySelector('input').value='480';d.querySelector('[data-apply]').click();})()`);
       await pause(200);
-      check(await text() === withWidth(480) && Math.abs(await svgWidth() - 480) < 2, 'Display Size… writes the width: ' + JSON.stringify(await text()));
+      check(await text() === withWidth(480) && Math.abs(await svgWidth() - 480) < 2 && await drawScale() === 1, 'Display Size… writes the width it is laid out in: ' + JSON.stringify(await text()));
       check(await runItem('Reset Size') === 'ran', 'Reset Size is offered for a sized timeline');
       await pause(200);
       check(await text() === sized, 'Reset Size removes the width line and nothing else: ' + JSON.stringify(await text()));
       check(await runItem('Reset Size') === 'disabled', 'Reset Size is off for a timeline at its natural size');
+      await runItem('Display Size…');
+      await pause(150);
+      const least = await js(`NoteMindDocument.graphics.minWidthOf(NoteMindDocument.graphics.kinds.timeline,rich.querySelector('.notemind-graphic').getAttribute('data-source'))`);
+      check(await js(`(()=>{const d=document.querySelector('dialog.graphic-size-dialog[open]'),f=d.querySelector('input');f.value=String(${least}-1);const below=!f.checkValidity();d.querySelector('[data-cancel]').click();return below&&f.min===String(${least});})()`), 'Display Size… does not offer less than the narrowest layout: ' + least);
+      // Dragging far left stops at the narrowest width this timeline lays itself out in.
+      r = await rect('.notemind-graphic');
+      await click(r.x + r.w / 2, r.y + 30);
+      h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
+      await press(hx, hy);
+      for (let step = 1; step <= 6; step++) await moveHeld(hx - step * 150, hy);
+      await pause(60);
+      check(Math.abs(await svgWidth() - least) < 2, 'the live drawing stops at the minimum: ' + await svgWidth() + ' / ' + least);
+      await release(hx - 900, hy);
+      check(await text() === withWidth(least), 'letting go there writes the minimum: ' + JSON.stringify(await text()));
+      await key('z', ['meta']);
+      await pause(250);
       // The editor popup keeps the width and edits it.
       await open(withWidth(400));
       await js(`window.NoteMindGraphicBlocks.edit(rich.querySelector('.notemind-graphic'));undefined`);
@@ -217,30 +241,40 @@ app.on('browser-window-created', (_, w) => {
       await js(`(()=>{const f=document.querySelector('.timeline-dialog .graphic-width');f.value='';f.dispatchEvent(new Event('input'));document.querySelector('.timeline-dialog button.default').click();})()`);
       await pause(250);
       check(!/\nwidth:/.test(await text()), 'an empty Width field saves automatic width: ' + JSON.stringify(await text()));
-      // A wide timeline (data-wide, scrolls sideways) is shown at the editor's width while selected, so the handle is
-      // on screen unscrolled and dragging it left saves a width smaller than the column; unselecting restores it.
+      // A two-entry horizontal timeline hugs its entries: no full-column frame around a small drawing.
+      await open('Intro\n\n```timeline\nlayout: horizontal\n- 2020-02-01: Covid\n- 2026-12-02: Today\n```\n\nAfter');
+      check(await svgWidth() < 450 && await oneFrame() && await js(`rich.querySelector('.notemind-graphic').getBoundingClientRect().width<rich.clientWidth-100`), 'a two-entry horizontal timeline hugs its entries: ' + await svgWidth());
+      // A wide timeline (data-wide, scrolls sideways): its frame is the editor's width, so the handle is on screen
+      // unscrolled; dragging it left lays it out narrower than the column, and it no longer scrolls.
       const wide = 'Intro\n\n```timeline\nlayout: horizontal\n' + Array.from({length: 20}, (_, i) => '- ' + (2000 + i) + ': Entry ' + i + '\n').join('') + '```\n\nAfter';
       await open(wide);
       check(await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await svgWidth() > 1500, 'the wide timeline is drawn at full size: ' + await svgWidth());
-      r = await rect('.notemind-graphic svg');
+      r = await rect('.notemind-graphic');
       await click(r.x + 100, r.y + r.h / 2);
-      const wideColumn = await js(`rich.querySelector('.notemind-graphic').clientWidth`);
+      const wideColumn = await js(`rich.querySelector('.notemind-graphic').getBoundingClientRect().width`);
       h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
-      check(Math.abs(await svgWidth() - wideColumn) < 2 && await js(`document.elementFromPoint(${hx},${hy})?.classList.contains('picture-resize-handle')`), 'a selected wide timeline fits the editor and its handle can be pressed: ' + hx + ' / ' + wideColumn);
+      check(Math.abs(hx - (r.x + wideColumn)) < 3 && await js(`document.elementFromPoint(${hx},${hy})?.classList.contains('picture-resize-handle')`), 'a selected wide timeline\'s handle is on the visible frame and can be pressed: ' + hx + ' / ' + wideColumn);
       await press(hx, hy);
       for (let step = 1; step <= 5; step++) await moveHeld(hx - step * 40, hy);
       await release(hx - 200, hy);
-      const wideSaved = Number((await text()).match(/\nwidth: (\d+)\n/)?.[1]);
-      check(wideSaved > 0 && wideSaved < wideColumn && Math.abs(wideSaved - Math.round(wideColumn - 200)) <= 3 && Math.abs(await svgWidth() - wideSaved) < 2, 'dragging a wide timeline smaller saves less than the column: ' + wideSaved + ' / ' + wideColumn);
+      const wideSaved = Number((await text()).match(/\nwidth: (\d+)\n/)?.[1]), wideLeast = await js(`NoteMindDocument.graphics.minWidthOf(NoteMindDocument.graphics.kinds.timeline,rich.querySelector('.notemind-graphic').getAttribute('data-source'))`);
+      check(wideSaved === wideLeast && wideLeast > wideColumn && await svgWidth() <= wideColumn + 1 && await oneFrame(), 'twenty entries stop at their narrowest layout, shown within the column: ' + wideSaved + ' / ' + wideColumn);
       await key('z', ['meta']);
       await pause(250);
-      check(await text() === wide, 'one Undo restores the wide timeline: ' + JSON.stringify(await text()));
-      r = await rect('.notemind-graphic svg');
+      check(await text() === wide && await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await svgWidth() > 1500, 'one Undo restores the wide timeline: ' + JSON.stringify(await text()));
+      // Six entries are wider than the column, so they are shown at the column's width; dragging the frame narrower
+      // lays them out at that width with text at its normal size.
+      const six = 'Intro\n\n```timeline\nlayout: horizontal\n' + Array.from({length: 6}, (_, i) => '- ' + (2000 + i) + ': Entry ' + i + '\n').join('') + '```\n\nAfter';
+      await open(six);
+      r = await rect('.notemind-graphic');
+      check(await drawScale() < 1 && await oneFrame(), 'six entries are shown at the column width: ' + r.w);
       await click(r.x + 100, r.y + r.h / 2);
-      check(!await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`), 'selecting drops data-wide');
-      const after = await rect('#rich p:last-of-type');
-      await click(after.x + 5, after.y + after.h / 2);
-      check(await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await svgWidth() > 1500 && await js(`document.querySelector('.graphic-selection').hidden`) && await text() === wide, 'unselecting restores the wide size, the source unchanged');
+      h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
+      await press(hx, hy);
+      for (let step = 1; step <= 5; step++) await moveHeld(hx - step * 20, hy);
+      await release(hx - 100, hy);
+      const sixSaved = Number((await text()).match(/\nwidth: (\d+)\n/)?.[1]);
+      check(Math.abs(sixSaved - Math.round(r.w - 100)) <= 3 && Math.abs(await svgWidth() - sixSaved) < 2 && await drawScale() === 1 && await oneFrame(), 'dragging it narrower lays it out within the column, text at its size: ' + sixSaved + ' / ' + r.w);
       cdp.detach();
 
       // Pictures of the rendered timeline in both appearances.
