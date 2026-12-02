@@ -119,16 +119,27 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   const temp=path.join(path.dirname(file),'.'+path.basename(file)+'.'+crypto.randomUUID()+'.tmp');
   try{await fs.writeFile(temp,bytes);await fs.rename(temp,file);}finally{await fs.rm(temp,{force:true});}
  }
- /** A Notepad's picture folders as the payload has them: its files written, any others in those folders removed. */
+ /**
+  * The picture folders sync may remove files from for a Notepad taking this revision: its own (named for it) and the ones the
+  * revision's companion list names. Never a folder only the text here links to: that may be another Notepad's (a copy made in
+  * Finder or Explorer links the original's), and a revision that stopped linking it must not take that Notepad's pictures.
+  */
+ function ownedFolders(name,companions){
+  const owned=new Set(/\.md$/i.test(name)?markdownFolders(abs(name)).map(fold):[]);
+  for(const {rel} of companions||[]){const top=String(rel).split('/')[0];if(/\.assets$/i.test(top))owned.add(fold(top));}
+  return owned;
+ }
+ const topFolder=rel=>fold(rel.split('/')[0]);
+ /** A Notepad's picture folders as the payload has them: its files written, any others in the folders it owns removed. */
  async function writeCompanions(name,companions){
-  const dir=path.dirname(abs(name)),keep=new Set();
+  const dir=path.dirname(abs(name)),keep=new Set(),owned=ownedFolders(name,companions);
   for(const {rel,bytes} of companions||[]){
    const target=path.join(dir,...rel.split('/'));
    if(path.relative(dir,target).startsWith('..'))continue;
    keep.add(fold(rel));
    await writeWhole(target,bytes);
   }
-  for(const {rel,file} of await companionFiles(name))if(!keep.has(fold(rel)))await drop(file);
+  for(const {rel,file} of await companionFiles(name))if(!keep.has(fold(rel))&&owned.has(topFolder(rel)))await drop(file);
  }
 
  async function list(){
@@ -191,8 +202,9 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    if(fold(target)===key){await writeWhole(file,payload.bytes);await fs.rename(file,abs(target));}
    else{await writeWhole(abs(target),payload.bytes);await fs.rm(file,{force:true});}
    await writeCompanions(target,payload.companions);
-   const written=new Set((payload.companions||[]).map(c=>fold(path.join(path.dirname(abs(target)),...c.rel.split('/')))));
-   for(const {file:picture} of old)if(!written.has(fold(picture))&&exists(picture))await drop(picture);
+   // Only pictures in the old Notepad's own folders go; a folder its old text merely linked may be another Notepad's.
+   const written=new Set((payload.companions||[]).map(c=>fold(path.join(path.dirname(abs(target)),...c.rel.split('/'))))),own=new Set(markdownFolders(file).map(fold));
+   for(const {rel,file:picture} of old)if(own.has(topFolder(rel))&&!written.has(fold(picture))&&exists(picture))await drop(picture);
    if(/\.md$/i.test(from))for(const folder of new Set(markdownFolders(file)))await fs.rmdir(path.join(path.dirname(file),folder)).catch(()=>{});   // only when left empty
   });
   names.delete(key);names.set(fold(target),target);

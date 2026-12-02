@@ -214,3 +214,43 @@ test('1.6.0 left this computer signed in: the service syncs from launch, removes
  await copy.sweep();
  assert.equal(read(path.join(target,'NoteMind'),'Ideas.md'),'ideas','signed out, the iCloud Drive copy carries on');
 });
+
+test('a copy of a Markdown Notepad that stops linking the original\'s picture folder never takes the original\'s pictures, on any computer',async t=>{
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+ const trip=sidecarFolder(path.join(mac.notes,'Trip.md')),copy=sidecarFolder(path.join(mac.notes,'Trip copy.md'));
+ write(mac.notes,'Trip.md','![a]('+trip+'/a.png) ![b]('+trip+'/b.png)');
+ write(mac.notes,trip+'/a.png','PNG-A');write(mac.notes,trip+'/b.png','PNG-B');
+ write(mac.notes,'Trip copy.md','![a]('+trip+'/a.png)');   // duplicated in Finder: links the original's folder
+ assert.deepEqual((await mac.sync.run()).errors,[]);
+ assert.deepEqual((await pc.sync.run()).errors,[]);
+ assert.equal(read(pc.notes,trip+'/b.png'),'PNG-B');
+ // NoteMind saves the copy: its picture moves into its own folder and the link follows.
+ write(mac.notes,copy+'/a.png','PNG-A');
+ fs.writeFileSync(path.join(mac.notes,'Trip copy.md'),'![a]('+copy+'/a.png)');
+ assert.equal((await mac.sync.run()).sent,1);
+ assert.deepEqual((await pc.sync.run()).errors,[]);
+ assert.equal(read(pc.notes,'Trip copy.md'),'![a]('+copy+'/a.png)');
+ assert.equal(read(pc.notes,copy+'/a.png'),'PNG-A');
+ assert.equal(read(pc.notes,trip+'/a.png'),'PNG-A','the original keeps its pictures');
+ assert.equal(read(pc.notes,trip+'/b.png'),'PNG-B');
+ assert.deepEqual(pc.discarded,[]);
+ for(const side of [mac,pc]){const quiet=await side.sync.run();assert.deepEqual(quiet.errors,[]);}
+ for(const side of [mac,pc]){assert.equal(read(side.notes,trip+'/a.png'),'PNG-A');assert.equal(read(side.notes,trip+'/b.png'),'PNG-B');assert.deepEqual(side.discarded,[]);}
+});
+
+test('a Notepad renamed and rewritten elsewhere removes pictures only from its own folders, never a folder its old text linked',async t=>{
+ const notes=folder(t,'renamed-linked'),bin=folder(t,'renamed-linked-bin'),discarded=[];
+ const discard=async file=>{fs.renameSync(file,path.join(bin,discarded.length+'-'+path.basename(file)));discarded.push(path.relative(notes,file).split(path.sep).join('/'));};
+ const host=createSyncHost({notesFolder:notes,platform:'darwin',discard});
+ const trip=sidecarFolder(path.join(notes,'Trip.md')),copy=sidecarFolder(path.join(notes,'Trip copy.md')),renamed=sidecarFolder(path.join(notes,'Beach.md'));
+ write(notes,'Trip.md','![a]('+trip+'/a.png)');write(notes,trip+'/a.png','PNG-A');
+ write(notes,'Trip copy.md','![a]('+trip+'/a.png) ![c]('+copy+'/c.png)');write(notes,copy+'/c.png','PNG-C');write(notes,copy+'/old.png','OLD');
+ await host.list();
+ const bytes=Buffer.from('![c]('+renamed+'/c.png)');
+ await host.replace(host.fold('Trip copy.md'),{name:'Beach.md',payload:{bytes,companions:[{rel:renamed+'/c.png',bytes:Buffer.from('PNG-C')}]}});
+ assert.equal(read(notes,'Beach.md'),'![c]('+renamed+'/c.png)');
+ assert.equal(read(notes,renamed+'/c.png'),'PNG-C');
+ assert.equal(read(notes,trip+'/a.png'),'PNG-A','the original keeps its picture');
+ assert.deepEqual(discarded.sort(),[copy+'/c.png',copy+'/old.png'],'only the renamed Notepad\'s own old pictures go, to the Trash');
+});
