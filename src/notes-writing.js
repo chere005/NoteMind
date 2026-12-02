@@ -28,13 +28,37 @@
   else{previous.remove();for(const n of [...block.childNodes])if(!controlNode(n)&&after.intersectsNode(n)&&!n.textContent.trim()&&n!==previous)n.remove();while(block.lastChild&&block.lastChild.nodeName==='BR')block.lastChild.remove();block.after(p);}
   const r=document.createRange();r.setStart(p,0);r.collapse(true);selection.removeAllRanges();selection.addRange(r);richChanged=true;markDirty();decorate();return true;
  }
+
+ // Indent applies to lists, quotes and code; Body text and headings have no indent in Markdown.
+ const listLine=/^\s*(?:[-*+]|\d+[.)])\s/,quoteLine=/^\s*>/;
+ function indentKind(){if(!visual){const v=source.value,a=v.lastIndexOf('\n',source.selectionStart-1)+1,b=v.indexOf('\n',source.selectionEnd),lines=v.slice(a,b<0?v.length:b).split('\n');let at=a;return lines.some(line=>{const fenced=insideFence(v,at);at+=line.length+1;return fenced||listLine.test(line)||quoteLine.test(line);})?'source':null;}
+  const el=selectionElement();if(!el||!rich.contains(el))return null;return el.closest('li')?'list':el.closest('pre')?'code':el.closest('blockquote')?'quote':null;}
+ function indentSource(deeper){const v=source.value,a=v.lastIndexOf('\n',source.selectionStart-1)+1,endIndex=v.indexOf('\n',source.selectionEnd),b=endIndex<0?v.length:endIndex;let at=a;
+  const lines=v.slice(a,b).split('\n').map(line=>{const fenced=insideFence(v,at);at+=line.length+1;
+   if(quoteLine.test(line)&&!fenced)return deeper?line.replace(/^(\s*)(>+)\s?/,(m,lead,q)=>lead+q+'> '):line.replace(/^(\s*)>(>*)\s?/,(m,lead,q)=>q?lead+q+' ':lead);
+   if(fenced||listLine.test(line))return deeper?'    '+line:line.replace(/^(?: {1,4}|\t)/,'');
+   return line;});
+  const text=lines.join('\n');if(text===v.slice(a,b))return;source.setRangeText(text,a,b,'select');markDirty();}
+ function indentBlock(deeper){const el=selectionElement(),pre=el?.closest('pre'),quote=el?.closest('blockquote');
+  if(pre){const code=pre.querySelector('code')||pre,sel=getSelection(),r=sel.getRangeAt(0),pre0=document.createRange();pre0.selectNodeContents(code);pre0.setEnd(r.startContainer,r.startOffset);const start=pre0.toString().length,len=r.toString().length,text=code.textContent,a=text.lastIndexOf('\n',start-1)+1,bi=text.indexOf('\n',start+len),b=bi<0?text.length:bi;
+   const lines=text.slice(a,b).split('\n'),changed=lines.map(line=>deeper?'    '+line:line.replace(/^(?: {1,4}|\t)/,''));const out=text.slice(0,a)+changed.join('\n')+text.slice(b);if(out===text)return;
+   code.textContent=out;window.NoteMindCode?.decorate?.();const shift=changed[0].length-lines[0].length,total=changed.join('\n').length-lines.join('\n').length;place(code,Math.max(a,start+shift),Math.max(a,start+len+total));richChanged=true;markDirty();return;}
+  if(!quote)return;const kept=getSelection().rangeCount?getSelection().getRangeAt(0):null,keep=kept&&[kept.startContainer,kept.startOffset,kept.endContainer,kept.endOffset];
+  if(deeper){const outer=document.createElement('blockquote');quote.before(outer);outer.append(quote);}
+  else if(quote.parentElement?.closest('blockquote')&&quote.parentElement.matches('blockquote')&&quote.parentElement.children.length===1)quote.parentElement.replaceWith(quote);
+  else if(quote.parentElement?.closest('blockquote')){quote.replaceWith(...quote.childNodes);}
+  else{const blocks=[...quote.childNodes].some(n=>n.nodeType===1&&/^(P|H[1-6]|UL|OL|PRE|BLOCKQUOTE|TABLE|DIV)$/.test(n.nodeName));if(blocks)quote.replaceWith(...quote.childNodes);else{const p=document.createElement('p');p.append(...quote.childNodes);if(!p.childNodes.length)p.append(document.createElement('br'));quote.replaceWith(p);}}
+  if(keep&&rich.contains(keep[0])&&rich.contains(keep[2])){const r=document.createRange();try{r.setStart(keep[0],keep[1]);r.setEnd(keep[2],keep[3]);getSelection().removeAllRanges();getSelection().addRange(r);}catch{}}
+  richChanged=true;markDirty();decorate();}
+ function place(root,from,to){const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),point=n=>{let left=n;for(let t=walk.currentNode=root,x=walk.nextNode();x;x=walk.nextNode()){if(left<=x.length)return[x,left];left-=x.length;}return[root,root.childNodes.length];};const r=document.createRange();r.setStart(...point(from));r.setEnd(...point(to));getSelection().removeAllRanges();getSelection().addRange(r);}
  function sourceLines(fn){const a=source.selectionStart,b=source.selectionEnd,v=source.value,start=v.lastIndexOf('\n',a-1)+1,endIndex=v.indexOf('\n',b),end=endIndex<0?v.length:endIndex;source.setRangeText(v.slice(start,end).split('\n').map(fn).join('\n'),start,end,'select');markDirty();}
  function format(command){
-  if(!visual){if(command==='highlight'){const a=source.selectionStart,b=source.selectionEnd;source.setRangeText('=='+(source.value.slice(a,b)||'highlight')+'==',a,b,'select');markDirty();}else if(command==='checklist')sourceLines(line=>/^\s*[-*+] \[[ x]\] /i.test(line)?line.replace(/\[[ x]\]/i,m=>m==='[ ]'?'[x]':'[ ]'):line.replace(/^(\s*)(?:[-*+] |\d+\. )?/,'$1- [ ] '));else if(command==='numbered')sourceLines((line,i)=>line.replace(/^(\s*)(?:[-*+] |\d+\. )?/,'$1'+(i+1)+'. '));else if(command==='indent')sourceLines(line=>'    '+line);else if(command==='outdent')sourceLines(line=>line.replace(/^(?: {1,4}|\t)/,''));return;}
+  if(!visual){if(command==='highlight'){const a=source.selectionStart,b=source.selectionEnd;source.setRangeText('=='+(source.value.slice(a,b)||'highlight')+'==',a,b,'select');markDirty();}else if(command==='checklist')sourceLines(line=>/^\s*[-*+] \[[ x]\] /i.test(line)?line.replace(/\[[ x]\]/i,m=>m==='[ ]'?'[x]':'[ ]'):line.replace(/^(\s*)(?:[-*+] |\d+\. )?/,'$1- [ ] '));else if(command==='numbered')sourceLines((line,i)=>line.replace(/^(\s*)(?:[-*+] |\d+\. )?/,'$1'+(i+1)+'. '));else if(command==='indent'||command==='outdent')indentSource(command==='indent');return;}
   restoreCaret();
   if(command==='highlight'){const range=getSelection().getRangeAt(0);if(range.collapsed)return;const fragment=range.extractContents(),mark=document.createElement('mark');mark.append(fragment);range.insertNode(mark);range.selectNodeContents(mark);getSelection().removeAllRanges();getSelection().addRange(range);}
   else if(command==='checklist'){let li=selectionElement()?.closest('li');if(!li){document.execCommand('insertUnorderedList');li=selectionElement()?.closest('li');}if(li){const old=li.querySelector(':scope > input[type=checkbox]');if(old){old.remove();li.classList.remove('task-item');}else{const input=document.createElement('input');input.type='checkbox';input.contentEditable='false';input.setAttribute('aria-label','Complete task');li.prepend(input,document.createTextNode(' '));li.classList.add('task-item');}}}
   else if(command==='numbered')document.execCommand('insertOrderedList');
+  else if((command==='indent'||command==='outdent')&&!selectionElement()?.closest('li')){indentBlock(command==='indent');return;}
   else if(command==='indent'||command==='outdent'){const li=selectionElement()?.closest('li');if(!li)return;if(command==='indent'){const previous=li.previousElementSibling;if(!previous)return;let list=previous.querySelector(':scope > ul,:scope > ol');if(!list){list=document.createElement(li.parentElement.tagName);previous.append(list);}list.append(li);}else{const list=li.parentElement,parent=list.parentElement.closest('li');if(!parent)return;parent.after(li);if(!list.children.length)list.remove();}const range=document.createRange();range.selectNodeContents(li);range.collapse(false);getSelection().removeAllRanges();getSelection().addRange(range);}
   richChanged=true;markDirty();decorate();
  }
@@ -60,5 +84,5 @@
  window.addEventListener('notemind-command',e=>{if(e.detail==='writingTools'){const button=$('writingTools'),rect=button.getBoundingClientRect();window.notemindMenu(window.NoteMindMenus?.formatItems()||items(),rect.left,rect.bottom,{trigger:button,label:'Formatting options'});} });
  const more=document.createElement('button');more.id='writingTools';more.textContent='More ▾';more.title='Writing tools';more.onclick=()=>{const r=more.getBoundingClientRect();showTools(r.left,r.bottom);};$('toolbar').insertBefore(more,$('toolbar').querySelector('.grow'));
  for(const [label,command]of [['☑','checklist'],['Highlight','highlight']]){const b=document.createElement('button');b.textContent=label;b.title=command==='checklist'?'Checklist':'Highlight';b.dataset.writing=command;b.onclick=()=>format(command);$('toolbar').insertBefore(b,more);}
- window.NoteMindWriting={format,insertMarkdown,insertText,tableAction,addTable,decorate,collapseAll,items,insideFence,fenceState};
+ window.NoteMindWriting={format,insertMarkdown,insertText,indentKind,tableAction,addTable,decorate,collapseAll,items,insideFence,fenceState};
 })();

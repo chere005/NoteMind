@@ -247,3 +247,9 @@ $('documentTabs').onwheel=e=>{e.currentTarget.scrollLeft+=e.deltaY};
 window.notemind.onWorkspaceOpen?.(workspace=>window.notemind.workspaceWindow(workspace));
 
 rich.addEventListener('click',e=>{const b=e.target.closest('[data-edit-graphics]');if(!b)return;e.preventDefault();const img=b.parentElement.querySelector('img[data-asset]');if(img)action(()=>editGraphics(img));});
+// New drawing: a blank drawing block at the caret, opened at once in the Drawing pane.
+window.addEventListener('notemind-command',e=>{if(e.detail!=='newDrawing')return;action(async()=>{
+ const name='assets/drawing-'+Date.now()+'.svg',data=btoa('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800"></svg>'),sheet={name:'Drawing',aspect:1.5,strokes:[]};
+ const target=window.NoteMindNotes?.captureInsertion?.(),inserted=target?window.NoteMindNotes.insertAssetFor(target,name,data,sheet):insertAsset(name,data,sheet);if(!inserted)return;
+ await new Promise(r=>requestAnimationFrame(()=>r()));const img=[...rich.querySelectorAll('img[data-asset]')].find(n=>n.dataset.asset===name);if(img)await editGraphics(img);
+});});
