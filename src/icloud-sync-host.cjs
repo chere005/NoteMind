@@ -63,7 +63,8 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   if(sourceName!==undefined)return fold(sourceName)===me?[sidecar,legacy]:[sidecar];
   let entries;try{entries=await fs.readdir(dir);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return [sidecar,legacy];throw error;}
   const {legacyFolder}=require('./markdown-files.cjs');
-  for(const entry of entries)if(fold(entry)!==me&&/\.md$/i.test(entry)&&fold(legacyFolder(entry))===fold(legacy))return [sidecar];
+  // A sibling iCloud Drive moved off this Mac (".A-B.md.icloud") is still a Notepad here: it shares the folder all the same.
+  for(const entry of entries){const sibling=/^\.(.+)\.icloud$/.exec(entry)?.[1]??entry;if(fold(sibling)!==me&&/\.md$/i.test(sibling)&&fold(legacyFolder(sibling))===fold(legacy))return [sidecar];}
   return [sidecar,legacy];
  }
  const drop=file=>discard?Promise.resolve(discard(file)).catch(error=>{if(exists(file))throw error;}):fs.rm(file,{force:true});
@@ -138,19 +139,16 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   try{await fs.writeFile(temp,bytes);await fs.rename(temp,file);}finally{await fs.rm(temp,{force:true});}
  }
  /**
-  * The picture folders sync may remove files from for a Notepad taking this revision: its own (named for it) and the ones the
-  * revision's companion list names. Never a folder only the text here links to: that may be another Notepad's (a copy made in
-  * Finder or Explorer links the original's), and a revision that stopped linking it must not take that Notepad's pictures.
+  * The picture folders sync may remove files from for a Notepad taking this revision: only its own (named for it). Never a
+  * folder its text, old or new, merely links to or its companion list merely names: that may be another Notepad's (a copy made
+  * in Finder or Explorer links the original's, a revision may newly link it), and a revision that never had that Notepad's
+  * latest pictures must not take them. A picture left there is a stray at worst, never a loss.
   */
- async function ownedFolders(name,companions){
-  const owned=new Set((await ownFolders(abs(name))).map(fold));
-  for(const {rel} of companions||[]){const top=String(rel).split('/')[0];if(/\.assets$/i.test(top))owned.add(fold(top));}
-  return owned;
- }
+ const ownedFolders=async name=>new Set((await ownFolders(abs(name))).map(fold));
  const topFolder=rel=>fold(rel.split('/')[0]);
  /** A Notepad's picture folders as the payload has them: its files written, any others in the folders it owns removed. */
  async function writeCompanions(name,companions){
-  const dir=path.dirname(abs(name)),keep=new Set(),owned=await ownedFolders(name,companions);
+  const dir=path.dirname(abs(name)),keep=new Set(),owned=await ownedFolders(name);
   for(const {rel,bytes} of companions||[]){
    const target=path.join(dir,...rel.split('/'));
    if(path.relative(dir,target).startsWith('..'))continue;

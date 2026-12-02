@@ -294,3 +294,50 @@ test('an old-layout picture folder two Notepads share by name ("A B.md", "A-B.md
   await host.rename(host.fold('A B.md'),'C D.md');assert.equal(read(notes,'C-D.assets/y.png'),'PNG-Y');
   await host.remove(host.fold('C D.md'));assert.deepEqual(trashed,['C D.md','C-D.assets']);}
 });
+
+test('an old-layout picture folder stays shared while the other Notepad is evicted (".A-B.md.icloud"): never removed, moved or sent for "A B.md"',async t=>{
+ const setup=name=>{
+  const notes=folder(t,name),bin=folder(t,name+'-bin'),discarded=[],trashed=[];
+  const discard=async file=>{fs.renameSync(file,path.join(bin,discarded.length+'-'+path.basename(file)));discarded.push(path.relative(notes,file).split(path.sep).join('/'));};
+  const trash=async file=>{fs.renameSync(file,path.join(bin,'t'+trashed.length+'-'+path.basename(file)));trashed.push(path.relative(notes,file).split(path.sep).join('/'));};
+  const host=createSyncHost({notesFolder:notes,platform:'darwin',discard,trash});
+  write(notes,'.A-B.md.icloud','placeholder');write(notes,'A-B.assets/x.png','PNG-X');write(notes,'A B.md','plain');
+  return {notes,discarded,trashed,host};
+ };
+ {const {host}=setup('evicted-read');const listed=await host.list();
+  assert.ok(listed.some(e=>e.name==='A-B.md'&&e.unavailable));
+  assert.deepEqual((await host.read(host.fold('A B.md'))).companions,[],'the evicted Notepad\'s pictures are not sent as this one\'s');}
+ {const {notes,host,trashed}=setup('evicted-remove');await host.list();
+  await host.remove(host.fold('A B.md'));
+  assert.deepEqual(trashed,['A B.md'],'only the Notepad goes to the Trash');
+  assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X');}
+ {const {notes,host}=setup('evicted-rename');await host.list();
+  await host.rename(host.fold('A B.md'),'C.md');
+  assert.equal(read(notes,'C.md'),'plain');
+  assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X','the shared folder stays under its name');
+  assert.equal(fs.existsSync(path.join(notes,'C.assets')),false);}
+ {const {notes,host,discarded}=setup('evicted-replace');await host.list();
+  await host.replace(host.fold('A B.md'),{payload:{bytes:Buffer.from('edited'),companions:[]}});
+  await host.replace(host.fold('A B.md'),{name:'C.md',payload:{bytes:Buffer.from('renamed'),companions:[]}});
+  assert.equal(read(notes,'C.md'),'renamed');
+  assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X');assert.deepEqual(discarded,[]);}
+});
+
+test('a revision renamed here that newly links another Notepad\'s picture folder never takes that Notepad\'s pictures',async t=>{
+ const notes=folder(t,'renamed-new-link'),bin=folder(t,'renamed-new-link-bin'),discarded=[];
+ const discard=async file=>{fs.renameSync(file,path.join(bin,discarded.length+'-'+path.basename(file)));discarded.push(path.relative(notes,file).split(path.sep).join('/'));};
+ const host=createSyncHost({notesFolder:notes,platform:'darwin',discard});
+ const trip=sidecarFolder(path.join(notes,'Trip.md'));
+ write(notes,'Trip.md','![x]('+trip+'/x.png) ![p]('+trip+'/p.png)');write(notes,trip+'/x.png','PNG-X');write(notes,trip+'/p.png','PNG-P');
+ write(notes,'Notes.md','old');
+ await host.list();
+ // Machine 1 renamed Notes.md, linked Trip's folder, and lists that folder as it had it (without p.png, added here since).
+ const bytes=Buffer.from('![x]('+trip+'/x.png)');
+ await host.replace(host.fold('Notes.md'),{name:'Notes 2.md',payload:{bytes,companions:[{rel:trip+'/x.png',bytes:Buffer.from('PNG-X')}]}});
+ assert.equal(read(notes,'Notes 2.md'),'![x]('+trip+'/x.png)');
+ assert.equal(read(notes,trip+'/p.png'),'PNG-P','Trip keeps the picture this revision never knew');
+ assert.deepEqual(discarded,[]);
+ // In place, the same: a folder only the revision names is not this Notepad's to empty.
+ await host.replace(host.fold('Notes 2.md'),{payload:{bytes,companions:[{rel:trip+'/x.png',bytes:Buffer.from('PNG-X')}]}});
+ assert.equal(read(notes,trip+'/p.png'),'PNG-P');assert.deepEqual(discarded,[]);
+});
