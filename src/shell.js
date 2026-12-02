@@ -37,8 +37,8 @@
     if(!copy?.enabled)return null;
     const local=id?copy.drafts[id]:copy.files[file];
     if(local?.state==='error'||local?.state==='conflict')return local;
-    if(local?.state==='syncing'||(id&&copy.draftsPending))return {state:'syncing',message:'Updating the iCloud Drive copy'};
     if(id&&copy.draftsFailed)return {state:'error',message:'Could not read drafts for iCloud sync'};
+    if(local?.state==='syncing'||(id&&copy.draftsPending))return {state:'syncing',message:'Updating the iCloud Drive copy'};
     if(!local)return {state:'waiting',message:'Waiting for an iCloud Drive copy'};
     return {state:'copied',message:'Copied to iCloud Drive.'};
   }
@@ -64,6 +64,7 @@
     if(badge.dataset.tooltip!==state.message){
       badge.dataset.tooltip=state.message;
       badge.setAttribute('aria-label',state.message);
+      badge.title=state.message;
       row.setAttribute('aria-description',state.message);
     }
   }

@@ -18,7 +18,7 @@
 // one way, by title, into iCloud Drive/NoteMind/Drafts: Drafts never comes back. A Markdown Notepad's picture folders sync file
 // by file against each file's last synced size and SHA-256 (never by which time is newer; both changed keeps both, "x (iCloud).png"). What was synced, with a fingerprint of the
 // content last synced (size, time, SHA-256), is per computer in the app's data folder. Remote changes are noticed by
-// watching the folder, every couple of minutes, when the window is focused and at startup. Off until turned on
+// watching the folder, by a 30-second fallback poll, when the window is focused and at startup. Off until turned on
 // (File > Sync Notepads with iCloud Drive).
 'use strict';
 const fs=require('node:fs/promises'),fsSync=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
@@ -26,11 +26,11 @@ const fs=require('node:fs/promises'),fsSync=require('node:fs'),path=require('nod
 const NOTE_EXTENSIONS=new Set(['.nm','.wm','.md','.txt','.py']);
 /** NoteMind's own working folders inside the NoteMind folder: never Notepads. */
 const WORKING_FOLDERS=new Set(['asset sources','backups','devices','image search work','installation backups','pdf markup']);
-const SETTLE_MS=8000,FLUSH_LIMIT_MS=15000,VISIT_LIMIT=20000,DEPTH_LIMIT=10;
+const SETTLE_MS=1500,FLUSH_LIMIT_MS=15000,VISIT_LIMIT=20000,DEPTH_LIMIT=10;
 /** Where unsaved Notepads' copies go, inside the copied folder. */
-const DRAFTS_FOLDER='Drafts',NAME_BYTES=120,DRAFT_RETRY_MS=30000,DRAFT_RETRIES=5;
-/** Looking for changes made elsewhere: after the folder settles, every couple of minutes, on focus at most this often. */
-const WATCH_SETTLE_MS=4000,POLL_MS=120000,FOCUS_GAP_MS=30000;
+const DRAFTS_FOLDER='Drafts',NAME_BYTES=120,DRAFT_RETRY_MS=5000,DRAFT_RETRIES=5;
+/** Watch changes promptly, and poll as a fallback for filesystem providers that omit events. */
+const WATCH_SETTLE_MS=1200,POLL_MS=30000,FOCUS_GAP_MS=10000;
 /** More originals than this to recycle in one pass (or more than this share of the synced ones) looks like iCloud, not a person: recycle none. */
 const RECYCLE_LIMIT=3,RECYCLE_SHARE=0.2,RECYCLE_WINDOW_MS=3600000;
 /** A copy has to stay missing this long, over this many passes, before its original is recycled (iCloud can hide files for a moment). */
@@ -90,9 +90,10 @@ function markdownFolders(file){const {sidecarFolder,legacyFolder}=require('./mar
 function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirname(target):null,prefsFile,stateFile,drafts=async()=>[],registeredFiles=async()=>[],openState=()=>null,trash=null,platform=process.platform,download=file=>requestDownload(file,platform),lock=(file,job)=>job(),onPulled=()=>{},onLocal=()=>{},onChange=()=>{},onActivity=()=>{},log=()=>{},now=()=>Date.now(),settleMs=SETTLE_MS,retryMs=DRAFT_RETRY_MS,watch=null,watchMs=WATCH_SETTLE_MS,pollMs=0,timers={setTimeout,clearTimeout},paused=()=>false}={}){
  if(!home||!notesFolder||!prefsFile||!stateFile)throw Error('iCloud copy needs its folders.');
  let enabled=readJson(prefsFile)?.enabled===true;
- const listings=new Map(),pending=new Map(),inFlight=new Map(),fileErrors=new Set(),draftErrors=new Set(),conflicts=new Map(),missing=new Set(),reported=new Set();
- let running=Promise.resolve(),disposed=false,draftTimer=null,draftFailures=0,draftsInFlight=0,watcher=null,checkTimer=null,pollTimer=null,lastPass=0;
+ const listings=new Map(),pending=new Map(),inFlight=new Map(),fileErrors=new Set(),draftErrors=new Map(),draftRetryCount=new Map(),conflicts=new Map(),missing=new Set(),reported=new Set();
+ let running=Promise.resolve(),disposed=false,draftTimer=null,draftFailures=0,draftReadError=null,draftsInFlight=0,watcher=null,checkTimer=null,pollTimer=null,lastPass=0;
  const activity=()=>{try{onActivity();}catch{}};
+ const retryDelay=attempt=>Math.min(retryMs*2**Math.min(6,Math.max(0,attempt-1)),300000);
 
  function readJson(file){try{return JSON.parse(fsSync.readFileSync(file,'utf8'));}catch{return null;}}
  async function writeJson(file,value){await fs.mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(temp,JSON.stringify(value)+'\n');await fs.rename(temp,file);}
@@ -418,19 +419,23 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   let copied=0,removed=0,list;
   // The library can be briefly unreadable (its archive worker is restarted while a large Notepad opens): keep every
   // copy as it is and try again a little later, a few times.
-  try{list=await drafts();draftFailures=0;draftErrors.clear();}catch(error){report(error);if(++draftFailures<=DRAFT_RETRIES)scheduleDrafts(retryMs);return {copied,removed};}
+  try{list=await drafts();draftFailures=0;draftReadError=null;}catch(error){draftReadError=error.message;report(error);if(++draftFailures<=DRAFT_RETRIES)scheduleDrafts(retryDelay(draftFailures));return {copied,removed};}
   const taken=new Set(Object.entries(state.copies).filter(([,entry])=>typeof entry?.source==='string').map(([name])=>name.toLowerCase())),current=new Set();
   list=[...(Array.isArray(list)?list:[])].filter(d=>d&&typeof d.id==='string'&&typeof d.file==='string').sort((a,b)=>String(a.created||'').localeCompare(String(b.created||''))||a.id.localeCompare(b.id));
+  const currentIds=new Set(list.map(draft=>draft.id));
+  let retry=Infinity;
   for(const draft of list){
    const base=draftFileName(draft.title);let name,n=1;
    do{name=path.join(DRAFTS_FOLDER,(n>1?base+' '+n:base)+'.nm');n++;}while(taken.has(name.toLowerCase()));
    taken.add(name.toLowerCase());current.add(name);
-   try{if(await copyOne(draft.file,path.join(target,name)))copied++;state.copies[name]={draft:draft.id};}catch(error){draftErrors.add(draft.id);report(error);}
+   try{if(await copyOne(draft.file,path.join(target,name)))copied++;state.copies[name]={draft:draft.id};draftErrors.delete(draft.id);draftRetryCount.delete(draft.id);}catch(error){draftErrors.set(draft.id,error.message);const attempt=(draftRetryCount.get(draft.id)||0)+1;draftRetryCount.set(draft.id,attempt);retry=Math.min(retry,retryDelay(attempt));report(error);}
   }
+  for(const id of draftErrors.keys())if(!currentIds.has(id)){draftErrors.delete(id);draftRetryCount.delete(id);}
   for(const [name,entry]of Object.entries(state.copies)){
    if(typeof entry?.draft!=='string'||current.has(name))continue;
    try{await removeCopy(name);delete state.copies[name];removed++;}catch(error){report(error);}
   }
+  if(Number.isFinite(retry))scheduleDrafts(retry);
   return {copied,removed};
  }
 
@@ -681,7 +686,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
    await writeJson(stateFile,state);
    if(result.copied||result.removed){log('iCloud copy: '+result.copied+' copied, '+result.removed+' removed (drafts)');changedFolder();}
    return result;
-  }).catch(error=>{report(error);return {copied:0,removed:0};}).finally(()=>{draftsInFlight--;activity();});
+  }).catch(error=>{draftReadError=error.message;report(error);if(++draftFailures<=DRAFT_RETRIES)scheduleDrafts(retryDelay(draftFailures));return {copied:0,removed:0};}).finally(()=>{draftsInFlight--;activity();});
  }
 
  function scheduleDrafts(ms){
@@ -720,7 +725,8 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  function status(){
   const files=Object.create(null),drafts=Object.create(null);
   if(!enabled||paused())return {enabled:false,paused:enabled&&paused(),files,drafts};
-  for(const [name,entry]of Object.entries(readState().copies)){
+  const state=readState();
+  for(const [name,entry]of Object.entries(state.copies)){
    const destination=path.resolve(target||notesFolder,name);
    if(!target||!inside(destination,target))continue;
    try{
@@ -734,7 +740,8 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   for(const file of missing)files[file]={state:'error',message:'Missing from iCloud Drive. Kept here, because many Notepads went missing at once.'};
   for(const [file,message]of conflicts)files[file]={...files[file],state:'conflict',message};
   for(const file of [...pending.keys(),...inFlight.keys()])files[file]={state:'syncing'};
-  for(const id of draftErrors)drafts[id]={state:'error',message:'Could not copy this draft to iCloud Drive.'};
+  for(const [id,error]of draftErrors)drafts[id]={state:'error',message:'Could not copy this draft to iCloud Drive: '+String(error).slice(0,180)};
+  if(draftReadError&&draftFailures>DRAFT_RETRIES)for(const entry of Object.values(state.copies))if(entry?.draft)drafts[entry.draft]={state:'error',message:'Could not read drafts for iCloud sync: '+String(draftReadError).slice(0,180)};
   return {enabled:true,files,drafts,draftsPending:!!draftTimer||draftsInFlight>0,draftsFailed:draftFailures>DRAFT_RETRIES};
  }
 

@@ -10,6 +10,28 @@
  function adoptDraft(tab,saved,{release=true}={}){try{for(const key of ['id','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];}finally{if(release)window.NoteMindDocumentSync?.releaseDocument?.(saved);}}
  function adoptCommitted(tab,error){const receipt=error?.committed;if(!receipt)return false;for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(receipt,key))tab.doc[key]=receipt[key];tab.dirty=true;if(tab===activeTab)dirty=true;tab.draftStamp=null;tab.saveError=error.message;updateTitle();return true}
  function snapshot(tab){if(tab===activeTab)rememberCurrent();return {...tab.doc,assets:window.NoteMindDocumentSync?.copyAssets(tab.doc.assets)||{...tab.doc.assets},meta:structuredClone(tab.doc.meta||{}),dirty:tab.dirty,visual:tab.visual};}
+ async function reloadFromDisk(tab,file,{origin='disk'}={}){
+  if(!tab||!tabs.includes(tab)||!tab.doc.path||notePathKey(tab.doc.path)!==notePathKey(file))return false;
+  const document=tab.doc,edit=tab.editVersion||0;
+  await serial(async()=>{if(tabs.includes(tab)&&tab.doc===document)await persist(tab,false,{requireDurable:true});});
+  if(!tabs.includes(tab)||tab.doc!==document||(tab.editVersion||0)!==edit)return false;
+  if(tab.dirty)await api.snapshot(snapshot(tab),'Before reloading newer file');
+  let next,clean;
+  try{
+   next=await window.notemind.openFreshPath(file);
+   if(next?.__notemindAssetTokens?.transfer)next=await window.NoteMindDocumentSync.hydrate(next);
+   const fresh=window.NoteMindDocumentSync?.seed(next)||next;delete fresh.externalRevisionChecked;delete fresh.externalRevisionReloaded;delete fresh.externalCheckHandled;
+   if(!fresh||fresh.workspace||fresh.preview||typeof fresh.text!=='string'||!fresh.assets)throw Error('The newer file could not be loaded.');
+   if(!tabs.includes(tab)||tab.doc!==document||(tab.editVersion||0)!==edit)return false;
+   clean=assertDraftDurable(await api.draft({...fresh,dirty:false,visual:tab.visual}));
+   tab.doc={...fresh,id:fresh.id||document.id,recoveryId:clean.recoveryId};tab.dirty=false;tab.editVersion=edit+1;tab.placeholder=false;tab.saveError=null;tab.draftStamp=JSON.stringify([tab.editVersion,tab.doc.path,tab.doc.revision,tab.visual]);tab.ignoredExternalRevision=null;
+   tab.hadImageAssets=Object.keys(tab.doc.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name));
+   window.NoteMindHistory?.reset?.(tab);
+   if(tab===activeTab){doc=tab.doc;dirty=false;refreshEditor();decorate();}
+   updateTitle();$('status').textContent=origin==='icloud'?'Updated from iCloud Drive':'Reloaded newer file from disk';
+   return true;
+  }finally{window.NoteMindDocumentSync?.releaseDocument?.(clean);window.NoteMindDocumentSync?.releaseDocument?.(next);}
+ }
  function captureDurable(tab,value=snapshot(tab)){return window.NoteMindPDFReferences?.captureSnapshot(tab,value)||value;}
  async function prepareDurable(tab,value){const prepared=await (window.NoteMindPDFReferences?.prepareSnapshot(tab,value)||value);if(!prepared.path&&!prepared.manualTitle){const proof=automaticTitleInfo(prepared.text);prepared.title=(proof.deferred?await resolveAutomaticTitleInfo(prepared.text):proof).title;}return prepared;}
  function pinDurable(value){const held=window.NoteMindDocumentSync?.capture(value)||value;try{window.NoteMindPDFReferences?.copyCapture(value,held);return held;}catch(error){window.NoteMindDocumentSync?.releaseDocument?.(held);throw error;}}
@@ -108,7 +130,7 @@
  function invalidateImageIndex(tab){const automatic=indexStates.get(tab),manual=manualIndexes.get(tab);if(!automatic?.running&&!manual?.inputs)return;const inputs=indexInputs(tab);if(automatic?.running&&(automatic.id!==tab.doc.id||!sameIndexInputs(automatic.inputs,inputs))){automatic.controller.abort();indexStates.delete(tab);}if(manual?.inputs&&(manual.id!==tab.doc.id||!sameIndexInputs(manual.inputs,inputs))){manual.controller.abort();manualIndexes.delete(tab);}}
  function scheduleImageIndex(tab,{inputsUnchanged=false}={}){if(!inputsUnchanged)invalidateImageIndex(tab);clearTimeout(indexTimers.get(tab));indexTimers.set(tab,setTimeout(()=>{indexTimers.delete(tab);if(!ready||!tabs.includes(tab)||!tab.doc.id||!tab.hadImageAssets)return;const inputs=indexInputs(tab),manual=manualIndexes.get(tab);if(manual&&!manual.controller.signal.aborted&&(!manual.inputs||manual.id===tab.doc.id&&sameIndexInputs(manual.inputs,inputs)))return;const previous=indexStates.get(tab);if(previous&&previous.id===tab.doc.id&&(previous.running||previous.success)&&previous.inputs.length===inputs.length&&inputs.every(([name,data],i)=>name===previous.inputs[i][0]&&data===previous.inputs[i][1]))return;previous?.controller.abort();const controller=new AbortController(),state={id:tab.doc.id,inputs,controller,running:true,success:false};indexStates.set(tab,state);void api.indexImages(tab.doc,{background:true,signal:controller.signal}).then(result=>{if(indexStates.get(tab)!==state||controller.signal.aborted)return;state.success=!result.errors.length;if(tab===activeTab)$('status').textContent=result.errors.length?'Image search: '+result.errors.join('; '):'Image search updated';}).catch(error=>{if(indexStates.get(tab)===state&&!controller.signal.aborted&&tab===activeTab)$('status').textContent='Image search: '+error.message;}).finally(()=>{state.running=false;});},3500));}
  function changed(tab,{history=true,titleOverride,scheduleSave=true,textOnly=false}={}){sourceCaret(tab);if(tab===activeTab)window.NoteMindFooter?.update();closedDrafts.delete(tab);textOnly=!!textOnly&&!!window.NoteMindHistory?.isTextInput?.(tab);if(!textOnly)tab.hadImageAssets ||= Object.keys(tab.doc.assets||{}).some(n=>NoteMindDocument.mime(n)||/\.pdf$/i.test(n));tab.placeholder=false;let capturedText;if(history)window.NoteMindHistory?.record(tab,false,{onCapture:text=>{capturedText=text;}});tab.saveError=null;tab.editVersion=(tab.editVersion||0)+1;if(history)window.NoteMindHistory?.confirmRevision?.(tab);updateAutomaticTitle(tab,titleOverride,capturedText);if(scheduleSave)schedule();scheduleImageIndex(tab,{inputsUnchanged:textOnly});}
- async function saveActive(saveAs=false){if(startupRun&&!ready)await startupRun;ensureActiveTab();const tab=activeTab;clearTimeout(timer);return serial(async()=>{
+ async function saveActive(saveAs=false){if(startupRun&&!ready)await startupRun;ensureActiveTab();const tab=activeTab;clearTimeout(timer);try{return await serial(async()=>{
   await persist(tab,false);const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
   let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){adoptCommitted(tab,error);throw error}if(!saved)return false;try{
   for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
@@ -116,7 +138,16 @@
   tab.placeholder=false;if(edit!==(tab.editVersion||0)||!saved.recoverySaved)adoptDraft(tab,await draftCurrent(tab));else tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);await session();updateTitle();window.dispatchEvent(new CustomEvent('notemind-keep-file',{detail:saved.path}));tab.saveError=saved.saveWarnings?.join('; ')||null;$('status').textContent=tab.saveError?'Saved · '+tab.saveError:'Saved';return true;
   }finally{window.NoteMindDocumentSync?.releaseDocument?.(saved);}
   });
- });}
+ });}catch(error){
+  if(saveAs||!tabs.includes(tab)||!tab.doc.path||!/file changed outside this window/i.test(error?.message||''))throw error;
+  try{
+   const change=await window.notemind.checkOpenFile(tab.doc.path,tab.doc.revision,tab.ignoredExternalRevision);
+   if(change.action==='reload')await reloadFromDisk(tab,tab.doc.path);
+   else if(change.action==='keep'){tab.ignoredExternalRevision=change.revision;if(tab===activeTab)$('status').textContent='Your draft is safe. Use Save As to keep both versions.';}
+   else if(tab===activeTab)$('status').textContent='The file now matches this version. Save again to write it.';
+  }catch(checkError){if(tab===activeTab)$('status').textContent='Your draft is safe, but the file could not be checked: '+checkError.message;}
+  return false;
+ }}
  function decorate(){window.NoteMindWriting?.decorate();window.NoteMindFind?.refresh();}
  function changedView(){window.NoteMindFooter?.update();decorate();window.NoteMindHistory?.initialize(activeTab);if(!importTargetDepth)schedule(400);}
  function ensureActiveTab(){if(activeTab&&tabs.includes(activeTab))return;const chosen=tabs.find(tab=>tab?.doc&&typeof tab.doc.text==='string');if(chosen){activeTab=null;activateTab(chosen);}else{tabs=[];activeTab=null;addTab({path:null,text:'',assets:{}});}}
@@ -124,11 +155,11 @@
  async function restore(old){
   const initial=[...tabs],errors=[];
   try{const recovered=await api.recover();if(recovered?.tabs?.length){for(const entry of recovered.tabs){
-    let next=entry;try{if(!entry||typeof entry!=='object')throw Error('Invalid recovered Notepad.');if(entry.recoveryError)throw Error(entry.recoveryError);try{if(entry.path&&!entry.dirty)next=await window.notemind.openPath(entry.path);}catch{}
+    let next=entry;try{if(!entry||typeof entry!=='object')throw Error('Invalid recovered Notepad.');if(entry.recoveryError)throw Error(entry.recoveryError);try{if(entry.path)next=await window.notemind.openPath(entry.path);}catch{}
      if(!next||typeof next!=='object'||!next.preview&&!next.workspace&&(typeof next.text!=='string'||!next.assets||typeof next.assets!=='object'))throw Error('Invalid recovered Notepad.');
      const previous=[...tabs],selected=activeTab;try{await addTab(next);}catch(error){tabs=previous;activeTab=null;if(selected)activateTab(selected);throw error;}
      if(next.preview||next.workspace)continue;
-     if(activeTab){activeTab.visual=entry.visual!==false;activeTab.scroll=entry.scroll;activeTab.dirty=!!entry.dirty;activeTab.editVersion=0;}
+     if(activeTab){activeTab.visual=entry.visual!==false;activeTab.scroll=entry.scroll;activeTab.dirty=!!next.dirty;activeTab.editVersion=0;}
     }catch(error){errors.push(error.message);}finally{if(next!==entry)window.NoteMindDocumentSync?.releaseDocument?.(next);window.NoteMindDocumentSync?.releaseDocument?.(entry);}
    }
     rememberCurrent();if(tabs.length>1)tabs=tabs.filter(tab=>!initial.includes(tab)||tab.dirty||tab.doc.path||tab.doc.text.trim()||Object.keys(tab.doc.assets||{}).length);
@@ -162,5 +193,5 @@
  window.addEventListener('camera-flush',e=>e.detail.promises.push(flush({requireDurable:e.detail.requireDurable===true})));
  window.addEventListener('notemind-command',e=>{if(e.detail==='quickNote'){$('new').click();rich.focus();}if(e.detail==='indexImages')action(indexCurrent);if(e.detail==='deleteNote'){const focused=window.NoteMindSidebar?.focusedDelete();if(focused)action(focused);else if(!activeTab.placeholder)action(()=>trash({path:doc.path,id:doc.id,title:doc.title}));}});
  api.onIndexProgress(value=>{const tab=activeTab;if(!tab||value.id!==tab.doc.id)return;const pending=[manualIndexes.get(tab),indexStates.get(tab)].filter(state=>state?.running&&state.inputs&&!state.controller.signal.aborted&&state.id===tab.doc.id);if(pending.length){const inputs=indexInputs(tab);if(pending.some(state=>sameIndexInputs(state.inputs,inputs)))$('status').textContent='Indexing image text…';}});
- window.NoteMindNotes={session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,flushRevision,saveActive,startup,dialog,command,openRecord,trash,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
+ window.NoteMindNotes={session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,flushRevision,saveActive,startup,dialog,command,openRecord,trash,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
 })();

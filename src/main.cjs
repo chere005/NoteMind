@@ -299,10 +299,40 @@ app.on('window-all-closed', () => { globalShortcut.unregisterAll();pen?.dispose(
 
 ipcMain.handle('dirty', (event,value,canDelete) => {const window=BrowserWindow.fromWebContents(event.sender);if(!window)return;window.isDirty=value;if(typeof canDelete==='boolean'){window.canDelete=canDelete;if(window===win){const item=Menu.getApplicationMenu()?.getMenuItemById('delete-note');if(item)item.enabled=canDelete;}}});
 
+async function checkExternalFile(file,expected,ignoredRevision,parent){
+ if(typeof file!=='string'||!path.isAbsolute(file)||!/[.](nm|wm|md|txt|py)$/i.test(file))throw Error('Choose a saved Notepad to check.');
+ await settleDocumentWrites(file);
+ const current=await require('./file-revision-cache.cjs').shared.current(file,expected);
+ if(!current.changed)return {action:'same',revision:current.revision};
+ if(ignoredRevision&&current.revision===ignoredRevision)return {action:'keep',revision:current.revision,ignored:true};
+ const missing=current.revision===null,options={type:'warning',title:'File Changed Outside NoteMind',
+  message:missing?'This file is no longer available at this location.':'This file changed outside NoteMind.',
+  detail:'Reload the newer file? Reloading saves a snapshot of your current draft first. If you keep editing this version, saving over the newer file is blocked; use Save As to keep both.',
+  buttons:[missing?'Try to Reload':'Reload from Disk',missing?'Keep This Draft':'Keep This Version'],defaultId:0,cancelId:1,noLink:true};
+ const window=parent&&!parent.isDestroyed?.()?parent:null;
+ const choice=window?await dialog.showMessageBox(window,options):await dialog.showMessageBox(options);
+ return {action:choice.response===0?'reload':'keep',revision:current.revision};
+}
+
 async function openPath(file, recover = true) {
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
   const ext = path.extname(file).toLowerCase();
-  if(recover&&['.nm','.wm','.md','.txt','.py'].includes(ext)){const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));if(known)try{const kept=await notesStore.loadDraft(known.id);if(kept.dirty&&kept.path&&keyPath(kept.path)===keyPath(file)){return kept;}}catch{}}
+  let recoveryToReload=null;
+  if(recover&&['.nm','.wm','.md','.txt','.py'].includes(ext)){
+    const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));
+    if(known){
+      let kept;try{kept=await notesStore.loadDraft(known.id);}catch{}
+      if(kept?.dirty&&kept.path&&keyPath(kept.path)===keyPath(file)){
+        const decision=await checkExternalFile(file,kept.revision,null,win);
+        if(decision.action!=='reload'){
+          kept.externalCheckHandled=true;if(decision.action==='keep')kept.externalRevisionKept=decision.revision;
+          return kept;
+        }
+        await notesStore.version(kept,'Before reloading newer file');
+        recoveryToReload=kept;
+      }
+    }
+  }
 
 
   if(ext==='.wmpr')return {workspace:await projectService.open(file)};
@@ -310,12 +340,34 @@ async function openPath(file, recover = true) {
   if (!['.nm', '.wm', '.md', '.txt', '.py'].includes(ext)) throw Error('Unsupported file type.');
 
   if(['.nm','.wm'].includes(ext)){
+    const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file);
     const codec=require('./archive-codec.cjs'),inspected=await codec.inspectFile(file,{files:false}),parsed=inspected.doc,issued=new Set(inspected.issuedRawTokens||[]),release=async()=>{if(codec.hasRawAssetScope?.()){const descriptors=[...new Map(Object.values(parsed.assets).filter(value=>issued.has(value?.rawAssetToken)).map(value=>[value.rawAssetToken,value])).values()];if(descriptors.length)await codec.releaseScopedRawAssets(descriptors);}};
-    try{if(inspected.hasWorkspace){await release();return{workspace:await projectService.open(file)}}return await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,title:parsed.title,meta:parsed.meta,created:parsed.created,revision:inspected.revision});}catch(error){await release().catch(()=>{});throw error;}
+    try{
+      if(inspected.hasWorkspace){await release();return{workspace:await projectService.open(file)}}
+      const after=await stamps.readFileStamp(file);if(!stamps.sameFileStamp(before,after))throw Error('The file changed while it was being opened. Open it again to load the newer version.');
+      const opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,title:parsed.title,meta:parsed.meta,created:parsed.created,revision:inspected.revision});
+      require('./file-revision-cache.cjs').shared.remember(file,inspected.revision?.sha256,after);
+      opened.externalRevisionChecked=inspected.revision;
+      if(recoveryToReload){
+        const clean=await notesStore.draft({...opened,dirty:false,visual:recoveryToReload.visual});
+        opened.recoveryId=clean.recoveryId;opened.visual=recoveryToReload.visual;opened.externalRevisionReloaded=true;
+      }
+      return opened;
+    }catch(error){await release().catch(()=>{});throw error;}
   }
+  const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file);
   const bytes=await require('./read-limited.cjs').readLimited(file,200*1024*1024,'Open Notepads up to 200 MB.');
-  if(ext==='.md')return notesStore.register({...await require('./markdown-files.cjs').read(file,bytes.toString('utf8')),revision:digest(bytes)});
-  return notesStore.register({path:file,text:bytes.toString('utf8'),assets:{},revision:digest(bytes)});
+  const after=await stamps.readFileStamp(file);if(!stamps.sameFileStamp(before,after))throw Error('The file changed while it was being opened. Open it again to load the newer version.');
+  const revision=digest(bytes),opened=ext==='.md'
+    ?await notesStore.register({...await require('./markdown-files.cjs').read(file,bytes.toString('utf8')),revision})
+    :await notesStore.register({path:file,text:bytes.toString('utf8'),assets:{},revision});
+  require('./file-revision-cache.cjs').shared.remember(file,revision,after);
+  opened.externalRevisionChecked=revision;
+  if(recoveryToReload){
+    const clean=await notesStore.draft({...opened,dirty:false,visual:recoveryToReload.visual});
+    opened.recoveryId=clean.recoveryId;opened.visual=recoveryToReload.visual;opened.externalRevisionReloaded=true;
+  }
+  return opened;
 
 }
 
@@ -329,6 +381,12 @@ ipcMain.handle('open', async event => {
 });
 
 ipcMain.handle('open-path', async(event, file) => notesIPC.scope(event,()=>openPath(file)));
+ipcMain.handle('open-path-fresh',async(event,file)=>notesIPC.scope(event,()=>openPath(file,false)));
+ipcMain.handle('open-file-change-check',async(event,file,expected,ignoredRevision)=>{
+ const parent=BrowserWindow.fromWebContents(event.sender);
+ if(!parent||parent.isDestroyed())throw Error('The Notepad window is closed.');
+ return checkExternalFile(file,expected,ignoredRevision,parent);
+});
 
 ipcMain.handle('choose-folder', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : result.filePaths[0]; });
 
@@ -487,7 +545,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected;
   if(archive)expected=await require('./source-file-revision.cjs').sourceFileRevision(file);
   else{try{previous=await fs.readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}expected=previous?{sha256:digest(previous),bytes:previous.length}:null;}
-  if(!saveAs&&doc.revision&&(!expected||expected.sha256!==doc.revision))throw Error('The file changed outside this window. Your draft is safe. Use Save As to keep both, or reopen the file.');
+  if(!saveAs&&doc.revision&&(!expected||expected.sha256!==doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
   const originalId=doc.id;doc=await notesStore.register({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(originalId&&doc.id!==originalId){delete doc.recoveryId;doc=require('./pdf-reference-reconcile.cjs').remapOwner(doc,originalId);}
   if(expected){if(archive||ext==='.md')await notesStore.versionFromFile(file,doc,expected,'Before save');else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(ext==='.md')doc=await require('./markdown-files.cjs').prepare(doc,file,{metadata:false});
@@ -496,6 +554,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    const codec=require('./archive-codec.cjs');if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=Buffer.from(ext==='.md'?require('./markdown-files.cjs').fileText(doc):doc.text);revision=digest(bytes);}
    if(notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
    try{if(prepared){const receipt=await require('./prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected,{afterCommit:ext==='.md'?()=>require('./markdown-files.cjs').writeMetadata(doc,file):undefined});committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
+   if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);if(stamp)require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
   }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive)require('./archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}

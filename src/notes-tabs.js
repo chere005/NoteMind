@@ -18,9 +18,30 @@
   requestAnimationFrame(()=>requestAnimationFrame(()=>{if(activeTab!==tab||restoreEpoch!==epoch||userIntent!==intent||wrap.scrollTop!==applied||!samePlace(place,savedPlace(tab.scroll)))return;wrap.scrollTop=position(place);}));
  }
  const original=window.activateTab;
- window.activateTab=function(tab){
+ let activationIntent=0;
+ const commit=tab=>{
   const previous=activeTab;if(previous&&previous!==tab)previous.scroll=anchor();
   const result=original.call(this,tab);if(previous!==tab)apply(tab);return result;
+ };
+ window.activateTab=function(tab){
+  const intent=++activationIntent;
+  const checked=tab?.externalCheckHandled===true||tab?.externalRevisionChecked===tab?.doc?.revision;
+  if(checked){delete tab.externalCheckHandled;delete tab.externalRevisionChecked;}
+  if(!checked&&tab!==activeTab&&tab?.doc?.path&&typeof window.notemind?.checkOpenFile==='function'){
+   return Promise.resolve().then(()=>window.notemind.checkOpenFile(tab.doc.path,tab.doc.revision,tab.ignoredExternalRevision)).then(async result=>{
+    if(intent!==activationIntent||!tabs.includes(tab))return false;
+    if(result.action==='reload'){
+     if(!await window.NoteMindNotes?.reloadFromDisk?.(tab,tab.doc.path))return false;
+    }else if(result.action==='keep')tab.ignoredExternalRevision=result.revision;
+    else if(result.revision===tab.doc.revision)tab.ignoredExternalRevision=null;
+    if(intent!==activationIntent||!tabs.includes(tab))return false;
+    return commit(tab);
+   }).catch(error=>{
+    if(intent===activationIntent)$('status').textContent='Could not check this file before switching: '+error.message;
+    return false;
+   });
+  }
+  return commit(tab);
  };
  let pending;
  wrap.addEventListener('scroll',()=>{clearTimeout(pending);pending=setTimeout(()=>{if(!activeTab)return;activeTab.scroll=anchor();window.NoteMindNotes?.session?.();},500);});

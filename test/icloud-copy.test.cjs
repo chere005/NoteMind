@@ -1,7 +1,7 @@
 'use strict';
 // Sync Notepads with iCloud Drive (src/icloud-copy.cjs), against temporary folders standing in for the home folder and iCloud Drive.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {createICloudCopy,iCloudDriveRoot,libraryDrafts,draftFileName,MISSING_MS,DEFER_LIMIT}=require('../src/icloud-copy.cjs');
+const {createICloudCopy,iCloudDriveRoot,libraryDrafts,draftFileName,MISSING_MS,DEFER_LIMIT,POLL_MS}=require('../src/icloud-copy.cjs');
 const {NotesStore}=require('../src/notes-store.cjs');
 const {sidecarFolder}=require('../src/markdown-files.cjs');
 
@@ -45,6 +45,21 @@ test('a saved Notepad is copied once saving settles, keeping its place in the No
  assert.deepEqual(list(t.target),['Plans/Week.nm'],'no temporary files are left behind');
  assert.ok(fs.readFileSync(t.stateFile,'utf8').includes('Week.nm'),'the copies are recorded in the app\'s own data, not in iCloud Drive');
 });
+
+test('a failed draft copy retries and clears its error badge after a successful copy',async()=>{
+ let source;
+ const t=setup({drafts:()=>[{id:'draft-1',title:'Retry me',created:'2026-12-02',file:source}]});
+ source=path.join(t.data,'draft.wm');
+ await t.copy.syncDrafts();
+ assert.equal(t.copy.status().drafts['draft-1'].state,'error');
+ assert.ok(t.timers.length>0,'a failed copy schedules a retry');
+ t.write(source,'saved draft');
+ t.timers.shift().fn();await t.copy.flush();
+ assert.notEqual(t.copy.status().drafts['draft-1']?.state,'error');
+ assert.equal(read(path.join(t.target,'Drafts','Retry me.nm')),'saved draft');
+});
+
+test('iCloud Drive changes use a 30-second fallback poll',()=>assert.equal(POLL_MS,30000));
 
 test('Notepads outside the NoteMind folder keep their place under the home folder; ones already in iCloud Drive and working files are left alone',async()=>{
  const t=setup();
@@ -459,9 +474,9 @@ test('state from before two-way sync (no fingerprints) never brings anything bac
  assert.equal(read(c),'edited on the Mac');
 });
 
-test('changes elsewhere are noticed by watching the folder (after it settles), on focus and every so often; turning off or disposing stops all of it',async()=>{
+test('changes elsewhere are noticed by watching the folder, polling and focus; turning off or disposing stops all of it',async()=>{
  let clock=1e9;const watchers=[];
- const t=setup({now:()=>clock,pollMs:120000,watch:(dir,listener)=>{const w={dir,listener,closed:false,close(){this.closed=true;},on(){}};watchers.push(w);return w;}});
+ const t=setup({now:()=>clock,pollMs:POLL_MS,watch:(dir,listener)=>{const w={dir,listener,closed:false,close(){this.closed=true;},on(){}};watchers.push(w);return w;}});
  const file=t.write(path.join(t.notes,'A.nm'),'a',at(1));
  assert.equal(watchers.length,0,'nothing is watched before the first pass');
  await t.copy.sweep();

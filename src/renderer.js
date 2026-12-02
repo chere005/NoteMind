@@ -56,7 +56,48 @@ function rememberCurrent() { if (!activeTab) return; doc.text = currentText(); s
 function activateTab(tab) { if (activeTab === tab) return; rememberCurrent(); activeTab = tab; doc = tab.doc; dirty = tab.dirty; visual = tab.visual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; $('status').textContent = 'Ready'; if (visual) visualAccess();(visual?rich:source).focus({preventScroll:true});updateTitle(); window.NoteMindNotes?.changedView(); }
 
 function addTab(next,{placeholder=false}={}) { if(next?.__notemindAssetTokens?.transfer)return window.NoteMindDocumentSync.hydrate(next).then(loaded=>addTab(loaded,{placeholder}));try{return addTabOwned(next,{placeholder});}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
-function addTabOwned(next,{placeholder=false}={}) { next=window.NoteMindDocumentSync?.seed(next)||next;next.id ||= crypto.randomUUID(); next.meta ||= {}; if(next.preview){window.dispatchEvent(new CustomEvent('notemind-preview',{detail:next.preview}));return;} if(next.workspace){window.notemind.workspaceWindow(next.workspace).catch(e=>alert(e.message));return;} const closing=window.NoteMindNotes?.reopenClosing?.(next);if(closing){if(!tabs.includes(closing))tabs.push(closing);activateTab(closing);return;} if (next.path) { const found = tabs.find(tab => tab.doc.path && (notePathKey(tab.doc.path) === notePathKey(next.path) || next.id && tab.doc.id===next.id)); if (found) { if(notePathKey(found.doc.path)!==notePathKey(next.path)){rememberCurrent();if(found.dirty){found.doc.path=next.path;}else Object.assign(found.doc,next);if(found===activeTab){doc=found.doc;refreshEditor();}updateTitle();window.NoteMindNotes?.schedule();}activateTab(found); return; } } if(next.path&&tabs.length===1&&activeTab&&!activeTab.dirty&&!doc.path&&!currentText().trim()&&!Object.keys(doc.assets||{}).length){tabs=[];activeTab=null;} const tab = { id: ++nextTabId, doc: next, placeholder, dirty: !!next.imported || !!next.dirty, hadImageAssets: Object.keys(next.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name)), visual: next.visual ?? !/\.py$/i.test(next.path || '') }; tabs.push(tab); activateTab(tab); }
+function addTabOwned(next,{placeholder=false}={}) {
+ const externalRevisionKept=next?.externalRevisionKept;
+ const externalRevisionChecked=next?.externalRevisionChecked,externalRevisionReloaded=next?.externalRevisionReloaded;
+ const externalCheckHandled=next?.externalCheckHandled;
+ const ignoredExternalRevision=externalRevisionKept||null;
+ if(next&&Object.hasOwn(next,'externalRevisionKept'))delete next.externalRevisionKept;
+ if(next&&Object.hasOwn(next,'externalRevisionChecked'))delete next.externalRevisionChecked;
+ if(next&&Object.hasOwn(next,'externalRevisionReloaded'))delete next.externalRevisionReloaded;
+ if(next&&Object.hasOwn(next,'externalCheckHandled'))delete next.externalCheckHandled;
+ next=window.NoteMindDocumentSync?.seed(next)||next;next.id ||= crypto.randomUUID();next.meta ||= {};
+ if(next.preview){window.dispatchEvent(new CustomEvent('notemind-preview',{detail:next.preview}));return;}
+ if(next.workspace){window.notemind.workspaceWindow(next.workspace).catch(error=>alert(error.message));return;}
+ const closing=window.NoteMindNotes?.reopenClosing?.(next);
+ if(closing){
+  if(!tabs.includes(closing))tabs.push(closing);
+  if(externalRevisionKept)closing.ignoredExternalRevision=externalRevisionKept;
+  if(!externalRevisionKept&&next.path&&next.revision&&next.revision!==closing.doc.revision&&!next.dirty){
+   void window.NoteMindNotes.reloadFromDisk(closing,next.path).then(()=>activateTab(closing)).catch(error=>$('status').textContent=error.message);
+  }else activateTab(closing);
+  return;
+ }
+ if(next.path){
+  const found=tabs.find(tab=>tab.doc.path&&(notePathKey(tab.doc.path)===notePathKey(next.path)||next.id&&tab.doc.id===next.id));
+  if(found){
+   if(externalRevisionKept)found.ignoredExternalRevision=externalRevisionKept;
+   if(externalRevisionReloaded&&notePathKey(found.doc.path)===notePathKey(next.path)){
+    void window.NoteMindNotes.reloadFromDisk(found,next.path).then(ok=>{if(ok){found.externalRevisionChecked=found.doc.revision;activateTab(found);}}).catch(error=>$('status').textContent=error.message);
+    return found;
+   }
+   if(notePathKey(found.doc.path)!==notePathKey(next.path)){
+    rememberCurrent();if(found.dirty)found.doc.path=next.path;else Object.assign(found.doc,next);
+    if(found===activeTab){doc=found.doc;refreshEditor();}updateTitle();window.NoteMindNotes?.schedule();
+   }
+   activateTab(found);return;
+  }
+ }
+ if(next.path&&tabs.length===1&&activeTab&&!activeTab.dirty&&!doc.path&&!currentText().trim()&&!Object.keys(doc.assets||{}).length){tabs=[];activeTab=null;}
+ const tab={id:++nextTabId,doc:next,placeholder,dirty:!!next.imported||!!next.dirty,
+  hadImageAssets:Object.keys(next.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name)),
+  visual:next.visual??!/\.py$/i.test(next.path||''),ignoredExternalRevision,externalRevisionChecked,externalCheckHandled};
+ tabs.push(tab);activateTab(tab);
+}
 
 function closeTab(tab) {
  const index=tabs.indexOf(tab);if(index<0)return Promise.resolve(false);const before=tabs[index-1],after=tabs[index+1];
@@ -220,7 +261,11 @@ window.addEventListener('notes-ready',()=>{for(const file of startupOpenRequests
 // iCloud sync (src/icloud-copy.cjs) rewrote a Notepad from iCloud Drive: a tab of it without unsaved edits shows the new
 // content, the way a renamed file's tab is refreshed in addTabOwned; a tab with edits keeps them (the sync kept the iCloud
 // version beside it instead, and the save guard refuses to write over a file that changed outside the window).
-async function reloadFromDisk(file){const open=()=>tabs.find(tab=>tab.doc.path&&notePathKey(tab.doc.path)===notePathKey(file));if(!open()||open().dirty)return;let next=await window.notemind.openPath(file);if(next?.__notemindAssetTokens?.transfer)next=await window.NoteMindDocumentSync.hydrate(next);try{const fresh=window.NoteMindDocumentSync?.seed(next)||next,tab=open();if(!tab||tab.dirty||tab===activeTab&&dirty||!fresh||fresh.workspace||fresh.preview)return;if(tab===activeTab)rememberCurrent();Object.assign(tab.doc,fresh,{id:fresh.id||tab.doc.id});if(tab===activeTab){doc=tab.doc;refreshEditor();}updateTitle();window.NoteMindNotes?.schedule();$('status').textContent='Updated from iCloud Drive';}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
+async function reloadFromDisk(file){
+ const tab=tabs.find(value=>value.doc.path&&notePathKey(value.doc.path)===notePathKey(file));
+ if(!tab||tab.dirty||tab===activeTab&&dirty)return;
+ return window.NoteMindNotes?.reloadFromDisk?.(tab,file,{origin:'icloud'});
+}
 window.notemind.sync?.onReplaced?.(file=>{void reloadFromDisk(file).catch(error=>console.warn('Could not reload '+file+' from iCloud Drive: '+(error?.message||error)));});
 
 window.addEventListener('notemind-new-in-folder', e => addTab({ path: null, text: '', assets: {}, initialFolder: e.detail.folder }));
