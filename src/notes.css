@@ -86,6 +86,7 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
 .graphic-settings .graphic-toggle{flex-direction:row;align-items:center;gap:6px;color:var(--wm-text);padding-bottom:8px}
 .graphic-dialog select{font:inherit;padding:6px 8px;background:var(--wm-page);color:var(--wm-text);border:1px solid var(--wm-rule);border-radius:4px}
 .graphic-dialog input[type=text]{width:100%;padding:6px 8px}
+.graphic-dialog input.graphic-width{width:96px;padding:6px 8px;font:inherit}
 .graphic-rows{max-height:34vh;overflow:auto;border:1px solid var(--wm-rule);border-radius:6px}
 .graphic-rows table{width:100%;border-collapse:collapse;table-layout:fixed}
 .graphic-rows th{position:sticky;top:0;z-index:1;background:var(--wm-chrome);font-weight:600;font-size:12px;text-align:left;padding:6px;color:var(--wm-muted)}

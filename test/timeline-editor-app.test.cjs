@@ -12,5 +12,5 @@ test('timeline blocks behave in the real editor', {
   assert.ok(result, 'the check wrote no report: ' + (run.stderr || run.error || '').toString().slice(0, 600));
   assert.equal(result.ok, true, result.error);
   assert.equal(run.status, 0);
-  assert.ok(result.checks.length >= 19, 'every step ran: ' + result.checks.length);
+  assert.ok(result.checks.length >= 38, 'every step ran: ' + result.checks.length);
 });

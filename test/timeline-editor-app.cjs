@@ -131,6 +131,94 @@ app.on('browser-window-created', (_, w) => {
       await key('X');
       check(/^X\n\n```timeline/.test(await text()), 'ArrowUp past a leading timeline opens a line before it: ' + JSON.stringify(await text()));
 
+      // Resizing: a click selects the timeline with the picture's box; the corner handle scales it live, letting go
+      // writes width: N into the fence as one Undo step, and Escape during the drag puts it back. Real pointer input:
+      // sendInputEvent mouse events do not make working pointer-capture drags, CDP Input.dispatchMouseEvent does.
+      const cdp = w.webContents.debugger;
+      cdp.attach('1.3');
+      const mouse = (type, x, y, extra = {}) => cdp.sendCommand('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' && !extra.buttons ? 'none' : 'left', buttons: 0, clickCount: type === 'mouseMoved' ? 0 : 1, ...extra});
+      const press = async (x, y) => { await mouse('mousePressed', x, y, {buttons: 1}); };
+      const moveHeld = async (x, y) => { await mouse('mouseMoved', x, y, {button: 'left', buttons: 1}); await pause(30); };
+      const release = async (x, y) => { await mouse('mouseReleased', x, y); await pause(150); };
+      const click = async (x, y) => { await press(x, y); await release(x, y); };
+      const rect = selector => js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();return r&&{x:r.left,y:r.top,w:r.width,h:r.height}})()`);
+      const svgWidth = () => js(`rich.querySelector('.notemind-graphic svg').getBoundingClientRect().width`);
+      const sized = 'Intro\n\n```timeline\ntitle: Resize me # keep\nfoo: bar\n- 2025-01: Start\n- 2026-01: Finish\n  note: Long enough to wrap onto a second line when the timeline is made narrower than usual\n```\n\nAfter';
+      const withWidth = n => sized.replace('title: Resize me # keep\n', 'title: Resize me # keep\nwidth: ' + n + '\n');
+      await open(sized);
+      const natural = await svgWidth();
+      check(natural > 300, 'the timeline is drawn: ' + natural);
+      let r = await rect('.notemind-graphic svg');
+      await click(r.x + r.w / 2, r.y + 30);
+      const box = await rect('.graphic-selection');
+      check(box && Math.abs(box.w - r.w) < 2 && Math.abs(box.h - r.h) < 2 && !await js(`document.querySelector('.graphic-selection').hidden`), 'a click selects the timeline with the selection box');
+      let h = await rect('.graphic-selection .picture-resize-handle');
+      check(Math.abs(h.x + h.w / 2 - (r.x + r.w)) < 3 && Math.abs(h.y + h.h / 2 - (r.y + r.h)) < 3, 'the resize handle sits on the bottom-right corner');
+      // Smaller.
+      let hx = h.x + h.w / 2, hy = h.y + h.h / 2;
+      await press(hx, hy);
+      for (let step = 1; step <= 5; step++) await moveHeld(hx - step * 40, hy);
+      const live = await svgWidth();
+      check(Math.abs(live - (natural - 200)) < 3 && await text() === sized, 'the drawing follows the drag live, the source waits: ' + live);
+      await release(hx - 200, hy);
+      const smaller = Math.round(natural - 200);
+      check(await text() === withWidth(smaller), 'letting go writes width into the fence and nothing else: ' + JSON.stringify(await text()));
+      check(Math.abs(await svgWidth() - smaller) < 2 && await js(`(()=>{const v=rich.querySelector('.notemind-graphic svg').getAttribute('viewBox');return v.startsWith('0 0 ')})()`), 'the timeline is drawn at the new width');
+      check(!await js(`document.querySelector('.graphic-selection').hidden`), 'the resized timeline stays selected');
+      await key('z', ['meta']);
+      await pause(250);
+      check(await text() === sized, 'one Undo restores the natural size: ' + JSON.stringify(await text()));
+      // Larger: the width is saved, the drawing stays inside the editor.
+      r = await rect('.notemind-graphic svg');
+      await click(r.x + r.w / 2, r.y + 30);
+      h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
+      await press(hx, hy);
+      for (let step = 1; step <= 6; step++) await moveHeld(hx + step * 150, hy + step * 5);
+      await release(hx + 900, hy + 30);
+      const larger = Number((await text()).match(/\nwidth: (\d+)\n/)?.[1]);
+      const column = await js(`rich.querySelector('.notemind-graphic').clientWidth`);
+      check(Math.abs(larger - Math.round(natural + 900)) <= 1 && await svgWidth() <= column + 1, 'dragging larger saves the intended width, drawn within the editor: ' + larger + ' / ' + column);
+      // Escape during a drag puts it back.
+      r = await rect('.notemind-graphic svg');
+      await click(r.x + r.w / 2, r.y + 30);
+      h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
+      const before = await text(), shown = await svgWidth();
+      await press(hx, hy);
+      for (let step = 1; step <= 4; step++) await moveHeld(hx - step * 50, hy);
+      check(await svgWidth() < shown - 100, 'the drag shrinks it live');
+      await cdp.sendCommand('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+      await cdp.sendCommand('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+      await pause(60);
+      await release(hx - 200, hy);
+      check(await text() === before && Math.abs(await svgWidth() - shown) < 2, 'Escape during the drag cancels it');
+      // Display Size… and Reset Size from the context menu.
+      const runItem = label => js(`(()=>{const node=rich.querySelector('.notemind-graphic'),item=window.NoteMindGraphicBlocks.items(node).find(i=>i.label===${JSON.stringify(label)});if(item.disabled)return 'disabled';item.run();return 'ran';})()`);
+      await runItem('Display Size…');
+      await pause(150);
+      await js(`(()=>{const d=document.querySelector('dialog.graphic-size-dialog[open]');d.querySelector('input').value='480';d.querySelector('[data-apply]').click();})()`);
+      await pause(200);
+      check(await text() === withWidth(480) && Math.abs(await svgWidth() - 480) < 2, 'Display Size… writes the width: ' + JSON.stringify(await text()));
+      check(await runItem('Reset Size') === 'ran', 'Reset Size is offered for a sized timeline');
+      await pause(200);
+      check(await text() === sized, 'Reset Size removes the width line and nothing else: ' + JSON.stringify(await text()));
+      check(await runItem('Reset Size') === 'disabled', 'Reset Size is off for a timeline at its natural size');
+      // The editor popup keeps the width and edits it.
+      await open(withWidth(400));
+      await js(`window.NoteMindGraphicBlocks.edit(rich.querySelector('.notemind-graphic'));undefined`);
+      await pause(250);
+      check(await js(`document.querySelector('.timeline-dialog .graphic-width').value`) === '400', 'the editor shows the width');
+      await js(`document.querySelector('.timeline-dialog button.default').click()`);
+      await pause(200);
+      check(await text() === withWidth(400), 'Save without a change keeps the width line as written');
+      await js(`window.NoteMindGraphicBlocks.edit(rich.querySelector('.notemind-graphic'));undefined`);
+      await pause(250);
+      await js(`(()=>{const f=document.querySelector('.timeline-dialog .graphic-width');f.value='90';f.dispatchEvent(new Event('input'));})()`);
+      check(await js(`document.querySelector('.timeline-dialog button.default').disabled`), 'a width out of range disables Save');
+      await js(`(()=>{const f=document.querySelector('.timeline-dialog .graphic-width');f.value='';f.dispatchEvent(new Event('input'));document.querySelector('.timeline-dialog button.default').click();})()`);
+      await pause(250);
+      check(!/\nwidth:/.test(await text()), 'an empty Width field saves automatic width: ' + JSON.stringify(await text()));
+      cdp.detach();
+
       // Pictures of the rendered timeline in both appearances.
       const sample = 'Project notes\n\n```timeline\ntitle: NoteMind timeline\ntoday: true\n- 2025-03: First sketch\n  note: Paper prototype\n  icon: ✏️\n- 2025-09-14: Launch\n  note: Shipped 1.0 to everyone who asked for it, with a much longer note that has to wrap onto a second line\n  color: green\n- 2026-01 .. 2026-03: Beta of the next big thing with a very long title that wraps\n  color: #222222\n- 2026-06: Later\n  color: purple\n```\n\n```timeline\nlayout: horizontal\nscale: time\n- 2025-01: Start\n- 2025-02 .. 2025-05: Build\n  color: orange\n- 2025-05-31: Review\n- 2025-09: Ship\n  color: green\nstray line\n```\n\nAfter the timelines.';
       for (const theme of ['light', 'dark']) {

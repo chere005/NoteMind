@@ -141,7 +141,9 @@ function serialize(model, { sort = true } = {}) {
  if (model.layout === 'horizontal' || comments.layout) put('layout: ' + (model.layout === 'horizontal' ? 'horizontal' : 'vertical'), comments.layout);
  if (model.scale === 'time' || comments.scale) put('scale: ' + (model.scale === 'time' ? 'time' : 'even'), comments.scale);
  if (model.today || comments.today) put('today: ' + (model.today ? 'true' : 'false'), comments.today);
- for (const [key, value, comment] of model.extra || []) if (!HEADER_KEYS.includes(key.toLowerCase())) put(key + ': ' + escapeValue(value), comment);
+ // `width` (the generic graphic-block key, graphic-blocks.cjs) comes right after the timeline's own header keys.
+ const extra = model.extra || [], isWidth = pair => String(pair[0]).toLowerCase() === 'width';
+ for (const [key, value, comment] of [...extra.filter(isWidth), ...extra.filter(pair => !isWidth(pair))]) if (!HEADER_KEYS.includes(key.toLowerCase())) put(key + ': ' + escapeValue(value), comment);
  for (const line of model.raw || []) out.push(line);
  for (const entry of sort ? sortEntries(model.entries || []) : model.entries || []) {
   const title = oneLine(entry.title), notes = entry.comments || {};
@@ -504,4 +506,7 @@ const unchanged = (model, source) => serialize(model) === serialize(parse(source
 
 const label = model => model.title ? 'Timeline: ' + model.title : 'Timeline';
 
-module.exports = { name: 'timeline', label: 'Timeline', describe: label, parse, serialize, ignored, unchanged, firstGrapheme, splitComment, render, css, sample, sortEntries, parseDate, parseWhen, validDate, whenLabel, wrap, ellipsize, textWidth, esc, stripComment, COLORS, PALETTE };
+// For graphic-blocks.cjs: the header is every line before the first entry; its own keys, in the order a save writes them.
+const bodyStart = line => !/^\s/.test(line) && stripComment(line).trim().startsWith('-');
+
+module.exports = { name: 'timeline', label: 'Timeline', describe: label, headerKeys: HEADER_KEYS, bodyStart, parse, serialize, ignored, unchanged, firstGrapheme, splitComment, render, css, sample, sortEntries, parseDate, parseWhen, validDate, whenLabel, wrap, ellipsize, textWidth, esc, stripComment, COLORS, PALETTE };

@@ -204,3 +204,66 @@ test('graphic blocks are solid blocks for the caret gaps, like pictures',()=>{
  const {createWindow}=require('@mixmark-io/domino'),gaps=require('../src/notes-image-gaps.js'),w=createWindow('<div id=r>'+renderer.render('```timeline\n- 2025: A\n```')+'<p>Text</p></div>');
  const root=w.document.getElementById('r'),graphic=root.children[0],text=root.children[1];assert.equal(gaps.isImageBlock(graphic),true);assert.equal(gaps.isImageBlock(text),false);
 });
+
+// ---- width: N, the generic graphic-block display width ----
+const attrs=svg=>{const at=svg.indexOf('<svg'),tag=svg.slice(at,svg.indexOf('>',at));return {width:Number(tag.match(/ width="([^"]*)"/)[1]),height:Number(tag.match(/ height="([^"]*)"/)[1]),viewBox:tag.match(/viewBox="([^"]*)"/)[1]};};
+test('width: N is read from the header, clamped, and an invalid value is kept as unread text',()=>{
+ assert.equal(G.widthOf(T,'width: 480\n- 2025: A\n'),480);
+ assert.equal(G.widthOf(T,'title: X\nWidth: 480 # mine\n- 2025: A\n'),480,'any key case, with a comment');
+ assert.equal(G.widthOf(T,'width: 12\n'),G.WIDTH_MIN);assert.equal(G.widthOf(T,'width: 99999\n'),G.WIDTH_MAX);
+ assert.equal(G.widthOf(T,'- 2025: A\nwidth: 480\n'),null,'only the header counts');
+ assert.equal(G.widthOf(T,'- 2025: A\n  width: 480\n'),null,'an entry key is not the block width');
+ assert.equal(G.widthOf(T,'- 2025: A\n'),null);
+ for(const bad of ['abc','480px','12.5','-3',''])assert.equal(G.widthOf(T,'width: '+bad+'\n- 2025: A\n'),null,bad);
+ const src='title: X\nwidth: wide # mine\n- 2025: A\n';
+ assert.deepEqual(G.unread(T,src),['width: wide # mine']);
+ assert.match(renderer.render('```timeline\n'+src+'```'),/1 line is not shown[\s\S]*width: wide/);
+ assert.equal(renderer.toMarkdown(renderer.render('```timeline\n'+src+'```')),'```timeline\n'+src+'```','kept byte for byte');
+ assert.equal(T.serialize(T.parse(src)),src,'a rewrite keeps it');
+});
+
+test('withWidth changes only the width line; serialize writes width after the header keys',()=>{
+ const src='# top\ntitle: X   # t\nlayout: horizontal\nfoo: bar\n- 2025: A  # c\n  note: n\n';
+ const set=G.withWidth(T,src,480);
+ assert.equal(set,'# top\ntitle: X   # t\nlayout: horizontal\nwidth: 480\nfoo: bar\n- 2025: A  # c\n  note: n\n');
+ assert.equal(G.withWidth(T,set,null),src,'removing gives back the source exactly');
+ assert.equal(G.withWidth(T,'Width:12 # mine\n- 2025: A\n',700),'Width:700 # mine\n- 2025: A\n','a changed line keeps its spelling and comment');
+ assert.equal(G.withWidth(T,'- 2025: A\n',5000),'width: 2400\n- 2025: A\n','clamped, first when there is no header key');
+ assert.equal(G.withWidth(T,'',300),'width: 300\n');
+ assert.equal(G.withWidth(T,'- 2025: A\n',null),'- 2025: A\n');
+ assert.equal(G.withWidth(T,'width: abc\n- 2025: A\n',300),'width: 300\n- 2025: A\n','an invalid value is replaced when a width is set');
+ const m=T.parse('foo: bar\nwidth: 480\ntoday: true\ntitle: T\n- 2025: A\n');
+ assert.equal(T.serialize(m),'title: T\ntoday: true\nwidth: 480\nfoo: bar\n- 2025: A\n');
+ assert.equal(T.serialize(T.parse(T.serialize(m))),T.serialize(m),'round trip is exact');
+ assert.equal(T.unchanged(T.parse(set),set),true);
+});
+
+test('the saved width sizes the SVG, keeps the viewBox and aspect, and turns off sideways scrolling',()=>{
+ const body='- 2025: A\n- 2026: B\n',natural=attrs(G.svgFile('timeline',body));
+ const sized=attrs(G.svgFile('timeline','width: 320\n'+body));
+ assert.equal(sized.width,320);assert.equal(sized.viewBox,natural.viewBox);
+ assert.ok(Math.abs(sized.height/sized.width-natural.height/natural.width)<0.01,'aspect kept');
+ const html=renderer.render('```timeline\nwidth: 320\n'+body+'```');
+ assert.match(html,/class="notemind-graphic"[^>]*data-width="320"/);assert.doesNotMatch(html,/data-wide/);
+ assert.equal(attrs(html).width,320);
+ const wide='layout: horizontal\n'+Array.from({length:30},(_,i)=>'- '+(2000+i)+': Entry '+i).join('\n')+'\n';
+ assert.match(renderer.render('```timeline\n'+wide+'```'),/data-wide/);
+ assert.doesNotMatch(renderer.render('```timeline\nwidth: 2000\n'+wide+'```'),/data-wide/,'a sized block stays inside the editor');
+ const block='Intro\n\n```timeline\nlayout: horizontal\nwidth: 900 # wide\n- 2025: A\n```\n\nAfter';
+ assert.equal(renderer.toMarkdown(renderer.render(block)),block,'toMarkdown round trip');
+ const kind={name:'box-test',label:'Box',describe:()=>'Box',parse:text=>({text}),serialize:m=>m.text,render:()=>({svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"></svg>',width:100,height:50}),css:()=>'',sample:()=>({text:''})};
+ G.register(kind);try{const s=attrs(G.svgFile('box-test','width: 400\n'));assert.deepEqual([s.width,s.height,s.viewBox],[400,200,'0 0 100 50'],'every kind takes width');}finally{delete G.kinds['box-test'];}
+});
+
+test('PDF and Word use the saved width, capped to the page',()=>{
+ const body='- 2025: A\n- 2026: B\n',docs=require('../src/documents.cjs');
+ assert.match(docs.printHtml({text:'```timeline\nwidth: 400\n'+body+'```\n',assets:{},meta:{}}),/<svg [^>]*class="nmtl" width="400"/);
+ assert.match(docs.printHtml({text:'```timeline\nwidth: 2000\n'+body+'```\n',assets:{},meta:{}}),/<svg [^>]*class="nmtl" width="960"/,'capped to the page');
+ const word=text=>attrs(Buffer.from(Object.values(G.graphicsAsImages(renderer.md,{text,assets:{}},{scale:2}).assets)[0],'base64').toString());
+ assert.equal(word('```timeline\nwidth: 400\n'+body+'```\n').width,800,'Word: the saved width at twice the pixels');
+ assert.equal(word('```timeline\nwidth: 2000\n'+body+'```\n').width,1920,'Word: capped to the page');
+ // A horizontal timeline redrawn vertically for the page keeps its saved scale.
+ const wide='layout: horizontal\nwidth: 1000\n'+Array.from({length:30},(_,i)=>'- '+(2000+i)+': Entry '+i).join('\n')+'\n';
+ const natural=T.render(T.parse(wide),{now:NOW}).width,printed=attrs(G.svgFile('timeline',wide,{theme:'light',maxWidth:G.PAGE_WIDTH}));
+ assert.equal(printed.viewBox.split(' ')[2],'640');assert.ok(Math.abs(printed.width-640*1000/natural)<0.2,'scaled like the app: '+printed.width);
+});

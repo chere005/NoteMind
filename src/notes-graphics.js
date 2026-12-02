@@ -36,7 +36,9 @@
  const svgOf=node=>G.svgFile(node.getAttribute('data-graphic'),sourceOf(node),{theme:'auto'});
  async function copyText(text,html){if(html!==undefined){await window.notemind.copyTable({text,html});return;}try{await navigator.clipboard.writeText(text);}catch{await window.notemind.copyTable({text,html:'<pre>'+G.escapeHtml(text)+'</pre>'});}}
  function items(node){const kind=G.kindOf(node.getAttribute('data-graphic'));return [
-  {label:'Edit '+kind.label+'…',run:()=>edit(node)},'-',
+  {label:'Edit '+kind.label+'…',run:()=>edit(node)},
+  {label:'Display Size…',run:()=>editSize(node)},
+  {label:'Reset Size',disabled:!G.widthOf(kind,sourceOf(node)),run:()=>{setWidth(node,null);}},'-',
   {label:'Copy as SVG',run:()=>{const svg=svgOf(node);return copyText(svg,svg);}},
   {label:'Save as SVG…',run:()=>window.notemind.exportImage(utf8Base64(svgOf(node)),'svg',fileName(node))},
   {label:'Copy as Markdown',run:()=>copyText(markdownOf(node))}];}
@@ -60,6 +62,94 @@
  // Captured before the editor's own menu, which would offer text formatting here.
  rich.addEventListener('contextmenu',event=>{const node=blockAt(event.target);if(!node)return;event.preventDefault();event.stopPropagation();window.notemindMenu(items(node),event.clientX,event.clientY);},true);
 
+ // ---- Display size: `width: N` in the block's header (graphic-blocks.cjs) ----
+ // A new width rewrites only that line of the source, through the same replace() as an editor Save (dirty, autosave,
+ // sync, version history and one Undo step follow).
+ function setWidth(node,width){
+  if(!node.isConnected||!rich.contains(node))throw Error('The graphic is no longer in this Notepad.');
+  const kind=G.kindOf(node.getAttribute('data-graphic')),source=sourceOf(node),content=G.withWidth(kind,source,width);
+  if(content===source)return node;
+  const next=replace(node,G.block(G.infoOf(node),content,node.getAttribute('data-fence')));
+  if(next&&chosen===node)choose(next);
+  return next;
+ }
+ const svgIn=node=>node?.querySelector(':scope > svg');
+ // The Display Size dialog, as for pictures.
+ function editSize(node){
+  const tab=activeTab,source=sourceOf(node),kind=G.kindOf(node.getAttribute('data-graphic'));
+  const dialog=document.createElement('dialog');dialog.className='shell-dialog graphic-size-dialog';
+  dialog.innerHTML='<h2>Display Size</h2><label>Width (px) <input type="number" min="'+G.WIDTH_MIN+'" max="'+G.WIDTH_MAX+'" step="1" required></label><div class="dialog-buttons"><button type="button" data-default title="Draw the graphic at its natural width">Use Default</button><button type="button" data-cancel>Cancel</button><button type="button" data-apply>Apply</button></div>';
+  const field=dialog.querySelector('input'),zoom=Number(getComputedStyle(rich).zoom)||1;
+  field.value=G.widthOf(kind,source)||Math.max(G.WIDTH_MIN,Math.min(G.WIDTH_MAX,Math.round((svgIn(node)?.getBoundingClientRect().width||0)/zoom)));
+  const apply=width=>{
+   if(tab!==activeTab||!node.isConnected||sourceOf(node)!==source){dialog.close();return;}
+   try{setWidth(node,width);dialog.close();}catch(error){field.setCustomValidity(error.message);field.reportValidity();}
+  };
+  const save=()=>{if(field.reportValidity())apply(Number(field.value));};
+  field.oninput=()=>field.setCustomValidity('');
+  field.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();save();}};
+  dialog.querySelector('[data-default]').onclick=()=>apply(null);
+  dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
+  dialog.querySelector('[data-apply]').onclick=save;
+  dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();field.select();
+ }
+ // Clicking a graphic selects it with the picture's selection box; the corner handle scales the whole drawing, live,
+ // and letting go writes the width. Escape while dragging puts it back.
+ const box=el('div',{class:'picture-selection graphic-selection',hidden:true},el('button',{type:'button',class:'picture-resize-handle','aria-label':'Drag to resize graphic',title:'Drag to resize the graphic while keeping its proportions'}));
+ document.body.append(box);
+ const handle=box.firstChild;
+ let chosen=null,owner=null,drag=null;
+ const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>place()):null;
+ function unchoose(){if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);chosen=null;owner=null;observer?.disconnect();box.hidden=true;}
+ function place(){
+  if(!chosen)return;if(!chosen.isConnected||owner!==activeTab||!visual){unchoose();return;}
+  const svg=svgIn(chosen),r=(svg||chosen).getBoundingClientRect();if(!r.width||!r.height){box.hidden=true;return;}
+  box.hidden=false;box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';
+  // A wide graphic scrolls inside its block, and the editor scrolls: the box shows only the visible part (and its handle just outside).
+  const frame=chosen.getBoundingClientRect(),editor=rich.closest?.('.editor-wrap')?.getBoundingClientRect()||frame;
+  const top=Math.max(frame.top,editor.top),bottom=Math.min(frame.bottom,editor.bottom),left=Math.max(frame.left,editor.left),right=Math.min(frame.right,editor.right);
+  box.style.clipPath=`inset(${top-r.top-8}px ${r.right-right-8}px ${r.bottom-bottom-8}px ${left-r.left-8}px)`;
+ }
+ function choose(node){observer?.disconnect();observer?.observe(node);chosen=node;owner=activeTab;place();}
+ rich.addEventListener('click',event=>{const node=visual&&blockAt(event.target);if(!node){if(chosen)unchoose();return;}choose(node);});
+ document.addEventListener('pointerdown',event=>{if(chosen&&!box.contains(event.target)&&!chosen.contains(event.target))unchoose();},true);
+ window.addEventListener('scroll',place,true);window.addEventListener('resize',place);
+ new MutationObserver(place).observe(rich,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+ const escape=event=>{if(event.key!=='Escape'||!drag)return;event.preventDefault();event.stopPropagation();finish({pointerId:drag.pointerId,preventDefault(){}},true);};
+ handle.onpointerdown=event=>{
+  if(drag||!chosen||event.button!==0)return;
+  event.preventDefault();event.stopPropagation();
+  const node=chosen,svg=svgIn(node);if(!svg)return;
+  const r=svg.getBoundingClientRect(),zoom=Number(getComputedStyle(rich).zoom)||1;if(!(r.width>0&&r.height>0))return;
+  try{handle.setPointerCapture(event.pointerId);}catch{return;}
+  drag={pointerId:event.pointerId,node,svg,tab:owner,source:sourceOf(node),x:event.clientX,y:event.clientY,width:r.width/zoom,zoom,ratio:r.width/r.height,wide:node.hasAttribute('data-wide'),style:svg.getAttribute('style'),next:null};
+  // While dragging, the drawing has the size it will have: never wider than the editor.
+  node.removeAttribute('data-wide');
+  window.addEventListener('keydown',escape,true);
+ };
+ function resize(event){
+  if(!drag||drag.pointerId!==event.pointerId)return;
+  const dx=event.clientX-drag.x,dy=(event.clientY-drag.y)*drag.ratio;
+  const width=Math.round(drag.width+(Math.abs(dx)>=Math.abs(dy)?dx:dy)/drag.zoom);
+  drag.next=Math.abs(width-drag.width)>1?Math.max(G.WIDTH_MIN,Math.min(G.WIDTH_MAX,width)):null;
+  drag.svg.style.width=(drag.next||drag.width)+'px';place();
+ }
+ handle.onpointermove=resize;
+ function finish(event,cancel){
+  if(!drag||drag.pointerId!==event.pointerId||event.type==='lostpointercapture'&&handle.hasPointerCapture?.(event.pointerId))return;
+  event.preventDefault();
+  const eligible=()=>drag.tab===activeTab&&drag.node.isConnected&&sourceOf(drag.node)===drag.source;
+  if(!cancel&&eligible())resize(event);
+  const current=drag,commit=!cancel&&eligible()&&current.next;
+  drag=null;window.removeEventListener('keydown',escape,true);
+  if(handle.hasPointerCapture?.(current.pointerId))try{handle.releasePointerCapture(current.pointerId);}catch{}
+  if(current.style===null)current.svg.removeAttribute('style');else current.svg.setAttribute('style',current.style);
+  if(current.wide)current.node.setAttribute('data-wide','');
+  try{if(commit)setWidth(current.node,current.next);}catch(error){alert(error.message);}
+  place();
+ }
+ handle.onpointerup=event=>finish(event,false);handle.onpointercancel=event=>finish(event,true);handle.onlostpointercapture=event=>finish(event,true);
+
  // ---- Timeline editor popup ----
  const COLOR_NAMES={'':'Default',blue:'Blue',green:'Green',orange:'Orange',red:'Red',purple:'Purple',teal:'Teal',gray:'Gray'};
  const DATE_HELP='Use YYYY, YYYY-MM or YYYY-MM-DD, optionally with HH:MM; a range is DATE .. DATE';
@@ -71,21 +161,31 @@
   const layout=el('select',{title:'Vertical lists entries down the page; horizontal runs them along a line'},el('option',{value:'vertical'},'Vertical'),el('option',{value:'horizontal'},'Horizontal'));layout.value=model.layout;
   const scale=el('select',{title:'Even spacing, or spacing proportional to the dates'},el('option',{value:'even'},'Even'),el('option',{value:'time'},'By date'));scale.value=model.scale;
   const today=el('input',{type:'checkbox',checked:!!model.today,title:'Draw a dashed line at today’s date'});
+  // The display width (graphic-blocks.cjs); empty draws the timeline at its natural width. An unread value stays as written until changed.
+  const savedWidth=content===null?null:G.widthOf(T,content);
+  const width=el('input',{type:'number',class:'graphic-width',min:G.WIDTH_MIN,max:G.WIDTH_MAX,step:1,value:savedWidth??'',placeholder:'Automatic',title:'Display width in pixels ('+G.WIDTH_MIN+'–'+G.WIDTH_MAX+'); empty is the natural width'}),startWidth=width.value;
   const body=el('tbody'),problems=el('p',{class:'graphic-problems',role:'alert'}),preview=el('div',{class:'graphic-preview','aria-label':'Preview'});
-  const ignored=T.ignored(model),kept=el('p',{class:'graphic-kept',hidden:!ignored.length,title:ignored.map(problem=>String(problem.text).trim()).join('\n')},ignored.length===1?'1 line NoteMind could not read is kept in the file as written.':ignored.length+' lines NoteMind could not read are kept in the file as written.');
+  const ignored=content===null?[]:G.unread(T,content),kept=el('p',{class:'graphic-kept',hidden:!ignored.length,title:ignored.map(line=>String(line).trim()).join('\n')},ignored.length===1?'1 line NoteMind could not read is kept in the file as written.':ignored.length+' lines NoteMind could not read are kept in the file as written.');
   const save=el('button',{type:'button',class:'default',title:editing?'Save this timeline':'Insert this timeline'},editing?'Save':'Insert'),cancel=el('button',{type:'button',title:'Close without changes'},'Cancel');
   const add=el('button',{type:'button',class:'graphic-add',title:'Add a row dated today'},'+ Add Row');
   const dialog=el('dialog',{class:'shell-dialog graphic-dialog timeline-dialog','aria-label':editing?'Edit Timeline':'Insert Timeline'},
    el('h2',{},editing?'Edit Timeline':'Insert Timeline'),
-   el('div',{class:'graphic-settings'},el('label',{class:'graphic-title'},'Title',title),el('label',{},'Layout',layout),el('label',{},'Spacing',scale),el('label',{class:'graphic-toggle'},today,'Today marker')),
+   el('div',{class:'graphic-settings'},el('label',{class:'graphic-title'},'Title',title),el('label',{},'Layout',layout),el('label',{},'Spacing',scale),el('label',{},'Width',width),el('label',{class:'graphic-toggle'},today,'Today marker')),
    el('div',{class:'graphic-rows'},el('table',{},el('thead',{},el('tr',{},el('th',{'aria-label':'Order'}),el('th',{},'Date'),el('th',{},'Title'),el('th',{},'Note'),el('th',{},'Colour'),el('th',{'aria-label':'Row actions'}))),body)),
    el('div',{class:'graphic-row-actions'},add,problems),
    kept,
    preview,
    el('div',{class:'dialog-actions'},el('span',{class:'grow'}),cancel,save));
   const blank=row=>!String(row.date).trim()&&!String(row.title).trim()&&!String(row.note).trim()&&!row.raw?.length&&!row.extra?.length&&!row.comment;
-  const current=()=>({...model,title:title.value,layout:layout.value,scale:scale.value,today:today.checked,entries:rows.filter(row=>!blank(row)).map(row=>({...row,date:String(row.date).trim()}))});
-  function validate(){const bad=[];rows.forEach((row,i)=>{const input=body.children[i]?.querySelector('.graphic-date');if(!input)return;const ok=blank(row)||T.validDate(row.date);input.classList.toggle('invalid',!ok);input.setAttribute('aria-invalid',String(!ok));input.title=ok?DATE_HELP:'Not a date. '+DATE_HELP;if(!ok)bad.push(i+1);});problems.textContent=bad.length?(bad.length===1?'Row '+bad[0]:'Rows '+bad.join(', '))+': '+DATE_HELP+'.':'';save.disabled=bad.length>0;return !bad.length;}
+  function extraWith(){
+   if(width.value===startWidth)return model.extra;
+   const extra=[...(model.extra||[])],at=extra.findIndex(pair=>String(pair[0]).toLowerCase()==='width');
+   if(width.value===''){if(at>=0)extra.splice(at,1);return extra;}
+   const value=String(Math.round(Number(width.value)));if(at>=0)extra[at]=[extra[at][0],value,...extra[at].slice(2)];else extra.unshift(['width',value]);return extra;
+  }
+  const current=()=>({...model,title:title.value,layout:layout.value,scale:scale.value,today:today.checked,extra:extraWith(),entries:rows.filter(row=>!blank(row)).map(row=>({...row,date:String(row.date).trim()}))});
+  const widthOk=()=>{if(width.value===startWidth||width.value==='')return true;const n=Number(width.value);return Number.isInteger(n)&&n>=G.WIDTH_MIN&&n<=G.WIDTH_MAX;};
+  function validate(){const bad=[];const sized=widthOk();width.classList.toggle('invalid',!sized);width.setAttribute('aria-invalid',String(!sized));rows.forEach((row,i)=>{const input=body.children[i]?.querySelector('.graphic-date');if(!input)return;const ok=blank(row)||T.validDate(row.date);input.classList.toggle('invalid',!ok);input.setAttribute('aria-invalid',String(!ok));input.title=ok?DATE_HELP:'Not a date. '+DATE_HELP;if(!ok)bad.push(i+1);});problems.textContent=(bad.length?(bad.length===1?'Row '+bad[0]:'Rows '+bad.join(', '))+': '+DATE_HELP+'.':'')+(sized?'':(bad.length?' ':'')+'Width: a whole number from '+G.WIDTH_MIN+' to '+G.WIDTH_MAX+', or empty for automatic.');save.disabled=bad.length>0||!sized;return !bad.length&&sized;}
   function refresh(){validate();try{preview.innerHTML=T.render(current(),{theme:'auto'}).svg;}catch(error){preview.textContent=error.message;}}
   function move(from,to){if(to<0||to>=rows.length||from===to)return;const[row]=rows.splice(from,1);rows.splice(to,0,row);draw();body.children[to]?.querySelector('.graphic-date')?.focus();}
   function draw(){body.replaceChildren(...rows.map((row,i)=>{
@@ -109,7 +209,7 @@
    return tr;}));refresh();}
   const pad=n=>String(n).padStart(2,'0'),now=new Date();
   add.onclick=()=>{rows.push({date:now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate()),title:'',note:'',color:'',icon:'',extra:[]});draw();body.lastElementChild?.querySelectorAll('input')[1]?.focus();};
-  for(const control of [title,layout,scale,today])control.addEventListener(control.tagName==='INPUT'&&control.type==='text'?'input':'change',refresh);
+  for(const control of [title,layout,scale,today,width])control.addEventListener(control.tagName==='INPUT'&&control.type!=='checkbox'?'input':'change',refresh);
   let result=null;
   // Saving without a change leaves the block exactly as written.
   save.onclick=()=>{if(!validate())return;const next=current();result=content!==null&&T.unchanged(next,content)?null:T.serialize(next);dialog.close();};
@@ -121,5 +221,5 @@
  });}
  editors.timeline=timelineEditor;
 
- window.NoteMindGraphicBlocks={editors,edit,create,insert,replace,items,svgOf,markdownOf,timelineEditor};
+ window.NoteMindGraphicBlocks={editors,edit,create,insert,replace,items,svgOf,markdownOf,timelineEditor,setWidth,editSize,selected:()=>chosen?.isConnected&&owner===activeTab?chosen:null,select:choose,clear:unchoose};
 })();
