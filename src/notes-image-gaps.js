@@ -337,7 +337,40 @@
 
     function caretRect(selection) {
       const range = selection.getRangeAt(0);
-      return range.getClientRects()[0] || range.getBoundingClientRect();
+      const rect = range.getClientRects()[0] || range.getBoundingClientRect();
+      if (rect.bottom > rect.top) return rect;
+      // A collapsed range has no box at some positions, such as after the last character of a code block: use the
+      // character before it, or else the one after it.
+      const node = range.startContainer;
+      const offset = range.startOffset;
+      if (node.nodeType !== 3) return rect;
+      const probe = document.createRange();
+      if (offset > 0) probe.setStart(node, offset - 1), probe.setEnd(node, offset);
+      else if (offset < node.length) probe.setStart(node, offset), probe.setEnd(node, offset + 1);
+      else return rect;
+      const rects = probe.getClientRects();
+      return rects[rects.length - 1] || rect;
+    }
+
+    // The lines of text a heading, quote, list, code block or table shows, without the padding around them and
+    // without controls such as a code block's language button: the caret's first and last lines are measured
+    // against these, not against the block's border box.
+    function textLines(node, block) {
+      let top = Infinity;
+      let bottom = -Infinity;
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      while (walker.nextNode()) {
+        const text = walker.currentNode;
+        if (!/\S/.test(text.data) || text.parentElement.closest('[data-editor-control]')) continue;
+        range.selectNodeContents(text);
+        for (const rect of range.getClientRects()) {
+          if (!(rect.bottom > rect.top)) continue;
+          top = Math.min(top, rect.top);
+          bottom = Math.max(bottom, rect.bottom);
+        }
+      }
+      return bottom > top ? { ...block, top, bottom } : block;
     }
 
     function pictureNode(image) {
@@ -415,7 +448,8 @@
       const at = nodes.indexOf(current);
       if (at < 0) return;
       const single = blocks[at].image || isBlank(current);
-      if (!single && !caretOnEdgeLine(blocks[at], caretRect(selection), direction)) return;
+      const lines = blocks[at].solid ? textLines(current, blocks[at]) : blocks[at];
+      if (!single && !caretOnEdgeLine(lines, caretRect(selection), direction)) return;
       const index = findArrowGap(blocks, at, direction, { atStart, atEnd });
       if (index < 0) return;
       event.preventDefault();

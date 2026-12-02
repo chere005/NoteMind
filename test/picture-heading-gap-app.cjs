@@ -163,6 +163,43 @@ app.on('browser-window-created', (_, w) => {
       check((await blocks())[1] === 'gap' && await caretBlock() === 1, 'ArrowDown from a heading above a picture opens the line below it');
       await type('N');
       check(await text() === ['# COVID-19', 'N', pic, 'After'].join('\n\n'), 'ArrowDown, then typing: ' + JSON.stringify(await text()));
+      // A code block and a table pad their text, and a code block carries its language button: the arrows still
+      // stop at the picture from their first or last line.
+      const code = '```\na\nb\n```';
+      const table = '| a | b |\n| --- | --- |\n| 1 | 2 |';
+      const arrows = [
+        {name: 'ArrowDown from the last line of a code block above a picture', source: [code, pic, 'After'], from: 0, end: true, key: 'Down', expect: [code, 'Z', pic, 'After']},
+        {name: 'ArrowUp from the first line of a code block under a picture', source: [pic, code, 'After'], from: 1, end: false, key: 'Up', expect: [pic, 'Z', code, 'After']},
+        {name: 'ArrowDown from the last row of a table above a picture', source: [table, pic, 'After'], from: 0, end: true, key: 'Down', expect: [table, 'Z', pic, 'After']},
+        {name: 'ArrowUp from the first row of a table under a picture', source: [pic, table, 'After'], from: 1, end: false, key: 'Up', expect: [pic, 'Z', table, 'After']},
+      ];
+      for (const item of arrows) {
+        await open(item.source.join('\n\n'));
+        await caretAt(item.from, item.end);
+        await key(item.key);
+        check((await blocks())[1] === 'gap' && await caretBlock() === 1, item.name + ' opens the line: ' + JSON.stringify(await blocks()) + ' caret ' + await caretBlock());
+        await type('Z');
+        check(await text() === item.expect.join('\n\n'), item.name + ', then typing: ' + JSON.stringify(await text()));
+      }
+      // From a line that is not the edge one the arrow stays inside the code block or table.
+      for (const item of [
+        {name: 'ArrowDown from the first line of a code block above a picture', source: [code, pic, 'After'], from: 0, end: false, key: 'Down'},
+        {name: 'ArrowUp from the last row of a table under a picture', source: [pic, table, 'After'], from: 1, end: true, key: 'Up'},
+      ]) {
+        await open(item.source.join('\n\n'));
+        await caretAt(item.from, item.end);
+        await key(item.key);
+        check(!(await blocks()).includes('gap') && await caretBlock() === item.from, item.name + ' stays in it: ' + JSON.stringify(await blocks()));
+      }
+      // The caret after a code block's final line break has no box of its own; ArrowDown from there stops too.
+      await open([code, pic, 'After'].join('\n\n'));
+      const trailing = await js(`(()=>{const pre=rich.children[0],walker=document.createTreeWalker(pre,NodeFilter.SHOW_TEXT);let last=null;
+        while(walker.nextNode())if(!walker.currentNode.parentElement.closest('[data-editor-control]'))last=walker.currentNode;
+        const r=document.createRange();r.setStart(last,last.length);r.collapse(true);rich.focus();getSelection().removeAllRanges();getSelection().addRange(r);
+        return JSON.stringify(last.data)})()`);
+      await pause(80);
+      await key('Down');
+      check((await blocks())[1] === 'gap', 'ArrowDown from the very end of a code block (' + trailing + ') opens the line: ' + JSON.stringify(await blocks()));
 
       // A click on the picture still selects it, and its resize handle still takes the press.
       await open([pic, '# COVID-19', 'After'].join('\n\n'));
