@@ -48,6 +48,24 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
  const abs=name=>path.join(notesFolder,...name.split('/'));
  const nameOf=key=>{const name=names.get(key);if(!name)throw localError('This Notepad is not in the NoteMind folder.','GONE');return name;};
  const exists=file=>fsSync.existsSync(file);
+ /**
+  * A Markdown Notepad's own picture folders, as names beside it: the sidecar folder (named with a hash of its file name) always;
+  * the old-layout folder ("A-B.assets") only when it is not another Notepad's. Two names can share that folder ("A B.md" and
+  * "A-B.md"): then it is this Notepad's only when its notemind.json names it (sourceName), and otherwise no one's here; sync never
+  * removes, moves or sends it as this Notepad's (src/markdown-files.cjs and markdown-version-source.cjs read it the same way).
+  */
+ async function ownFolders(file){
+  if(!/\.md$/i.test(file))return [];
+  const [sidecar,legacy]=markdownFolders(file),dir=path.dirname(file),me=fold(path.basename(file));
+  if(fold(sidecar)===fold(legacy))return [sidecar];
+  let sourceName;
+  try{const meta=path.join(dir,legacy,'notemind.json'),stat=await fs.stat(meta);if(stat.isFile()&&stat.size<=1024*1024){const value=JSON.parse(await fs.readFile(meta,'utf8'));if(value&&typeof value.sourceName==='string'&&value.sourceName)sourceName=value.sourceName;}}catch{}
+  if(sourceName!==undefined)return fold(sourceName)===me?[sidecar,legacy]:[sidecar];
+  let entries;try{entries=await fs.readdir(dir);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return [sidecar,legacy];throw error;}
+  const {legacyFolder}=require('./markdown-files.cjs');
+  for(const entry of entries)if(fold(entry)!==me&&/\.md$/i.test(entry)&&fold(legacyFolder(entry))===fold(legacy))return [sidecar];
+  return [sidecar,legacy];
+ }
  const drop=file=>discard?Promise.resolve(discard(file)).catch(error=>{if(exists(file))throw error;}):fs.rm(file,{force:true});
 
  /** A name this folder can hold and lists again: no hidden parts, no picture folder, not one of NoteMind's working folders. */
@@ -89,7 +107,7 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    }
   };
   const folders=new Map();
-  for(const folder of [...markdownFolders(file),...(text==null?[]:linkedFolders(text))])if(!folders.has(fold(folder)))folders.set(fold(folder),folder);
+  for(const folder of [...await ownFolders(file),...(text==null?[]:linkedFolders(text))])if(!folders.has(fold(folder)))folders.set(fold(folder),folder);
   for(const folder of folders.values())await walk(path.join(dir,folder),folder,0);
   if(evicted.length){
    for(const picture of evicted)try{download(picture,platform);}catch{}
@@ -124,15 +142,15 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   * revision's companion list names. Never a folder only the text here links to: that may be another Notepad's (a copy made in
   * Finder or Explorer links the original's), and a revision that stopped linking it must not take that Notepad's pictures.
   */
- function ownedFolders(name,companions){
-  const owned=new Set(/\.md$/i.test(name)?markdownFolders(abs(name)).map(fold):[]);
+ async function ownedFolders(name,companions){
+  const owned=new Set((await ownFolders(abs(name))).map(fold));
   for(const {rel} of companions||[]){const top=String(rel).split('/')[0];if(/\.assets$/i.test(top))owned.add(fold(top));}
   return owned;
  }
  const topFolder=rel=>fold(rel.split('/')[0]);
  /** A Notepad's picture folders as the payload has them: its files written, any others in the folders it owns removed. */
  async function writeCompanions(name,companions){
-  const dir=path.dirname(abs(name)),keep=new Set(),owned=ownedFolders(name,companions);
+  const dir=path.dirname(abs(name)),keep=new Set(),owned=await ownedFolders(name,companions);
   for(const {rel,bytes} of companions||[]){
    const target=path.join(dir,...rel.split('/'));
    if(path.relative(dir,target).startsWith('..'))continue;
@@ -198,14 +216,14 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    if(expected!=null&&await fingerprint(key)!==expected)throw localError(from+' changed here.','LOCAL_CHANGED');
    if(target===from){await writeCompanions(from,payload.companions);await writeWhole(file,payload.bytes);return;}
    // Renamed and rewritten elsewhere: the new version goes in at its new place, then the old file and picture folders go.
-   const old=await companionFiles(from);
+   const old=await companionFiles(from),ownList=await ownFolders(file),own=new Set(ownList.map(fold));   // decided before the move
    if(fold(target)===key){await writeWhole(file,payload.bytes);await fs.rename(file,abs(target));}
    else{await writeWhole(abs(target),payload.bytes);await fs.rm(file,{force:true});}
    await writeCompanions(target,payload.companions);
    // Only pictures in the old Notepad's own folders go; a folder its old text merely linked may be another Notepad's.
-   const written=new Set((payload.companions||[]).map(c=>fold(path.join(path.dirname(abs(target)),...c.rel.split('/'))))),own=new Set(markdownFolders(file).map(fold));
+   const written=new Set((payload.companions||[]).map(c=>fold(path.join(path.dirname(abs(target)),...c.rel.split('/')))));
    for(const {rel,file:picture} of old)if(own.has(topFolder(rel))&&!written.has(fold(picture))&&exists(picture))await drop(picture);
-   if(/\.md$/i.test(from))for(const folder of new Set(markdownFolders(file)))await fs.rmdir(path.join(path.dirname(file),folder)).catch(()=>{});   // only when left empty
+   if(/\.md$/i.test(from))for(const folder of new Set(ownList))await fs.rmdir(path.join(path.dirname(file),folder)).catch(()=>{});   // only when left empty
   });
   names.delete(key);names.set(fold(target),target);
   if(target===from)try{onPulled(file);}catch{}
@@ -226,9 +244,13 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    // that one would break the links.
    let linked=new Set();
    if(/\.md$/i.test(from))try{const stat=await fs.stat(file);if(stat.size<=LINK_TEXT_BYTES)linked=new Set(linkedFolders(await fs.readFile(file,'utf8')).map(fold));}catch{}
-   const folders=/\.md$/i.test(from)?markdownFolders(file).map((folder,i)=>[folder,path.join(path.dirname(file),folder),path.join(path.dirname(to),markdownFolders(to)[i])]).filter(([folder])=>!linked.has(fold(folder))).map(([,a,b])=>[a,b]):[];
+   // Only folders that are its own go, and only to a name that is free for it: an old-layout folder another Notepad shares
+   // ("A B.md" and "A-B.md") stays where it is, and one is never moved onto a name another Notepad there would claim.
+   const mine=new Set((await ownFolders(file)).map(fold));
+   const folders=/\.md$/i.test(from)?markdownFolders(file).map((folder,i)=>[folder,path.join(path.dirname(file),folder),path.join(path.dirname(to),markdownFolders(to)[i])]).filter(([folder])=>mine.has(fold(folder))&&!linked.has(fold(folder))).map(([,a,b])=>[a,b]):[];
    await fs.rename(file,to);
-   for(const [a,b] of folders)if(exists(a)&&(!exists(b)||fold(a)===fold(b)&&a!==b))await fs.rename(a,b).catch(error=>log('picture folder of '+target+': '+error.message));
+   const theirs=new Set((await ownFolders(to)).map(fold));
+   for(const [a,b] of folders)if(theirs.has(fold(path.basename(b)))&&exists(a)&&(!exists(b)||fold(a)===fold(b)&&a!==b))await fs.rename(a,b).catch(error=>log('picture folder of '+target+': '+error.message));
   });
   names.delete(key);names.set(fold(target),target);
   return {key:fold(target),name:target};
@@ -238,8 +260,9 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   const name=nameOf(key),file=abs(name);
   if(!trash)throw Error('Deleting is not available here.');
   if(openState(file))throw localError(name+' is open.','BUSY');
-  const folders=/\.md$/i.test(name)?markdownFolders(file).map(folder=>path.join(path.dirname(file),folder)):[];
+  let folders=[];
   await lock(file,async()=>{
+   folders=(await ownFolders(file)).map(folder=>path.join(path.dirname(file),folder));
    if(!exists(file))return;
    if(expected!=null&&await fingerprint(key)!==expected)throw localError(name+' changed here.','LOCAL_CHANGED');
   });

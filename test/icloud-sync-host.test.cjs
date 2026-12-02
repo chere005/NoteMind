@@ -254,3 +254,43 @@ test('a Notepad renamed and rewritten elsewhere removes pictures only from its o
  assert.equal(read(notes,trip+'/a.png'),'PNG-A','the original keeps its picture');
  assert.deepEqual(discarded.sort(),[copy+'/c.png',copy+'/old.png'],'only the renamed Notepad\'s own old pictures go, to the Trash');
 });
+
+test('an old-layout picture folder two Notepads share by name ("A B.md", "A-B.md") is never removed, moved or emptied for the one that does not link it',async t=>{
+ const setup=name=>{
+  const notes=folder(t,name),bin=folder(t,name+'-bin'),discarded=[],trashed=[];
+  const discard=async file=>{fs.renameSync(file,path.join(bin,discarded.length+'-'+path.basename(file)));discarded.push(path.relative(notes,file).split(path.sep).join('/'));};
+  const trash=async file=>{fs.renameSync(file,path.join(bin,'t'+trashed.length+'-'+path.basename(file)));trashed.push(path.relative(notes,file).split(path.sep).join('/'));};
+  const host=createSyncHost({notesFolder:notes,platform:'darwin',discard,trash});
+  write(notes,'A-B.md','![x](A-B.assets/x.png)');write(notes,'A-B.assets/x.png','PNG-X');write(notes,'A B.md','plain');
+  return {notes,discarded,trashed,host};
+ };
+ {const {notes,host,discarded}=setup('shared-read');await host.list();
+  assert.deepEqual((await host.read(host.fold('A B.md'))).companions,[],'the plain Notepad does not carry the shared folder');
+  assert.deepEqual((await host.read(host.fold('A-B.md'))).companions.map(c=>c.rel),['A-B.assets/x.png']);
+  await host.replace(host.fold('A B.md'),{payload:{bytes:Buffer.from('edited'),companions:[]}});
+  assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X');assert.deepEqual(discarded,[]);}
+ {const {notes,host,trashed}=setup('shared-remove');await host.list();
+  await host.remove(host.fold('A B.md'));
+  assert.deepEqual(trashed,['A B.md'],'only the Notepad goes to the Trash');
+  assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X');}
+ {const {notes,host}=setup('shared-rename');await host.list();
+  await host.rename(host.fold('A B.md'),'C.md');
+  assert.equal(read(notes,'C.md'),'plain');
+  assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X','the shared folder stays under its name');
+  assert.equal(fs.existsSync(path.join(notes,'C.assets')),false);}
+ {const {notes,host,discarded}=setup('shared-replace');await host.list();
+  await host.replace(host.fold('A B.md'),{name:'C.md',payload:{bytes:Buffer.from('renamed'),companions:[]}});
+  assert.equal(read(notes,'C.md'),'renamed');
+  assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X');assert.deepEqual(discarded,[]);}
+ // Its own notemind.json names the owner: then it is that Notepad's, whichever shares the name.
+ {const {notes,host,trashed}=setup('shared-source');write(notes,'A-B.assets/notemind.json',JSON.stringify({sourceName:'A B.md'}));await host.list();
+  await host.remove(host.fold('A B.md'));
+  assert.deepEqual(trashed.sort(),['A B.md','A-B.assets'].sort());}
+ // Alone, the old-layout folder is still the Notepad's own.
+ {const notes=folder(t,'alone'),bin=folder(t,'alone-bin'),trashed=[];
+  const host=createSyncHost({notesFolder:notes,platform:'darwin',trash:async file=>{fs.renameSync(file,path.join(bin,trashed.length+'-'+path.basename(file)));trashed.push(path.basename(file));}});
+  write(notes,'A B.md','plain');write(notes,'A-B.assets/y.png','PNG-Y');await host.list();
+  assert.deepEqual((await host.read(host.fold('A B.md'))).companions.map(c=>c.rel),['A-B.assets/y.png']);
+  await host.rename(host.fold('A B.md'),'C D.md');assert.equal(read(notes,'C-D.assets/y.png'),'PNG-Y');
+  await host.remove(host.fold('C D.md'));assert.deepEqual(trashed,['C D.md','C-D.assets']);}
+});
