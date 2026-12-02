@@ -44,7 +44,8 @@
 .camera-empty-label{font-size:11px;color:var(--cam-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .float-menu button:focus:not(:disabled){background:var(--wm-accent-fill,var(--wm-accent));color:#fff;outline:none}
 .float-menu button:focus .float-mark,.float-menu button:focus .hint{color:rgba(255,255,255,.85)}
-.float-menu button[aria-expanded=true]:not(:focus):not(:hover){background:var(--bar-fill)}
+.float-menu button[aria-expanded=true]:not(:focus):not(:hover){background:var(--bar-fill);color:var(--wm-text)}
+.float-menu button[aria-expanded=true]:not(:focus):not(:hover) :is(.hint,.float-mark){color:inherit;opacity:.7}
 .float-menu button[data-active=true]:not(:disabled){background:var(--wm-accent-fill,var(--wm-accent));color:#fff;outline:none}
 .float-menu button[data-active=true] :is(.hint,.float-mark){color:rgba(255,255,255,.85)}
 @container editor (max-width:410px){#toolbar #writingTools{width:64px;min-width:64px;padding:0 5px;gap:3px}#toolbar #writingTools>.wm-icon{display:none}#toolbar #writingTools .bar-label-text,#toolbar #writingTools .menu-chevron{display:inline}}
