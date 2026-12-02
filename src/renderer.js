@@ -85,14 +85,38 @@ function assetUrl(name) { const data = doc.assets[name]; if (!data) return ''; c
 
 function render(text) { NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));return NoteMindDocument.render(text,doc.assets,doc.meta,NoteMindImagePreviews.url,NoteMindImagePreviews.size); }
 function visualAccess(){rich.contentEditable='true';$('toolbar').querySelectorAll('button').forEach(b=>b.disabled=false);return true;}
-function currentText(){return !visual?source.value:richChanged?NoteMindDocument.toMarkdown(rich.innerHTML):doc.text;}
+function currentText(){return !visual?sourceBody():richChanged?NoteMindDocument.toMarkdown(rich.innerHTML):doc.text;}
+// The Markdown source view shows the whole file text, front matter and {…} attributes included (FORMAT.md). doc.text stays the
+// body and doc.meta every value: reading the view parses it back, the Markdown winning, and the meta changes with the text.
+const SOURCE_KEYS=['tags','pinned','collapsed','quickReference','frontMatter','imageWidths','graphicsPanes','attachments'];let sourceShown=null;
+const sourceIdentity=()=>doc.path&&/\.md$/i.test(doc.path)?doc.id:undefined;
+function sourceSignature(meta,key){const value=meta?.[key];if(key!=='attachments')return JSON.stringify(value??null);const out={};for(const [name,info] of Object.entries(value||{}))out[name]=[info?.title,info?.reference];return JSON.stringify(out);}
+const sourceSignatures=meta=>Object.fromEntries(SOURCE_KEYS.map(key=>[key,sourceSignature(meta,key)]));
+function showSource(text=doc.text,{caret=null}={}){const codec=NoteMindDocument.metadata,options={id:sourceIdentity()};source.value=codec.sourceText(text,doc.meta,options);sourceShown={doc,value:source.value,text,signatures:sourceSignatures(doc.meta)};if(caret)source.setSelectionRange(codec.sourceOffset(text,doc.meta,options,caret[0]),codec.sourceOffset(text,doc.meta,options,caret[1]));}
+function sourceSelectionBody(){const codec=NoteMindDocument.metadata;return [codec.bodyOffset(source.value,source.selectionStart),codec.bodyOffset(source.value,source.selectionEnd)];}
+function sourceBody(){
+ const shown=sourceShown;if(!shown||shown.doc!==doc){showSource();return doc.text;}
+ // Values changed elsewhere (Tags, folding, a resize, PDF ink) since the view was drawn win over the view's older copy.
+ const external=SOURCE_KEYS.filter(key=>sourceSignature(doc.meta,key)!==shown.signatures[key]);
+ if(source.value===shown.value){if(external.length)showSource(shown.text,{caret:sourceSelectionBody()});return shown.text;}
+ const next=NoteMindDocument.metadata.fromSource(source.value,doc.meta,{assetNames:Object.keys(doc.assets||{})});
+ for(const key of external){if(Object.hasOwn(doc.meta||{},key))next.meta[key]=doc.meta[key];else delete next.meta[key];}
+ if(!NoteMindDocument.metadata.sameMeta(next.meta,doc.meta))doc.meta=next.meta;
+ if(external.length)showSource(next.text,{caret:sourceSelectionBody()});else sourceShown={doc,value:source.value,text:next.text,signatures:sourceSignatures(doc.meta)};
+ return next.text;
+}
+// Caret offsets between the source view and the body (insertions remember body offsets).
+function sourceToBody(offset){return visual?offset:NoteMindDocument.metadata.bodyOffset(source.value,offset);}
+function bodyToSource(offset){if(visual)return offset;const text=currentText();return NoteMindDocument.metadata.sourceOffset(text,doc.meta,{id:sourceIdentity()},offset);}
+// The body was replaced at [start,end) by `length` characters (doc.text and doc.meta already updated): redraw, caret kept.
+function sourceReplaced(start,end,length){const shift=k=>k<=start?k:k>=end?k+length-(end-start):start+length,[a,b]=sourceSelectionBody();showSource(doc.text,{caret:[shift(a),shift(b)]});}
 function sourceCaret(tab=activeTab){const caret=sourceCarets.get(tab),owner=tab===activeTab?doc:tab?.doc;if(caret&&caret.document.deref()===owner&&caret.text===owner.text)return caret;sourceCarets.delete(tab);return null;}
 function rememberSourceCaret(){if(activeTab)sourceCarets.set(activeTab,{document:new WeakRef(doc),text:doc.text,start:source.selectionStart,end:source.selectionEnd,direction:source.selectionDirection});}
 function refreshEditor({contentChanged=true}={}){
  // The inactive view is disposable; currentText() and doc.text own the text.
  const caret=sourceCaret(),sourceWasHidden=source.hidden;if(rich.hidden!==!visual)rich.hidden=!visual;if(source.hidden!==visual)source.hidden=visual;
  if(visual){if(source.textLength!==0)source.value='';if(contentChanged)rich.innerHTML=render(doc.text);}
- else{if(rich.firstChild)rich.innerHTML='';if(contentChanged){source.value=doc.text;if(sourceWasHidden&&caret)source.setSelectionRange(caret.start,caret.end,caret.direction);}}
+ else{if(rich.firstChild)rich.innerHTML='';if(contentChanged){showSource();if(sourceWasHidden&&caret)source.setSelectionRange(caret.start,caret.end,caret.direction);}}
  richChanged=false;if(contentChanged)window.NoteMindFooter?.update();
 }
 function switchMode(toVisual) { if (visual === toVisual) return; doc.text = currentText(); sourceCaret(); if(!visual)rememberSourceCaret(); visual = toVisual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; if (visual) visualAccess(); else $('status').textContent = 'Ready'; activeTab.visual=visual; window.NoteMindNotes?.changedView();(visual?rich:source).focus({preventScroll:true}); }

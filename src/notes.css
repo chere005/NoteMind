@@ -69,12 +69,13 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
 .note-row .note-sync svg { width:100%; height:100%; }
 .note-row .note-sync[data-state="error"] { color:var(--wm-danger,#b64034); }
 .note-row .note-sync[data-state="conflict"] { color:var(--wm-warning,#b7791f); }
-/* Graphic blocks (```timeline): the rendered view shows only the graphic; wide ones scroll instead of shrinking their text. */
-#rich .notemind-graphic,.preview .notemind-graphic{display:block;margin:14px 0;padding:4px 0;border-radius:6px;overflow-x:auto;overflow-y:hidden;cursor:default;user-select:none;-webkit-user-select:none}
+/* Graphic blocks (```timeline): the rendered view shows only the graphic, and the block's frame is the graphic's own box
+   (its hover outline and selection box sit on it); wide ones scroll instead of shrinking their text. */
+#rich .notemind-graphic,.preview .notemind-graphic{display:block;box-sizing:border-box;width:fit-content;max-width:100%;margin:14px 0;padding:0;border-radius:6px;overflow-x:auto;overflow-y:hidden;cursor:default;user-select:none;-webkit-user-select:none}
 .notemind-graphic svg{display:block;max-width:100%;height:auto}
 .notemind-graphic[data-wide] svg{max-width:none}
 #rich .notemind-graphic:hover{box-shadow:0 0 0 1px var(--wm-rule)}
-.notemind-graphic-problems{margin:4px 0 0;font-size:12px;color:var(--wm-muted);white-space:normal}
+.notemind-graphic-problems{width:0;min-width:100%;box-sizing:border-box;margin:4px 0 0;font-size:12px;color:var(--wm-muted);white-space:normal}
 .notemind-graphic-problems code,.notemind-graphic-problems span{display:block;margin-top:2px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--wm-text)}
 .graphic-kept{margin:0;font-size:12px;color:var(--wm-muted)}
 .graphic-dialog{width:min(980px,94vw);max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:12px}

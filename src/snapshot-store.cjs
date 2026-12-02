@@ -1,4 +1,6 @@
 // Internal version storage. Public .nm files and recovery .wm archives remain self-contained.
+// Metadata is fingerprinted with sorted keys: a file read back and the open copy hold the same values in another order.
+const sortedMeta=value=>Array.isArray(value)?value.map(sortedMeta):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,sortedMeta(value[key])])):value;
 const fs=require('node:fs/promises'),raw=require('node:fs'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {TextEncoder}=require('node:util'),{AsyncLocalStorage}=require('node:async_hooks'),{isMarkedAsUntransferable}=require('node:worker_threads'),assetContext=new AsyncLocalStorage();
 const {readLimited}=require('./read-limited.cjs');
@@ -23,7 +25,7 @@ function validateManifest(manifest,{verifyIntegrity=false}={}){
 // Called in the archive worker. Each asset is decoded/hashed once; known objects are not returned over IPC.
 function prepareSnapshot(doc,{knownHashes=[],previousHash=null,copyObjectBytes=true}={}){
  if(!doc||typeof doc.text!=='string')throw Error('Invalid version document.');
- const assets={},objects=new Map(),known=new Set(knownHashes),document={text:doc.text,id:doc.id,title:doc.title||'',meta:doc.meta||{},created:doc.created},textBytes=Buffer.byteLength(doc.text);let total=textBytes;
+ const assets={},objects=new Map(),known=new Set(knownHashes),document={text:doc.text,id:doc.id,title:doc.title||'',meta:sortedMeta(doc.meta||{}),created:doc.created},textBytes=Buffer.byteLength(doc.text);let total=textBytes;
  if(total>ENTRY_LIMIT)throw Error('Version snapshot is too large.');
  if(Buffer.byteLength(JSON.stringify(metadataOf(document)))>ENTRY_LIMIT)throw Error('Version metadata is too large.');
  const entries=Object.entries(doc.assets||{});if(entries.length>ASSET_LIMIT)throw Error('Version snapshot has too many assets.');
@@ -80,7 +82,7 @@ function legacyContentHash(doc){
  const hash=createHash('sha256').update('{"text":'+JSON.stringify(doc.text)+',"assets":{');let at=0;for(const [name,value]of entries){hash.update((at++?',':'')+JSON.stringify(name)+':');if(typeof value==='string')hash.update(JSON.stringify(value));else{const bytes=hooks?.assetBytes?.(name,value);if(!bytes||value.chars!==4*Math.ceil(bytes.length/3))return null;hash.update('"');for(let offset=0;offset<bytes.length;offset+=48*1024)hash.update(Buffer.from(bytes.buffer,bytes.byteOffset+offset,Math.min(48*1024,bytes.length-offset)).toString('base64'));hash.update('"');}}hash.update('}');if(doc.meta!==undefined)hash.update(',"meta":'+JSON.stringify(doc.meta));return hash.update('}').digest('hex');
 }
 function prepareReferences(doc,assets,{previousHash=null}={}){
- if(!doc||typeof doc.text!=='string')throw Error('Invalid version document.');const document={text:doc.text,id:doc.id,title:doc.title||'',meta:doc.meta||{},created:doc.created},textBytes=Buffer.byteLength(doc.text),manifest={format:'notemind-snapshot',version:1,document,assets,textBytes};manifest.checksum=manifestChecksum(manifest);validateManifest(manifest,{verifyIntegrity:true});const contentHash='snapshot2:'+manifest.checksum,unchanged=previousHash===contentHash,manifestBytes=unchanged?null:encoder.encode(JSON.stringify(manifest));if(manifestBytes?.byteLength>MANIFEST_LIMIT)throw Error('Version metadata is too large.');return {manifest,manifestBytes,contentHash,legacyHash:null,unchanged,objects:[]};
+ if(!doc||typeof doc.text!=='string')throw Error('Invalid version document.');const document={text:doc.text,id:doc.id,title:doc.title||'',meta:sortedMeta(doc.meta||{}),created:doc.created},textBytes=Buffer.byteLength(doc.text),manifest={format:'notemind-snapshot',version:1,document,assets,textBytes};manifest.checksum=manifestChecksum(manifest);validateManifest(manifest,{verifyIntegrity:true});const contentHash='snapshot2:'+manifest.checksum,unchanged=previousHash===contentHash,manifestBytes=unchanged?null:encoder.encode(JSON.stringify(manifest));if(manifestBytes?.byteLength>MANIFEST_LIMIT)throw Error('Version metadata is too large.');return {manifest,manifestBytes,contentHash,legacyHash:null,unchanged,objects:[]};
 }
 function withAssetContext(hooks,run){return assetContext.run(hooks,run);}
 function remember(cache,hash,stat){cache.delete(hash);cache.set(hash,{dev:stat.dev,ino:stat.ino,size:stat.size,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs});while(cache.size>CACHE_ENTRIES)cache.delete(cache.keys().next().value);}

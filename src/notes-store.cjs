@@ -6,7 +6,7 @@ const {keyPath}=require('./path-key.cjs');
 const digest = data => createHash('sha256').update(data).digest('hex');
 const titleOf = text => String(text || '').split(/\r?\n/).map(s => s.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/<br\s*\/?>/gi, ' ').replace(/[*_`=]/g, '').trim()).find(Boolean)?.slice(0, 100) || 'Untitled';
 const resolveTitleOf=async text=>(await require('./notes-title.js').resolveAutomaticTitleInfo(text)).title;
-const metadata = value => ({tags: [...new Set((Array.isArray(value?.tags) ? value.tags : []).map(t => String(t).trim().replace(/^#/, '').slice(0, 60)).filter(Boolean))].slice(0, 100), pinned: !!value?.pinned, collapsed: Array.isArray(value?.collapsed) ? value.collapsed.filter(x => typeof x === 'string').slice(0, 1000) : [], attachments: value?.attachments && typeof value.attachments==='object' ? value.attachments : {}, graphicsPanes: Object.fromEntries(Object.entries(value?.graphicsPanes||{}).filter(([,pane])=>pane?.version===1).map(([name])=>[name,{version:1}]))});
+const metadata = value => ({tags: require('./markdown-metadata.cjs').normalizeTags(value?.tags), pinned: !!value?.pinned, collapsed: Array.isArray(value?.collapsed) ? value.collapsed.filter(x => typeof x === 'string').slice(0, 1000) : [], attachments: value?.attachments && typeof value.attachments==='object' ? value.attachments : {}, graphicsPanes: Object.fromEntries(Object.entries(value?.graphicsPanes||{}).filter(([,pane])=>pane?.version===1).map(([name])=>[name,{version:1}]))});
 async function atomic(file, data, {valid}={}) {
  const directory=path.dirname(file),created=await fs.mkdir(directory, {recursive:true}),temp=file+'.'+randomUUID()+'.tmp';let handle,published=false;
  try {if(valid&&!valid())return false;handle=await fs.open(temp,'wx');await handle.writeFile(data);await handle.sync();await handle.close();handle=null;if(valid&&!valid())return false;await fs.rename(temp,file);published=true;await require('./snapshot-store.cjs').syncHierarchy(created||directory,directory);}
@@ -62,7 +62,9 @@ class NotesStore {
    const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(doc.text);
    const entry={...previous, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
    if(!doc.path)entry.recoveryRoot=this.recoveryRoot;index.records[id]=entry;
-   return {...doc, id, title:entry.title, meta, created:entry.created};
+   // The library keeps a summary; the open document keeps every value (picture widths, drawing panes, front matter).
+   const full=require('./markdown-metadata.cjs').withDefaults({...(options.meta ?? doc.meta ?? previous.meta ?? {}),tags:meta.tags,pinned:meta.pinned,collapsed:meta.collapsed,attachments:meta.attachments});
+   return {...doc, id, title:entry.title, meta:full, created:entry.created};
  }
  async register(doc, options={}) { return this.transaction(index=>this.registerInIndex(index,doc,options)); }
  async list(filter={}) {

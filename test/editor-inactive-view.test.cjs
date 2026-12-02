@@ -7,7 +7,7 @@ function fixture(code=read()){
  const c={document,rich,source,sourceCarets:new WeakMap(),activeTab:null,doc:{text:'',assets:{},meta:{}},dirty:false,visual:true,richChanged:false,tabs:[],NoteMindDocument:renderer,NoteMindImagePreviews:{retainMany:noop,url:()=>'',size:()=>null},$:id=>document.getElementById(id),updateTitle:noop,window:{NoteMindNotes:{changedView:()=>events.push('view')}},markDirty:()=>events.push('dirty')};
  const lines=code.split('\n'),one=name=>lines.find(line=>line.startsWith('function '+name+'('));
  const helpers=code.match(/^function refreshEditor[\s\S]*?^}/m)?.[0]||'';
- vm.runInNewContext(['rememberCurrent','activateTab','render','visualAccess','currentText','sourceCaret','rememberSourceCaret','switchMode'].map(one).filter(Boolean).join('\n')+'\n'+helpers+'\n'+code.slice(code.indexOf('function insertText('),code.indexOf('\n\nasync function readImage(')),c);
+ vm.runInNewContext(['rememberCurrent','activateTab','render','visualAccess','currentText','sourceCaret','rememberSourceCaret','switchMode'].map(one).filter(Boolean).join('\n')+'\n'+code.slice(code.indexOf('const SOURCE_KEYS='),code.indexOf('function sourceCaret('))+'\n'+helpers+'\n'+code.slice(code.indexOf('function insertText('),code.indexOf('\n\nasync function readImage(')),c);
  let renders=0;const render=c.render;c.render=text=>{renders++;return render(text)};
  const tab=(text,visual=true)=>{const tab={doc:{text,assets:{},meta:{}},visual,dirty:false};c.tabs.push(tab);return tab};
  return {c,rich,source,tab,events,get renders(){return renders}};

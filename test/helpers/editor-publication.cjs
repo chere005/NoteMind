@@ -4,7 +4,9 @@ function install(context,source=fs.readFileSync(require.resolve('../../src/rende
  context.sourceCarets ||=new WeakMap();
  if(context.rich&&!('firstChild'in context.rich))Object.defineProperty(context.rich,'firstChild',{get(){return this.innerHTML?{}:null;}});
  if(context.source&&!('textLength'in context.source))Object.defineProperty(context.source,'textLength',{get(){return this.value?.length||0;}});
- const code=source.match(/^function sourceCaret.*$/m)[0]+'\n'+source.match(/^function refreshEditor[\s\S]*?^}/m)[0];
+ // The Markdown source view (front matter and attributes around the body) with the actual metadata codec.
+ if(!context.NoteMindDocument?.metadata)context.NoteMindDocument={...context.NoteMindDocument,metadata:require('../../src/markdown-metadata.cjs')};
+ const code=source.slice(source.indexOf('const SOURCE_KEYS='),source.indexOf('function sourceCaret('))+'\n'+source.match(/^function sourceCaret.*$/m)[0]+'\n'+source.match(/^function refreshEditor[\s\S]*?^}/m)[0];
  if(vm.isContext(context))vm.runInContext(code,context);else vm.runInNewContext(code,context);
 }
 module.exports={install};

@@ -872,3 +872,15 @@ test('a Markdown Notepad without a NoteMind id moved in NoteMind is still found 
  const entries=parseSyncIndex(cloud.record(SYNC_INDEX).fields.files);
  assert.deepEqual([...entries.keys()],[id],'the same Notepad, renamed');assert.equal(entries.get(id).deleted,false);assert.equal(entries.get(id).name,'Sub/Y.md');
 });
+
+test('a Markdown Notepad received under another name keeps its PDF ink: the paths inside {ink=…} follow the picture folder',async t=>{
+ const notes=folder(t,'ink'),host=createSyncHost({notesFolder:notes,platform:'darwin'});
+ fs.writeFileSync(path.join(notes,'Notes.md'),'local\n');await host.list();
+ const sender=sidecarFolder('Notes.md'),ref={version:1,id:sender+'/report.pdf',sourceHash:'a'.repeat(64),pages:{'2':{asset:sender+'/pdf-ink-1.json',revision:'b'.repeat(64),generation:1}}};
+ const text="---\ntitle: kept\n---\n[Report.pdf]("+sender+"/report.pdf){ink='"+JSON.stringify(ref)+"'}\n";
+ const placed=await host.create({name:'Notes.md',payload:{bytes:Buffer.from(text),layout:2,from:'Notes.md',companions:[{rel:sender+'/report.pdf',bytes:Buffer.from('%PDF')},{rel:sender+'/pdf-ink-1.json',bytes:Buffer.from('{"ink":1}')}]}});
+ assert.notEqual(placed.name,'Notes.md');const file=path.join(notes,placed.name),written=fs.readFileSync(file,'utf8'),own=sidecarFolder(placed.name);
+ assert.ok(written.startsWith('---\ntitle: kept\n---\n'),written);assert.equal(written.includes('"asset":"'+sender+'/'),false,written);assert.equal(written.includes('('+sender+'/'),false,written);
+ const doc=await require('../src/markdown-files.cjs').read(file,written),asset=Object.values(doc.meta.attachments)[0].reference.pages[2].asset;
+ assert.equal(asset,own+'/pdf-ink-1.json');assert.equal(Buffer.from(doc.assets[asset],'base64').toString(),'{"ink":1}');
+});

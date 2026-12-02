@@ -20,7 +20,7 @@ Sync uses only the record types and fields that NoteMind 1.6.0's "Notepads on th
 | `modified` | Int(64) | Milliseconds since 1970 when this revision was written | yes |
 | `sha256` | String | SHA-256 of the file (empty for a tombstone) | yes |
 | `format` | Int(64) | `1` | no |
-| `text` | String | The Notepad's text, cut to 100,000 characters / 600,000 bytes | yes |
+| `text` | String | The Notepad's text without front matter or metadata attributes (FORMAT.md, "Metadata in the Markdown"), cut to 100,000 characters / 600,000 bytes | yes |
 | `meta` | String | JSON: `{pinned, tags, id, kind, sync: {format: 1, id, revision, content, deleted, device, companions, companionFormat: 2}}`; `companions` lists only files in the Notepad's own picture folders as `<own folder>/<path inside>` (the sending computer's folder name), and the receiving computer puts them in its own sidecar folder for the Notepad's name there and points the links there (no `companionFormat`: a 1.7 development list, of which only the sender's own folders by name are taken) | yes (pinned, tags, id, kind) |
 | `file` | Asset | The file itself, when it is at most 12 MiB | yes |
 | `parts` | Asset (list) | The file in ordered 12 MiB parts, when it is larger | yes |

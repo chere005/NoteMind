@@ -28,8 +28,9 @@ function block(name, content, markup) {
 }
 
 // ---- `width: N`, the display width every graphic kind accepts in its header ----
-// A header line `width: N` (whole CSS pixels, read clamped to WIDTH_MIN..WIDTH_MAX) scales the whole drawing to N pixels
-// wide: the viewBox stays, so text scales with it. Any other value is kept as written and listed as not read.
+// A header line `width: N` (whole CSS pixels, read clamped to WIDTH_MIN..WIDTH_MAX) is the frame the graphic is drawn in.
+// A kind with layoutWidth (the timeline) lays itself out at that width with text at its normal size (never narrower than
+// its minWidth); any other kind is scaled to it. Any other value is kept as written and listed as not read.
 // The header is every line before the kind's first body line (kind.bodyStart); the key sits at the start of a line.
 const WIDTH_MIN = 160, WIDTH_MAX = 2400;
 const lineText = (kind, line) => kind.splitComment ? kind.splitComment(line) : { text: line.replace(/\s+$/, ''), comment: '' };
@@ -91,17 +92,25 @@ function sizedSvg(svg, width, height) {
 }
 
 function drawKind(kind, content, options = {}) {
- const model = kind.parse(content), drawn = kind.render(model, options), width = widthOf(kind, content);
- if (!width || !(drawn.width > 0)) return drawn;
- // Print and Word may draw a different layout to fit the page: the saved width keeps its proportion to the
- // natural drawing, capped to the page.
- let shown = width;
- if (options.maxWidth > 0) {
-  const natural = kind.render(model, { ...options, maxWidth: undefined }).width || drawn.width;
-  shown = Math.min(options.maxWidth, drawn.width * width / natural);
+ const model = kind.parse(content), width = widthOf(kind, content);
+ if (!width) return kind.render(model, options);
+ // A kind that lays itself out (layoutWidth: the timeline) draws in a frame that wide, text at its normal size;
+ // print and Word cap it to the page.
+ if (kind.layoutWidth) {
+  const drawn = kind.render(model, { ...options, width: options.maxWidth > 0 ? Math.min(width, options.maxWidth) : width });
+  return { ...drawn, sized: true };
  }
- const scale = options.scale || 1, height = drawn.height * shown / drawn.width;
+ // Any other kind is scaled: the viewBox stays, so its text scales with it.
+ const drawn = kind.render(model, options);
+ if (!(drawn.width > 0)) return drawn;
+ const shown = options.maxWidth > 0 ? Math.min(options.maxWidth, width) : width, scale = options.scale || 1, height = drawn.height * shown / drawn.width;
  return { svg: sizedSvg(drawn.svg, shown * scale, height * scale), width: shown, height, natural: drawn.width, sized: true };
+}
+// The narrowest width a block can be given: the kind's own minimum for this content, at least WIDTH_MIN.
+function minWidthOf(kind, content, options = {}) {
+ let least = 0;
+ try { least = kind?.minWidth ? kind.minWidth(kind.parse(content), options) : 0; } catch {}
+ return Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, Math.ceil(least) || 0));
 }
 function renderKind(kind, content, options = {}) {
  try { return drawKind(kind, content, options); } catch (error) {
@@ -129,8 +138,8 @@ function html(kind, content, markup = '```', options = {}, info = kind.name) {
  const drawn = renderKind(kind, content, options);
  let label = kind.label;
  try { label = kind.describe(kind.parse(content)); } catch {}
- // A wide graphic keeps its size and scrolls sideways, so its text stays readable. One with a saved width is
- // drawn at that width, but never wider than the editor (max-width: 100%).
+ // The block's frame is the graphic's own box. A wide one keeps its size and scrolls sideways, so its text stays
+ // readable; one with a saved width is drawn at that width, but never wider than the editor (max-width: 100%).
  return '<div class="notemind-graphic" data-graphic="' + escapeHtml(kind.name) + '" data-info="' + escapeHtml(info) + '" data-fence="' + escapeHtml(markup) + '" data-source="' + escapeHtml(content) + '" contenteditable="false" role="figure" aria-label="' + escapeHtml(label) + '" title="Double-click to edit"' + (drawn.sized ? ' data-width="' + Math.round(drawn.width) + '"' : drawn.width > 960 ? ' data-wide=""' : '') + '>' + drawn.svg + notice(kind, content) + '</div>\n';
 }
 // The fence's info string as written (```timeline extra), or the kind's name for a new block.
@@ -170,4 +179,4 @@ function graphicsAsImages(md, doc, { scale = 2 } = {}) {
  return { ...doc, text: lines.join('\n'), assets };
 }
 
-module.exports = { kinds, register, kindOf, infoName, fenceFor, block, html, markdownOf, infoOf, closed, notice, unread, PAGE_WIDTH, WIDTH_MIN, WIDTH_MAX, widthOf, withWidth, sizedSvg, svgFile, renderKind, graphicsAsImages, escapeHtml };
+module.exports = { kinds, register, kindOf, infoName, fenceFor, block, html, markdownOf, infoOf, closed, notice, unread, PAGE_WIDTH, WIDTH_MIN, WIDTH_MAX, widthOf, minWidthOf, withWidth, sizedSvg, svgFile, renderKind, graphicsAsImages, escapeHtml };

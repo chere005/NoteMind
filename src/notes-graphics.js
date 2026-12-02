@@ -79,8 +79,10 @@
   const tab=activeTab,source=sourceOf(node),kind=G.kindOf(node.getAttribute('data-graphic'));
   const dialog=document.createElement('dialog');dialog.className='shell-dialog graphic-size-dialog';
   dialog.innerHTML='<h2>Display Size</h2><label>Width (px) <input type="number" min="'+G.WIDTH_MIN+'" max="'+G.WIDTH_MAX+'" step="1" required></label><div class="dialog-buttons"><button type="button" data-default title="Draw the graphic at its natural width">Use Default</button><button type="button" data-cancel>Cancel</button><button type="button" data-apply>Apply</button></div>';
-  const field=dialog.querySelector('input'),zoom=Number(getComputedStyle(rich).zoom)||1;
-  field.value=G.widthOf(kind,source)||Math.max(G.WIDTH_MIN,Math.min(G.WIDTH_MAX,Math.round((svgIn(node)?.getBoundingClientRect().width||0)/zoom)));
+  const field=dialog.querySelector('input'),zoom=Number(getComputedStyle(rich).zoom)||1,least=G.minWidthOf(kind,source);
+  // Below the narrowest width this graphic lays itself out in is not offered.
+  field.min=String(least);field.title='The width the graphic is laid out in, '+least+'–'+G.WIDTH_MAX+' px';
+  field.value=G.widthOf(kind,source)||Math.max(least,Math.min(G.WIDTH_MAX,Math.round((node.getBoundingClientRect().width||0)/zoom)));
   const apply=width=>{
    if(tab!==activeTab||!node.isConnected||sourceOf(node)!==source){dialog.close();return;}
    try{setWidth(node,width);dialog.close();}catch(error){field.setCustomValidity(error.message);field.reportValidity();}
@@ -93,48 +95,58 @@
   dialog.querySelector('[data-apply]').onclick=save;
   dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();field.select();
  }
- // Clicking a graphic selects it with the picture's selection box; the corner handle scales the whole drawing, live,
- // and letting go writes the width. Escape while dragging puts it back.
- const box=el('div',{class:'picture-selection graphic-selection',hidden:true},el('button',{type:'button',class:'picture-resize-handle','aria-label':'Drag to resize graphic',title:'Drag to resize the graphic while keeping its proportions'}));
+ // Clicking a graphic selects it with the picture's selection box, on the block's frame (the graphic's own box). The
+ // corner handle changes the frame's width: the graphic lays itself out again at that width, live (once per frame),
+ // with its text at its normal size, and letting go writes the width. Escape while dragging puts it back.
+ const box=el('div',{class:'picture-selection graphic-selection',hidden:true},el('button',{type:'button',class:'picture-resize-handle','aria-label':'Drag to resize graphic',title:'Drag to change the width the graphic is laid out in'}));
  document.body.append(box);
  const handle=box.firstChild;
- let chosen=null,owner=null,drag=null,unwide=null;
+ let chosen=null,owner=null,drag=null;
  const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>place()):null;
- // A wide graphic (data-wide: drawn at full size and scrolled sideways) is shown at the editor's width while it is
- // selected, so its box and handle are on screen and a drag starts from the size the reader sees; unselecting puts
- // it back unless a width was written (that re-renders the block without data-wide).
- function rewide(){if(unwide?.isConnected)unwide.setAttribute('data-wide','');unwide=null;}
- function unchoose(){if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);rewide();chosen=null;owner=null;observer?.disconnect();box.hidden=true;}
+ function unchoose(){if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);chosen=null;owner=null;observer?.disconnect();box.hidden=true;}
  function place(){
   if(!chosen)return;if(!chosen.isConnected||owner!==activeTab||!visual){unchoose();return;}
-  const svg=svgIn(chosen),r=(svg||chosen).getBoundingClientRect();if(!r.width||!r.height){box.hidden=true;return;}
+  const r=chosen.getBoundingClientRect();if(!r.width||!r.height){box.hidden=true;return;}
   box.hidden=false;box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';
-  // A wide graphic scrolls inside its block, and the editor scrolls: the box shows only the visible part (and its handle just outside).
-  const frame=chosen.getBoundingClientRect(),editor=rich.closest?.('.editor-wrap')?.getBoundingClientRect()||frame;
-  const top=Math.max(frame.top,editor.top),bottom=Math.min(frame.bottom,editor.bottom),left=Math.max(frame.left,editor.left),right=Math.min(frame.right,editor.right);
+  // The editor scrolls: the box shows only the visible part (and its handle just outside).
+  const editor=rich.closest?.('.editor-wrap')?.getBoundingClientRect()||r;
+  const top=Math.max(r.top,editor.top),bottom=Math.min(r.bottom,editor.bottom),left=Math.max(r.left,editor.left),right=Math.min(r.right,editor.right);
   box.style.clipPath=`inset(${top-r.top-8}px ${r.right-right-8}px ${r.bottom-bottom-8}px ${left-r.left-8}px)`;
  }
- function choose(node){if(unwide!==node)rewide();if(node.hasAttribute('data-wide')){node.removeAttribute('data-wide');unwide=node;}observer?.disconnect();observer?.observe(node);chosen=node;owner=activeTab;place();}
+ function choose(node){observer?.disconnect();observer?.observe(node);chosen=node;owner=activeTab;place();}
  rich.addEventListener('click',event=>{const node=visual&&blockAt(event.target);if(!node){if(chosen)unchoose();return;}choose(node);});
  document.addEventListener('pointerdown',event=>{if(chosen&&!box.contains(event.target)&&!chosen.contains(event.target))unchoose();},true);
  window.addEventListener('scroll',place,true);window.addEventListener('resize',place);
  new MutationObserver(place).observe(rich,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
  const escape=event=>{if(event.key!=='Escape'||!drag)return;event.preventDefault();event.stopPropagation();finish({pointerId:drag.pointerId,preventDefault(){}},true);};
+ // The block's drawing at `width`, put in place of the one shown (the source and everything else are untouched).
+ function preview(current,width){
+  const kind=G.kindOf(current.node.getAttribute('data-graphic'));let svg;
+  try{const t=document.createElement('template');t.innerHTML=G.renderKind(kind,G.withWidth(kind,current.source,width),{theme:'auto'}).svg;svg=t.content.firstElementChild;}catch{return;}
+  if(!svg)return;const shown=svgIn(current.node);if(shown)shown.replaceWith(svg);else current.node.prepend(svg);place();
+ }
  handle.onpointerdown=event=>{
   if(drag||!chosen||event.button!==0)return;
   event.preventDefault();event.stopPropagation();
   const node=chosen,svg=svgIn(node);if(!svg)return;
-  const r=svg.getBoundingClientRect(),zoom=Number(getComputedStyle(rich).zoom)||1;if(!(r.width>0&&r.height>0))return;
+  const r=node.getBoundingClientRect(),zoom=Number(getComputedStyle(rich).zoom)||1;if(!(r.width>0&&r.height>0))return;
+  const source=sourceOf(node),kind=G.kindOf(node.getAttribute('data-graphic'));
+  // A drag starts from the frame the reader sees and stops at the narrowest width this graphic can lay itself out
+  // in, and at the editor's width (wider would only be shrunk or scroll). A timeline whose narrowest layout is wider
+  // than the column already scrolls at its own width; no width the drag could write would show it any better.
+  const least=G.minWidthOf(kind,source),column=columnOf(node);
+  if(kind?.layoutWidth&&least>column)return;
   try{handle.setPointerCapture(event.pointerId);}catch{return;}
-  drag={pointerId:event.pointerId,node,svg,tab:owner,source:sourceOf(node),x:event.clientX,y:event.clientY,width:r.width/zoom,zoom,ratio:r.width/r.height,style:svg.getAttribute('style'),next:null};
+  drag={pointerId:event.pointerId,node,svg,tab:owner,source,x:event.clientX,y:event.clientY,width:r.width/zoom,zoom,ratio:r.width/r.height,wide:node.hasAttribute('data-wide'),least,most:Math.min(G.WIDTH_MAX,Math.max(least,column)),next:null,shown:null,frame:0};
   window.addEventListener('keydown',escape,true);
  };
  function resize(event){
   if(!drag||drag.pointerId!==event.pointerId)return;
   const dx=event.clientX-drag.x,dy=(event.clientY-drag.y)*drag.ratio;
   const width=Math.round(drag.width+(Math.abs(dx)>=Math.abs(dy)?dx:dy)/drag.zoom);
-  drag.next=Math.abs(width-drag.width)>1?Math.max(G.WIDTH_MIN,Math.min(G.WIDTH_MAX,width)):null;
-  drag.svg.style.width=(drag.next||drag.width)+'px';place();
+  drag.next=Math.abs(width-drag.width)>1?Math.max(drag.least,Math.min(drag.most,width)):null;
+  if(drag.frame)return;
+  const current=drag;current.frame=requestAnimationFrame(()=>{current.frame=0;if(drag!==current)return;const want=current.next??Math.round(current.width);if(want===current.shown)return;current.shown=want;current.node.removeAttribute('data-wide');preview(current,want);});
  }
  handle.onpointermove=resize;
  function finish(event,cancel){
@@ -143,13 +155,51 @@
   const eligible=()=>drag.tab===activeTab&&drag.node.isConnected&&sourceOf(drag.node)===drag.source;
   if(!cancel&&eligible())resize(event);
   const current=drag,commit=!cancel&&eligible()&&current.next;
-  drag=null;window.removeEventListener('keydown',escape,true);
+  drag=null;window.removeEventListener('keydown',escape,true);if(current.frame)cancelAnimationFrame(current.frame);
   if(handle.hasPointerCapture?.(current.pointerId))try{handle.releasePointerCapture(current.pointerId);}catch{}
-  if(current.style===null)current.svg.removeAttribute('style');else current.svg.setAttribute('style',current.style);
+  // The live drawing was only a preview: put the block back as it was, then write the width (that re-renders it).
+  if(current.shown!==null&&current.node.isConnected){const shown=svgIn(current.node);if(shown)shown.replaceWith(current.svg);if(current.wide)current.node.setAttribute('data-wide','');}
   try{if(commit)setWidth(current.node,current.next);}catch(error){alert(error.message);}
   place();
  }
  handle.onpointerup=event=>finish(event,false);handle.onpointercancel=event=>finish(event,true);handle.onlostpointercapture=event=>finish(event,true);
+
+ // ---- Laying a timeline out at the width it is shown ----
+ // The rendered Markdown does not know the editor's width, so a graphic that lays itself out (kind.layoutWidth) is
+ // drawn again here at min(its saved or natural width, the column), text at its normal size, never shrunk by CSS. When
+ // even its narrowest layout is wider than the column it keeps its own width and scrolls sideways (data-wide).
+ // Other kinds are still scaled by CSS. Only the drawing changes; the source, and so the saved file, do not.
+ function columnOf(node){
+  const parent=node.parentElement;if(!parent)return 0;
+  const zoom=Number(getComputedStyle(rich).zoom)||1,style=getComputedStyle(parent),edge=name=>parseFloat(style[name]||0)||0;
+  return Math.floor(parent.getBoundingClientRect().width/zoom-edge('paddingLeft')-edge('paddingRight')-edge('borderLeftWidth')-edge('borderRightWidth'));
+ }
+ const sizes=new Map();
+ function sizesOf(kind,source){
+  let found=sizes.get(source);
+  if(!found){if(sizes.size>200)sizes.clear();found={want:G.renderKind(kind,source,{theme:'auto'}).width,least:G.minWidthOf(kind,source)};sizes.set(source,found);}
+  return found;
+ }
+ const fitted=new WeakMap();
+ function fit(node){
+  const kind=G.kindOf(node.getAttribute('data-graphic'));if(!kind?.layoutWidth||drag?.node===node)return;
+  const source=sourceOf(node),column=columnOf(node);if(!(column>0))return;
+  const key=column+'\n'+source;if(fitted.get(node)===key)return;fitted.set(node,key);
+  const {want,least}=sizesOf(kind,source),width=want<=column?want:least<=column?column:want;
+  if(width>column)node.setAttribute('data-wide','');else node.removeAttribute('data-wide');
+  const svg=svgIn(node),drawn=Number(svg?.getAttribute('viewBox')?.split(/\s+/)[2]);
+  if(svg&&Math.abs(drawn-width)<1)return;
+  let next;
+  try{const t=document.createElement('template');t.innerHTML=G.renderKind(kind,width===want?source:G.withWidth(kind,source,width),{theme:'auto'}).svg;next=t.content.firstElementChild;}catch{return;}
+  if(!next)return;if(svg)svg.replaceWith(next);else node.prepend(next);
+ }
+ function fitAll(){for(const node of rich.querySelectorAll('.notemind-graphic[data-graphic]'))fit(node);}
+ // New blocks are laid out before they are painted (a MutationObserver runs before the next frame); a column that
+ // changes width lays them out again, once per frame.
+ const holdsGraphic=node=>node.nodeType===1&&(node.matches('.notemind-graphic[data-graphic]')||!!node.querySelector('.notemind-graphic[data-graphic]'));
+ new MutationObserver(records=>{if(records.some(record=>[...record.addedNodes].some(holdsGraphic)))fitAll();}).observe(rich,{childList:true,subtree:true});
+ let fitFrame=0;
+ if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(!fitFrame)fitFrame=requestAnimationFrame(()=>{fitFrame=0;fitAll();});}).observe(rich);
 
  // ---- Timeline editor popup ----
  const COLOR_NAMES={'':'Default',blue:'Blue',green:'Green',orange:'Orange',red:'Red',purple:'Purple',teal:'Teal',gray:'Gray'};
@@ -222,5 +272,5 @@
  });}
  editors.timeline=timelineEditor;
 
- window.NoteMindGraphicBlocks={editors,edit,create,insert,replace,items,svgOf,markdownOf,timelineEditor,setWidth,editSize,selected:()=>chosen?.isConnected&&owner===activeTab?chosen:null,select:choose,clear:unchoose};
+ window.NoteMindGraphicBlocks={editors,edit,create,insert,replace,items,svgOf,markdownOf,timelineEditor,setWidth,editSize,fit:fitAll,selected:()=>chosen?.isConnected&&owner===activeTab?chosen:null,select:choose,clear:unchoose};
 })();

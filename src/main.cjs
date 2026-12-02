@@ -71,7 +71,7 @@ const icloudSync=require('./icloud-sync-service.cjs').createSyncService({
  notesFolder,dataDirectory:app.getPath('userData'),config:require('./icloud-web.cjs').CLOUD,icon:path.join(__dirname,'icon.png'),log:syncLog,
  host:{
   lock:syncLock,openState:openFileState,trash:syncTrash,onPulled:syncPulled,deletedItems:()=>notesStore.deleted(),
-  readFacts:async file=>{const ext=path.extname(file).toLowerCase();if(ext==='.nm'||ext==='.wm'){const doc=(await require('./archive-codec.cjs').inspectFile(file,{files:'metadata'})).doc||{};return {text:doc.text,meta:{...(doc.meta||{}),id:doc.id,kind:doc.kind}};}return {text:(await require('./read-limited.cjs').readLimited(file,4*1024*1024,'This file is too large.')).toString('utf8'),meta:{kind:ext.slice(1)}};},
+  readFacts:async file=>{const ext=path.extname(file).toLowerCase();if(ext==='.nm'||ext==='.wm'){const doc=(await require('./archive-codec.cjs').inspectFile(file,{files:'metadata'})).doc||{};return {text:doc.text,meta:{...(doc.meta||{}),id:doc.id,kind:doc.kind}};}const text=(await require('./read-limited.cjs').readLimited(file,4*1024*1024,'This file is too large.')).toString('utf8');if(ext==='.md'){const parsed=require('./markdown-metadata.cjs').parse(text);return {text:parsed.text,meta:{...parsed.meta,id:parsed.id,kind:'md'}};}return {text,meta:{kind:ext.slice(1)}};},
  },
  openReader:()=>{void shell.openExternal('https://seancheren.com/MindSuite/#notemind').catch(()=>{});},
  onChanged:()=>{try{notesIPC.send();}catch{}},
@@ -362,7 +362,7 @@ ipcMain.handle('search-folder', async (_, folder, query) => {
 
         const stat = await fs.stat(file); if (stat.size > 10 * 1024 * 1024) continue;
 
-        const bytes = await fs.readFile(file); const text = /\.(nm|wm)$/i.test(file) ? unpack(bytes)['document.md']?.toString('utf8') : bytes.toString('utf8');
+        const bytes = await fs.readFile(file); const raw = /\.(nm|wm)$/i.test(file) ? unpack(bytes)['document.md']?.toString('utf8') : bytes.toString('utf8'); const text = raw != null && /\.(nm|wm|md)$/i.test(file) ? require('./markdown-metadata.cjs').body(raw) : raw;
 
         if (text == null) continue;
 
@@ -485,7 +485,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(ext==='.md')doc=await require('./markdown-files.cjs').prepare(doc,file,{metadata:false});
   if(['.nm','.wm'].includes(ext))doc=await require('./markdown-files.cjs').canonicalAsync(doc);
   let bytes,revision,prepared,committed=false,failure;const saveWarnings=[];try{
-   const codec=require('./archive-codec.cjs');if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=Buffer.from(doc.text);revision=digest(bytes);}
+   const codec=require('./archive-codec.cjs');if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=Buffer.from(ext==='.md'?require('./markdown-files.cjs').fileText(doc):doc.text);revision=digest(bytes);}
    if(notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
    try{if(prepared){const receipt=await require('./prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected,{afterCommit:ext==='.md'?()=>require('./markdown-files.cjs').writeMetadata(doc,file):undefined});committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
   }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive)require('./archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}

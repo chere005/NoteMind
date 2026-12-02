@@ -310,8 +310,23 @@ function svgDocument(width, height, body, { title, desc, theme, scale = 1 }) {
   + '<title>' + esc(title) + '</title>' + (desc ? '<desc>' + esc(desc) + '</desc>' : '') + '<style>' + css(theme) + '</style>' + body + '</svg>';
 }
 
+// The layout width: `width` (the block's `width: N`, graphic-blocks.cjs) is the frame the drawing lays itself out in,
+// with text at its normal size; without it the drawing hugs its content. Neither goes below what the layout can fit.
+const MIN_TEXT = 80, NATURAL_VERTICAL = 640, NATURAL_MIN = 320; // NATURAL_MIN: horizontal only
+const target = options => Number.isFinite(options.width) && options.width > 0 ? options.width : null;
+// Text measured on at most 400 characters: wider than any room, and cheap for a megabyte title.
+const capped = (text, size, bold) => textWidth(clampChars(text || '', 400).text, size, bold);
+
 function renderVertical(model, items, options) {
- const W = 640, pad = 24, dateRight = 140, axisX = 160, textX = 180, textW = W - pad - textX, gap = 20;
+ const pad = 24, gap = 20;
+ // The date column is as wide as the longest date label needs, up to 116 (longer ones wrap).
+ const dateW = items.length ? Math.min(116, Math.max(40, Math.ceil(Math.max(...items.map(item => capped(whenLabel(item.when, item.entry.date), 13)))))) : 116;
+ const longest = Math.max(0, ...items.map(item => Math.max(capped(item.entry.title, 15, true), capped(item.entry.note, 13))));
+ // The text column needs MIN_TEXT to wrap in, or less when every line is shorter than that.
+ const dateRight = pad + dateW, axisX = dateRight + 20, textX = axisX + 20, least = Math.max(160, textX + Math.min(MIN_TEXT, Math.ceil(longest) + 8) + pad);
+ // Natural: as wide as the longest line (or the title) plus margins, never wider than NATURAL_VERTICAL.
+ const natural = Math.min(NATURAL_VERTICAL, Math.max(least, Math.ceil(textX + longest + pad + 8), Math.ceil(capped(model.title, 20, true) + 2 * pad + 8)));
+ const W = Math.max(least, Math.round(target(options) ?? natural)), textW = W - pad - textX;
  const today = model.today ? nowTime(options.now) : null;
  let body = '', y = pad;
  if (model.title) {
@@ -384,45 +399,87 @@ function renderVertical(model, items, options) {
  return { width: W, height: Math.ceil(bottom + pad), body };
 }
 
-function renderHorizontal(model, items, options) {
- const pad = 24, slot = 150, today = model.today ? nowTime(options.now) : null, todayGap = 40;
- const n = items.length, k = todayIndex(items, today);
- let W = Math.max(720, pad * 2 + slot * n), y = pad, body = '';
- // Positions along the axis.
- let xs = [];
- if (model.scale === 'time' && n > 1) {
-  const times = items.map(item => item.when?.start.time).filter(t => t !== undefined), t0 = Math.min(...times), t1 = Math.max(...times, ...items.map(item => item.when?.end?.until ?? -Infinity));
-  const span = W - 2 * pad - slot;
-  items.forEach((item, i) => {
-   const natural = (item.when && t1 > t0 ? pad + slot / 2 + (item.when.start.time - t0) / (t1 - t0) * span : pad + slot / 2) + (i >= k && k >= 0 ? todayGap : 0);
-   xs.push(Math.max(natural, i ? xs[i - 1] + slot * 0.55 + (i === k ? todayGap : 0) : natural));
-  });
-  W = Math.max(W, xs[n - 1] + slot / 2 + pad + (k >= n ? todayGap : 0));
- } else {
-  W += k >= 0 ? todayGap : 0;
-  const offset = (W - slot * n - (k >= 0 ? todayGap : 0)) / 2;
-  xs = items.map((_, i) => offset + slot / 2 + i * slot + (i >= k && k >= 0 ? todayGap : 0));
+const H_PAD = 24, H_SLOT = 150, TODAY_GAP = 40;
+// The narrowest spacing a horizontal layout uses: labels alternate above and below, so each still gets about 56 px (twice the spacing, less 16).
+// It is also wide enough that every date label shows in full (titles and notes may be shortened, dates never): a
+// label's stretch is at least 1.5 spacings less 8 (an end entry, beside the frame margin or the Today line) with even
+// spacing, and 1.05 spacings less 8 by date (neighbours at least 0.55 spacings apart).
+const DATE_ROOM = 240;
+const minSlot = (model, items = []) => {
+ const date = Math.min(DATE_ROOM, Math.max(0, ...items.map(item => textWidth(whenLabel(item.when, item.entry.date), 12))));
+ return model.scale === 'time' ? Math.max(72, Math.ceil((date + 16) / 1.05)) : Math.max(36, Math.ceil((date + 8) / 1.5));
+};
+// Marker positions for a slot (the spacing per entry) in a frame `width` wide; returns the positions and the width
+// they need, which is more than `width` only when the slot does not fit.
+function horizontalPlace(model, items, k, slot, width) {
+ const n = items.length, g = k >= 0 ? TODAY_GAP : 0, pad = H_PAD;
+ if (!(model.scale === 'time' && n > 1)) {
+  const W = Math.max(width, pad * 2 + slot * n + g), offset = (W - slot * n - g) / 2;
+  return { W, xs: items.map((_, i) => offset + slot / 2 + i * slot + (i >= k && k >= 0 ? g : 0)) };
  }
+ const times = items.map(item => item.when?.start.time).filter(t => t !== undefined), t0 = Math.min(...times), t1 = Math.max(...times, ...items.map(item => item.when?.end?.until ?? -Infinity));
+ const span = Math.max(0, width - 2 * pad - slot - g), xs = [];
+ items.forEach((item, i) => {
+  const natural = (item.when && t1 > t0 ? pad + slot / 2 + (item.when.start.time - t0) / (t1 - t0) * span : pad + slot / 2) + (i >= k && k >= 0 ? g : 0);
+  xs.push(Math.max(natural, i ? xs[i - 1] + slot * 0.55 + (i === k ? g : 0) : natural));
+ });
+ return { W: Math.max(width, xs[n - 1] + slot / 2 + pad + (k >= n ? g : 0)), xs };
+}
+
+function renderHorizontal(model, items, options) {
+ const pad = H_PAD, today = model.today ? nowTime(options.now) : null, todayGap = TODAY_GAP;
+ const n = items.length, k = todayIndex(items, today), want = target(options);
+ let y = pad, body = '', slot = H_SLOT, placed;
+ if (want === null) {
+  // Natural: today's spacing per entry, as wide as that needs (a long title widens it, up to 720).
+  const titleW = model.title ? Math.min(720, Math.ceil(capped(model.title, 20, true) + 2 * pad + 8)) : 0;
+  slot = Math.max(H_SLOT, minSlot(model, items));
+  // By date keeps the old 720 so the gaps between dates can show.
+  placed = horizontalPlace(model, items, k, slot, Math.max(model.scale === 'time' && n > 1 ? 720 : NATURAL_MIN, titleW, 2 * pad + slot * n + (k >= 0 ? todayGap : 0)));
+ } else if (!(model.scale === 'time' && n > 1)) {
+  // Even spacing across the frame; below the narrowest spacing the frame grows to fit it.
+  slot = n ? Math.max(minSlot(model, items), (want - 2 * pad - (k >= 0 ? todayGap : 0)) / n) : slot;
+  placed = horizontalPlace(model, items, k, slot, want);
+ } else {
+  // By date: the widest spacing (up to the natural one) whose layout fits the frame.
+  const fits = s => horizontalPlace(model, items, k, s, want).W <= want;
+  if (fits(minSlot(model, items))) {
+   slot = largest(minSlot(model, items), H_SLOT, fits);
+   placed = horizontalPlace(model, items, k, slot, want);
+  } else {
+   // Narrower still: the dates' span shrinks until the narrowest spacing fits, centred in the frame.
+   slot = minSlot(model, items);
+   const squeeze = w => horizontalPlace(model, items, k, slot, w).W <= want;
+   placed = horizontalPlace(model, items, k, slot, squeeze(1) ? largest(1, Math.floor(want), squeeze) : 1);
+   if (placed.W < want) { const shift = (want - placed.W) / 2; placed = { W: want, xs: placed.xs.map(x => x + shift) }; }
+  }
+ }
+ const W = placed.W, xs = placed.xs;
  const dated = items.filter(item => item.when).length;
  const todayX = k < 0 || !dated ? null : k === 0 ? xs[0] - slot / 2 - todayGap / 2 : k >= dated ? xs[dated - 1] + slot / 2 + todayGap / 2 : (xs[k - 1] + xs[k]) / 2;
  if (model.title) { body += textEl(pad, y + 20, ellipsize(model.title, W - 2 * pad, 20, true), { size: 20, weight: 600 }); y += 42; }
  if (!n) {
   body += textEl(pad, y + 14, 'No entries yet', { size: 13, cls: 'nmtl-muted', fill: INK.muted[0], style: 'italic' });
-  return { width: W, height: y + 14 + pad, body };
+  return { width: Math.ceil(W), height: y + 14 + pad, body };
  }
  // A label sits below its marker unless it would collide with a neighbour; then labels alternate above and below.
- // Measured on at most 400 characters: wider than any label room, and cheap for a megabyte title.
- const capped = (text, size, bold) => textWidth(clampChars(text || '', 400).text, size, bold);
- const want = items.map(item => Math.max(capped(item.entry.title, 14, true), capped(item.entry.note, 12), capped(whenLabel(item.when, item.entry.date), 12)));
+ const wanted = items.map(item => Math.max(capped(item.entry.title, 14, true), capped(item.entry.note, 12), capped(whenLabel(item.when, item.entry.date), 12)));
  const near = xs.map((x, i) => Math.min(i ? x - xs[i - 1] : Infinity, i < n - 1 ? xs[i + 1] - x : Infinity));
- const alternate = n > 1 && want.some((w, i) => w > near[i] - 16);
+ const alternate = n > 1 && wanted.some((w, i) => w > near[i] - 16);
  const side = xs.map((_, i) => alternate && i % 2 === 0 ? 'above' : 'below');
- const room = xs.map((x, i) => {
-  let d = Infinity;
-  for (let j = 0; j < n; j++) if (j !== i && side[j] === side[i]) d = Math.min(d, Math.abs(xs[j] - x));
-  if (todayX !== null) d = Math.min(d, 2 * (Math.abs(todayX - x) - 8));
-  return Math.max(60, Math.min(260, d - 16));
+ // Each label owns the stretch between the midpoints to its neighbours on the same side (8 px clear of each), the
+ // Today line and the frame's margins, at most 260 wide, and is centred on its marker as far as that stretch allows.
+ // The stretches never overlap, so neither do the labels.
+ const span = xs.map((x, i) => {
+  let lo = pad, hi = W - pad;
+  for (let j = 0; j < n; j++) {
+   if (j === i || side[j] !== side[i]) continue;
+   if (xs[j] < x || (xs[j] === x && j < i)) lo = Math.max(lo, (xs[j] + x) / 2 + 8); else hi = Math.min(hi, (x + xs[j]) / 2 - 8);
+  }
+  if (todayX !== null) { if (todayX < x) lo = Math.max(lo, todayX + 8); else hi = Math.min(hi, todayX - 8); }
+  return [lo, Math.max(lo, hi)];
  });
+ const room = span.map(([lo, hi]) => Math.min(260, hi - lo));
  const labels = items.map((item, i) => {
   const lines = [];
   const date = ellipsize(whenLabel(item.when, item.entry.date), room[i], 12);
@@ -464,7 +521,7 @@ function renderHorizontal(model, items, options) {
  }
  items.forEach((item, i) => {
   const label = labels[i], above = side[i] === 'above', x = xs[i];
-  const cx = Math.max(pad + label.width / 2, Math.min(W - pad - label.width / 2, x));
+  const [lo, hi] = span[i], cx = lo + label.width / 2 > hi - label.width / 2 ? (lo + hi) / 2 : Math.max(lo + label.width / 2, Math.min(hi - label.width / 2, x));
   const tip = (item.entry.title || '') + (item.entry.note ? ' — ' + item.entry.note : '');
   body += '<g>' + (label.truncated ? '<title>' + esc(whenLabel(item.when, item.entry.date) + ': ' + tip) + '</title>' : '');
   body += '<line x1="' + r(x) + '" y1="' + r(above ? axisY - 9 : axisY + 9) + '" x2="' + r(x) + '" y2="' + r(above ? axisY - 9 - stem : axisY + 9 + stem) + '" class="nmtl-rule" stroke="' + INK.rule[0] + '" stroke-width="1"/>';
@@ -483,13 +540,23 @@ function renderHorizontal(model, items, options) {
 
 // options: theme 'auto' | 'light' | 'dark', now (Date or ms, for the Today marker), scale (output size multiplier),
 // maxWidth (for print and Word: a horizontal timeline wider than this is drawn vertically, so its text stays readable on a page).
+// width: the frame width the drawing lays itself out in (text keeps its size; never below minWidth()); without it the
+// drawing hugs its content.
 function render(model, options = {}) {
  const items = prepare(model);
+ if (options.maxWidth > 0 && target(options) > options.maxWidth) options = { ...options, width: options.maxWidth };
  let drawn = model.layout === 'horizontal' ? renderHorizontal(model, items, options) : renderVertical(model, items, options);
- if (model.layout === 'horizontal' && options.maxWidth > 0 && drawn.width > options.maxWidth) drawn = renderVertical(model, items, options);
+ // A horizontal timeline too wide for the page is drawn vertically at its natural width (a saved width was for the line).
+ if (model.layout === 'horizontal' && options.maxWidth > 0 && drawn.width > options.maxWidth) drawn = renderVertical(model, items, { ...options, width: undefined });
  const title = model.title ? 'Timeline: ' + model.title : 'Timeline';
  const desc = items.map(item => whenLabel(item.when, item.entry.date) + ': ' + (item.entry.title || '') + (item.entry.note ? ' (' + item.entry.note + ')' : '')).join('; ');
  return { svg: svgDocument(drawn.width, drawn.height, drawn.body, { title, desc, theme: options.theme || 'auto', scale: options.scale || 1 }), width: drawn.width, height: drawn.height };
+}
+
+// The narrowest frame this timeline lays out in without overlapping (the drag handle stops there).
+function minWidth(model, options = {}) {
+ const items = prepare(model);
+ return (model.layout === 'horizontal' ? renderHorizontal : renderVertical)(model, items, { ...options, width: 1 }).width;
 }
 
 function sample(now = new Date()) {
@@ -509,4 +576,4 @@ const label = model => model.title ? 'Timeline: ' + model.title : 'Timeline';
 // For graphic-blocks.cjs: the header is every line before the first entry; its own keys, in the order a save writes them.
 const bodyStart = line => !/^\s/.test(line) && stripComment(line).trim().startsWith('-');
 
-module.exports = { name: 'timeline', label: 'Timeline', describe: label, headerKeys: HEADER_KEYS, bodyStart, parse, serialize, ignored, unchanged, firstGrapheme, splitComment, render, css, sample, sortEntries, parseDate, parseWhen, validDate, whenLabel, wrap, ellipsize, textWidth, esc, stripComment, COLORS, PALETTE };
+module.exports = { name: 'timeline', label: 'Timeline', layoutWidth: true, minWidth, describe: label, headerKeys: HEADER_KEYS, bodyStart, parse, serialize, ignored, unchanged, firstGrapheme, splitComment, render, css, sample, sortEntries, parseDate, parseWhen, validDate, whenLabel, wrap, ellipsize, textWidth, esc, stripComment, COLORS, PALETTE };
