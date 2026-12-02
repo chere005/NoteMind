@@ -4,9 +4,12 @@
  const insideFence=(text,at)=>!!fenceState(text.slice(0,at).split('\n')).open;
 
  const selectionElement=()=>{const node=getSelection()?.anchorNode;return node?.nodeType===1?node:node?.parentElement;};
- function ensureEnd(){const last=rich.lastElementChild;if(!last||!(last.matches('table,.graphics-pane,.attachment-card,img[data-asset]')||last.querySelector('.graphics-pane,.attachment-card,img[data-asset]')))return;const line=document.createElement('p');line.dataset.editorTail='';line.append(document.createElement('br'));rich.append(line);}
+ function ensureEnd(){const last=rich.lastElementChild;if(!last||!(last.matches('table,.graphics-pane,.attachment-card,img[data-asset],.notemind-graphic')||last.querySelector('.graphics-pane,.attachment-card,img[data-asset]')))return;const line=document.createElement('p');line.dataset.editorTail='';line.append(document.createElement('br'));rich.append(line);}
  new MutationObserver(ensureEnd).observe(rich,{childList:true});
- rich.parentElement.addEventListener('pointerdown',event=>{const wrap=rich.parentElement;if(!visual||event.button!==0||event.target!==wrap)return;const last=rich.lastElementChild,rect=wrap.getBoundingClientRect();if(!last||event.clientY<last.getBoundingClientRect().top||event.clientX>=rect.right-16)return;event.preventDefault();rich.focus({preventScroll:true});const range=document.createRange();range.selectNodeContents(last);range.collapse(false);getSelection().removeAllRanges();getSelection().addRange(range);});
+ rich.parentElement.addEventListener('pointerdown',event=>{const wrap=rich.parentElement;if(!visual||event.button!==0||event.target!==wrap&&event.target!==rich)return;const last=rich.lastElementChild,rect=wrap.getBoundingClientRect();if(!last||event.clientY<(event.target===rich?last.getBoundingClientRect().bottom:last.getBoundingClientRect().top)||event.clientX>=rect.right-16)return;event.preventDefault();rich.focus({preventScroll:true});
+  // Below a final heading, quote or code block the writer means a new Body line, not more of that style.
+  let target=last;if(last.matches('h1,h2,h3,h4,h5,h6,blockquote,pre')){target=document.createElement('p');target.append(document.createElement('br'));last.after(target);richChanged=true;markDirty();}
+  const range=document.createRange();range.selectNodeContents(target);range.collapse(target!==last);getSelection().removeAllRanges();getSelection().addRange(range);});
  function insertMarkdown(text){if(visual){restoreCaret();document.execCommand('insertHTML',false,render(text));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
  function insertText(text){if(visual){restoreCaret();document.execCommand('insertText',false,text);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
 

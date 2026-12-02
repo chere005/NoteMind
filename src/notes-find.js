@@ -61,7 +61,7 @@
    matches=[];clearHighlights();let highlight=null;
    if(!visual)matches=scan(current.at(-1)).map(([start,end])=>({start,end}));
    else{
-   const nodes=[],walker=document.createTreeWalker(rich,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,{acceptNode:n=>(n.nodeType===1?n:n.parentElement).closest('[data-editor-control]')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});let text='',node,block=null;
+   const nodes=[],walker=document.createTreeWalker(rich,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,{acceptNode:n=>(n.nodeType===1?n:n.parentElement).closest('[data-editor-control],.notemind-graphic')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});let text='',node,block=null;
    while((node=walker.nextNode())){if(node.nodeType===1){if(node.tagName==='BR')text+='\n';continue;}const owner=node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,pre,blockquote,div,section')||rich;if(nodes.length&&owner!==block&&!text.endsWith('\n'))text+='\n';block=owner;nodes.push({node,start:text.length,end:text.length+node.length});text+=node.textContent;}
    let startIndex=0,endIndex=0;
    for(const [at,stop] of scan(text)){while(startIndex<nodes.length&&nodes[startIndex].end<=at)startIndex++;endIndex=Math.max(endIndex,startIndex);while(endIndex<nodes.length&&nodes[endIndex].end<stop)endIndex++;const start=nodes[startIndex],end=nodes[endIndex];if(start&&end){const range=document.createRange();range.setStart(start.node,at-start.start);range.setEnd(end.node,stop-end.start);matches.push(range);}}
