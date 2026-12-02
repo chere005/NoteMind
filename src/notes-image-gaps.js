@@ -1,21 +1,31 @@
-// Caret positions between adjacent pictures in the rich view.
+// Caret positions beside pictures in the rich view.
 //
-// Every inserted or imported picture is its own top-level paragraph, so pictures in a row leave no text position
-// between them. A press on the boundary, or ArrowUp/ArrowDown towards it, opens an empty paragraph there. The
+// Every inserted or imported picture is its own top-level paragraph, so a picture next to another picture, or next
+// to any block that is not a Body paragraph (a heading, quote, list, code block, table or rule), leaves no Body
+// text position between them. A press on the boundary, or ArrowUp/ArrowDown towards it, opens an empty paragraph there. The
 // paragraph is removed again when the caret leaves it unused. Its line break carries data-editor-control, which
 // the Markdown serializer drops, so an unused paragraph never reaches the saved text.
 (function (root) {
   const REACH = 10;
+  // How far, in steps of PROBE, a press in the space between blocks looks for the blocks on either side.
+  const SPACE = 96;
+  const PROBE = 8;
   const FILLER = 'image-gap';
   // Pictures, and graphic blocks (```timeline), which are just as solid: no caret position inside them.
   const GRAPHIC = '.notemind-graphic[data-graphic]';
   const PICTURE = 'img[data-asset],' + GRAPHIC;
   const CONTROLS = 'button,a,input,select,textarea,[data-editor-control]';
+  // Top-level blocks that are not Body paragraphs: a picture next to one of them has no Body line beside it.
+  const SOLID = /^(H[1-6]|BLOCKQUOTE|PRE|UL|OL|TABLE|HR|FIGURE|DL)$/;
 
   const isImage = block => !!block && block.image === true;
+  // A picture, or a block that is not a Body paragraph: a boundary between two of them has no caret position.
+  const isHard = block => isImage(block) || (!!block && block.solid === true);
 
-  // blocks: top-level blocks in document order, each {top, bottom, image}. Returns where an empty paragraph
-  // belongs for a press at y, as {index, kind} with the paragraph going before blocks[index], or null.
+  // blocks: top-level blocks in document order, each {top, bottom, image, solid}; solid marks a block that is not a
+  // Body paragraph (heading, quote, list, code, table, rule). A boundary is a gap when a picture is on one side and a
+  // picture, a solid block or the document edge is on the other. Returns where an empty paragraph belongs for a press
+  // at y, as {index, kind} with the paragraph going before blocks[index], or null.
   // atStart/atEnd say whether the list reaches the first/last block of the document.
   function findGap(blocks, y, options = {}) {
     const reach = options.reach === undefined ? REACH : options.reach;
@@ -23,7 +33,8 @@
     for (let index = 0; index <= blocks.length; index += 1) {
       const above = blocks[index - 1];
       const below = blocks[index];
-      if ((!above && !below) || (above && !isImage(above)) || (below && !isImage(below))) continue;
+      if (!isImage(above) && !isImage(below)) continue;
+      if ((above && !isHard(above)) || (below && !isHard(below))) continue;
       if ((!above && options.atStart === false) || (!below && options.atEnd === false)) continue;
       const upper = above ? above.bottom : below.top;
       const lower = below ? below.top : above.bottom;
@@ -38,19 +49,21 @@
   }
 
   // The caret is in blocks[at] and moves one line up (direction < 0) or down. Returns the index an empty
-  // paragraph goes before when the next stop is a boundary with pictures on both sides (or a picture and the
-  // document edge), otherwise -1.
+  // paragraph goes before when the next stop is a gap (a boundary between a picture and a picture, a solid block
+  // or the document edge), otherwise -1.
   function findArrowGap(blocks, at, direction, options = {}) {
     const step = direction < 0 ? -1 : 1;
     let near = at;
     if (!isImage(blocks[at])) {
       near = at + step;
       if (!isImage(blocks[near])) return -1;
+      // From a heading, quote, list or code block the first stop is the boundary with the picture next to it.
+      if (isHard(blocks[at])) return step < 0 ? at : near;
     }
     const far = near + step;
     if (far < 0) return options.atStart === false ? -1 : 0;
     if (far >= blocks.length) return options.atEnd === false ? -1 : blocks.length;
-    if (!isImage(blocks[far])) return -1;
+    if (!isHard(blocks[far])) return -1;
     return step < 0 ? near : far;
   }
 
@@ -77,6 +90,15 @@
     if (node.matches(GRAPHIC)) return true;
     if (!node.matches(PICTURE) && !node.querySelector(PICTURE)) return false;
     return !node.querySelector('.attachment-card') && !hasOwnText(node);
+  }
+
+  // A top-level block that is not a Body paragraph and not a picture: a heading, quote, list, code block, table,
+  // rule or another block the caret cannot type a Body line into.
+  function isSolidBlock(node) {
+    if (!node || node.nodeType !== 1 || isImageBlock(node)) return false;
+    if (SOLID.test(node.tagName) || node.getAttribute('contenteditable') === 'false') return true;
+    // The editor wraps a table in a scrolling box.
+    return node.tagName === 'DIV' && Array.from(node.children).some(child => child.tagName === 'TABLE');
   }
 
   function isBlank(node) {
@@ -144,7 +166,9 @@
         range.selectNode(node);
         rect = range.getBoundingClientRect();
       }
-      return { top: rect.top, bottom: rect.bottom, image: rect.bottom > rect.top && isImageBlock(node) };
+      const shown = rect.bottom > rect.top;
+      const image = shown && isImageBlock(node);
+      return { top: rect.top, bottom: rect.bottom, image, solid: shown && !image && isSolidBlock(node) };
     }
 
     // The blocks from `spread` before `first` to `spread` after `last`. The empty paragraph the editor keeps
@@ -184,11 +208,18 @@
       }
       let first = null;
       let last = null;
-      for (const offset of [-REACH, 0, REACH]) {
+      const probe = offset => {
         const node = topLevel(document.elementFromPoint(x, y + offset));
-        if (!node) continue;
+        if (!node) return false;
         if (!first || first.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING) first = node;
         if (!last || last.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) last = node;
+        return true;
+      };
+      for (const offset of [-REACH, 0, REACH]) probe(offset);
+      // The margin above a heading is wider than the reach: look further for the blocks on either side of it.
+      if (!under) {
+        for (let offset = REACH + PROBE; offset <= SPACE && !probe(-offset); offset += PROBE);
+        for (let offset = REACH + PROBE; offset <= SPACE && !probe(offset); offset += PROBE);
       }
       if (!first) return null;
       const waiting = !!gap && gap.isConnected && isUnusedGap(gap);
@@ -392,7 +423,7 @@
     });
   }
 
-  const api = { REACH, findGap, findArrowGap, caretOnEdgeLine, isImageBlock, createGapParagraph, isUnusedGap };
+  const api = { REACH, findGap, findArrowGap, caretOnEdgeLine, isImageBlock, isSolidBlock, createGapParagraph, isUnusedGap };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NoteMindImageGaps = api;
   if (typeof document !== 'undefined' && typeof rich !== 'undefined') install(rich);

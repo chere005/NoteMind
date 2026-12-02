@@ -7,6 +7,7 @@ const gaps = require('../src/notes-image-gaps.js');
 
 const image = (top, bottom) => ({ top, bottom, image: true });
 const text = (top, bottom) => ({ top, bottom, image: false });
+const solid = (top, bottom) => ({ top, bottom, image: false, solid: true });
 
 test('a press within 10 px of the boundary between two adjacent pictures chooses the gap between them', () => {
   const blocks = [text(0, 26), image(40, 400), image(412, 800), text(812, 838)];
@@ -84,6 +85,87 @@ test('ArrowUp and ArrowDown stop at a boundary that has pictures on both sides',
   assert.equal(gaps.findArrowGap(kinds([false, true]), 0, 1, { atEnd: false }), -1);
   assert.equal(gaps.findArrowGap(kinds([false, false, true, true]), 0, 1), -1, 'the next block is text');
   assert.equal(gaps.findArrowGap(kinds([false]), 0, 1), -1);
+});
+
+test('a picture next to a heading, quote, list, code block, table or rule offers the gap on both sides', () => {
+  // Picture, then a heading: the press lands between them, not in the heading.
+  const below = [text(0, 26), image(40, 400), solid(430, 470), text(482, 508)];
+  for (const y of [390, 400, 415, 430, 440]) {
+    assert.deepEqual(gaps.findGap(below, y), { index: 2, kind: 'between' }, 'y=' + y);
+  }
+  for (const y of [389, 441, 200, 460]) assert.equal(gaps.findGap(below, y), null, 'y=' + y);
+  // A heading, then a picture.
+  const above = [solid(0, 40), image(70, 400), text(412, 438)];
+  for (const y of [30, 40, 55, 70, 80]) assert.deepEqual(gaps.findGap(above, y), { index: 1, kind: 'between' }, 'y=' + y);
+  assert.equal(gaps.findGap(above, 81), null);
+  // Pictures on both sides of a heading: a gap on each side, the nearer one wins.
+  const sandwich = [image(0, 300), solid(330, 370), image(400, 700)];
+  const inner = { atStart: false, atEnd: false };
+  assert.deepEqual(gaps.findGap(sandwich, 310, inner), { index: 1, kind: 'between' });
+  assert.deepEqual(gaps.findGap(sandwich, 390, inner), { index: 2, kind: 'between' });
+  assert.equal(gaps.findGap(sandwich, 350, inner), null);
+});
+
+test('a Body paragraph next to a picture, or two solid blocks, keep the click for themselves', () => {
+  assert.equal(gaps.findGap([image(0, 300), text(312, 338)], 306, { atStart: false, atEnd: false }), null);
+  assert.equal(gaps.findGap([solid(0, 40), solid(70, 100)], 55), null, 'no picture: nothing to do');
+  assert.equal(gaps.findGap([solid(0, 40), text(70, 100)], 55), null);
+  assert.equal(gaps.findGap([solid(10, 40)], 5), null, 'a heading at the document edge is not a picture');
+  assert.equal(gaps.findGap([solid(10, 40)], 45), null);
+  const hidden = [image(0, 300), { top: 0, bottom: 0, image: false, solid: false }, image(312, 600)];
+  assert.equal(gaps.findGap(hidden, 306, { atStart: false, atEnd: false }), null, 'a folded heading counts as hidden');
+});
+
+test('ArrowUp and ArrowDown stop between a picture and a heading or other solid block', () => {
+  const row = (...kinds) => kinds.map(kind => ({ image: kind === 'image', solid: kind === 'solid' }));
+  const doc = row('text', 'image', 'solid', 'text');
+  assert.equal(gaps.findArrowGap(doc, 0, 1), 2, 'down from text passes the picture to the boundary above the heading');
+  assert.equal(gaps.findArrowGap(doc, 2, -1), 2, 'up from the heading stops right above it');
+  assert.equal(gaps.findArrowGap(doc, 1, 1), 2, 'down from beside the picture');
+  assert.equal(gaps.findArrowGap(doc, 2, 1), -1, 'down from the heading into text: left to the browser');
+  const flipped = row('text', 'solid', 'image', 'text');
+  assert.equal(gaps.findArrowGap(flipped, 1, 1), 2, 'down from the heading stops right below it');
+  assert.equal(gaps.findArrowGap(flipped, 3, -1), 2, 'up from text passes the picture to the boundary below the heading');
+  assert.equal(gaps.findArrowGap(flipped, 2, -1), 2, 'up from beside the picture');
+  assert.equal(gaps.findArrowGap(flipped, 1, -1), -1, 'up from the heading into text');
+  const opened = row('image', 'text', 'image', 'solid');
+  assert.equal(gaps.findArrowGap(opened, 1, 1), 3, 'down from an opened gap reaches the boundary at the heading');
+  assert.equal(gaps.findArrowGap(row('solid', 'text', 'image', 'text'), 1, -1), -1, 'text between: left to the browser');
+  assert.equal(gaps.findArrowGap(row('solid', 'solid'), 0, 1), -1, 'no picture');
+  assert.equal(gaps.findArrowGap(row('solid', 'image'), 0, 1), 1, 'down from a heading to a trailing picture');
+  assert.equal(gaps.findArrowGap(row('image', 'solid'), 1, -1), 1, 'up from a heading under a leading picture');
+});
+
+test('headings, quotes, lists, code, tables and rules are solid blocks; Body paragraphs and pictures are not', () => {
+  const md = ['![Image](assets/a.png)', '# COVID-19', '> quote', '- a\n- b', '1. x', '```js\ncode\n```',
+    '| a | b |\n|---|---|\n| 1 | 2 |', '---', '```timeline\n- 2025: A\n```', 'Body text', '###### Small'].join('\n\n');
+  const view = editor(md);
+  assert.deepEqual(view.blocks().map(node => node.tagName),
+    ['P', 'H1', 'BLOCKQUOTE', 'UL', 'OL', 'PRE', 'TABLE', 'HR', 'DIV', 'P', 'H6']);
+  assert.deepEqual(view.blocks().map(gaps.isSolidBlock),
+    [false, true, true, true, true, true, true, true, false, false, true]);
+  assert.equal(gaps.isSolidBlock(null), false);
+  const scroll = view.document.createElement('div');
+  scroll.className = 'notepad-table-scroll';
+  scroll.appendChild(view.blocks()[6]);
+  assert.equal(gaps.isSolidBlock(scroll), true, 'a table in the editor\'s scrolling box');
+  assert.equal(gaps.isSolidBlock(view.document.createElement('div')), false, 'a plain line box is Body');
+  assert.equal(gaps.isSolidBlock(view.document.createTextNode('x')), false);
+});
+
+test('text typed into the gap between a picture and a heading saves as its own Body paragraph', () => {
+  const md = '![Image](assets/a.png)\n\n# COVID-19\n\nAfter';
+  for (const at of [1, 0]) {
+    const source = at ? md : '# COVID-19\n\n![Image](assets/a.png)';
+    const view = editor(source);
+    const paragraph = gaps.createGapParagraph(view.document);
+    view.rich.insertBefore(paragraph, view.blocks()[1]);
+    assert.equal(renderer.toMarkdown(view.rich.innerHTML), source, 'an unused gap is not saved');
+    paragraph.insertBefore(view.document.createTextNode('Between'), paragraph.firstChild);
+    const saved = renderer.toMarkdown(view.rich.innerHTML);
+    assert.equal(saved, at ? '![Image](assets/a.png)\n\nBetween\n\n# COVID-19\n\nAfter' : '# COVID-19\n\nBetween\n\n![Image](assets/a.png)');
+    assert.equal(editor(saved).blocks()[1].outerHTML, '<p>Between</p>');
+  }
 });
 
 test('the caret counts as on an edge line only on the first or last line of its block', () => {
