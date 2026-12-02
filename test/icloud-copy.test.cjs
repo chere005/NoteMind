@@ -66,6 +66,61 @@ test('a Markdown Notepad brings its companion folder of pictures and metadata',a
  assert.deepEqual(list(t.target),['Reading list.md',folder+'/cover.png',folder+'/notemind.json'].sort());
 });
 
+test('a Markdown Notepad\'s picture folder syncs file by file against what was last synced, never by which time is newer, and never deletes',async()=>{
+ const t=setup(),file=t.write(path.join(t.notes,'N.md'),'![x](y.png)'),folder=sidecarFolder(file);
+ const here=rel=>path.join(t.notes,folder,rel),there=rel=>path.join(t.target,folder,rel),old=new Date('2020-01-01T00:00:00Z'),older=new Date('2019-01-01T00:00:00Z');
+ t.write(here('notemind.json'),'{"tags":["a"]}');t.write(here('p.png'),'PNG');
+ await t.copy.sweep();
+ assert.equal(read(there('notemind.json')),'{"tags":["a"]}');
+ // Changed in iCloud Drive only, to a file OLDER than the one here (another computer's clock, or a late arrival): it comes in.
+ t.write(there('notemind.json'),'{"tags":["new"]}',old);
+ await t.copy.check();
+ assert.equal(read(here('notemind.json')),'{"tags":["new"]}','changed only in iCloud Drive: brought in, whatever its time');
+ assert.equal(read(there('notemind.json')),'{"tags":["new"]}','and never written back over');
+ // Changed here only, to a file older than the copy: it goes out.
+ t.write(here('notemind.json'),'{"tags":["here"]}',older);
+ await t.copy.check();
+ assert.equal(read(there('notemind.json')),'{"tags":["here"]}','changed only here: sent, whatever its time');
+ // A quiet pass leaves both alone, again and again.
+ for(let i=0;i<3;i++){const quiet=await t.copy.check();assert.equal(quiet.copied+quiet.pulled,0);assert.equal(read(here('notemind.json')),'{"tags":["here"]}');assert.equal(read(there('notemind.json')),'{"tags":["here"]}');}
+ // Changed on both sides: this computer's stays and goes out; the iCloud version is kept beside on both sides.
+ t.write(here('p.png'),'PNG here');t.write(there('p.png'),'PNG there',old);
+ await t.copy.check();
+ assert.equal(read(here('p.png')),'PNG here');assert.equal(read(there('p.png')),'PNG here');
+ assert.equal(read(here('p (iCloud).png')),'PNG there');assert.equal(read(there('p (iCloud).png')),'PNG there');
+ // Gone from iCloud Drive while unchanged here: never deleted here, and not sent back unless it changes here.
+ fs.rmSync(there('p (iCloud).png'));
+ await t.copy.check();
+ assert.equal(read(here('p (iCloud).png')),'PNG there','a picture is never deleted here');
+ assert.ok(!fs.existsSync(there('p (iCloud).png')));
+ assert.deepEqual(t.trashed,[]);
+});
+
+test('two computers through one iCloud Drive: a picture folder file that arrives after its Notepad comes in, and the two never overwrite each other',async()=>{
+ const a=setup(),file=a.write(path.join(a.notes,'N.md'),'v1'),folder=sidecarFolder(file);
+ const b=setup({target:a.target,iCloudRoot:a.cloud});
+ const meta=(t,root=t.notes)=>read(path.join(root,folder,'notemind.json'));
+ a.write(path.join(a.notes,folder,'notemind.json'),'{"tags":["old"]}');
+ await a.copy.sweep();await b.copy.sweep();
+ assert.equal(meta(b),'{"tags":["old"]}');
+ // B saves the Notepad and its tags.
+ b.write(path.join(b.notes,'N.md'),'v2');b.write(path.join(b.notes,folder,'notemind.json'),'{"tags":["new"]}');
+ await b.copy.check();
+ // iCloud Drive brings A the Notepad before notemind.json: A takes N.md while the old notemind.json is still there.
+ const cj=path.join(a.target,folder,'notemind.json'),arrived=fs.readFileSync(cj),at=fs.statSync(cj).mtime;
+ a.write(cj,'{"tags":["old"]}',new Date('2020-01-01T00:00:00Z'));
+ await a.copy.check();
+ assert.equal(read(path.join(a.notes,'N.md')),'v2');
+ fs.writeFileSync(cj,arrived);fs.utimesSync(cj,at,at);
+ for(let i=0;i<3;i++){await a.copy.check();await b.copy.check();assert.equal(meta(a,a.target),'{"tags":["new"]}','pass '+i);}
+ assert.equal(meta(a),'{"tags":["new"]}');assert.equal(meta(b),'{"tags":["new"]}');
+ // A later edit on A keeps B's tags everywhere.
+ a.write(path.join(a.notes,'N.md'),'v3');
+ await a.copy.check();await b.copy.check();
+ assert.equal(read(path.join(b.notes,'N.md')),'v3');
+ assert.equal(meta(a),'{"tags":["new"]}');assert.equal(meta(b),'{"tags":["new"]}');assert.equal(meta(a,a.target),'{"tags":["new"]}');
+});
+
 test('the catch-up pass copies every Notepad in the NoteMind folder, skips working folders, and removes only copies whose Notepad is gone',async()=>{
  const t=setup();
  t.write(path.join(t.notes,'A.nm'),'a');t.write(path.join(t.notes,'Sub','B.wm'),'b');t.write(path.join(t.notes,'script.py'),'p');

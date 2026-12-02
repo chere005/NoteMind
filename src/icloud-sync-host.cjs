@@ -382,6 +382,19 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   return out;
  }
 
+ /** A name as it is spelled on disk now: on Mac and Windows a rename in case only can change the file's case but not its folders'
+  * ("Work/a.md" to "work/a.md" leaves the folder "Work"), and a file made in "work/" lands in an existing "Work/". */
+ function onDisk(name){
+  if(fold('A')!==fold('a'))return name;
+  let dir=notesFolder;const out=[];
+  for(const part of String(name).split('/')){
+   let found=part;
+   try{const entries=fsSync.readdirSync(dir);if(!entries.includes(part))found=entries.find(entry=>fold(entry)===fold(part))??part;}catch{}
+   out.push(found);dir=path.join(dir,found);
+  }
+  return out.join('/');
+ }
+
  async function create({name,payload}){
   const target=freeName(localName(name)),key=fold(target),file=abs(target),placed=placeCompanions(target,payload,name);
   await lock(file,async()=>{
@@ -389,8 +402,8 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    await writeCompanions(target,placed.files);
    await writeWhole(file,placed.bytes);
   });
-  names.set(key,target);
-  return {key,name:target,rewritten:placed.rewritten};
+  const spelled=onDisk(target);names.set(key,spelled);
+  return {key,name:spelled,rewritten:placed.rewritten};
  }
 
  async function replace(key,{payload,name},{fingerprint:expected=null}={}){
@@ -416,9 +429,9 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    await carry(file,abs(target),textOf(placed.bytes),own).catch(error=>log('picture folder of '+target+': '+error.message));
    await writeCompanions(target,placed.files);
   });
-  names.delete(key);names.set(fold(target),target);
+  const spelled=onDisk(target);names.delete(key);names.set(fold(target),spelled);
   if(target===from)try{onPulled(file);}catch{}
-  return {key:fold(target),name:target,rewritten:placed.rewritten};
+  return {key:fold(target),name:spelled,rewritten:placed.rewritten};
  }
 
  async function rename(key,name){
@@ -435,8 +448,9 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
    // Its folders are copied to the new place (never moved): links resolve there, and what was here stays.
    await carry(file,to,text,own).catch(error=>log('picture folder of '+target+': '+error.message));
   });
-  names.delete(key);names.set(fold(target),target);
-  return {key:fold(target),name:target};
+  // Recorded as it is spelled on disk, not as asked: else the next pass reads the folder's old case as a rename here.
+  const spelled=onDisk(target);names.delete(key);names.set(fold(target),spelled);
+  return {key:fold(target),name:spelled};
  }
  /**
   * A Notepad this computer found renamed or moved (in Finder or Explorer) from `oldName`: its folders are carried to the new place as

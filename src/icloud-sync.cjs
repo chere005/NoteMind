@@ -332,10 +332,14 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
   }
   for(const [key,syncId] of Object.entries(state.keys))if(state.docs[syncId]?.key!==key)delete state.keys[key];
 
+  /** A name here differs from the one recorded only in its folders' case (Finder's "Work" to "work", or two computers whose folders
+   * differ in case) on Mac and Windows: one place, not a rename. The file name's own case still counts. */
+  const folderCaseOnly=(a,b)=>typeof a==='string'&&typeof b==='string'&&a!==b&&!!host.fold&&host.fold('A')===host.fold('a')&&host.fold(a)===host.fold(b)&&a.slice(a.lastIndexOf('/')+1)===b.slice(b.lastIndexOf('/')+1);
   /** What this computer has of a Notepad now: present?, content hash, name, payload (only read when needed). */
   async function localOf(key,known){
    const doc=locals.get(key);
    if(!doc)return {present:false,missing:true};
+   if(known&&folderCaseOnly(doc.name,known.local))known.local=doc.name;
    if(doc.unavailable)return {present:false,unavailable:true};
    // A picture not downloaded here (iCloud Drive's Optimize Storage): the Notepad waits whole, never goes up without it.
    let fingerprint,payload;

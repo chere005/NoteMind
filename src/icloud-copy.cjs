@@ -15,7 +15,8 @@
 // differs. An evicted copy is downloaded before a change here goes out (after a few tries, the change is kept beside the
 // Notepad as "Name (this computer).ext" instead). Names that differ only in case are one Notepad on Mac and Windows; two
 // Notepads that would share a copy name get "Name (2).ext". Unsaved Notepads (drafts kept only in the app's library) are copied
-// one way, by title, into iCloud Drive/NoteMind/Drafts: Drafts never comes back. What was synced, with a fingerprint of the
+// one way, by title, into iCloud Drive/NoteMind/Drafts: Drafts never comes back. A Markdown Notepad's picture folders sync file
+// by file against each file's last synced size and SHA-256 (never by which time is newer; both changed keeps both, "x (iCloud).png"). What was synced, with a fingerprint of the
 // content last synced (size, time, SHA-256), is per computer in the app's data folder. Remote changes are noticed by
 // watching the folder, every couple of minutes, when the window is focused and at startup. Off until turned on
 // (File > Sync Notepads with iCloud Drive).
@@ -178,6 +179,72 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   for(let i=0;i<from.length;i++){const folder=path.join(path.dirname(fromFile),from[i]);if(exists(folder))changed=await copyTree(folder,path.join(path.dirname(toFile),to[i]))||changed;}
   return changed;
  }
+ /** The files of a picture folder, by folded path inside it: {rel, evicted}. An evicted one is its ".x.icloud" placeholder. */
+ async function folderFiles(dir,out=new Map(),prefix='',depth=0){
+  let entries;try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{return out;}
+  for(const entry of entries){
+   if(/\.tmp$/i.test(entry.name))continue;
+   const evicted=/^\.(.+)\.icloud$/.exec(entry.name);
+   if(evicted){if(entry.isFile()){const rel=prefix+evicted[1];if(!out.has(fold(rel)))out.set(fold(rel),{rel,evicted:true});}continue;}
+   if(entry.name.startsWith('.'))continue;
+   const rel=prefix+entry.name;
+   if(entry.isDirectory()){if(depth<DEPTH_LIMIT)await folderFiles(path.join(dir,entry.name),out,rel+'/',depth+1);}
+   else if(entry.isFile())out.set(fold(rel),{rel});
+  }
+  return out;
+ }
+ /** A picture-folder file's size and SHA-256 (not hashed again while its size and time are the ones last hashed), or null. */
+ async function fileFp(file,last,time){
+  let stat;try{stat=await fs.stat(file);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return null;throw error;}
+  if(!stat.isFile())return null;
+  if(last&&last.size===stat.size&&Number.isFinite(time)&&Math.abs(time-stat.mtimeMs)<1)return {size:stat.size,sha256:last.sha256,mtime:stat.mtimeMs};
+  return {size:stat.size,sha256:await hashFile(file),mtime:stat.mtimeMs};
+ }
+ /** "name (iCloud).ext" beside a picture-folder file, free here and in iCloud Drive. */
+ function besidePicture(hereDir,thereDir,rel){
+  const ext=path.extname(rel),stem=rel.slice(0,rel.length-ext.length);
+  for(let n=1;n<1000;n++){const name=stem+(n>1?' (iCloud '+n+')':' (iCloud)')+ext,a=path.join(hereDir,name),b=path.join(thereDir,name);if(!exists(a)&&!exists(b)&&!exists(placeholderOf(b)))return name;}
+  throw Error('No free name beside '+rel);
+ }
+ /**
+  * A Markdown Notepad's picture folders kept the same here and in iCloud Drive, file by file, against what was last synced
+  * (`synced`: {"<folder>/<path>": {size, sha256, here, there}}, here and there the times last hashed): a file goes out only if it
+  * changed here since, and comes in only if it changed in iCloud Drive and not here; when both changed (or it was never synced
+  * and they differ) the iCloud version is kept beside as "name (iCloud).ext" on both sides and this one goes out. Times never
+  * decide which way. Nothing is deleted, trashed or moved: a file gone on one side is not brought back while the other is
+  * unchanged. An evicted file waits. Returns {files (the new record), pushed, pulled}.
+  */
+ async function syncSidecars(abs,copy,synced){
+  const files={};let pushed=false,pulled=false;
+  if(path.extname(abs).toLowerCase()!=='.md')return {files,pushed,pulled};
+  const prior=synced&&typeof synced==='object'?synced:{},here=markdownFolders(abs),there=markdownFolders(copy);
+  for(let i=0;i<here.length;i++){
+   const hereDir=path.join(path.dirname(abs),here[i]),thereDir=path.join(path.dirname(copy),there[i]);
+   const mine=await folderFiles(hereDir),theirs=await folderFiles(thereDir);
+   for(const key of new Set([...mine.keys(),...theirs.keys()])){
+    const id=i+'/'+key,raw=prior[id],last=raw&&typeof raw.sha256==='string'&&Number.isFinite(raw.size)?raw:null;
+    const l=mine.get(key),r=theirs.get(key),rel=(l||r).rel;
+    const a=path.join(hereDir,l?l.rel:rel),b=path.join(thereDir,r?r.rel:rel);
+    if(l?.evicted||r?.evicted){if(r?.evicted)try{download(b);}catch{}if(last)files[id]=last;continue;}   // comes back once downloaded
+    const x=l?await fileFp(a,last,last?.here):null,y=r?await fileFp(b,last,last?.there):null;
+    const record=async()=>{const p=await fileFp(a),q=await fileFp(b);if(p&&q&&p.sha256===q.sha256)files[id]={size:p.size,sha256:p.sha256,here:p.mtime,there:q.mtime};else if(last)files[id]=last;};
+    if(x&&y&&x.sha256===y.sha256){files[id]={size:x.size,sha256:x.sha256,here:x.mtime,there:y.mtime};continue;}
+    const changedHere=!!x&&(!last||x.sha256!==last.sha256),changedThere=!!y&&(!last||y.sha256!==last.sha256);
+    if(x&&!y){if(changedHere){await copyOne(a,b,true);pushed=true;await record();}else if(last)files[id]=last;continue;}   // gone there: never brought back unless changed here
+    if(!x&&y){if(changedThere){await copyOne(b,a,true);pulled=true;await record();}else if(last)files[id]=last;continue;}   // gone here: the same
+    if(!x&&!y)continue;
+    if(changedHere&&!changedThere){await copyOne(a,b,true);pushed=true;await record();continue;}
+    if(changedThere&&!changedHere){await copyOne(b,a,true);pulled=true;await record();continue;}
+    // Changed on both sides (or never synced and different): the iCloud version is kept beside, on both sides; this one goes out.
+    const name=besidePicture(hereDir,thereDir,rel),keptHere=path.join(hereDir,name),keptThere=path.join(thereDir,name);
+    await copyOne(b,keptHere,true);await copyOne(b,keptThere,true);
+    const k=await fileFp(keptHere),k2=await fileFp(keptThere);files[i+'/'+fold(name)]={size:k.size,sha256:k.sha256,here:k.mtime,there:k2.mtime};
+    await copyOne(a,b,true);pushed=pulled=true;await record();
+    log('iCloud copy: '+path.join(there[i],rel)+' changed here and in iCloud Drive; the iCloud version was kept as '+name);
+   }
+  }
+  return {files,pushed,pulled};
+ }
  async function fingerprint(file,copy){const stat=await fs.stat(file),fp={size:stat.size,sha256:await hashFile(file),mtime:stat.mtimeMs};fp.copyMtime=copy?(await fs.stat(copy)).mtimeMs:fp.mtime;return fp;}
  /** Has this side changed since the last sync? Same size and time: no. Otherwise its SHA-256 decides (and a matching one refreshes the time). */
  async function changedSince(file,fp,key){
@@ -220,7 +287,8 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   const stat=await fs.stat(abs);
   // The baseline stays the last synced content (a copy that comes down unchanged is not taken as changed elsewhere); kept
   // is what this computer had now, so a copy that did change elsewhere replaces the Notepad only if nothing changed since.
-  setEntry(state,name,{source:abs,fp,kept:{size:stat.size,sha256:await hashFile(abs),mtime:stat.mtimeMs},...(alias?{alias}:{})});
+  const sidecars=state.copies[name]?.sidecars;
+  setEntry(state,name,{source:abs,fp,kept:{size:stat.size,sha256:await hashFile(abs),mtime:stat.mtimeMs},...(alias?{alias}:{}),...(sidecars?{sidecars}:{})});
   conflicts.set(abs,'iCloud Drive did not download this Notepad\'s copy. Your changes were kept as “'+path.basename(file)+'”.');tally.conflicts++;tally.localChanged=true;
   log('iCloud copy: '+name+' changed here but its copy stayed in iCloud Drive only; this computer\'s version was kept as '+path.basename(file));
   await syncNote(file,state,tally);
@@ -240,8 +308,8 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
    });
   }finally{if(!landed)await fs.rm(temp,{force:true});}
   if(!landed){log('iCloud copy: '+name+' changed here while it was being brought back from iCloud Drive');return false;}
-  await carrySidecars(copy,abs);
-  setEntry(state,name,{source:abs,fp:await fingerprint(abs,copy),...(alias?{alias}:{})});
+  const side=await syncSidecars(abs,copy,samePath(state.copies[name]?.source,abs)?state.copies[name]?.sidecars:null);
+  setEntry(state,name,{source:abs,fp:await fingerprint(abs,copy),...(alias?{alias}:{}),sidecars:side.files});
   tally.pulled++;tally.pulledFiles.add(abs);tally.localChanged=true;fileErrors.delete(abs);
   log('iCloud copy: brought back '+name+' from iCloud Drive');
   return true;
@@ -256,7 +324,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
    state.copies[base]=state.copies[name];delete state.copies[name];name=base;
   }
   const copy=path.join(target,name),known=state.copies[name],mine=samePath(known?.source,abs),fp=mine?syncedFp(known):null;
-  const record=value=>setEntry(state,name,{source:abs,fp:value,...(alias?{alias}:{})});
+  const record=(value,sidecars)=>setEntry(state,name,{source:abs,fp:value,...(alias?{alias}:{}),sidecars});
   const kept=mine&&fp?keptFp(known):null;
   const remote=remoteState(copy),here=fp?await changedSince(abs,fp,'mtime'):true;
   let push=true,force=false,refresh=!fp;
@@ -282,8 +350,10 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   }
   let wrote=false;
   if(push)wrote=await copyOne(abs,copy,force);
-  wrote=await carrySidecars(abs,copy)||wrote;
-  record(wrote||refresh?await fingerprint(abs,copy):fp);
+  const side=await syncSidecars(abs,copy,mine?known?.sidecars:null);
+  wrote=side.pushed||wrote;
+  if(side.pulled){tally.localChanged=true;if(openState(abs)!=='dirty')tally.pulledFiles.add(abs);}
+  record(wrote||refresh?await fingerprint(abs,copy):fp,side.files);
   if(wrote)tally.copied++;
   fileErrors.delete(abs);
  }
@@ -419,7 +489,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
     }
    }
   }catch(error){report(error);return false;}
-  delete state.copies[name];setEntry(state,item.rel,{source:destination,fp:await fingerprint(destination,item.full)});delete state.missing?.[name];
+  delete state.copies[name];setEntry(state,item.rel,{source:destination,fp:await fingerprint(destination,item.full),...(entry.sidecars?{sidecars:entry.sidecars}:{})});delete state.missing?.[name];
   fresh.delete(item);conflicts.delete(source);fileErrors.delete(source);tally.localChanged=true;
   log('iCloud copy: '+name+' was moved in iCloud Drive to '+item.rel+'; moved the Notepad there too');
   return true;
@@ -479,8 +549,9 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
    if(!inside(destination,notesFolder)||!wanted(destination))continue;
    if(exists(destination)){addSource(destination);continue;}
    try{
-    await copyOne(full,destination,true);await carrySidecars(full,destination);
-    setEntry(state,rel,{source:destination,fp:await fingerprint(destination,full)});
+    await copyOne(full,destination,true);
+    const side=await syncSidecars(destination,full,null);
+    setEntry(state,rel,{source:destination,fp:await fingerprint(destination,full),sidecars:side.files});
     tally.imported++;tally.localChanged=true;log('iCloud copy: brought in '+rel+' from iCloud Drive');
    }catch(error){report(error);}
   }

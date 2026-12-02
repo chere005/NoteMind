@@ -136,6 +136,31 @@ test('two computers\' NoteMind folders: new, edited, renamed in case only on dis
  for(const side of [mac,pc]){const quiet=await side.sync.run();assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
 });
 
+/** Does this folder's disk ignore case (as Mac and Windows disks do by default)? */
+function caseInsensitive(dir){const probe=path.join(dir,'.Case-probe');fs.writeFileSync(probe,'');try{return fs.existsSync(path.join(dir,'.case-PROBE'));}finally{fs.rmSync(probe,{force:true});}}
+
+test('a folder renamed in case only ("Work" to "work") converges: no Notepad goes back and forth, and a rename records the name as spelled on disk',async t=>{
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),other=computer(t,cloud,'Other',{platform:'darwin'});
+ if(!caseInsensitive(mac.notes))return t.skip('this disk compares names with case');
+ write(mac.notes,'Work/a.md','hello');
+ await mac.sync.run();await other.sync.run();
+ assert.equal(read(other.notes,'Work/a.md'),'hello');
+ fs.renameSync(path.join(mac.notes,'Work'),path.join(mac.notes,'work'));   // Finder: the folder renamed in case only
+ for(let i=0;i<4;i++){
+  const a=await mac.sync.run(),b=await other.sync.run();
+  assert.deepEqual([a.errors,b.errors],[[],[]]);
+  assert.equal(a.sent+a.received+b.sent+b.received,0,'nothing goes back and forth (pass '+i+')');
+ }
+ assert.deepEqual(tree(mac.notes),['work/a.md']);assert.deepEqual(tree(other.notes),['Work/a.md']);
+ // A rename to another case of the folder renames the file alone on disk: the name it gives back is the one on disk.
+ await other.host.list();
+ const at=await other.host.rename('work/a.md','work/A.md');
+ assert.equal(at.name,'Work/A.md');
+ assert.deepEqual(tree(other.notes),['Work/A.md']);
+ assert.equal((await other.host.list()).find(d=>d.key===at.key).name,at.name);
+});
+
 test('a picture iCloud Drive moved off this Mac (".x.png.icloud") holds its Markdown Notepad back whole: nothing goes up without it, and nothing is removed anywhere',async t=>{
  const cloud=createFakeCloud();
  const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
