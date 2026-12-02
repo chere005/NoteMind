@@ -283,9 +283,13 @@ test('an old-layout picture folder two Notepads share by name ("A B.md", "A-B.md
   assert.equal(read(notes,'C.md'),'renamed');
   assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X');assert.deepEqual(discarded,[]);}
  // Its own notemind.json names the owner: then it is that Notepad's, whichever shares the name.
- {const {notes,host,trashed}=setup('shared-source');write(notes,'A-B.assets/notemind.json',JSON.stringify({sourceName:'A B.md'}));await host.list();
+ {const {notes,host,trashed}=setup('shared-source');write(notes,'A-B.assets/notemind.json',JSON.stringify({sourceName:'A B.md'}));fs.writeFileSync(path.join(notes,'A-B.md'),'plain');await host.list();
   await host.remove(host.fold('A B.md'));
   assert.deepEqual(trashed.sort(),['A B.md','A-B.assets'].sort());}
+ // ...unless the other Notepad's writing links it: a notemind.json can be stale (a rename in Finder), a link is not.
+ {const {notes,host,trashed}=setup('shared-source-linked');write(notes,'A-B.assets/notemind.json',JSON.stringify({sourceName:'A B.md'}));await host.list();
+  await host.remove(host.fold('A B.md'));
+  assert.deepEqual(trashed,['A B.md']);assert.equal(read(notes,'A-B.assets/x.png'),'PNG-X');}
  // Alone, the old-layout folder is still the Notepad's own.
  {const notes=folder(t,'alone'),bin=folder(t,'alone-bin'),trashed=[];
   const host=createSyncHost({notesFolder:notes,platform:'darwin',trash:async file=>{fs.renameSync(file,path.join(bin,trashed.length+'-'+path.basename(file)));trashed.push(path.basename(file));}});
@@ -463,4 +467,144 @@ test('round trip with a rename in Finder: the picture folder left under the old 
   assert.deepEqual(side.discarded,[]);
  }
  for(const side of [mac,pc,air]){const quiet=await side.sync.run();assert.deepEqual(quiet.errors,[]);assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
+});
+
+test('a Notepad arriving under the name a rename in Finder left on an old-layout folder goes to "Untitled (2).md"; the renamed Notepad keeps its pictures on every computer',async t=>{
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+ // 1.6.0's "Untitled.md", renamed in Finder to "Meeting.md": its pictures stay in "Untitled.assets", whose notemind.json still
+ // names the old name.
+ write(mac.notes,'Meeting.md','![p](Untitled.assets/pic.png) meeting');write(mac.notes,'Untitled.assets/pic.png','PIC');
+ write(mac.notes,'Untitled.assets/notemind.json',JSON.stringify({sourceName:'Untitled.md'}));
+ assert.deepEqual((await mac.sync.run()).errors,[]);assert.deepEqual((await pc.sync.run()).errors,[]);
+ const meeting=sidecarFolder(path.join(pc.notes,'Meeting.md'));
+ assert.deepEqual(links(pc.notes,'Meeting.md'),[[meeting+'/pic.png','PIC']]);
+ // A new "Untitled.md" on the PC.
+ write(pc.notes,'Untitled.md','new');
+ assert.equal((await pc.sync.run()).sent,1);
+ const arrived=await mac.sync.run();
+ assert.deepEqual(arrived.errors,[]);
+ assert.equal(read(mac.notes,'Untitled (2).md'),'new','the name whose old-layout folder is here is taken');
+ assert.equal(read(mac.notes,'Untitled.md'),null);
+ assert.equal(read(mac.notes,'Untitled.assets/pic.png'),'PIC');
+ assert.equal(arrived.sent,0,'Meeting.md is not sent again without its pictures');
+ for(const side of [mac,pc]){const quiet=await side.sync.run();assert.deepEqual(quiet.errors,[]);assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
+ // Deleted on the PC: the Mac trashes only that Notepad.
+ await pc.trash(path.join(pc.notes,'Untitled.md'));
+ await pc.sync.run();assert.deepEqual((await mac.sync.run()).errors,[]);
+ assert.equal(read(mac.notes,'Untitled (2).md'),null);
+ assert.deepEqual(links(mac.notes,'Meeting.md'),[['Untitled.assets/pic.png','PIC']]);
+ assert.deepEqual(links(pc.notes,'Meeting.md'),[[meeting+'/pic.png','PIC']]);
+ assert.deepEqual([...mac.discarded,...pc.discarded],[]);
+});
+
+test('an old-layout folder another Notepad here links is never this Notepad\'s by name or notemind.json: not sent, removed, moved or emptied for it',async t=>{
+ const setup=name=>{
+  const one=oneHost(t,name);
+  write(one.notes,'Meeting.md','![p](Untitled.assets/pic.png)');write(one.notes,'Untitled.assets/pic.png','PIC');
+  write(one.notes,'Untitled.assets/notemind.json',JSON.stringify({sourceName:'Untitled.md'}));write(one.notes,'Untitled.md','new');
+  return one;
+ };
+ {const {host}=setup('linked-read');await host.list();
+  assert.deepEqual((await host.read(host.fold('Untitled.md'))).companions,[]);
+  assert.deepEqual((await host.read(host.fold('Meeting.md'))).companions.map(c=>c.rel).sort(),['Untitled.assets/notemind.json','Untitled.assets/pic.png'],'the Notepad that links it sends it');}
+ {const {notes,host,trashed}=setup('linked-remove');await host.list();
+  await host.remove(host.fold('Untitled.md'));
+  assert.deepEqual(trashed,['Untitled.md']);assert.equal(read(notes,'Untitled.assets/pic.png'),'PIC');}
+ {const {notes,host}=setup('linked-rename');await host.list();
+  await host.rename(host.fold('Untitled.md'),'Other.md');
+  assert.equal(read(notes,'Untitled.assets/pic.png'),'PIC');assert.equal(fs.existsSync(path.join(notes,'Other.assets')),false);}
+ {const {notes,host,discarded}=setup('linked-replace');await host.list();
+  await host.replace(host.fold('Untitled.md'),{name:'Other.md',payload:{bytes:Buffer.from('renamed'),companions:[]}});
+  assert.equal(read(notes,'Untitled.assets/pic.png'),'PIC');assert.deepEqual(discarded,[]);}
+ {const {host}=setup('linked-create');await host.list();
+  fs.rmSync(path.join(host.fileOf('Untitled.md')));await host.list();
+  assert.equal((await host.create({name:'Untitled.md',payload:{bytes:Buffer.from('x'),companions:[]}})).name,'Untitled (2).md');}
+});
+
+test('a revision whose writing links pictures it neither carries nor places keeps the sidecar pictures the writing here links',async t=>{
+ const {notes,host,discarded}=oneHost(t,'unplaced');
+ const meeting=sidecarFolder(path.join(notes,'Meeting.md'));
+ write(notes,'Meeting.md','![p]('+meeting+'/pic.png) ![q]('+meeting+'/gone.png)');write(notes,meeting+'/pic.png','PIC');write(notes,meeting+'/gone.png','GONE');write(notes,meeting+'/loose.png','LOOSE');
+ await host.list();
+ await host.replace(host.fold('Meeting.md'),{name:'Meeting.md',payload:{bytes:Buffer.from('![p](Untitled.assets/pic.png) edited'),layout:2,from:'Meeting.md',companions:[]}});
+ assert.equal(read(notes,meeting+'/pic.png'),'PIC');assert.equal(read(notes,meeting+'/gone.png'),'GONE');
+ assert.deepEqual(discarded,[meeting+'/loose.png'],'only what the writing here never linked goes');
+ // A revision whose links all resolve empties the sidecar as before.
+ await host.replace(host.fold('Meeting.md'),{name:'Meeting.md',payload:{bytes:Buffer.from('plain'),layout:2,from:'Meeting.md',companions:[]}});
+ assert.deepEqual(discarded.sort(),[meeting+'/gone.png',meeting+'/loose.png',meeting+'/pic.png']);
+});
+
+test('an upgraded old-layout Notepad edited back and forth keeps one copy of each picture: the old folder moves into the sidecar',async t=>{
+ for(const name of ['Trip.md','A B.md']){
+  const cloud=createFakeCloud();
+  const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+  const old=name==='Trip.md'?'Trip.assets':'A-B.assets',side=sidecarFolder(path.join(mac.notes,name));
+  write(mac.notes,name,'![p]('+old+'/photo.png) v0');write(mac.notes,old+'/photo.png','PHOTO');
+  assert.deepEqual((await mac.sync.run()).errors,[]);assert.deepEqual((await pc.sync.run()).errors,[]);
+  for(let round=1;round<=3;round++){
+   for(const [from,to] of [[pc,mac],[mac,pc]]){
+    const file=path.join(from.notes,name);
+    fs.writeFileSync(file,fs.readFileSync(file,'utf8')+' '+round);fs.utimesSync(file,new Date(),new Date(Date.now()+round*10000+(from===mac?5000:0)));
+    const sent=await from.sync.run();assert.deepEqual(sent.errors,[]);assert.equal(sent.sent,1);
+    assert.deepEqual((await to.sync.run()).errors,[]);
+   }
+  }
+  for(const side_ of [mac,pc]){
+   assert.deepEqual(tree(side_.notes),[name,side+'/photo.png'].sort(),name+': one copy of the picture, in the sidecar');
+   assert.deepEqual(links(side_.notes,name),[[side+'/photo.png','PHOTO']]);
+  }
+  assert.deepEqual(mac.discarded,[old+'/photo.png'],'the old-layout copy goes to the Trash once the sidecar holds it');
+  for(const side_ of [mac,pc]){const quiet=await side_.sync.run();assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
+ }
+});
+
+test('the same picture sent from the old-layout folder and the sidecar is placed once',async t=>{
+ const {notes,host}=oneHost(t,'same-bytes');
+ const side=sidecarFolder(path.join(notes,'Trip.md'));
+ await host.list();
+ const made=await host.create({name:'Trip.md',payload:{bytes:Buffer.from('![a]('+side+'/photo.png) ![b](Trip.assets/photo.png) ![c](Trip.assets/other.png)'),layout:2,from:'Trip.md',companions:[
+  {rel:side+'/photo.png',bytes:Buffer.from('PHOTO')},{rel:'Trip.assets/photo.png',bytes:Buffer.from('PHOTO')},{rel:'Trip.assets/other.png',bytes:Buffer.from('OTHER')}]}});
+ assert.equal(made.name,'Trip.md');
+ assert.deepEqual(tree(notes),[side+'/other.png',side+'/photo.png','Trip.md'].sort());
+ assert.deepEqual(links(notes,'Trip.md'),[[side+'/photo.png','PHOTO'],[side+'/photo.png','PHOTO'],[side+'/other.png','OTHER']]);
+});
+
+test('a Notepad that took a revision never reads as changed here without an edit, whatever folder it keeps beside it',async t=>{
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+ write(mac.notes,'Plain.md','v0');write(mac.notes,'Plain.assets/x.png','X');
+ await mac.sync.run();await pc.sync.run();
+ // The PC drops the picture and edits: the Mac keeps its old-layout folder (the revision does not hold that picture).
+ const side=sidecarFolder(path.join(pc.notes,'Plain.md'));
+ fs.rmSync(path.join(pc.notes,side),{recursive:true});fs.writeFileSync(path.join(pc.notes,'Plain.md'),'v1');
+ assert.equal((await pc.sync.run()).sent,1);
+ assert.deepEqual((await mac.sync.run()).errors,[]);
+ assert.equal(read(mac.notes,'Plain.md'),'v1');
+ const file=path.join(mac.notes,'Plain.md');fs.utimesSync(file,new Date(),new Date(Date.now()+60000));
+ const touched=await mac.sync.run();
+ assert.deepEqual(touched.errors,[]);assert.equal(touched.sent,0,'a touch is not a revision');
+});
+
+test('a rename in Finder there and back keeps the original name on the other computer',async t=>{
+ {const {notes,host}=oneHost(t,'there-and-back');
+  const x=sidecarFolder(path.join(notes,'X.md'));
+  write(notes,'X.md','![x]('+x+'/p.png)');write(notes,x+'/p.png','PNG');
+  await host.list();
+  assert.equal((await host.rename(host.fold('X.md'),'Y.md')).name,'Y.md');
+  await host.list();
+  assert.equal((await host.rename(host.fold('Y.md'),'X.md')).name,'X.md');
+  assert.deepEqual(links(notes,'X.md'),[[x+'/p.png','PNG']]);}
+ const cloud=createFakeCloud();
+ const mac=computer(t,cloud,'Mac',{platform:'darwin'}),pc=computer(t,cloud,'PC');
+ const x=sidecarFolder(path.join(mac.notes,'X.md'));
+ write(mac.notes,'X.md','![x]('+x+'/p.png)');write(mac.notes,x+'/p.png','PNG');
+ await mac.sync.run();await pc.sync.run();
+ fs.renameSync(path.join(mac.notes,'X.md'),path.join(mac.notes,'Y.md'));
+ await mac.sync.run();assert.deepEqual((await pc.sync.run()).errors,[]);
+ assert.equal(read(pc.notes,'Y.md'),'![x]('+x+'/p.png)');
+ fs.renameSync(path.join(mac.notes,'Y.md'),path.join(mac.notes,'X.md'));
+ await mac.sync.run();assert.deepEqual((await pc.sync.run()).errors,[]);
+ assert.deepEqual(tree(pc.notes),['X.md',x+'/p.png'].sort());
+ for(const side of [mac,pc]){const quiet=await side.sync.run();assert.deepEqual(quiet.errors,[]);assert.equal(quiet.sent+quiet.received+quiet.removed,0);}
 });

@@ -595,12 +595,12 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
     modified:remote.modified,device:remote.device,companions:remote.companions,bytes:remote.bytes,sha,seen:now()});
   }
   /**
-   * What this computer now has of a Notepad it took from iCloud. The same as iCloud's unless the host placed its pictures under
-   * another folder here and pointed the links there (another local name, an old-layout or renamed folder): then what is on disk,
-   * so the Notepad does not read as changed here, and a rename in Finder still finds it by its writing.
+   * What this computer now has of a Notepad it took from iCloud: what is on disk after the write, which differs from iCloud's when
+   * the host placed its pictures under another folder here and pointed the links there, or a picture folder it keeps here (an
+   * old-layout folder) goes with it. So the Notepad never reads as changed here without an edit, and a rename in Finder still finds
+   * it by its writing.
    */
   async function hereOf(at,remote){
-   if(!at?.rewritten)return {content:remote.content,sha:remote.sha256};
    try{const described=await describe(await host.read(at.key));return {content:described.content,sha:described.sha};}
    catch(error){log((at.name??remote.name)+': '+(error?.message??error));return {content:remote.content,sha:remote.sha256};}
   }
