@@ -29,6 +29,10 @@ const td=new Turndown({headingStyle:'atx',codeBlockStyle:'fenced',bulletListMark
 // These extra Markdown forms belong to element replacement rules. Text nodes
 // containing the same characters must stay literal after saving and reopening.
 const escapeText=td.escape.bind(td);td.escape=text=>escapeText(text).replace(/(\\*)([<>~])/g,(_,slashes,character)=>slashes+(slashes.length%2?'':'\\')+character);
+// A line break inside a heading stays in the heading as <br>; a trailing one is only the editor's empty-line placeholder.
+const headingOf=n=>{for(let p=n.parentNode;p;p=p.parentNode)if(/^H[1-6]$/.test(p.nodeName))return p;return null;};
+const lastLine=n=>{for(let s=n.nextSibling;s;s=s.nextSibling){if(s.nodeName==='BR'||s.nodeType===1&&s.hasAttribute&&s.hasAttribute('data-editor-control'))continue;if(s.nodeType===3&&!s.nodeValue.replace(/[\s\u00a0]/g,''))continue;return false;}const p=n.parentNode;return !p||/^H[1-6]$/.test(p.nodeName)||lastLine(p);};
+td.addRule('headingBreak',{filter:n=>n.nodeName==='BR'&&!!headingOf(n),replacement:(_,n)=>lastLine(n)?'':'<br>'});
 td.addRule('task',{filter:n=>n.nodeName==='INPUT'&&n.getAttribute('type')==='checkbox',replacement:(_,n)=>n.checked?'[x] ':'[ ] '});
 td.addRule('underline',{filter:['u','ins'],replacement:content=>content.trim()?'<u>'+content+'</u>':content});
 td.addRule('strike',{filter:['del','s','strike'],replacement:content=>content.trim()?'~~'+content+'~~':content});

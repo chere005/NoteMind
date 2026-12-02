@@ -9,6 +9,25 @@
  rich.parentElement.addEventListener('pointerdown',event=>{const wrap=rich.parentElement;if(!visual||event.button!==0||event.target!==wrap)return;const last=rich.lastElementChild,rect=wrap.getBoundingClientRect();if(!last||event.clientY<last.getBoundingClientRect().top||event.clientX>=rect.right-16)return;event.preventDefault();rich.focus({preventScroll:true});const range=document.createRange();range.selectNodeContents(last);range.collapse(false);getSelection().removeAllRanges();getSelection().addRange(range);});
  function insertMarkdown(text){if(visual){restoreCaret();document.execCommand('insertHTML',false,render(text));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
  function insertText(text){if(visual){restoreCaret();document.execCommand('insertText',false,text);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
+
+ // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.
+ const controlNode=n=>n?.nodeType===1&&n.hasAttribute('data-editor-control');
+ function leafBefore(node,offset){let n=node.nodeType===3?(offset>0?node:null):node.childNodes[offset-1];let at=node;while(!n){if(at===rich)return null;n=at.previousSibling;at=at.parentNode;}
+  for(;;){if(n.nodeType===3&&!n.nodeValue.length){n=n.previousSibling||n.parentNode;continue;}if(n.nodeType===1&&n.lastChild&&n.nodeName!=='BR')n=n.lastChild;else return n;}}
+ function styledLineBreak(){
+  const selection=getSelection();if(!visual||!selection.rangeCount)return false;const range=selection.getRangeAt(0),block=selectionElement()?.closest('h1,h2,h3,h4,h5,h6,blockquote');
+  if(!block||!rich.contains(block)||selectionElement().closest('li,td,th,pre')&&block.contains(selectionElement().closest('li,td,th,pre')))return false;
+  if(!range.collapsed)range.deleteContents();
+  const text=r=>{const f=r.cloneContents();f.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());return f.textContent.replace(/[\u200b\u00a0\s]/g,'');};
+  const after=document.createRange();after.selectNodeContents(block);after.setStart(range.startContainer,range.startOffset);
+  const before=document.createRange();before.selectNodeContents(block);before.setEnd(range.startContainer,range.startOffset);
+  const atEnd=!text(after),empty=atEnd&&!text(before),previous=leafBefore(range.startContainer,range.startOffset),blankLine=atEnd&&previous?.nodeName==='BR'&&block.contains(previous);
+  if(!empty&&!blankLine){document.execCommand('insertLineBreak');richChanged=true;markDirty();return true;}
+  const p=document.createElement('p');p.append(document.createElement('br'));
+  if(empty){if(block.matches('blockquote')&&block.parentElement?.closest('blockquote')){block.after(p);block.remove();}else{block.replaceWith(p);}}
+  else{previous.remove();for(const n of [...block.childNodes])if(!controlNode(n)&&after.intersectsNode(n)&&!n.textContent.trim()&&n!==previous)n.remove();while(block.lastChild&&block.lastChild.nodeName==='BR')block.lastChild.remove();block.after(p);}
+  const r=document.createRange();r.setStart(p,0);r.collapse(true);selection.removeAllRanges();selection.addRange(r);richChanged=true;markDirty();decorate();return true;
+ }
  function sourceLines(fn){const a=source.selectionStart,b=source.selectionEnd,v=source.value,start=v.lastIndexOf('\n',a-1)+1,endIndex=v.indexOf('\n',b),end=endIndex<0?v.length:endIndex;source.setRangeText(v.slice(start,end).split('\n').map(fn).join('\n'),start,end,'select');markDirty();}
  function format(command){
   if(!visual){if(command==='highlight'){const a=source.selectionStart,b=source.selectionEnd;source.setRangeText('=='+(source.value.slice(a,b)||'highlight')+'==',a,b,'select');markDirty();}else if(command==='checklist')sourceLines(line=>/^\s*[-*+] \[[ x]\] /i.test(line)?line.replace(/\[[ x]\]/i,m=>m==='[ ]'?'[x]':'[ ]'):line.replace(/^(\s*)(?:[-*+] |\d+\. )?/,'$1- [ ] '));else if(command==='numbered')sourceLines((line,i)=>line.replace(/^(\s*)(?:[-*+] |\d+\. )?/,'$1'+(i+1)+'. '));else if(command==='indent')sourceLines(line=>'    '+line);else if(command==='outdent')sourceLines(line=>line.replace(/^(?: {1,4}|\t)/,''));return;}
@@ -33,6 +52,7 @@
  }
  rich.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){if(e.target.checked)e.target.setAttribute('checked','');else e.target.removeAttribute('checked');richChanged=true;markDirty();}});
  rich.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key==='Tab'){if(selectionElement()?.closest('li')){e.preventDefault();format(e.shiftKey?'outdent':'indent');}}
+  if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&styledLineBreak()){e.preventDefault();return;}
   if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li.task-item');if(li){e.preventDefault();if(!li.textContent.trim()){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());if(next.childNodes.length===2)next.append(document.createElement('br'));li.after(next);const r=document.createRange();r.setStart(next,2);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}richChanged=true;markDirty();}}
  });
  source.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key!=='Tab'&&insideFence(source.value,source.selectionStart))return;if(e.key==='Tab'){e.preventDefault();format(e.shiftKey?'outdent':'indent');}if(e.key==='Enter'&&!e.shiftKey){const at=source.selectionStart;if(at!==source.selectionEnd)return;const from=source.value.lastIndexOf('\n',at-1)+1,line=source.value.slice(from,at),match=line.match(/^(\s*)([-*+] |\d+\. )(\[[ xX]\] )?(.*)$/);if(!match)return;e.preventDefault();if(!match[4].trim())source.setRangeText('',from,at,'end');else{const bullet=/\d/.test(match[2])?(parseInt(match[2])+1)+'. ':match[2];source.setRangeText('\n'+match[1]+bullet+(match[3]?'[ ] ':''),at,at,'end');}markDirty();}});

@@ -18,6 +18,7 @@
    }
    if(c==='!'&&text[at+1]==='['&&at>=state.invalidUntil){state.imageStart=at;state.at+=2;state.mode='imageAlt';continue;}
    if(c==='\\'&&punctuation.test(text[at+1]||'')){state.at+=2;emit(state,text[at+1],state.at);continue;}
+   if(c==='<'){const br=/^<br\s*\/?>/i.exec(text.slice(at,at+8));if(br){state.at+=br[0].length;emit(state,' ',state.at);continue;}}
    if(removed.test(c)){state.at++;continue;}
    const point=text.codePointAt(at),value=String.fromCodePoint(point);state.at+=value.length;emit(state,value,state.at);
   }return state.result;}
