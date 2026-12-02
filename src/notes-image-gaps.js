@@ -7,7 +7,9 @@
 (function (root) {
   const REACH = 10;
   const FILLER = 'image-gap';
-  const PICTURE = 'img[data-asset]';
+  // Pictures, and graphic blocks (```timeline), which are just as solid: no caret position inside them.
+  const GRAPHIC = '.notemind-graphic[data-graphic]';
+  const PICTURE = 'img[data-asset],' + GRAPHIC;
   const CONTROLS = 'button,a,input,select,textarea,[data-editor-control]';
 
   const isImage = block => !!block && block.image === true;
@@ -72,6 +74,7 @@
   // A top-level block that shows pictures and nothing else: a paragraph around an image or a drawing pane.
   function isImageBlock(node) {
     if (!node || node.nodeType !== 1 || !/^(P|DIV|SPAN|IMG)$/.test(node.tagName)) return false;
+    if (node.matches(GRAPHIC)) return true;
     if (!node.matches(PICTURE) && !node.querySelector(PICTURE)) return false;
     return !node.querySelector('.attachment-card') && !hasOwnText(node);
   }
@@ -350,6 +353,15 @@
       if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && gap && caretInside(gap) && isUnusedGap(gap)) {
         const next = neighbour(gap, event.key === 'ArrowLeft' ? -1 : 1);
         const image = isImageBlock(next) && (next.matches(PICTURE) ? next : next.querySelector(PICTURE));
+        if (image && image.matches(GRAPHIC)) {
+          event.preventDefault();
+          const range = document.createRange();
+          range.selectNode(image);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          dropUnusedGap();
+          return;
+        }
         if (image) {
           event.preventDefault();
           root.NoteMindPicture.select(image);

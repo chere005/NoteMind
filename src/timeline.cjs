@@ -25,18 +25,32 @@ const KEY_LINE = /^([A-Za-z][\w-]*)\s*:\s?(.*)$/;
 
 // `#` starts a comment at the start of a line or after whitespace, when a space or the line end follows it.
 // `\#` is a literal #; "#22aa55" and "C#" are never comments.
-function stripComment(line) {
+// Returns the text before the comment (with `\#` read as #) and the comment exactly as written, with the
+// whitespace before it, so a save can write it back unchanged.
+function splitComment(line) {
  let out = '';
  for (let i = 0; i < line.length; i++) {
   const c = line[i];
   if (c === '\\' && line[i + 1] === '#') { out += '#'; i++; continue; }
-  if (c === '#' && (i === 0 || /\s/.test(line[i - 1])) && (i + 1 === line.length || /\s/.test(line[i + 1]))) break;
+  if (c === '#' && (i === 0 || /\s/.test(line[i - 1])) && (i + 1 === line.length || /\s/.test(line[i + 1]))) {
+   const text = out.replace(/\s+$/, '');
+   return { text, comment: line.slice(i - (out.length - text.length)) };
+  }
   out += c;
  }
- return out.replace(/\s+$/, '');
+ return { text: out.replace(/\s+$/, ''), comment: '' };
 }
+function stripComment(line) { return splitComment(line).text; }
 const escapeValue = value => String(value).replace(/(^|\s)#(?=\s|$)/g, '$1\\#');
 const oneLine = value => String(value ?? '').replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+// The first character as a reader sees it (one grapheme: a ZWJ emoji, a flag or a keycap stays whole).
+const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+function firstGrapheme(value) {
+ const text = String(value ?? '');
+ if (!text) return '';
+ if (segmenter) { for (const { segment } of segmenter.segment(text.slice(0, 64))) return segment; }
+ return Array.from(text)[0];
+}
 
 function daysIn(year, month) { return new Date(Date.UTC(year, month, 0)).getUTCDate(); }
 // A date is YYYY, YYYY-MM or YYYY-MM-DD, optionally with HH:MM. Returns null when it is not one.
@@ -66,44 +80,52 @@ function parseWhen(text) {
 }
 function validDate(text) { return !!parseWhen(text); }
 
+// The model keeps everything a save needs to write the source back: trailing comments (`comments`, `comment`,
+// the third item of an `extra` pair), comment-only lines and lines it could not read (`raw`, verbatim, after the
+// header or after the entry they followed). `problems` lists the lines that are not drawn and the bad dates.
 function parse(source) {
- const model = { title: '', layout: 'vertical', scale: 'even', today: false, extra: [], entries: [], problems: [] };
+ const model = { title: '', layout: 'vertical', scale: 'even', today: false, extra: [], entries: [], problems: [], comments: {}, raw: [] };
  let entry = null;
  const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n');
+ const keep = raw => (entry ? entry.raw : model.raw).push(raw);
  lines.forEach((raw, index) => {
-  const indented = /^\s/.test(raw), line = stripComment(raw).trim();
-  if (!line) return;
+  const indented = /^\s/.test(raw), split = splitComment(raw), line = split.text.trim(), comment = split.comment;
+  if (!line) { if (comment) keep(raw); return; }
   if (!indented && line.startsWith('-')) {
    const strict = line.match(ENTRY_LINE), loose = strict || line.match(LOOSE_ENTRY);
    const date = (loose ? loose[1] : line.slice(1)).trim(), title = oneLine(loose?.[2] ?? '');
-   entry = { date, title, note: '', color: '', icon: '', extra: [] };
-   if (!strict || !validDate(date)) model.problems.push({ line: index + 1, message: 'Unrecognised date "' + date + '"' });
+   entry = { date, title, note: '', color: '', icon: '', extra: [], comment, comments: {}, raw: [] };
+   if (!strict || !validDate(date)) model.problems.push({ line: index + 1, kind: 'date', message: 'Unrecognised date "' + date + '"' });
    model.entries.push(entry);
    return;
   }
   const kv = line.match(KEY_LINE);
   if (entry && indented) {
-   if (!kv) { entry.note = oneLine((entry.note ? entry.note + ' ' : '') + line); return; }
+   if (!kv) { entry.note = oneLine((entry.note ? entry.note + ' ' : '') + line); if (comment && !entry.comments.note) entry.comments.note = comment; return; }
    const key = kv[1].toLowerCase(), value = oneLine(kv[2]);
-   if (key === 'note') entry.note = value;
-   else if (key === 'color' || key === 'colour') entry.color = value;
-   else if (key === 'icon') entry.icon = Array.from(value).slice(0, 2).join('');
-   else entry.extra.push([kv[1], kv[2].trim()]);
+   if (key === 'note') { entry.note = value; if (comment) entry.comments.note = comment; }
+   else if (key === 'color' || key === 'colour') { entry.color = value; if (comment) entry.comments.color = comment; }
+   else if (key === 'icon') { entry.icon = value; if (comment) entry.comments.icon = comment; }
+   else entry.extra.push(comment ? [kv[1], kv[2].trim(), comment] : [kv[1], kv[2].trim()]);
    return;
   }
   if (kv && !entry) {
    const key = kv[1].toLowerCase(), value = oneLine(kv[2]);
+   if (HEADER_KEYS.includes(key) && comment) model.comments[key] = comment;
    if (key === 'title') model.title = value;
    else if (key === 'layout') model.layout = value.toLowerCase() === 'horizontal' ? 'horizontal' : 'vertical';
    else if (key === 'scale') model.scale = value.toLowerCase() === 'time' ? 'time' : 'even';
    else if (key === 'today') model.today = /^(true|yes|on|1)$/i.test(value);
-   else model.extra.push([kv[1], kv[2].trim()]);
+   else model.extra.push(comment ? [kv[1], kv[2].trim(), comment] : [kv[1], kv[2].trim()]);
    return;
   }
-  model.problems.push({ line: index + 1, message: 'Ignored line "' + line + '"' });
+  keep(raw);
+  model.problems.push({ line: index + 1, kind: 'ignored', text: raw, message: 'Ignored line "' + line + '"' });
  });
  return model;
 }
+// The lines parse() could not read; they are not drawn, but a save keeps them.
+const ignored = model => (model.problems || []).filter(problem => problem.kind === 'ignored');
 
 // Entries sorted by date; undated or invalid entries keep their order after the dated ones.
 function sortEntries(entries) {
@@ -113,19 +135,22 @@ function sortEntries(entries) {
 }
 
 function serialize(model, { sort = true } = {}) {
- const out = [];
- if (oneLine(model.title)) out.push('title: ' + escapeValue(oneLine(model.title)));
- if (model.layout === 'horizontal') out.push('layout: horizontal');
- if (model.scale === 'time') out.push('scale: time');
- if (model.today) out.push('today: true');
- for (const [key, value] of model.extra || []) if (!HEADER_KEYS.includes(key.toLowerCase())) out.push(key + ': ' + value);
+ const out = [], comments = model.comments || {};
+ const put = (text, comment) => out.push(text + (comment || ''));
+ if (oneLine(model.title) || comments.title) put('title: ' + escapeValue(oneLine(model.title)), comments.title);
+ if (model.layout === 'horizontal' || comments.layout) put('layout: ' + (model.layout === 'horizontal' ? 'horizontal' : 'vertical'), comments.layout);
+ if (model.scale === 'time' || comments.scale) put('scale: ' + (model.scale === 'time' ? 'time' : 'even'), comments.scale);
+ if (model.today || comments.today) put('today: ' + (model.today ? 'true' : 'false'), comments.today);
+ for (const [key, value, comment] of model.extra || []) if (!HEADER_KEYS.includes(key.toLowerCase())) put(key + ': ' + escapeValue(value), comment);
+ for (const line of model.raw || []) out.push(line);
  for (const entry of sort ? sortEntries(model.entries || []) : model.entries || []) {
-  const title = oneLine(entry.title);
-  out.push('- ' + oneLine(entry.date) + (title ? ': ' + escapeValue(title) : ''));
-  if (oneLine(entry.note)) out.push('  note: ' + escapeValue(oneLine(entry.note)));
-  if (oneLine(entry.color)) out.push('  color: ' + oneLine(entry.color));
-  if (oneLine(entry.icon)) out.push('  icon: ' + escapeValue(oneLine(entry.icon)));
-  for (const [key, value] of entry.extra || []) if (!ENTRY_KEYS.includes(key.toLowerCase()) && key.toLowerCase() !== 'colour') out.push('  ' + key + ': ' + value);
+  const title = oneLine(entry.title), notes = entry.comments || {};
+  put('- ' + oneLine(entry.date) + (title ? ': ' + escapeValue(title) : ''), entry.comment);
+  if (oneLine(entry.note) || notes.note) put('  note: ' + escapeValue(oneLine(entry.note)), notes.note);
+  if (oneLine(entry.color) || notes.color) put('  color: ' + oneLine(entry.color), notes.color);
+  if (oneLine(entry.icon) || notes.icon) put('  icon: ' + escapeValue(oneLine(entry.icon)), notes.icon);
+  for (const [key, value, comment] of entry.extra || []) if (!ENTRY_KEYS.includes(key.toLowerCase()) && key.toLowerCase() !== 'colour') put('  ' + key + ': ' + escapeValue(value), comment);
+  for (const line of entry.raw || []) out.push(line);
  }
  return out.join('\n') + '\n';
 }
@@ -149,33 +174,66 @@ function charWidth(c) {
  return 0.56;
 }
 function textWidth(text, size, bold = false) { let w = 0; for (const c of Array.from(text)) w += charWidth(c); return w * size * (bold ? 1.07 : 1); }
+// The narrowest character is 0.29 em, so no line `width` wide holds more than this many characters.
+const lineChars = (width, size) => Math.max(1, Math.ceil(width / (0.29 * size))) + 2;
+// Prefix sums of the code points' widths, so any slice is measured in O(1).
+function measured(chars, size, bold) {
+ const k = size * (bold ? 1.07 : 1), sum = new Float64Array(chars.length + 1);
+ for (let i = 0; i < chars.length; i++) sum[i + 1] = sum[i] + charWidth(chars[i]) * k;
+ return (a, b) => sum[b] - sum[a];
+}
+// The largest n in [lo, hi] with fits(n), given fits(lo); fits must be monotone.
+function largest(lo, hi, fits) { while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fits(mid)) lo = mid; else hi = mid - 1; } return lo; }
+// The first `count` code points of text, and whether anything was cut.
+function clampChars(text, count) {
+ const value = String(text);
+ if (value.length <= count) return { text: value, cut: false };
+ const chars = Array.from(value.slice(0, count * 2));
+ if (chars.length > count) return { text: chars.slice(0, count).join(''), cut: true };
+ const kept = chars.join('');
+ return { text: kept, cut: kept.length < value.length };
+}
 function ellipsize(text, width, size, bold) {
- if (textWidth(text, size, bold) <= width) return text;
- const chars = Array.from(text);
- while (chars.length && textWidth(chars.join('').trimEnd() + '…', size, bold) > width) chars.pop();
- return chars.join('').trimEnd() + '…';
+ const clamped = clampChars(text, lineChars(width, size));
+ const chars = Array.from(clamped.text), w = measured(chars, size, bold);
+ if (!clamped.cut && w(0, chars.length) <= width) return clamped.text;
+ const dots = textWidth('…', size, bold), n = largest(0, chars.length, n => n === 0 || w(0, n) + dots <= width);
+ return chars.slice(0, n).join('').trimEnd() + '…';
 }
 // Greedy word wrap; long words break by character. At most `max` lines, the last one ellipsized.
+// Each break is a binary search over prefix sums, and wrapping stops at max + 1 lines, so long input stays fast.
 function wrap(text, width, size, bold, max = 6) {
- const words = String(text).split(/\s+/).filter(Boolean), lines = [];
- let line = '';
- for (let word of words) {
-  const next = line ? line + ' ' + word : word;
-  if (textWidth(next, size, bold) <= width) { line = next; continue; }
-  if (line) lines.push(line);
-  line = '';
-  while (textWidth(word, size, bold) > width) {
-   const chars = Array.from(word);
-   let take = chars.length;
-   while (take > 1 && textWidth(chars.slice(0, take).join(''), size, bold) > width) take--;
-   lines.push(chars.slice(0, take).join(''));
-   word = chars.slice(take).join('');
+ const value = String(text), limit = lineChars(width, size) * max, raw = value.slice(0, limit * 8);
+ const clamped = clampChars(raw.replace(/\s+/g, ' ').trim(), limit);
+ const cut = clamped.cut || (raw.length < value.length && /\S/.test(value.slice(raw.length)));
+ const chars = Array.from(clamped.text), w = measured(chars, size, bold), lines = [];
+ let start = -1, end = -1, i = 0;
+ while (i < chars.length && lines.length <= max) {
+  if (chars[i] === ' ') { i++; continue; }
+  let a = i, b = i;
+  while (b < chars.length && chars[b] !== ' ') b++;
+  i = b;
+  if (start >= 0 && w(start, b) <= width) { end = b; continue; }
+  if (start >= 0) lines.push([start, end]);
+  start = -1;
+  while (w(a, b) > width && lines.length <= max) {
+   const take = largest(1, b - a, n => n === 1 || w(a, a + n) <= width);
+   lines.push([a, a + take]);
+   a += take;
   }
-  line = word;
+  if (a < b) { start = a; end = b; }
  }
- if (line) lines.push(line);
- if (lines.length > max) { const kept = lines.slice(0, max); kept[max - 1] = ellipsize(lines.slice(max - 1).join(' '), width, size, bold); if (!kept[max - 1].endsWith('…')) kept[max - 1] = ellipsize(kept[max - 1] + ' …', width, size, bold); return kept; }
- return lines;
+ if (start >= 0) lines.push([start, end]);
+ const textOf = ([a, b]) => chars.slice(a, b).join('');
+ if (lines.length > max) {
+  const kept = lines.slice(0, max - 1).map(textOf);
+  let last = ellipsize(chars.slice(lines[max - 1][0]).join(''), width, size, bold);
+  if (!last.endsWith('…')) last = ellipsize(last + ' …', width, size, bold);
+  return [...kept, last];
+ }
+ const out = lines.map(textOf);
+ if (cut && out.length && !out[out.length - 1].endsWith('…')) out[out.length - 1] = ellipsize(out[out.length - 1] + ' …', width, size, bold);
+ return out;
 }
 
 function dateLabel(date) {
@@ -203,7 +261,7 @@ function colorOf(name) {
 
 // The theme rules. `auto` follows prefers-color-scheme, so one file reads on light and dark pages.
 function css(theme = 'auto') {
- const rules = i => Object.entries(INK).map(([name, pair]) => '.nmtl .nmtl-' + name + '{' + (name === 'rule' || name === 'today' ? 'stroke:' + pair[i] + ';' : '') + 'fill:' + (name === 'rule' ? 'none' : pair[i]) + '}').join('') + '.nmtl .nmtl-today-label{fill:' + INK.today[i] + '}.nmtl .nmtl-today{fill:none}'
+ const rules = i => Object.entries(INK).map(([name, pair]) => '.nmtl .nmtl-' + name + '{' + (name === 'rule' || name === 'today' ? 'stroke:' + pair[i] + ';' : '') + 'fill:' + (name === 'rule' ? 'none' : pair[i]) + '}').join('') + '.nmtl .nmtl-today-label{fill:' + INK.today[i] + '}.nmtl .nmtl-today{fill:none}.nmtl .nmtl-edge{stroke:' + INK.text[i] + '}'
   + COLORS.map(name => '.nmtl .nmtl-' + name + '{fill:' + PALETTE[name][i] + '}').join('');
  const base = '.nmtl text{font-family:' + FONT + '}';
  if (theme === 'light') return base + rules(0);
@@ -215,9 +273,11 @@ function textEl(x, y, text, { size = 13, weight = 400, cls = 'nmtl-text', anchor
  return '<text x="' + r(x) + '" y="' + r(y) + '" font-size="' + size + '"' + (weight !== 400 ? ' font-weight="' + weight + '"' : '') + (anchor !== 'start' ? ' text-anchor="' + anchor + '"' : '') + (style ? ' font-style="' + style + '"' : '') + ' class="' + cls + '" fill="' + fill + '">' + esc(text) + '</text>';
 }
 const r = n => String(Math.round(n * 10) / 10);
+// A custom #rrggbb colour has no dark variant, so its marks get an outline that follows the scheme.
+const paint = color => color.cls ? ' class="' + color.cls + '" fill="' + color.fill + '"' : ' class="nmtl-edge" fill="' + color.fill + '" stroke="' + INK.text[0] + '" stroke-width="1.5"';
 function marker(x, y, entry, color) {
- const fill = ' class="' + color.cls + '" fill="' + color.fill + '"';
- if (entry.icon) return '<circle cx="' + r(x) + '" cy="' + r(y) + '" r="11"' + fill + ' fill-opacity="0.2"/><text x="' + r(x) + '" y="' + r(y + 4.5) + '" font-size="13" text-anchor="middle" class="nmtl-text" fill="' + INK.text[0] + '">' + esc(entry.icon) + '</text>';
+ const fill = paint(color);
+ if (entry.icon) return '<circle cx="' + r(x) + '" cy="' + r(y) + '" r="11"' + fill + ' fill-opacity="0.2"/><text x="' + r(x) + '" y="' + r(y + 4.5) + '" font-size="13" text-anchor="middle" class="nmtl-text" fill="' + INK.text[0] + '">' + esc(firstGrapheme(entry.icon)) + '</text>';
  return '<circle cx="' + r(x) + '" cy="' + r(y) + '" r="6"' + fill + '/>';
 }
 
@@ -272,7 +332,7 @@ function renderVertical(model, items, options) {
  if (k === 0) y += todayGap;
  const top = [], extra = i => (i === k && k > 0 ? todayGap : 0);
  if (model.scale === 'time') {
-  const times = items.map(item => item.when?.start.time).filter(t => t !== undefined), t0 = Math.min(...times), t1 = Math.max(...times, ...items.map(item => item.when?.end?.time ?? -Infinity));
+  const times = items.map(item => item.when?.start.time).filter(t => t !== undefined), t0 = Math.min(...times), t1 = Math.max(...times, ...items.map(item => item.when?.end?.until ?? -Infinity));
   const span = Math.max(blocks.reduce((sum, b) => sum + b.height + gap, 0), items.length * 64);
   items.forEach((item, i) => {
    const natural = item.when && t1 > t0 ? y + (item.when.start.time - t0) / (t1 - t0) * span : y;
@@ -285,7 +345,7 @@ function renderVertical(model, items, options) {
  const rangeEnd = items.map((item, i) => {
   if (!item.when?.end) return null;
   if (model.scale === 'time') {
-   const t0 = items[0].when?.start.time, tEnd = item.when.end.time;
+   const t0 = items[0].when?.start.time, tEnd = item.when.end.until;
    // Find the y for the end time by interpolating between entry positions, or past the last one.
    const yEnd = interpolate(items, cy, tEnd, 0, 0);
    const lastTime = items.filter(x => x.when).at(-1)?.when.start.time;
@@ -299,7 +359,7 @@ function renderVertical(model, items, options) {
  body += '<line x1="' + axisX + '" y1="' + r(cy[0]) + '" x2="' + axisX + '" y2="' + r(Math.max(cy[last], bottom - 6)) + '" class="nmtl-rule" stroke="' + INK.rule[0] + '" stroke-width="2" stroke-linecap="round"/>';
  items.forEach((item, i) => {
   if (rangeEnd[i] === null) return;
-  body += '<rect x="' + (axisX - 5) + '" y="' + r(cy[i] - 5) + '" width="10" height="' + r(rangeEnd[i] - cy[i] + 10) + '" rx="5" class="' + item.color.cls + '" fill="' + item.color.fill + '" fill-opacity="0.35"/>';
+  body += '<rect x="' + (axisX - 5) + '" y="' + r(cy[i] - 5) + '" width="10" height="' + r(rangeEnd[i] - cy[i] + 10) + '" rx="5"' + paint(item.color) + ' fill-opacity="0.35"/>';
  });
  if (today !== null) {
   const dated = items.filter(item => item.when).length;
@@ -329,7 +389,7 @@ function renderHorizontal(model, items, options) {
  // Positions along the axis.
  let xs = [];
  if (model.scale === 'time' && n > 1) {
-  const times = items.map(item => item.when?.start.time).filter(t => t !== undefined), t0 = Math.min(...times), t1 = Math.max(...times);
+  const times = items.map(item => item.when?.start.time).filter(t => t !== undefined), t0 = Math.min(...times), t1 = Math.max(...times, ...items.map(item => item.when?.end?.until ?? -Infinity));
   const span = W - 2 * pad - slot;
   items.forEach((item, i) => {
    const natural = (item.when && t1 > t0 ? pad + slot / 2 + (item.when.start.time - t0) / (t1 - t0) * span : pad + slot / 2) + (i >= k && k >= 0 ? todayGap : 0);
@@ -349,7 +409,9 @@ function renderHorizontal(model, items, options) {
   return { width: W, height: y + 14 + pad, body };
  }
  // A label sits below its marker unless it would collide with a neighbour; then labels alternate above and below.
- const want = items.map(item => Math.max(textWidth(item.entry.title || '', 14, true), textWidth(item.entry.note || '', 12), textWidth(whenLabel(item.when, item.entry.date), 12)));
+ // Measured on at most 400 characters: wider than any label room, and cheap for a megabyte title.
+ const capped = (text, size, bold) => textWidth(clampChars(text || '', 400).text, size, bold);
+ const want = items.map(item => Math.max(capped(item.entry.title, 14, true), capped(item.entry.note, 12), capped(whenLabel(item.when, item.entry.date), 12)));
  const near = xs.map((x, i) => Math.min(i ? x - xs[i - 1] : Infinity, i < n - 1 ? xs[i + 1] - x : Infinity));
  const alternate = n > 1 && want.some((w, i) => w > near[i] - 16);
  const side = xs.map((_, i) => alternate && i % 2 === 0 ? 'above' : 'below');
@@ -378,7 +440,7 @@ function renderHorizontal(model, items, options) {
  const rangeEnd = items.map((item, i) => {
   if (!item.when?.end) return null;
   if (model.scale === 'time' && n > 1) {
-   const t0 = items.find(x => x.when)?.when.start.time, lastTime = items.filter(x => x.when).at(-1)?.when.start.time, tEnd = item.when.end.time;
+   const t0 = items.find(x => x.when)?.when.start.time, lastTime = items.filter(x => x.when).at(-1)?.when.start.time, tEnd = item.when.end.until;
    const inside = interpolate(items, xs, tEnd, 0, 0);
    const beyond = tEnd > lastTime && lastTime > t0 ? xs[n - 1] + (tEnd - lastTime) / (lastTime - t0) * (xs[n - 1] - xs[0]) : null;
    return Math.min(W - pad, Math.max(xs[i] + 18, beyond ?? inside));
@@ -389,7 +451,7 @@ function renderHorizontal(model, items, options) {
  body += '<line x1="' + r(Math.max(pad, axisFrom - 20)) + '" y1="' + r(axisY) + '" x2="' + r(Math.min(W - pad, axisTo + 20)) + '" y2="' + r(axisY) + '" class="nmtl-rule" stroke="' + INK.rule[0] + '" stroke-width="2" stroke-linecap="round"/>';
  items.forEach((item, i) => {
   if (rangeEnd[i] === null) return;
-  body += '<rect x="' + r(xs[i] - 5) + '" y="' + r(axisY - 5) + '" width="' + r(rangeEnd[i] - xs[i] + 10) + '" height="10" rx="5" class="' + item.color.cls + '" fill="' + item.color.fill + '" fill-opacity="0.35"/>';
+  body += '<rect x="' + r(xs[i] - 5) + '" y="' + r(axisY - 5) + '" width="' + r(rangeEnd[i] - xs[i] + 10) + '" height="10" rx="5"' + paint(item.color) + ' fill-opacity="0.35"/>';
  });
  if (today !== null) {
   if (todayX !== null) {
@@ -417,10 +479,12 @@ function renderHorizontal(model, items, options) {
  return { width: Math.ceil(W), height: Math.ceil(bottom + pad), body };
 }
 
-// options: theme 'auto' | 'light' | 'dark', now (Date or ms, for the Today marker), scale (output size multiplier).
+// options: theme 'auto' | 'light' | 'dark', now (Date or ms, for the Today marker), scale (output size multiplier),
+// maxWidth (for print and Word: a horizontal timeline wider than this is drawn vertically, so its text stays readable on a page).
 function render(model, options = {}) {
  const items = prepare(model);
- const drawn = model.layout === 'horizontal' ? renderHorizontal(model, items, options) : renderVertical(model, items, options);
+ let drawn = model.layout === 'horizontal' ? renderHorizontal(model, items, options) : renderVertical(model, items, options);
+ if (model.layout === 'horizontal' && options.maxWidth > 0 && drawn.width > options.maxWidth) drawn = renderVertical(model, items, options);
  const title = model.title ? 'Timeline: ' + model.title : 'Timeline';
  const desc = items.map(item => whenLabel(item.when, item.entry.date) + ': ' + (item.entry.title || '') + (item.entry.note ? ' (' + item.entry.note + ')' : '')).join('; ');
  return { svg: svgDocument(drawn.width, drawn.height, drawn.body, { title, desc, theme: options.theme || 'auto', scale: options.scale || 1 }), width: drawn.width, height: drawn.height };
@@ -435,6 +499,9 @@ function sample(now = new Date()) {
  ] };
 }
 
+// Whether an edited model writes the same source as the original; then a Save need not touch the block.
+const unchanged = (model, source) => serialize(model) === serialize(parse(source));
+
 const label = model => model.title ? 'Timeline: ' + model.title : 'Timeline';
 
-module.exports = { name: 'timeline', label: 'Timeline', describe: label, parse, serialize, render, css, sample, sortEntries, parseDate, parseWhen, validDate, whenLabel, wrap, ellipsize, textWidth, esc, stripComment, COLORS, PALETTE };
+module.exports = { name: 'timeline', label: 'Timeline', describe: label, parse, serialize, ignored, unchanged, firstGrapheme, splitComment, render, css, sample, sortEntries, parseDate, parseWhen, validDate, whenLabel, wrap, ellipsize, textWidth, esc, stripComment, COLORS, PALETTE };

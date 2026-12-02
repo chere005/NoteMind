@@ -36,7 +36,7 @@ test('bad input degrades gracefully and never throws',()=>{
 test('serializer round trip keeps values and unknown keys, and sorts by date',()=>{
  const source='title: Plan \\# with \\# hashes # a comment\nlayout: horizontal\nscale: time\ntoday: true\nowner: Ada\n- 2026-01 .. 2026-03: Beta\n  note: Testers\n  color: orange\n  status: done\n- 2025-03: First\n  icon: ★\n';
  const m=T.parse(source),text=T.serialize(m);
- assert.equal(text,'title: Plan \\# with \\# hashes\nlayout: horizontal\nscale: time\ntoday: true\nowner: Ada\n- 2025-03: First\n  icon: ★\n- 2026-01 .. 2026-03: Beta\n  note: Testers\n  color: orange\n  status: done\n');
+ assert.equal(text,'title: Plan \\# with \\# hashes # a comment\nlayout: horizontal\nscale: time\ntoday: true\nowner: Ada\n- 2025-03: First\n  icon: ★\n- 2026-01 .. 2026-03: Beta\n  note: Testers\n  color: orange\n  status: done\n');
  assert.deepEqual(T.parse(text),{...T.parse(text),title:'Plan # with # hashes'});
  assert.equal(T.serialize(T.parse(text)),text);
  assert.equal(T.serialize(T.parse('- 2025: Same\n- 2025: Order\n')),'- 2025: Same\n- 2025: Order\n','ties keep the typed order');
@@ -117,4 +117,90 @@ test('PDF print HTML draws the graphic in the light theme',()=>{
 test('sample has two rows, a month ago and today',()=>{
  const s=T.sample(new Date(2026,0,31));assert.deepEqual(s.entries.map(e=>e.date),['2025-12-31','2026-01-31']);
  const m=T.sample(new Date(2026,2,31));assert.equal(m.entries[0].date,'2026-02-28');
+});
+
+test('a megabyte title or single-word entry renders quickly in both layouts',()=>{
+ const word='x'.repeat(1<<20),words='word '.repeat((1<<20)/5);
+ for(const layout of ['vertical','horizontal'])for(const [name,src] of [['title of words','title: '+words+'\n- 2025: A\n'],['one-word title','title: '+word+'\n- 2025: A\n'],['one-word entry','- 2025: '+word+'\n'],['entry of words','- 2025: '+words+'\n  note: '+word+'\n']]){
+  const t=process.hrtime.bigint(),{svg}=T.render(T.parse('layout: '+layout+'\n'+src),{now:NOW}),ms=Number(process.hrtime.bigint()-t)/1e6;
+  assert.ok(ms<250,layout+' '+name+': '+ms.toFixed(0)+' ms');assert.ok(texts(svg).some(s=>s.endsWith('…')),layout+' '+name+' is cut with an ellipsis');
+ }
+ // Wrapping and ellipsis still fit their width and keep the text in order.
+ for(const width of [40,60,200])for(const text of ['supercalifragilisticexpialidocious','a bb ccc dddd eeeee ffffff '.repeat(10)]){const lines=T.wrap(text,width,13,false,4);assert.ok(lines.length<=4);for(const line of lines)assert.ok(T.textWidth(line,13)<=width+0.01,line);}
+ assert.equal(T.ellipsize('short',200,13),'short');assert.ok(T.textWidth(T.ellipsize('a long line that will not fit',60,13),13)<=60);
+});
+
+test('every line of bad input survives a save: unread lines and comments are kept as written',()=>{
+ const bad=['- \n-\n- :',':::','- 2025-13: Bad month\n- 2025-02-30: Bad day\n- 2025-01-01 25:00: Bad hour\n- someday: Later\nstray line\n  indented without entry\n- 2025 .. nope: Broken range','- 2025: A\ntitle: Late title\nstray words here\n- 2026: B\n','# heading comment\ntitle: X\n  # indented comment\n- 2025: A # trailing\n  # entry comment\n  note: n # why\n'];
+ for(const input of bad){
+  const once=T.serialize(T.parse(input));
+  for(const word of input.match(/[A-Za-z0-9]+/g)||[])assert.ok(once.includes(word),JSON.stringify(input)+' lost '+word+' in '+JSON.stringify(once));
+  assert.equal(T.serialize(T.parse(once)),once,'stable: '+JSON.stringify(input));
+ }
+ const m=T.parse('- 2025: A\ntitle: Late title\nstray words here\n- 2026: B\n');
+ assert.deepEqual(T.ignored(m).map(p=>p.text),['title: Late title','stray words here']);
+ assert.equal(T.serialize(m),'- 2025: A\ntitle: Late title\nstray words here\n- 2026: B\n');
+ // The format's own example, comments and alignment included, comes back unchanged.
+ assert.equal(T.serialize(T.parse(SPEC)),SPEC.replace('layout: vertical','layout: vertical').replace(/^- 2025-03/m,'- 2025-03'));
+ assert.equal(T.unchanged(T.parse(SPEC),SPEC),true);assert.equal(T.unchanged({...T.parse(SPEC),title:'Other'},SPEC),false);
+});
+
+test('values with an escaped # survive repeated saves: titles, notes and unknown keys',()=>{
+ const source='owner: Team \\# 5\n- 2025: Issue \\# 7\n  note: see \\# 8\n  status: blocked \\# see ticket\n';
+ const once=T.serialize(T.parse(source)),twice=T.serialize(T.parse(once));
+ assert.equal(once,source);assert.equal(twice,source);
+ const m=T.parse(twice);assert.deepEqual(m.extra.map(e=>e.slice(0,2)),[['owner','Team # 5']]);assert.equal(m.entries[0].title,'Issue # 7');assert.equal(m.entries[0].note,'see # 8');assert.deepEqual(m.entries[0].extra.map(e=>e.slice(0,2)),[['status','blocked # see ticket']]);
+});
+
+test('an icon keeps its whole first character and the file keeps what was written',()=>{
+ for(const icon of ['👨‍👩‍👧','👩‍💻','👍🏽','1️⃣','🇳🇿','★']){
+  const m=T.parse('- 2025: A\n  icon: '+icon+'\n');assert.equal(T.firstGrapheme(m.entries[0].icon),icon);
+  assert.ok(T.render(m,{now:NOW}).svg.includes('>'+icon+'</text>'),icon);assert.match(T.serialize(m),new RegExp('icon: '+icon+'\\n'));
+ }
+ assert.equal(T.firstGrapheme('★☆'),'★');assert.ok(T.render(T.parse('- 2025: A\n  icon: ★☆\n')).svg.includes('>★</text>'));assert.match(T.serialize(T.parse('- 2025: A\n  icon: ★☆\n')),/icon: ★☆/);
+});
+
+test('a range bar runs to the end of its last period, past an entry dated inside it',()=>{
+ for(const layout of ['vertical','horizontal']){
+  const {svg}=T.render(T.parse('layout: '+layout+'\nscale: time\n- 2026-01 .. 2026-03: Q1\n- 2026-03-31: Quarter end\n- 2026-06: Later\n'),{now:NOW});
+  const bar=svg.match(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/),circles=[...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)].map(m=>[+m[1],+m[2]]);
+  const end=layout==='vertical'?+bar[2]+ +bar[4]-5:+bar[1]+ +bar[3]-5,marker=layout==='vertical'?circles[1][1]:circles[1][0],later=layout==='vertical'?circles[2][1]:circles[2][0];
+  assert.ok(end>=marker&&end<later,layout+': bar ends at '+end+', Mar 31 marker at '+marker+', June at '+later);
+ }
+});
+
+test('spec edge cases: dates, ranges, notes, colours, Today line and time scale',()=>{
+ assert.equal(T.validDate('2025-01-01 25:00'),false);assert.equal(T.validDate('2025-01-01 23:60'),false);assert.equal(T.validDate('2025-01-01 23:59'),true);
+ const swapped=T.parseWhen('2026-03 .. 2026-01');assert.equal(swapped.start.month,1);assert.equal(swapped.end.month,3);
+ const m=T.parse('- 2025: A\n  first part\n  second part\n- 2026: B\n  colour: purple\n- 2027: C\n  color: #123abc\n');
+ assert.equal(m.entries[0].note,'first part second part');assert.equal(m.entries[1].color,'purple');
+ const {svg}=T.render(m,{now:NOW});assert.match(svg,/class="nmtl-purple" fill="#7048e8"/);assert.match(svg,/class="nmtl-edge" fill="#123abc" stroke=/,'hex marker has a scheme-aware outline');
+ assert.match(svg,/@media \(prefers-color-scheme: dark\)\{[^}]*\}[\s\S]*\.nmtl \.nmtl-edge\{stroke:#e6e7ea\}/);
+ const h=T.render(T.parse('layout: horizontal\ntoday: true\n- 2025: A\n- 2026: B\n'),{now:NOW}).svg;assert.match(h,/class="nmtl-today"[^>]*stroke-dasharray="5 4"/);
+ const xs=layout=>[...T.render(T.parse('layout: horizontal\nscale: '+layout+'\n- 2020: A\n- 2021: B\n- 2030: C\n'),{now:NOW}).svg.matchAll(/<circle cx="([\d.]+)"/g)].map(m=>+m[1]);
+ const [a,b,c]=xs('time');assert.ok(c-b>3*(b-a),'time scale spaces by date: '+[a,b,c]);const [d,e,f]=xs('even');assert.ok(Math.abs((f-e)-(e-d))<1,'even scale is even');
+});
+
+test('Markdown keeps the fence exactly, shows unread lines, and leaves an unclosed fence as code',()=>{
+ for(const block of ['```timeline extra info\n- 2025: A\n```','```Timeline\n- 2025: A\n```']){assert.equal(renderer.toMarkdown(renderer.render(block)),block);assert.match(renderer.render(block),/class="notemind-graphic"/);}
+ const html=renderer.render('```timeline\n- 2025: A\nstray words here\ntitle: Late\n```').replace(/ data-source="[^"]*"/,'');
+ assert.match(html,/notemind-graphic-problems[^>]*>2 lines are not shown[^<]*<code>stray words here<\/code><code>title: Late<\/code>/);
+ assert.doesNotMatch(renderer.render('```timeline\n- 2025: A\n```'),/notemind-graphic-problems/);
+ const open='Text\n\n```timeline\n- 2025: A\n\nMore text after';
+ assert.doesNotMatch(renderer.render(open),/notemind-graphic/);assert.match(renderer.render(open),/<pre><code class="language-timeline">[\s\S]*More text after/);
+ assert.equal(G.graphicsAsImages(renderer.md,{text:open,assets:{}}).text,open,'Word leaves an unclosed fence as text');
+ assert.match(renderer.render('> ```timeline\n> - 2025: A\n> ```'),/notemind-graphic/,'a closed fence in a quote is a graphic');
+});
+
+test('print and Word draw a wide horizontal timeline vertically so it stays readable',()=>{
+ const wide='layout: horizontal\n'+Array.from({length:30},(_,i)=>'- '+(2000+i)+': Entry '+i).join('\n')+'\n';
+ assert.ok(T.render(T.parse(wide),{now:NOW}).width>960,'wide in the app');assert.equal(T.render(T.parse(wide),{now:NOW,maxWidth:960}).width,640);
+ assert.equal(T.render(T.parse('layout: horizontal\n- 2025: A\n- 2026: B\n'),{now:NOW,maxWidth:960}).width,720,'a narrow one stays horizontal');
+ const out=G.graphicsAsImages(renderer.md,{text:'```timeline\n'+wide+'```\n',assets:{}},{scale:2});assert.match(Buffer.from(Object.values(out.assets)[0],'base64').toString(),/width="1280"/);
+ assert.match(require('../src/documents.cjs').printHtml({text:'```timeline\n'+wide+'```\n',assets:{},meta:{}}),/<svg [^>]*class="nmtl" width="640"/);
+});
+
+test('graphic blocks are solid blocks for the caret gaps, like pictures',()=>{
+ const {createWindow}=require('@mixmark-io/domino'),gaps=require('../src/notes-image-gaps.js'),w=createWindow('<div id=r>'+renderer.render('```timeline\n- 2025: A\n```')+'<p>Text</p></div>');
+ const root=w.document.getElementById('r'),graphic=root.children[0],text=root.children[1];assert.equal(gaps.isImageBlock(graphic),true);assert.equal(gaps.isImageBlock(text),false);
 });

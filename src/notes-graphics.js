@@ -23,10 +23,14 @@
   caretAfter(node);changed();
  }
  // Replacing a block is one change, so one Undo restores the previous graphic.
- function replace(node,markdown){if(!node.isConnected||!rich.contains(node))throw Error('The graphic is no longer in this Notepad.');const next=element(markdown);if(!next)return;node.replaceWith(next);changed();}
-
- async function edit(node){const kind=G.kindOf(node.getAttribute('data-graphic')),editor=kind&&editors[kind.name];if(!editor)return;const tab=activeTab,content=await editor(sourceOf(node),{editing:true});if(content===null||content===undefined)return;if(tab!==activeTab)throw Error('The Notepad changed before the graphic was saved.');replace(node,G.block(kind.name,content,node.getAttribute('data-fence')));}
- async function create(name){const editor=editors[name];if(!editor)return;const tab=activeTab;window.NoteMindNotes?.captureInsertion?.();const content=await editor(null,{editing:false});if(content===null||content===undefined)return;if(tab!==activeTab)throw Error('The Notepad changed before the graphic was inserted.');insert(G.block(name,content));}
+ function replace(node,markdown){if(!node.isConnected||!rich.contains(node))throw Error('The graphic is no longer in this Notepad.');const next=element(markdown);if(!next)return null;node.replaceWith(next);changed();return next;}
+ function select(range){const selection=getSelection();selection.removeAllRanges();selection.addRange(range);}
+ // The editor dialog takes the selection; closing it puts the caret back in the text, after the graphic when it changed.
+ async function edit(node){const kind=G.kindOf(node.getAttribute('data-graphic')),editor=kind&&editors[kind.name];if(!editor)return;const tab=activeTab;const selection=getSelection(),saved=selection.rangeCount&&rich.contains(selection.anchorNode)?selection.getRangeAt(0).cloneRange():null;
+  let content;try{content=await editor(sourceOf(node),{editing:true});}finally{if(content===null||content===undefined){if(tab===activeTab&&visual){rich.focus({preventScroll:true});if(saved&&rich.contains(saved.startContainer))select(saved);else if(node.isConnected)caretAfter(node);}}}
+  if(content===null||content===undefined)return;if(tab!==activeTab)throw Error('The Notepad changed before the graphic was saved.');const next=replace(node,G.block(G.infoOf(node),content,node.getAttribute('data-fence')));rich.focus({preventScroll:true});caretAfter(next||node);}
+ // A modal dialog resets the Markdown editor's caret, so the insertion point is kept and put back first.
+ async function create(name){const editor=editors[name];if(!editor)return;const tab=activeTab;window.NoteMindNotes?.captureInsertion?.();const text=source.value,start=source.selectionStart,end=source.selectionEnd;const content=await editor(null,{editing:false});if(content===null||content===undefined){if(!visual&&tab===activeTab){source.focus();if(source.value===text)source.setSelectionRange(start,end);}return;}if(tab!==activeTab)throw Error('The Notepad changed before the graphic was inserted.');if(!visual){if(source.value===text)source.setSelectionRange(start,end);else source.setSelectionRange(source.value.length,source.value.length);}insert(G.block(name,content));}
 
  const fileName=node=>{const kind=G.kindOf(node.getAttribute('data-graphic'));let title='';try{title=kind.parse(sourceOf(node)).title||'';}catch{}return (title||kind.label).replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').trim().slice(0,80)||kind.label;};
  const svgOf=node=>G.svgFile(node.getAttribute('data-graphic'),sourceOf(node),{theme:'auto'});
@@ -36,6 +40,21 @@
   {label:'Copy as SVG',run:()=>{const svg=svgOf(node);return copyText(svg,svg);}},
   {label:'Save as SVG…',run:()=>window.notemind.exportImage(utf8Base64(svgOf(node)),'svg',fileName(node))},
   {label:'Copy as Markdown',run:()=>copyText(markdownOf(node))}];}
+
+ // Backspace at the start of the block after a graphic, or Delete at the end of the block before one, selects the
+ // graphic instead of joining the text around it; a second Backspace or Delete removes only the graphic, as one Undo step.
+ const sideOf=(range,block,atEnd)=>{const edge=document.createRange();edge.selectNodeContents(block);edge.collapse(!atEnd);const probe=document.createRange();if(atEnd){probe.setStart(range.endContainer,range.endOffset);probe.setEnd(edge.endContainer,edge.endOffset);}else{probe.setStart(edge.startContainer,edge.startOffset);probe.setEnd(range.startContainer,range.startOffset);}return !probe.toString().replace(/[\u200b\ufeff]/g,'').length&&!probe.cloneContents().querySelector?.('img,input,.notemind-graphic');};
+ const topBlock=node=>{while(node&&node.parentNode!==rich)node=node.parentNode;return node;};
+ const selectedGraphic=selection=>{if(!selection.rangeCount||selection.isCollapsed)return null;const range=selection.getRangeAt(0);if(range.startContainer!==rich||range.endContainer!==rich||range.endOffset!==range.startOffset+1)return null;const node=rich.childNodes[range.startOffset];return node?.nodeType===1&&node.matches('.notemind-graphic[data-graphic]')?node:null;};
+ rich.addEventListener('keydown',event=>{
+  if(!visual||event.defaultPrevented||event.isComposing||(event.key!=='Backspace'&&event.key!=='Delete')||event.shiftKey||event.ctrlKey||event.metaKey||event.altKey)return;
+  const selection=getSelection(),chosen=selectedGraphic(selection);
+  if(chosen){event.preventDefault();const run=()=>{const range=document.createRange();const after=chosen.nextElementSibling,before=chosen.previousElementSibling;chosen.remove();if(after){range.selectNodeContents(after);range.collapse(true);}else if(before){range.selectNodeContents(before);range.collapse(false);}else{const line=document.createElement('p');line.append(document.createElement('br'));rich.append(line);range.setStart(line,0);range.collapse(true);}select(range);changed();};window.NoteMindHistory?.transaction?window.NoteMindHistory.transaction(run):run();return;}
+  if(!selection.rangeCount||!selection.isCollapsed)return;const range=selection.getRangeAt(0),block=topBlock(range.startContainer);if(!block||block.nodeType!==1)return;
+  const back=event.key==='Backspace',neighbour=back?block.previousElementSibling:block.nextElementSibling;
+  if(!neighbour?.matches?.('.notemind-graphic[data-graphic]')||!sideOf(range,block,!back))return;
+  event.preventDefault();const target=document.createRange();target.selectNode(neighbour);select(target);
+ },true);
 
  rich.addEventListener('dblclick',event=>{const node=blockAt(event.target);if(!node||!visual)return;event.preventDefault();edit(node).catch(error=>alert(error.message));});
  // Captured before the editor's own menu, which would offer text formatting here.
@@ -53,6 +72,7 @@
   const scale=el('select',{title:'Even spacing, or spacing proportional to the dates'},el('option',{value:'even'},'Even'),el('option',{value:'time'},'By date'));scale.value=model.scale;
   const today=el('input',{type:'checkbox',checked:!!model.today,title:'Draw a dashed line at today’s date'});
   const body=el('tbody'),problems=el('p',{class:'graphic-problems',role:'alert'}),preview=el('div',{class:'graphic-preview','aria-label':'Preview'});
+  const ignored=T.ignored(model),kept=el('p',{class:'graphic-kept',hidden:!ignored.length,title:ignored.map(problem=>String(problem.text).trim()).join('\n')},ignored.length===1?'1 line NoteMind could not read is kept in the file as written.':ignored.length+' lines NoteMind could not read are kept in the file as written.');
   const save=el('button',{type:'button',class:'default',title:editing?'Save this timeline':'Insert this timeline'},editing?'Save':'Insert'),cancel=el('button',{type:'button',title:'Close without changes'},'Cancel');
   const add=el('button',{type:'button',class:'graphic-add',title:'Add a row dated today'},'+ Add Row');
   const dialog=el('dialog',{class:'shell-dialog graphic-dialog timeline-dialog','aria-label':editing?'Edit Timeline':'Insert Timeline'},
@@ -60,9 +80,10 @@
    el('div',{class:'graphic-settings'},el('label',{class:'graphic-title'},'Title',title),el('label',{},'Layout',layout),el('label',{},'Spacing',scale),el('label',{class:'graphic-toggle'},today,'Today marker')),
    el('div',{class:'graphic-rows'},el('table',{},el('thead',{},el('tr',{},el('th',{'aria-label':'Order'}),el('th',{},'Date'),el('th',{},'Title'),el('th',{},'Note'),el('th',{},'Colour'),el('th',{'aria-label':'Row actions'}))),body)),
    el('div',{class:'graphic-row-actions'},add,problems),
+   kept,
    preview,
    el('div',{class:'dialog-actions'},el('span',{class:'grow'}),cancel,save));
-  const blank=row=>!String(row.date).trim()&&!String(row.title).trim()&&!String(row.note).trim();
+  const blank=row=>!String(row.date).trim()&&!String(row.title).trim()&&!String(row.note).trim()&&!row.raw?.length&&!row.extra?.length&&!row.comment;
   const current=()=>({...model,title:title.value,layout:layout.value,scale:scale.value,today:today.checked,entries:rows.filter(row=>!blank(row)).map(row=>({...row,date:String(row.date).trim()}))});
   function validate(){const bad=[];rows.forEach((row,i)=>{const input=body.children[i]?.querySelector('.graphic-date');if(!input)return;const ok=blank(row)||T.validDate(row.date);input.classList.toggle('invalid',!ok);input.setAttribute('aria-invalid',String(!ok));input.title=ok?DATE_HELP:'Not a date. '+DATE_HELP;if(!ok)bad.push(i+1);});problems.textContent=bad.length?(bad.length===1?'Row '+bad[0]:'Rows '+bad.join(', '))+': '+DATE_HELP+'.':'';save.disabled=bad.length>0;return !bad.length;}
   function refresh(){validate();try{preview.innerHTML=T.render(current(),{theme:'auto'}).svg;}catch(error){preview.textContent=error.message;}}
@@ -90,7 +111,8 @@
   add.onclick=()=>{rows.push({date:now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate()),title:'',note:'',color:'',icon:'',extra:[]});draw();body.lastElementChild?.querySelectorAll('input')[1]?.focus();};
   for(const control of [title,layout,scale,today])control.addEventListener(control.tagName==='INPUT'&&control.type==='text'?'input':'change',refresh);
   let result=null;
-  save.onclick=()=>{if(!validate())return;result=T.serialize(current());dialog.close();};
+  // Saving without a change leaves the block exactly as written.
+  save.onclick=()=>{if(!validate())return;const next=current();result=content!==null&&T.unchanged(next,content)?null:T.serialize(next);dialog.close();};
   cancel.onclick=()=>dialog.close();
   dialog.addEventListener('cancel',()=>{result=null;});
   dialog.addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();save.click();}});
@@ -99,5 +121,5 @@
  });}
  editors.timeline=timelineEditor;
 
- window.NoteMindGraphicBlocks={editors,edit,create,insert,replace,items,svgOf,markdownOf};
+ window.NoteMindGraphicBlocks={editors,edit,create,insert,replace,items,svgOf,markdownOf,timelineEditor};
 })();

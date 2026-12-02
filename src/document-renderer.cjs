@@ -15,7 +15,9 @@ md.core.ruler.after('inline','tasks',state=>{for(let i=0;i<state.tokens.length;i
 md.renderer.rules.task_check=(tokens,index)=>'<input type="checkbox" aria-label="Complete task"'+(tokens[index].meta.checked?' checked':'')+' contenteditable="false"> ';
 // A fence naming a graphic kind (```timeline) renders as that graphic; its source is kept for saving.
 const fenceRule=md.renderer.rules.fence;
-md.renderer.rules.fence=(tokens,index,options,env,self)=>{const t=tokens[index],kind=graphics.kindOf(t.info);return kind?graphics.html(kind,t.content,t.markup,{theme:env.graphicTheme}):fenceRule(tokens,index,options,env,self);};
+// An unclosed graphic fence stays ordinary code, so it never hides the rest of the note.
+md.core.ruler.push('notemind_graphic_fences',state=>{for(const t of state.tokens)if(t.type==='fence'&&graphics.kindOf(t.info)&&!graphics.closed(t,state.src))t.meta={...t.meta,unclosedGraphic:true};});
+md.renderer.rules.fence=(tokens,index,options,env,self)=>{const t=tokens[index],kind=!t.meta?.unclosedGraphic&&graphics.kindOf(t.info);return kind?graphics.html(kind,t.content,t.markup,{theme:env.graphicTheme,maxWidth:env.graphicMaxWidth},t.info):fenceRule(tokens,index,options,env,self);};
 // Markdown normalizes destinations; storage keeps the exact owned filename.
 function resolveAssetName(name,...owners){
  if(typeof name!=='string')return null;
@@ -50,6 +52,6 @@ td.addRule('tables',{filter:'table',replacement:(_,node)=>{const rows=Array.from
 const linkOpen=md.renderer.rules.link_open || ((tokens,i,opts,env,self)=>self.renderToken(tokens,i,opts));
 md.renderer.rules.link_open=(tokens,i,opts,env,self)=>{const t=tokens[i],given=t.attrGet('href'),href=resolveAssetName(given,env.assets,env.metadataAttachments?env.meta?.attachments:null)||given;if((Object.hasOwn(env.assets||{},href)&&env.assets[href]||env.metadataAttachments&&Object.hasOwn(env.meta?.attachments||{},href)&&env.meta.attachments[href])&&!mime(href)){const info=env.meta?.attachments?.[href]||{},title=info.title || tokens[i+1]?.content || href.split('/').pop();t.attrSet('data-attachment',href);t.attrSet('data-title',title);t.attrSet('contenteditable','false');t.attrSet('class','attachment-card');const thumbName=resolveAssetName(info.thumbnail,env.assets),thumb=thumbName!==null&&env.assets[thumbName],thumbUrl=thumb&&(env.imageUrl?env.imageUrl(thumbName,thumb,'image/png'):'data:image/png;base64,'+thumb),size=thumb&&env.imageSize?.(thumbName,thumb,'image/png'),dimensions=size?' width="'+size.width+'" height="'+size.height+'"':'';return linkOpen(tokens,i,opts,env,self)+(thumb?'<img alt="PDF preview" data-asset="'+md.utils.escapeHtml(thumbName)+'" src="'+md.utils.escapeHtml(thumbUrl)+'"'+dimensions+(env.imageUrl?' loading="lazy" decoding="async"':'')+'>':'')+'<span class="attachment-label">'+(info.pages?md.utils.escapeHtml(String(info.pages))+' pages · ':'');}return linkOpen(tokens,i,opts,env,self);};
 md.renderer.rules.link_close=(tokens,i,opts,env,self)=>{let depth=1,open;for(let j=i-1;j>=0;j--){if(tokens[j].type==='link_close')depth++;if(tokens[j].type==='link_open'&&!--depth){open=tokens[j];break;}}return (open?.attrGet('data-attachment')?'</span>':'')+'</a>';};
-function render(text,assets={},meta={},imageUrl,imageSize,{metadataAttachments=false,graphicTheme}={}){return md.render(text,{assets,meta,imageUrl,imageSize,metadataAttachments,graphicTheme});}
+function render(text,assets={},meta={},imageUrl,imageSize,{metadataAttachments=false,graphicTheme,graphicMaxWidth}={}){return md.render(text,{assets,meta,imageUrl,imageSize,metadataAttachments,graphicTheme,graphicMaxWidth});}
 function toMarkdown(html){return td.turndown(html);}
 module.exports={render,toMarkdown,md,mime,imageDimensions,imageWidth,syntax,resolveAssetName,graphics};

@@ -36,7 +36,7 @@
   let node=root.firstChild;
   while(node){
    if(node.nodeType===3){for(let at=0;at<node.length;at+=8192)yield node.substringData(at,8192);}
-   const skip=node.nodeType===1&&node.matches('.missing-image,[data-editor-control],.heading-folded,.notemind-graphic style,.notemind-graphic title,.notemind-graphic desc');
+   const skip=node.nodeType===1&&node.matches('.missing-image,[data-editor-control],.heading-folded,.notemind-graphic style,.notemind-graphic title,.notemind-graphic desc,.notemind-graphic-problems');
    if(!skip&&node.firstChild){node=node.firstChild;yield null;continue;}
    while(node!==root&&!node.nextSibling)node=node.parentNode;
    node=node===root?null:node.nextSibling;yield null;
