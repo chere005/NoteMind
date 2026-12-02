@@ -217,6 +217,30 @@ app.on('browser-window-created', (_, w) => {
       await js(`(()=>{const f=document.querySelector('.timeline-dialog .graphic-width');f.value='';f.dispatchEvent(new Event('input'));document.querySelector('.timeline-dialog button.default').click();})()`);
       await pause(250);
       check(!/\nwidth:/.test(await text()), 'an empty Width field saves automatic width: ' + JSON.stringify(await text()));
+      // A wide timeline (data-wide, scrolls sideways) is shown at the editor's width while selected, so the handle is
+      // on screen unscrolled and dragging it left saves a width smaller than the column; unselecting restores it.
+      const wide = 'Intro\n\n```timeline\nlayout: horizontal\n' + Array.from({length: 20}, (_, i) => '- ' + (2000 + i) + ': Entry ' + i + '\n').join('') + '```\n\nAfter';
+      await open(wide);
+      check(await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await svgWidth() > 1500, 'the wide timeline is drawn at full size: ' + await svgWidth());
+      r = await rect('.notemind-graphic svg');
+      await click(r.x + 100, r.y + r.h / 2);
+      const wideColumn = await js(`rich.querySelector('.notemind-graphic').clientWidth`);
+      h = await rect('.graphic-selection .picture-resize-handle'); hx = h.x + h.w / 2; hy = h.y + h.h / 2;
+      check(Math.abs(await svgWidth() - wideColumn) < 2 && await js(`document.elementFromPoint(${hx},${hy})?.classList.contains('picture-resize-handle')`), 'a selected wide timeline fits the editor and its handle can be pressed: ' + hx + ' / ' + wideColumn);
+      await press(hx, hy);
+      for (let step = 1; step <= 5; step++) await moveHeld(hx - step * 40, hy);
+      await release(hx - 200, hy);
+      const wideSaved = Number((await text()).match(/\nwidth: (\d+)\n/)?.[1]);
+      check(wideSaved > 0 && wideSaved < wideColumn && Math.abs(wideSaved - Math.round(wideColumn - 200)) <= 3 && Math.abs(await svgWidth() - wideSaved) < 2, 'dragging a wide timeline smaller saves less than the column: ' + wideSaved + ' / ' + wideColumn);
+      await key('z', ['meta']);
+      await pause(250);
+      check(await text() === wide, 'one Undo restores the wide timeline: ' + JSON.stringify(await text()));
+      r = await rect('.notemind-graphic svg');
+      await click(r.x + 100, r.y + r.h / 2);
+      check(!await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`), 'selecting drops data-wide');
+      const after = await rect('#rich p:last-of-type');
+      await click(after.x + 5, after.y + after.h / 2);
+      check(await js(`rich.querySelector('.notemind-graphic').hasAttribute('data-wide')`) && await svgWidth() > 1500 && await js(`document.querySelector('.graphic-selection').hidden`) && await text() === wide, 'unselecting restores the wide size, the source unchanged');
       cdp.detach();
 
       // Pictures of the rendered timeline in both appearances.

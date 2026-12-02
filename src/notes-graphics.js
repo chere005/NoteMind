@@ -98,9 +98,13 @@
  const box=el('div',{class:'picture-selection graphic-selection',hidden:true},el('button',{type:'button',class:'picture-resize-handle','aria-label':'Drag to resize graphic',title:'Drag to resize the graphic while keeping its proportions'}));
  document.body.append(box);
  const handle=box.firstChild;
- let chosen=null,owner=null,drag=null;
+ let chosen=null,owner=null,drag=null,unwide=null;
  const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>place()):null;
- function unchoose(){if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);chosen=null;owner=null;observer?.disconnect();box.hidden=true;}
+ // A wide graphic (data-wide: drawn at full size and scrolled sideways) is shown at the editor's width while it is
+ // selected, so its box and handle are on screen and a drag starts from the size the reader sees; unselecting puts
+ // it back unless a width was written (that re-renders the block without data-wide).
+ function rewide(){if(unwide?.isConnected)unwide.setAttribute('data-wide','');unwide=null;}
+ function unchoose(){if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);rewide();chosen=null;owner=null;observer?.disconnect();box.hidden=true;}
  function place(){
   if(!chosen)return;if(!chosen.isConnected||owner!==activeTab||!visual){unchoose();return;}
   const svg=svgIn(chosen),r=(svg||chosen).getBoundingClientRect();if(!r.width||!r.height){box.hidden=true;return;}
@@ -110,7 +114,7 @@
   const top=Math.max(frame.top,editor.top),bottom=Math.min(frame.bottom,editor.bottom),left=Math.max(frame.left,editor.left),right=Math.min(frame.right,editor.right);
   box.style.clipPath=`inset(${top-r.top-8}px ${r.right-right-8}px ${r.bottom-bottom-8}px ${left-r.left-8}px)`;
  }
- function choose(node){observer?.disconnect();observer?.observe(node);chosen=node;owner=activeTab;place();}
+ function choose(node){if(unwide!==node)rewide();if(node.hasAttribute('data-wide')){node.removeAttribute('data-wide');unwide=node;}observer?.disconnect();observer?.observe(node);chosen=node;owner=activeTab;place();}
  rich.addEventListener('click',event=>{const node=visual&&blockAt(event.target);if(!node){if(chosen)unchoose();return;}choose(node);});
  document.addEventListener('pointerdown',event=>{if(chosen&&!box.contains(event.target)&&!chosen.contains(event.target))unchoose();},true);
  window.addEventListener('scroll',place,true);window.addEventListener('resize',place);
@@ -122,9 +126,7 @@
   const node=chosen,svg=svgIn(node);if(!svg)return;
   const r=svg.getBoundingClientRect(),zoom=Number(getComputedStyle(rich).zoom)||1;if(!(r.width>0&&r.height>0))return;
   try{handle.setPointerCapture(event.pointerId);}catch{return;}
-  drag={pointerId:event.pointerId,node,svg,tab:owner,source:sourceOf(node),x:event.clientX,y:event.clientY,width:r.width/zoom,zoom,ratio:r.width/r.height,wide:node.hasAttribute('data-wide'),style:svg.getAttribute('style'),next:null};
-  // While dragging, the drawing has the size it will have: never wider than the editor.
-  node.removeAttribute('data-wide');
+  drag={pointerId:event.pointerId,node,svg,tab:owner,source:sourceOf(node),x:event.clientX,y:event.clientY,width:r.width/zoom,zoom,ratio:r.width/r.height,style:svg.getAttribute('style'),next:null};
   window.addEventListener('keydown',escape,true);
  };
  function resize(event){
@@ -144,7 +146,6 @@
   drag=null;window.removeEventListener('keydown',escape,true);
   if(handle.hasPointerCapture?.(current.pointerId))try{handle.releasePointerCapture(current.pointerId);}catch{}
   if(current.style===null)current.svg.removeAttribute('style');else current.svg.setAttribute('style',current.style);
-  if(current.wide)current.node.setAttribute('data-wide','');
   try{if(commit)setWidth(current.node,current.next);}catch(error){alert(error.message);}
   place();
  }

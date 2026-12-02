@@ -210,7 +210,7 @@ const attrs=svg=>{const at=svg.indexOf('<svg'),tag=svg.slice(at,svg.indexOf('>',
 test('width: N is read from the header, clamped, and an invalid value is kept as unread text',()=>{
  assert.equal(G.widthOf(T,'width: 480\n- 2025: A\n'),480);
  assert.equal(G.widthOf(T,'title: X\nWidth: 480 # mine\n- 2025: A\n'),480,'any key case, with a comment');
- assert.equal(G.widthOf(T,'width: 12\n'),G.WIDTH_MIN);assert.equal(G.widthOf(T,'width: 99999\n'),G.WIDTH_MAX);
+ assert.equal(G.widthOf(T,'width: 12\n'),G.WIDTH_MIN);assert.equal(G.widthOf(T,'width: 99999\n'),G.WIDTH_MAX);assert.equal(G.widthOf(T,'width: 1234567890\n'),G.WIDTH_MAX);assert.equal(G.widthOf(T,'width: '+'9'.repeat(400)+'\n'),G.WIDTH_MAX,'any whole number clamps');assert.deepEqual(G.unread(T,'width: 1234567890\n- 2025: A\n'),[]);
  assert.equal(G.widthOf(T,'- 2025: A\nwidth: 480\n'),null,'only the header counts');
  assert.equal(G.widthOf(T,'- 2025: A\n  width: 480\n'),null,'an entry key is not the block width');
  assert.equal(G.widthOf(T,'- 2025: A\n'),null);

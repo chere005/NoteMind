@@ -44,7 +44,7 @@ function widthLine(kind, content) {
  }
  return null;
 }
-const readWidth = value => /^\d{1,9}$/.test(value) ? Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, Number(value))) : null;
+const readWidth = value => /^\d+$/.test(value) ? Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, Number(value))) : null;
 // The saved width, or null for the drawing's natural width.
 function widthOf(kind, content) { const found = kind && widthLine(kind, content); return found ? readWidth(found.value) : null; }
 // The source with its width set to `width`, or removed for null. Only the width line changes; a new one goes after
