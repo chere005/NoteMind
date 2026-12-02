@@ -127,7 +127,9 @@ const closeFlush=new(require('./close-flush-watchdog.cjs').CloseFlushWatchdog)({
 app.on('will-quit',()=>closeFlush.dispose());
 // Command-Q asks Electron to close every window, including document workers.
 // Start with the workspace so its save can still use those workers.
+let quitting=false;
 app.on('before-quit',event=>{
+ quitting=true;
  if(!win||win.isDestroyed()||win.confirmedClose)return;
  event.preventDefault();
  if(!closeFlush.pending)win.close();
@@ -274,7 +276,11 @@ if (instance&&!closeOnly) app.whenReady().then(() => {
 
   win.on('close', event => {
 
-    if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify(win.getNormalBounds()));}catch{}stopPython();return;}
+    if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify(win.getNormalBounds()));}catch{}stopPython();
+      // Closing the last window goes back to the Welcome screen (to switch project); only Quit ends NoteMind.
+      // A separate project window (--workspace) is one of several, so it still closes for good.
+      if(!quitting&&!process.argv.includes('--workspace')){event.preventDefault();win.confirmedClose=false;win.hide();showWelcomeAtStart=true;win.webContents.reload();}
+      return;}
 
     event.preventDefault(); if (closeFlush.pending) return;
 
@@ -287,6 +293,8 @@ if (instance&&!closeOnly) app.whenReady().then(() => {
 });
 
 
+// The Dock icon brings back the Welcome screen while the workspace window is hidden.
+app.on('activate',()=>{if(win&&!win.isDestroyed()&&!win.isVisible())welcome.show();});
 app.on('window-all-closed', () => { globalShortcut.unregisterAll();pen?.dispose(); app.quit(); });
 
 ipcMain.handle('dirty', (event,value,canDelete) => {const window=BrowserWindow.fromWebContents(event.sender);if(!window)return;window.isDirty=value;if(typeof canDelete==='boolean'){window.canDelete=canDelete;if(window===win){const item=Menu.getApplicationMenu()?.getMenuItemById('delete-note');if(item)item.enabled=canDelete;}}});
