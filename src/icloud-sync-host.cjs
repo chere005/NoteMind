@@ -285,6 +285,8 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
     if(next!==url){links[url]=next;mapping[url]=next;}
    }
    if(Object.keys(links).length){const next=markdown.rewriteAll(text,links);if(next!==text){out=Buffer.from(next,'utf8');rewritten=true;}}
+   // PDF ink pages and drawing strokes are named inside {…} attributes (FORMAT.md), which link rewriting does not reach.
+   if(Object.keys(mapping).length){const next=markdown.remapAttributes(textOf(out),mapping);if(next!==null){out=Buffer.from(next,'utf8');rewritten=true;}}
   }
   if(meta){
    const name=path.basename(abs(target));

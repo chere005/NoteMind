@@ -3,11 +3,22 @@
 // In memory a document stays {text, meta}: `parse` lifts the metadata out of the file text, `serialize` puts it back.
 // Both directions skip the same regions (fenced and indented code, code spans), so a round trip is exact.
 'use strict';
-const KNOWN=['id','tags','pinned','collapsed','quickReference'];
+// NoteMind's identity key is namespaced: a bare `id` belongs to the person (Jekyll, Hugo, Zettelkasten) and is kept verbatim.
+const ID_KEY='notemind-id';
+const KNOWN=[ID_KEY,'tags','pinned','collapsed','quickReference'];
 const USER_KEYS=['tags','pinned','collapsed','quickReference','frontMatter','imageWidths','graphicsPanes'];
+// The cache (manifest.meta, notemind.json) of a Notepad written in this format carries this marker. Without it the
+// document.md is an older NoteMind's plain body: nothing in it is read as metadata (FORMAT.md).
+const MARKER='markdownMetadata';
+const encodeUrl=require('mdurl').encode;
+// The library's tag rule (notes-store.cjs): trimmed, no leading '#', at most 60 characters each and 100 in all.
+const normalizeTags=list=>[...new Set((Array.isArray(list)?list:[]).map(tag=>String(tag).trim().replace(/^#/,'').slice(0,60)).filter(Boolean))].slice(0,100);
+const unescapeLabel=label=>String(label).replace(/\\([!-/:-@[-`{-~])/g,'$1');
+const escapeLabel=title=>String(title).replace(/[\\[\]]/g,'\\$&');
 const MIN_WIDTH=16,MAX_WIDTH=8192;
 const has=(object,key)=>!!object&&Object.prototype.hasOwnProperty.call(object,key);
 const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
+const sameJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const imageWidth=value=>Number.isInteger(value)&&value>=MIN_WIDTH&&value<=MAX_WIDTH?value:null;
 const decode=value=>{try{return decodeURIComponent(value);}catch{return value;}};
 
@@ -23,7 +34,8 @@ function frontMatterBlock(source){
   if(line.trimEnd()==='---'||line.trimEnd()==='...'){
    const inner=rows.slice(1,i).map(row=>row.text);
    if(!validInner(inner))return null;
-   return {inner,end:rows[i].end===source.length&&!source.endsWith('\n')?source.length:rows[i].end};
+   // `raw` keeps the block's own line endings, so a CRLF file writes its front matter back with CRLF.
+   return {inner,raw:i>1?source.slice(rows[0].end,rows[i].start).replace(/\r?\n$/,''):'',end:rows[i].end===source.length&&!source.endsWith('\n')?source.length:rows[i].end};
   }
  }
  return null;
@@ -79,7 +91,7 @@ function knownValue(entry){
  if(entry.lines.length>1&&entry.lines.slice(1).some(line=>line.trim()))return null;
  const parsed=scalar(entry.value);if(!parsed.ok||parsed.value===null)return null;
  if(entry.key==='pinned'){const word=String(parsed.value).toLowerCase();if(parsed.plain&&['true','yes','on'].includes(word))return {value:true};if(parsed.plain&&['false','no','off'].includes(word))return {value:false};return null;}
- if(entry.key==='id'){const id=String(parsed.value);return id?{value:id}:null;}
+ if(entry.key===ID_KEY){const id=String(parsed.value);return id?{value:id}:null;}
  if(entry.key==='quickReference'){const value=parsed.plain&&/^-?\d+(?:\.\d+)?$/.test(parsed.value)?Number(parsed.value):parsed.value;return {value};}
  return null;
 }
@@ -91,7 +103,7 @@ function quote(value){
 }
 const flow=list=>'['+list.map(quote).join(', ')+']';
 function frontMatterLines(key,value){
- if(key==='id')return ['id: '+quote(value)];
+ if(key===ID_KEY)return [ID_KEY+': '+quote(value)];
  if(key==='tags')return ['tags: '+flow(value)];
  if(key==='pinned')return ['pinned: true'];
  if(key==='collapsed')return ['collapsed: '+flow(value)];
@@ -134,9 +146,15 @@ function imageAttributes(content){
  return out;
 }
 function linkAttributes(content){
- const tokens=parseAttributes(content);if(!tokens||tokens.length!==1||tokens[0].type!=='pair'||tokens[0].name!=='ink')return null;
- let reference;try{reference=JSON.parse(tokens[0].value);}catch{return null;}
- return reference&&typeof reference==='object'&&!Array.isArray(reference)?{reference}:null;
+ const tokens=parseAttributes(content);if(!tokens||!tokens.length)return null;
+ const out={};
+ for(const token of tokens){
+  if(token.type!=='pair'||Object.hasOwn(out,token.name==='ink'?'reference':token.name))return null;
+  if(token.name==='ink'){let reference;try{reference=JSON.parse(token.value);}catch{return null;}if(!reference||typeof reference!=='object'||Array.isArray(reference))return null;out.reference=reference;}
+  else if(token.name==='title'){if(!token.value)return null;out.title=token.value;}
+  else return null;
+ }
+ return out;
 }
 const attributeValue=value=>/^[\w./%+-]+$/.test(value)?value:'"'+String(value).replace(/[\\"]/g,'\\$&')+'"';
 function attributeBlock(at,source,image){
@@ -162,8 +180,21 @@ function destination(s,i){
  if(s[at]!==')')return null;
  return {dest:dest.replace(/\\([!-/:-@[-`{-~])/g,'$1'),end:at+1};
 }
+// Reference definitions (`[p]: assets/p.png`) outside code, keyed as CommonMark matches them.
+const refKey=label=>String(label).trim().replace(/\s+/g,' ').toLowerCase();
+function definitions(body){
+ const out=new Map();let open=null;
+ for(const row of lines(body)){
+  const line=row.text;
+  if(open){const match=line.match(/^[ \t>]*(`{3,}|~{3,})[ \t]*$/);if(match&&match[1][0]===open[0]&&match[1].length>=open.length)open=null;continue;}
+  const start=line.match(fence);if(start){open=start[1];continue;}
+  const match=line.match(/^ {0,3}\[((?:[^\]\\\n]|\\.)+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))/);
+  if(match&&!out.has(refKey(match[1])))out.set(refKey(match[1]),(match[2]??match[3]).replace(/\\([!-/:-@[-`{-~])/g,'$1'));
+ }
+ return out;
+}
 // visit({image,dest,label}) → {attributes}: string to place after ')' when writing; reading gets {found} with attributes.
-function scanInline(s,mode,visit,added){
+function scanInline(s,mode,visit,added,context){
  let out='',i=0;
  while(i<s.length){
   const c=s[i];
@@ -172,27 +203,29 @@ function scanInline(s,mode,visit,added){
   const image=c==='!'&&s[i+1]==='[';
   if(image||c==='['){
    const open=image?i+1:i,close=closeBracket(s,open);
-   if(close>0&&s[close+1]==='('){
-    const target=destination(s,close+1);
-    if(target){
-     const label=s.slice(open+1,close),inner=image?label:scanInline(label,mode,visit,added);
-     out+=s.slice(i,open+1)+inner+s.slice(close,target.end);i=target.end;
-     const extra=handleAttributes();if(extra&&added)added.push(extra);out+=extra;continue;
-     function handleAttributes(){
-      let text='';
-      if(mode==='read'){
-       const block=attributeBlock(i,s,image);
-       visit({image,dest:target.dest,label,attributes:block?.attributes||null});
-       if(block)i+=block.length;
-      }else{
-       text+=visit({image,dest:target.dest,label})||'';
-      }
-      // A literal {…} that would read as metadata is written as \{…} and read back as {…}.
-      if(mode==='read'&&s[i]==='\\'&&attributeBlock(i+1,s,image)){i++;}
-      else if(mode==='write'&&attributeBlock(i,s,image))text+='\\';
-      return text;
-     }
+   let target=null;
+   if(close>0&&s[close+1]==='('){const found=destination(s,close+1);if(found)target={...found,inline:true};}
+   // Reference-style pictures (`![a][p]`, `![p][]`, `![p]`) carry their attributes after the reference.
+   else if(close>0&&image&&context.defs.size){
+    let ref=s.slice(open+1,close),end=close+1;
+    if(s[close+1]==='['){const shut=s.indexOf(']',close+2);if(shut<0||/[[\n]/.test(s.slice(close+2,shut)))ref=null;else{if(shut>close+2)ref=s.slice(close+2,shut);end=shut+1;}}
+    if(ref!==null&&context.defs.has(refKey(ref)))target={dest:context.defs.get(refKey(ref)),end};
+   }
+   if(target){
+    const label=s.slice(open+1,close),inner=image||!target.inline?label:scanInline(label,mode,visit,added,context);
+    out+=s.slice(i,open+1)+inner+s.slice(close,target.end);i=target.end;
+    let extra='';
+    if(mode==='read'){
+     const block=context.attributes?attributeBlock(i,s,image):null;
+     visit({image,dest:target.dest,label,attributes:block?.attributes||null});
+     if(block)i+=block.length;
+     // A literal {…} that would read as metadata is written as \{…} and read back as {…}.
+     else if(context.attributes&&s[i]==='\\'&&attributeBlock(i+1,s,image))i++;
+    }else{
+     extra=visit({image,dest:target.dest,label})||'';
+     if(attributeBlock(i,s,image))extra+='\\';
     }
+    if(extra&&added)added.push(extra);out+=extra;continue;
    }
   }
   out+=c;i++;
@@ -200,10 +233,10 @@ function scanInline(s,mode,visit,added){
  return out;
 }
 const fence=/^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?[ \t]*(`{3,}|~{3,})/,listItem=/^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/,indent=/^(?: {4}|\t)/;
-function scanBody(body,mode,visit,added){
+function scanBody(body,mode,visit,added,{attributes=true}={}){
  // Fenced code and indented code pass through untouched; everything else is scanned a paragraph at a time.
- let out='',chunk='',open=null,code=false,list=false,blank=true;
- const flush=()=>{if(chunk){out+=scanInline(chunk,mode,visit,added);chunk='';}};
+ let out='',chunk='',open=null,code=false,list=false,blank=true;const context={attributes,defs:definitions(body)};
+ const flush=()=>{if(chunk){out+=scanInline(chunk,mode,visit,added,context);chunk='';}};
  for(const row of lines(body)){
   const raw=body.slice(row.start,row.end),line=row.text;
   if(open){out+=raw;const match=line.match(/^[ \t>]*(`{3,}|~{3,})[ \t]*$/);if(match&&match[1][0]===open[0]&&match[1].length>=open.length)open=null;continue;}
@@ -220,28 +253,34 @@ function scanBody(body,mode,visit,added){
 }
 
 // ---------- Public API ----------
+// The forms one link target can take as a key: markdown-it's normalized URL (a Markdown Notepad's asset keys), as written, decoded.
+function aliases(dest){const out=[];for(const form of [encodeUrl(dest),dest,decode(dest)])if(!out.includes(form))out.push(form);return out;}
 function keyFor(dest,names){
- const decoded=decode(dest);
- if(names){if(names.has(dest))return dest;if(names.has(decoded))return decoded;}
- return names?decoded:dest;
+ if(names){for(const form of [dest,encodeUrl(dest),decode(dest)])if(names.has(form))return form;return decode(dest);}
+ return dest;
 }
 // File text → {text, meta, id}. `meta` holds only what the Markdown declares; `assetNames` maps link targets to asset keys.
-function parse(source,{assetNames}={}){
+// `frontMatter: false` / `attributes: false` read an older NoteMind's document.md, whose whole text is the body.
+function parse(source,{assetNames,frontMatter=true,attributes=true}={}){
  source=String(source??'');
  const names=assetNames?new Set(assetNames):null,meta={};let id,body=source;
- const block=frontMatterBlock(source.replace(/^﻿/,''));
+ const bom=source.startsWith('﻿'),bare=bom?source.slice(1):source,block=frontMatter?frontMatterBlock(bare):null;
  if(block){
-  body=source.replace(/^﻿/,'').slice(block.end);
-  const list=entries(block.inner),seen=new Set();let unknown=false;
+  // A byte order mark stays at the start of the body, as it does in a file without front matter.
+  body=(bom?'﻿':'')+bare.slice(block.end);
+  const list=entries(block.inner),seen=new Set();
   for(const entry of list){
-   if(entry.key===null){if(entry.lines.some(line=>line.trim()))unknown=true;continue;}
+   if(entry.key===null)continue;
    const known=KNOWN.includes(entry.key)&&!seen.has(entry.key)?knownValue(entry):null;
-   if(!known){unknown=true;continue;}seen.add(entry.key);
-   if(entry.key==='id')id=known.value;
+   if(!known)continue;seen.add(entry.key);
+   if(entry.key===ID_KEY)id=known.value;
    else if(entry.key==='pinned'){if(known.value)meta.pinned=true;else meta.pinned=false;}
    else meta[entry.key]=known.value;
   }
-  if(unknown)meta.frontMatter=block.inner.join('\n');
+  // The block's own lines, so unchanged keys, unknown keys, comments and line endings write back byte for byte. A block
+  // exactly as NoteMind writes it needs no copy; an empty one is kept unless it is only the guard before a body like it.
+  const canonical=[];for(const key of KNOWN){const value=key===ID_KEY?id:meta[key];if(value===undefined)continue;if(key==='pinned'&&value!==true||Array.isArray(value)&&!value.length||key==='tags'&&!sameJson(normalizeTags(value),value)){canonical.push(null);continue;}canonical.push(...frontMatterLines(key,value));}
+  if(block.raw.trim()?canonical.includes(null)||block.raw!==canonical.join('\n'):!frontMatterBlock(bare.slice(block.end)))meta.frontMatter=block.raw;
  }
  const imageWidths={},graphicsPanes={},attachments={};
  const text=scanBody(body,'read',({image,dest,label,attributes})=>{
@@ -249,13 +288,19 @@ function parse(source,{assetNames}={}){
   if(image){
    if(!attributes)return;
    if(attributes.width&&!has(imageWidths,key))imageWidths[key]=attributes.width;
-   if(attributes.drawing&&!has(graphicsPanes,key))graphicsPanes[key]={version:1,...(attributes.inkOnly?{inkOnly:true}:{}),...(typeof attributes.docked==='boolean'?{docked:attributes.docked}:{})};
+   if(attributes.drawing&&!has(graphicsPanes,key)){
+    const pane={version:1,...(attributes.inkOnly?{inkOnly:true}:{}),...(typeof attributes.docked==='boolean'?{docked:attributes.docked}:{})};
+    // NoteMind reads strokes from the picture's name + .json; any other reference is kept as written, never replaced.
+    if(attributes.strokes&&!aliases(dest).some(form=>[attributes.strokes,decode(attributes.strokes)].includes(form+'.json')))pane.strokes=attributes.strokes;
+    graphicsPanes[key]=pane;
+   }
   }else{
    const entry=has(attachments,key)?attachments[key]:(attachments[key]={});
-   if(entry.title===undefined)entry.title=label;
+   if(entry.title===undefined){entry.title=unescapeLabel(label);if(attributes?.title)entry.titleAttribute=attributes.title;}
+   if(names&&names.has(key))entry.asset=true;
    if(attributes?.reference&&!entry.reference)entry.reference=attributes.reference;
   }
- });
+ },null,{attributes});
  if(Object.keys(imageWidths).length)meta.imageWidths=imageWidths;
  if(Object.keys(graphicsPanes).length)meta.graphicsPanes=graphicsPanes;
  return {text,meta,id,links:attachments,frontMatter:!!block};
@@ -263,24 +308,31 @@ function parse(source,{assetNames}={}){
 // The {…} attributes a body gets on saving, and which values found a place.
 function writeBody(text,widths,panes,attachments,added){
  const placed={widths:new Set(),panes:new Set(),references:new Set(),linked:new Set()};
- const lookup=(object,dest)=>has(object,dest)?dest:has(object,decode(dest))?decode(dest):null;
- const body=scanBody(text,'write',({image,dest})=>{
+ // The first form present holds the value; every form present is placed, so an older alias never lingers in the cache.
+ const lookup=(object,dest,done)=>{let found=null;for(const form of aliases(dest))if(has(object,form)){if(found===null)found=form;done?.add(form);}return found;};
+ const body=scanBody(text,'write',({image,dest,label})=>{
   if(image){
-   const paneKey=lookup(panes,dest),widthKey=lookup(widths,dest),pane=paneKey!==null?panes[paneKey]:null,width=widthKey!==null?imageWidth(widths[widthKey]):null;const tokens=[];
-   if(pane&&pane.version===1&&Object.keys(pane).every(key=>['version','inkOnly','docked'].includes(key))){tokens.push('.drawing','strokes='+attributeValue(dest+'.json'));if(typeof pane.docked==='boolean')tokens.push('docked='+pane.docked);if(pane.inkOnly===true)tokens.push('ink-only=true');placed.panes.add(paneKey);}
-   if(width){tokens.push('width='+width);placed.widths.add(widthKey);}
+   const paneKey=lookup(panes,dest),pane=paneKey!==null?panes[paneKey]:null,tokens=[];
+   if(pane&&pane.version===1&&Object.keys(pane).every(key=>['version','inkOnly','docked','strokes'].includes(key))&&(pane.strokes===undefined||typeof pane.strokes==='string'&&pane.strokes)){lookup(panes,dest,placed.panes);tokens.push('.drawing','strokes='+attributeValue(pane.strokes??dest+'.json'));if(typeof pane.docked==='boolean')tokens.push('docked='+pane.docked);if(pane.inkOnly===true)tokens.push('ink-only=true');}
+   const widthKey=lookup(widths,dest),width=widthKey!==null?imageWidth(widths[widthKey]):null;
+   if(width){tokens.push('width='+width);lookup(widths,dest,placed.widths);}
    return tokens.length?'{'+tokens.join(' ')+'}':'';
   }
-  const key=lookup(attachments,dest);if(key===null)return '';placed.linked.add(key);
-  const reference=attachments[key]?.reference;
-  if(reference&&typeof reference==='object'){placed.references.add(key);return "{ink='"+JSON.stringify(reference).replace(/[\\']/g,'\\$&')+"'}";}
-  return '';
+  const key=lookup(attachments,dest);if(key===null)return '';lookup(attachments,dest,placed.linked);
+  const info=attachments[key],tokens=[];
+  // The link text is the title; one that differs from it (an older title with brackets, say) is kept as an attribute.
+  if(typeof info?.title==='string'&&info.title&&info.title!==unescapeLabel(label))tokens.push('title="'+info.title.replace(/[\\"]/g,'\\$&')+'"');
+  const reference=info?.reference;
+  if(reference&&typeof reference==='object'){lookup(attachments,dest,placed.references);tokens.push("ink='"+JSON.stringify(reference).replace(/[\\']/g,'\\$&')+"'");}
+  return tokens.length?'{'+tokens.join(' ')+'}':'';
  },added);
  return {body,placed};
 }
 // What saving adds to a piece of Markdown (the PDF import budget counts pages without re-reading the whole note).
 function additions(text,meta={}){const added=[],object=key=>meta&&meta[key]&&typeof meta[key]==='object'?meta[key]:{};const {placed}=writeBody(String(text??''),object('imageWidths'),object('graphicsPanes'),object('attachments'),added);return {added,placed};}
 // In-memory {text, meta} → {text: file text, cache: the meta that is not the person's (rebuildable caches, unplaced values)}.
+// `id` is a Markdown Notepad's identity: written when its front matter already has one or NoteMind writes a key of its own,
+// so a plain file stays plain. Without `id` (an .nm, whose identity is its manifest) a `notemind-id` line is kept as it is.
 function serialize(text,meta={},{id}={}){
  text=String(text??'');meta=meta&&typeof meta==='object'?meta:{};
  const cache=clone(meta)||{};for(const key of USER_KEYS)delete cache[key];
@@ -291,43 +343,63 @@ function serialize(text,meta={},{id}={}){
  // Anything that found no place in the Markdown stays in the cache, so nothing is ever dropped.
  const rest=(object,done)=>{const out={};for(const [key,value] of Object.entries(object||{}))if(!done.has(key))out[key]=clone(value);return Object.keys(out).length?out:null;};
  const restWidths=rest(widths,placed.widths),restPanes=rest(panes,placed.panes);if(restWidths)cache.imageWidths=restWidths;if(restPanes)cache.graphicsPanes=restPanes;
- if(cache.attachments){for(const [key,info] of Object.entries(cache.attachments)){if(!info||typeof info!=='object')continue;if(placed.linked.has(key))delete info.title;if(placed.references.has(key))delete info.reference;}}
+ // A PDF's ink reference also stays in the cache: an older NoteMind's Clean Unused keeps the ink files only through it.
+ if(cache.attachments){for(const [key,info] of Object.entries(cache.attachments)){if(!info||typeof info!=='object')continue;if(placed.linked.has(key))delete info.title;}}
  // Front matter.
+ const original=typeof meta.frontMatter==='string'?entries(meta.frontMatter.split(LINE)):[];
  const values={};
- if(typeof id==='string'&&id)values.id=id;
  const tags=Array.isArray(meta.tags)?meta.tags.filter(tag=>typeof tag==='string'&&tag):[];if(tags.length)values.tags=tags;
  if(meta.pinned===true)values.pinned=true;
  const collapsed=Array.isArray(meta.collapsed)?meta.collapsed.filter(key=>typeof key==='string'):[];if(collapsed.length)values.collapsed=collapsed;
  if(meta.quickReference!==undefined&&meta.quickReference!==null&&meta.quickReference!=='')values.quickReference=meta.quickReference;
- const current={id:values.id,tags:tags,pinned:meta.pinned===true,collapsed:collapsed,quickReference:values.quickReference};
- const output=[];const original=typeof meta.frontMatter==='string'?entries(meta.frontMatter.split(LINE)):[];const used=new Set();
+ const idGiven=typeof id==='string'&&!!id;
+ if(idGiven&&(Object.keys(values).length||original.some(entry=>entry.key===ID_KEY)))values[ID_KEY]=id;
+ const current={[ID_KEY]:values[ID_KEY],tags,pinned:meta.pinned===true,collapsed,quickReference:values.quickReference};
+ const output=[],used=new Set();
  const replaced=original.map(entry=>{
+  if(entry.key===ID_KEY&&!idGiven){used.add(ID_KEY);return entry.lines;}
   const known=entry.key!==null&&KNOWN.includes(entry.key)&&!used.has(entry.key)?knownValue(entry):null;
-  if(known){used.add(entry.key);if(JSON.stringify(known.value)===JSON.stringify(current[entry.key]))return entry.lines;return has(values,entry.key)?frontMatterLines(entry.key,values[entry.key]):[];}
+  if(known){
+   used.add(entry.key);
+   if(sameJson(known.value,current[entry.key]))return entry.lines;
+   // Tags the library only normalized (a '#', more than 100, longer than 60 characters) are not an edit: the lines stay.
+   if(entry.key==='tags'&&tags.length&&sameJson(normalizeTags(known.value),normalizeTags(tags)))return entry.lines;
+   return has(values,entry.key)?frontMatterLines(entry.key,values[entry.key]):[];
+  }
   if(entry.key!==null&&KNOWN.includes(entry.key))used.add(entry.key);
   return entry.lines;
  });
  for(const key of KNOWN)if(has(values,key)&&!used.has(key))output.push(...frontMatterLines(key,values[key]));
  for(const block of replaced)output.push(...block);
  while(output.length&&!output.at(-1).trim()&&original.length)output.pop();
+ // The front matter keeps the file's line endings: the block's own, else the body's first line ending.
+ const bom=body.startsWith('﻿'),bare=bom?body.slice(1):body,eol=typeof meta.frontMatter==='string'&&meta.frontMatter.includes('\n')?(meta.frontMatter.includes('\r\n')?'\r\n':'\n'):/^[^\n]*\r\n/.test(bare)?'\r\n':'\n';
  let head='';
- if(output.length)head='---\n'+output.join('\n')+'\n---\n';
- else if(frontMatterBlock(body.replace(/^﻿/,'')))head='---\n---\n';
+ if(output.length)head='---'+eol+output.join(eol)+eol+'---'+eol;
+ // An empty block the file already had stays; one emptied here by removing NoteMind's values goes.
+ else if(frontMatterBlock(bare)||typeof meta.frontMatter==='string'&&!meta.frontMatter.trim())head='---'+eol+'---'+eol;
  // Empty containers the document already had stay as they were; ones emptied here by moving values out go.
  for(const key of ['imageWidths','graphicsPanes'])if(meta[key]&&typeof meta[key]==='object'&&!Object.keys(meta[key]).length)cache[key]={};
  if(cache.attachments)for(const [key,info] of Object.entries(cache.attachments))if(info&&typeof info==='object'&&!Object.keys(info).length&&Object.keys(attachments[key]||{}).length)delete cache.attachments[key];
- return {text:head+body,cache};
+ cache[MARKER]=1;
+ return {text:(bom&&head?'﻿':'')+head+(bom&&head?bare:body),cache};
 }
 // The old place (manifest.meta / notemind.json) merged under what the Markdown says: the Markdown wins.
 function merge(legacy,parsed){
- const meta=clone(legacy&&typeof legacy==='object'&&!Array.isArray(legacy)?legacy:{})||{};
+ const meta=clone(legacy&&typeof legacy==='object'&&!Array.isArray(legacy)?legacy:{})||{};delete meta[MARKER];
  for(const key of ['tags','pinned','collapsed','quickReference','frontMatter'])if(has(parsed.meta,key))meta[key]=clone(parsed.meta[key]);
  for(const key of ['imageWidths','graphicsPanes'])if(parsed.meta[key])meta[key]={...(meta[key]&&typeof meta[key]==='object'?meta[key]:{}),...clone(parsed.meta[key])};
  const attachments=meta.attachments&&typeof meta.attachments==='object'?meta.attachments:null;
  for(const [key,link] of Object.entries(parsed.links||{})){
   const current=attachments&&has(attachments,key)&&attachments[key]&&typeof attachments[key]==='object'?attachments[key]:null;
-  if(link.reference){meta.attachments ||= {};meta.attachments[key]={...(current||{}),reference:clone(link.reference)};}
-  if((current||link.reference)&&typeof link.title==='string'&&link.title)meta.attachments[key].title=link.title;
+  // Every linked asset gets an entry, so its title (the link text) survives even when no cache entry was kept.
+  if(!current&&!link.reference&&!link.asset)continue;
+  const entry={...(current||{})};
+  if(link.reference)entry.reference=clone(link.reference);
+  // A title attribute wins; then an older NoteMind's stored title (its link text lost any brackets); then the link text.
+  const title=link.titleAttribute||(typeof current?.title==='string'&&current.title?current.title:link.title);
+  if(typeof title==='string'&&title)entry.title=title;
+  meta.attachments ||= {};meta.attachments[key]=entry;
  }
  return meta;
 }
@@ -335,15 +407,35 @@ function merge(legacy,parsed){
 function withDefaults(meta){
  const out={tags:[],pinned:false,collapsed:[],attachments:{},graphicsPanes:{},...(meta&&typeof meta==='object'?meta:{})};
  if(out.imageWidths&&typeof out.imageWidths==='object'&&!Object.keys(out.imageWidths).length)delete out.imageWidths;
+ delete out[MARKER];
  return out;
 }
-// File text + the old metadata place → the in-memory document parts.
-function read(source,legacyMeta,{assetNames,id}={}){
- const parsed=parse(source,{assetNames});
+// Whether a cache (manifest.meta / notemind.json meta) was written in this format.
+const current=cache=>!!cache&&typeof cache==='object'&&cache[MARKER]===1;
+// File text + the old metadata place → the in-memory document parts. `legacy`: 'archive' for an .nm whose manifest lacks the
+// marker (its document.md is all body), 'markdown' for a .md whose notemind.json lacks it (front matter is still front matter).
+function read(source,legacyMeta,{assetNames,id,legacy}={}){
+ const parsed=parse(source,{assetNames,frontMatter:legacy!=='archive',attributes:!legacy});
  return {text:parsed.text,meta:merge(legacyMeta,parsed),id:parsed.id??id};
 }
+// The Markdown source view: the whole file text, and back. Values the text no longer carries come from the cache only.
+const sourceText=(text,meta,options)=>serialize(text,meta,options).text;
+function fromSource(source,meta,{assetNames}={}){
+ const parsed=parse(source,{assetNames});
+ return {text:parsed.text,meta:withDefaults(merge(serialize(parsed.text,meta).cache,parsed)),id:parsed.id};
+}
+// Caret positions between the source view (file text) and the body.
+function bodyOffset(source,offset){
+ source=String(source??'');const bom=source.startsWith('﻿'),block=frontMatterBlock(bom?source.slice(1):source),start=block?block.end+(bom?1:0):0;
+ if(offset<=start)return 0;
+ return Math.min(parse(source.slice(0,offset)).text.length,parse(source).text.length);
+}
+const sourceOffset=(text,meta,options,offset)=>serialize(String(text??'').slice(0,Math.max(0,offset)),meta,options).text.length;
+// Order-independent comparison of two meta objects.
+const sorted=value=>Array.isArray(value)?value.map(sorted):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,sorted(value[key])])):value;
+const sameMeta=(a,b)=>JSON.stringify(sorted(a??{}))===JSON.stringify(sorted(b??{}));
 // The Markdown body without front matter or metadata attributes (search, previews, the web reader's list).
 const body=source=>parse(source).text;
 // Asset paths the Markdown itself references through metadata (drawing strokes, PDF ink pages).
 function referencedAssets(meta){const out=new Set();for(const info of Object.values(meta?.attachments||{}))for(const page of Object.values(info?.reference?.pages||{}))if(typeof page?.asset==='string')out.add(page.asset);return [...out];}
-module.exports={parse,serialize,additions,merge,read,withDefaults,body,referencedAssets,USER_KEYS,imageWidth};
+module.exports={parse,serialize,additions,merge,read,withDefaults,body,referencedAssets,sourceText,fromSource,bodyOffset,sourceOffset,sameMeta,current,normalizeTags,escapeLabel,USER_KEYS,ID_KEY,MARKER,imageWidth};

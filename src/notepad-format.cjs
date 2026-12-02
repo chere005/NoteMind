@@ -5,7 +5,8 @@ const {ENTRY_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs');
 const metadata=require('./markdown-metadata.cjs');
 // The person's metadata lives in document.md (FORMAT.md); manifest.meta keeps only rebuildable caches.
 const toArchive=doc=>{const written=metadata.serialize(doc.text,doc.meta);return {...doc,text:written.text,meta:written.cache};};
-const fromArchive=(text,manifest,assets)=>metadata.read(text,manifest?.meta||{},{assetNames:Object.keys(assets)});
+// A manifest without the format marker belongs to an older NoteMind: its document.md is all body, nothing in it is metadata.
+const fromArchive=(text,manifest,assets)=>metadata.read(text,manifest?.meta||{},{assetNames:Object.keys(assets),legacy:metadata.current(manifest?.meta)?undefined:'archive'});
 const assetName=name=>/^assets\/[\w./ -]+$/.test(name)&&!name.split('/').some(p=>p==='..'||p==='.'||!p);
 function encode(doc,{kind='notepad',extra={}}={},hooks={}){
  if(!['notepad','drawing','workspace'].includes(kind)||typeof doc.text!=='string')throw Error('Invalid Notepad document.');

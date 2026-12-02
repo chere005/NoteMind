@@ -54,7 +54,7 @@
     const currentWorker=worker=new Worker(new URL('notes-footer.js',document.baseURI));
     const fail=()=>{if(worker!==currentWorker)return;stopWorker();if(current()){words.textContent='Word count unavailable';job=null;}};
     worker.onmessage=event=>{if(worker!==currentWorker||event.data?.id!==stamp)return;const value=event.data;stopWorker();if(value.error||!Number.isSafeInteger(value.count)||value.count<0){if(current()){words.textContent='Word count unavailable';job=null;}}else publish(value.count);};
-    worker.onerror=event=>{event.preventDefault?.();fail();};worker.onmessageerror=fail;workerTimer=setTimeout(fail,30000);worker.postMessage({id:stamp,text:source.value});
+    worker.onerror=event=>{event.preventDefault?.();fail();};worker.onmessageerror=fail;workerTimer=setTimeout(fail,30000);worker.postMessage({id:stamp,text:currentText()});
    }catch{stopWorker();if(current()){words.textContent='Word count unavailable';job=null;}}return;
   }
   const iterator=pieces(rich);

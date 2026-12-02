@@ -5,7 +5,14 @@ function references(text){const env={},tokens=md.parse(text,env),urls=new Set();
 const rewriteReferences=require('./markdown-reference-rewrite.js');
 const rewriteAll=(text,mapping)=>rewriteReferences(md,text,mapping);
 function rewrite(text,from,to){return rewriteAll(text,{[from]:to});}
-function remapMeta(meta,mapping){meta=structuredClone(meta||{});const mapped=name=>typeof name==='string'&&Object.hasOwn(mapping,name)?mapping[name]:name;meta.attachments=Object.fromEntries(Object.entries(meta.attachments||{}).map(([name,value])=>{const info=value||{};if(info.reference?.pages)info.reference.pages=Object.fromEntries(Object.entries(info.reference.pages).map(([page,entry])=>[page,{...entry,asset:mapped(entry.asset)}]));return [mapped(name),{...info,thumbnail:mapped(info.thumbnail)}];}));for(const key of ['graphicsPanes','imageWidths'])if(meta[key])meta[key]=Object.fromEntries(Object.entries(meta[key]).map(([name,info])=>[mapped(name),info]));return meta;}
+function remapMeta(meta,mapping){meta=structuredClone(meta||{});const mapped=name=>typeof name==='string'&&Object.hasOwn(mapping,name)?mapping[name]:name;meta.attachments=Object.fromEntries(Object.entries(meta.attachments||{}).map(([name,value])=>{const info=value||{};if(info.reference?.pages)info.reference.pages=Object.fromEntries(Object.entries(info.reference.pages).map(([page,entry])=>[page,{...entry,asset:mapped(entry.asset)}]));return [mapped(name),{...info,thumbnail:mapped(info.thumbnail)}];}));for(const key of ['graphicsPanes','imageWidths'])if(meta[key])meta[key]=Object.fromEntries(Object.entries(meta[key]).map(([name,info])=>[mapped(name),key==='graphicsPanes'&&typeof info?.strokes==='string'?{...info,strokes:mapped(info.strokes)}:info]));return meta;}
+// File text whose links were already repointed: the asset paths inside its {…} attributes repointed too, or null when none moved.
+function remapAttributes(text,mapping){
+ const codec=require('./markdown-metadata.cjs'),parsed=codec.parse(text),meta=codec.merge({},parsed);
+ const moves=Object.values(meta.attachments||{}).some(info=>Object.values(info?.reference?.pages||{}).some(page=>Object.hasOwn(mapping,page?.asset)))||Object.values(meta.graphicsPanes||{}).some(pane=>Object.hasOwn(mapping,pane?.strokes));
+ if(!moves)return null;
+ const next=codec.serialize(parsed.text,remapMeta(meta,mapping)).text;return next===text?null:next;
+}
 function assetMapping(assets,target){const mapping=Object.create(null);const map=name=>{if(Object.hasOwn(mapping,name))return mapping[name];const preview=name.endsWith('.json')&&name.slice(0,-5);return mapping[name]=preview&&Object.hasOwn(assets,preview)?map(preview)+'.json':target(name)};for(const name of Object.keys(assets))map(name);return mapping;}
 function assetHash(assets,name){const hash=crypto.createHash('sha256').update(Buffer.from(assets[name],'base64'));if(assets[name+'.json'])hash.update('\0').update(Buffer.from(assets[name+'.json'],'base64'));return hash.digest('hex');}
 function canonical(doc){const mapping=assetMapping(doc.assets||{},name=>/^assets\/[\w./ -]+$/.test(name)&&!name.split('/').some(p=>p==='..'||p==='.'||!p)?name:'assets/'+assetHash(doc.assets,name).slice(0,16)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'')),assets=Object.fromEntries(Object.entries(doc.assets||{}).map(([name,data])=>[mapping[name],data]));return {...doc,text:rewriteAll(doc.text,mapping),assets,meta:remapMeta(doc.meta,mapping)};}
@@ -54,7 +61,9 @@ async function read(file,text){
  const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0,metadata={};
  for(const folder of [sidecarFolder(file),legacyFolder(file)]){try{const input=await require('./read-limited.cjs').readLimited(path.join(base,folder,'notemind.json'),ENTRY_BYTES,'Notepad metadata is too large.'),value=await codec.parseJson(input);if(!value||typeof value!=='object'||Array.isArray(value))continue;if(value.sourceName&&value.sourceName!==path.basename(file))continue;if(folder===legacyFolder(file)&&!value.sourceName){const siblings=await fs.readdir(base);if(siblings.some(name=>name!==path.basename(file)&&/\.md$/i.test(name)&&legacyFolder(name)===folder))break;}metadata=value;break;}catch(error){if(scoped)codec.hasRawAssetScope();}}
  // The Markdown is the truth for what the person set (FORMAT.md); notemind.json only adds caches or an older layout's values.
- const parsed=require('./markdown-metadata.cjs').read(text,metadata.meta||{},{id:metadata.id});text=parsed.text;
+ // A notemind.json without the format marker was written by an older NoteMind: its {…} after pictures is the person's text.
+ const codecMeta=require('./markdown-metadata.cjs'),source=text,legacy=Object.keys(metadata).length&&!codecMeta.current(metadata.meta)?'markdown':undefined;
+ let parsed=codecMeta.read(source,metadata.meta||{},{id:metadata.id,legacy});text=parsed.text;
  const links=references(text),refs=new Set([...links,...links.map(url=>url+'.json'),...Object.keys(parsed.meta.attachments||{}),...Object.values(parsed.meta.attachments||{}).map(i=>i?.thumbnail).filter(Boolean),...require('./markdown-metadata.cjs').referencedAssets(parsed.meta),...(metadata.extraAssets||[])]);
  for(const url of refs){if(typeof url!=='string'||/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(url))continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
   try{
@@ -66,6 +75,8 @@ async function read(file,text){
    else{const bytes=await require('./read-limited.cjs').readLimited(target,maximum,'Linked attachment is too large.');validateEntry(name,bytes);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;}
   }catch(error){if(scoped&&(!error.code||!['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code)))throw error;}
  }
+ // Metadata is keyed as the assets are (markdown-it's normalized link), so a width or title read from the text is found.
+ parsed=codecMeta.read(source,metadata.meta||{},{id:metadata.id,legacy,assetNames:Object.keys(assets)});
  return {path:file,text,assets,id:parsed.id,title:metadata.title,created:metadata.created,meta:parsed.meta};
 }
 // A Markdown Notepad's file text: its body with the person's metadata in front matter and {…} attributes.
@@ -136,5 +147,6 @@ const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,o
 module.exports={read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,restore};
 module.exports.legacyFolder=legacyFolder;
 module.exports.remapMeta=remapMeta;
+module.exports.remapAttributes=remapAttributes;
 module.exports.assetMapping=assetMapping;
 module.exports.rewriteAll=rewriteAll;
