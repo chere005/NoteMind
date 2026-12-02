@@ -102,7 +102,8 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   const sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await fs.readFile(source),doc=await read(source,bytes.toString('utf8'));
   const sameSource=stat=>stat.dev===sourceIdentity.dev&&stat.ino===sourceIdentity.ino&&stat.size===sourceIdentity.size&&stat.mtimeNs===sourceIdentity.mtimeNs&&stat.ctimeNs===sourceIdentity.ctimeNs;
   const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await fs.readFile(source))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
-  if(duplicate)doc.id=crypto.randomUUID();
+  // A copy gets its own identity; a plain Markdown file with none stays plain (no front matter added).
+  if(duplicate&&doc.id)doc.id=crypto.randomUUID();
   await absent(target);const prepared=await prepare(doc,target,{metadata:false});let publication;
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&stat.ino===publication.ino&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('./source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   await checkSource();
@@ -116,7 +117,7 @@ async function captureInScope(source,saved){
   if(stat.isFile())await fs.copyFile(source,saved,require('node:fs').constants.COPYFILE_EXCL);else await fs.cp(source,saved,{recursive:true,force:false,errorOnExist:true});
   if(!stat.isFile())return;
   try{
-   if(markdown(source)){const bytes=await require('./read-limited.cjs').readLimited(saved,50*1024*1024,'The Markdown file is too large.'),doc=await read(source,bytes.toString('utf8'));await fs.mkdir(saved+'.notemind');await fs.writeFile(path.join(saved+'.notemind','document.nm'),await require('./archive-codec.cjs').encode(await canonicalAsync(doc)),{flag:'wx'});}
+   if(markdown(source)){const bytes=await require('./read-limited.cjs').readLimited(saved,50*1024*1024,'The Markdown file is too large.'),doc=await read(source,bytes.toString('utf8'));await fs.mkdir(saved+'.notemind');await fs.writeFile(path.join(saved+'.notemind','document.nm'),await require('./archive-codec.cjs').encode(await canonicalAsync(doc)),{flag:'wx'});if(!doc.id)await fs.writeFile(path.join(saved+'.notemind','plain'),'',{flag:'wx'});}
    const revision=require('./source-file-revision.cjs').sourceFileRevision,options={maxBytes:Number.MAX_SAFE_INTEGER},copied=await revision(saved,options),current=await revision(source,options);
    if(!copied||!current||copied.bytes!==current.bytes||copied.sha256!==current.sha256)throw Error('The file changed while its recovery copy was being made. Try again.');
   }
@@ -126,7 +127,9 @@ async function captureInScope(source,saved){
 }
 async function restoreInScope(saved,target){
  let bytes;try{bytes=await require('./read-limited.cjs').readLimited(path.join(saved+'.notemind','document.nm'),200*1024*1024,'The recovery Notepad is too large.');}catch(error){if(error.code!=='ENOENT')throw error;}
- if(bytes&&markdown(target)){const input=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength?bytes:Uint8Array.from(bytes);await writeDocument(await require('./archive-codec.cjs').decodeOwned(input,{files:false}),target);return;}
+ if(bytes&&markdown(target)){const input=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength?bytes:Uint8Array.from(bytes),doc=await require('./archive-codec.cjs').decodeOwned(input,{files:false});
+  // The recovery archive always carries an id; a Markdown file that had none comes back without front matter.
+  if(await fs.access(path.join(saved+'.notemind','plain')).then(()=>true,()=>false))delete doc.id;await writeDocument(doc,target);return;}
  await fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true});
 }
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target)=>scopedAssets(()=>restoreInScope(saved,target));
