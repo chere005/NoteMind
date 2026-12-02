@@ -48,6 +48,11 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
  const abs=name=>path.join(notesFolder,...name.split('/'));
  const nameOf=key=>{const name=names.get(key);if(!name)throw localError('This Notepad is not in the NoteMind folder.','GONE');return name;};
  const exists=file=>fsSync.existsSync(file);
+ /** The Notepad a picture folder's notemind.json names (sourceName), or undefined. */
+ async function sourceNameOf(folder){
+  try{const meta=path.join(folder,'notemind.json'),stat=await fs.stat(meta);if(stat.isFile()&&stat.size<=1024*1024){const value=JSON.parse(await fs.readFile(meta,'utf8'));if(value&&typeof value.sourceName==='string'&&value.sourceName)return value.sourceName;}}catch{}
+  return undefined;
+ }
  /**
   * A Markdown Notepad's own picture folders, as names beside it: the sidecar folder (named with a hash of its file name) always;
   * the old-layout folder ("A-B.assets") only when it is not another Notepad's. Two names can share that folder ("A B.md" and
@@ -58,14 +63,41 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   if(!/\.md$/i.test(file))return [];
   const [sidecar,legacy]=markdownFolders(file),dir=path.dirname(file),me=fold(path.basename(file));
   if(fold(sidecar)===fold(legacy))return [sidecar];
-  let sourceName;
-  try{const meta=path.join(dir,legacy,'notemind.json'),stat=await fs.stat(meta);if(stat.isFile()&&stat.size<=1024*1024){const value=JSON.parse(await fs.readFile(meta,'utf8'));if(value&&typeof value.sourceName==='string'&&value.sourceName)sourceName=value.sourceName;}}catch{}
+  const sourceName=await sourceNameOf(path.join(dir,legacy));
   if(sourceName!==undefined)return fold(sourceName)===me?[sidecar,legacy]:[sidecar];
   let entries;try{entries=await fs.readdir(dir);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return [sidecar,legacy];throw error;}
   const {legacyFolder}=require('./markdown-files.cjs');
   // A sibling iCloud Drive moved off this Mac (".A-B.md.icloud") is still a Notepad here: it shares the folder all the same.
   for(const entry of entries){const sibling=/^\.(.+)\.icloud$/.exec(entry)?.[1]??entry;if(fold(sibling)!==me&&/\.md$/i.test(sibling)&&fold(legacyFolder(sibling))===fold(legacy))return [sidecar];}
   return [sidecar,legacy];
+ }
+ /**
+  * Picture folders beside a Markdown Notepad that its writing links to and no other Notepad here can own: left under the old name
+  * by a rename in Finder or Explorer, or its old-layout folder shared by name with a sibling. A folder named for another Notepad here (its sidecar or old-layout name, evicted siblings
+  * included) or whose notemind.json names another Notepad here is that Notepad's, never this one's.
+  */
+ async function strayFolders(file,text,own){
+  if(text==null||!/\.md$/i.test(file))return [];
+  const linked=linkedFolders(text).filter(folder=>!own.has(fold(folder)));
+  if(!linked.length)return [];
+  const dir=path.dirname(file),me=fold(path.basename(file)),claimed=new Set(),siblings=new Set();
+  let entries;try{entries=await fs.readdir(dir);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return [];throw error;}
+  for(const entry of entries){
+   const sibling=/^\.(.+)\.icloud$/.exec(entry)?.[1]??entry;
+   if(fold(sibling)===me||!/\.md$/i.test(sibling))continue;
+   siblings.add(fold(sibling));for(const folder of markdownFolders(path.join(dir,sibling)))claimed.add(fold(folder));
+  }
+  // Its own old-layout name shared with a sibling ("A B.md", "A-B.md") is no one's by name alone: the one whose writing links it
+  // sends it (sending writes nothing anywhere but its own folder), unless its notemind.json names the other.
+  const legacy=fold(markdownFolders(file)[1]),out=[];
+  for(const folder of linked){
+   if(claimed.has(fold(folder))&&fold(folder)!==legacy)continue;
+   try{if(!(await fs.stat(path.join(dir,folder))).isDirectory())continue;}catch{continue;}
+   const source=await sourceNameOf(path.join(dir,folder));
+   if(source!==undefined&&fold(source)!==me&&siblings.has(fold(source)))continue;
+   out.push(folder);
+  }
+  return out;
  }
  const drop=file=>discard?Promise.resolve(discard(file)).catch(error=>{if(exists(file))throw error;}):fs.rm(file,{force:true});
 
@@ -81,35 +113,44 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   const dot=name.lastIndexOf('.'),stem=name.slice(0,dot),ext=name.slice(dot);
   for(let n=1;n<1000;n++){
    const candidate=n>1?stem+' ('+n+')'+ext:name,key=fold(candidate);
-   if(key===except||!exists(abs(candidate))&&!names.has(key))return candidate;
+   // A Markdown name whose picture folder is already here (left by a Notepad renamed in Finder, whose writing may still link it)
+   // is taken too: a Notepad arriving under it would write into that folder.
+   if(key===except||!exists(abs(candidate))&&!names.has(key)&&!(/\.md$/i.test(candidate)&&exists(path.join(path.dirname(abs(candidate)),markdownFolders(abs(candidate))[0]))))return candidate;
   }
   throw Error('No free name for '+name);
  }
 
+ /** Every file in one picture folder, as {rel (beside the Notepad), file}; pictures iCloud Drive moved off this Mac in `evicted`. */
+ async function folderFiles(dir,folder,evicted=null){
+  const out=[];
+  const walk=async(at,rel,depth)=>{
+   let entries;try{entries=await fs.readdir(at,{withFileTypes:true});}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return;throw error;}
+   for(const entry of entries){
+    const placeholder=/^\.(.+)\.icloud$/.exec(entry.name);
+    if(placeholder&&!entry.isDirectory()){if(evicted&&!exists(path.join(at,placeholder[1])))evicted.push(path.join(at,placeholder[1]));continue;}
+    if(entry.name.startsWith('.')||/\.tmp$/i.test(entry.name))continue;
+    const full=path.join(at,entry.name),inner=rel+'/'+entry.name;
+    if(entry.isDirectory()){if(depth<DEPTH_LIMIT)await walk(full,inner,depth+1);}
+    else if(entry.isFile()){out.push({rel:inner,file:full});if(out.length>COMPANION_FILES)throw Error(folder+' has too many pictures to sync.');}
+   }
+  };
+  await walk(path.join(dir,folder),folder,0);
+  return out;
+ }
  /**
-  * The files of a Markdown Notepad's picture folders, as {rel (beside the Notepad), file}: the folders named for it and any other
-  * picture folder beside it its writing links to (one left under an old name by a rename in Finder or Explorer). A picture iCloud
-  * Drive's Optimize Storage moved off this Mac (".x.png.icloud") makes the whole Notepad unavailable until it downloads, so a
-  * revision never goes up without it.
+  * The files a Markdown Notepad sends with it, as {rel (beside the Notepad), file}: only those in its own picture folders (its
+  * sidecar, its old-layout folder when that is its own, and a folder a rename in Finder or Explorer left under its old name that no
+  * other Notepad here owns), each as "<own folder>/<path inside>". A folder it merely links that is another Notepad's never goes
+  * with it. A picture iCloud Drive's Optimize Storage moved off this Mac (".x.png.icloud") makes the whole Notepad unavailable
+  * until it downloads, so a revision never goes up without it.
   */
  async function companionFiles(name,text=null){
   if(!/\.md$/i.test(name))return [];
   const file=abs(name),dir=path.dirname(file),out=[],evicted=[];
   if(text==null)try{const stat=await fs.stat(file);if(stat.size<=LINK_TEXT_BYTES)text=await fs.readFile(file,'utf8');}catch(error){if(error.code!=='ENOENT')throw error;}
-  const walk=async(folder,rel,depth)=>{
-   let entries;try{entries=await fs.readdir(folder,{withFileTypes:true});}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return;throw error;}
-   for(const entry of entries){
-    const placeholder=/^\.(.+)\.icloud$/.exec(entry.name);
-    if(placeholder&&!entry.isDirectory()){if(!exists(path.join(folder,placeholder[1])))evicted.push(path.join(folder,placeholder[1]));continue;}
-    if(entry.name.startsWith('.')||/\.tmp$/i.test(entry.name))continue;
-    const full=path.join(folder,entry.name),inner=rel+'/'+entry.name;
-    if(entry.isDirectory()){if(depth<DEPTH_LIMIT)await walk(full,inner,depth+1);}
-    else if(entry.isFile()){out.push({rel:inner,file:full});if(out.length>COMPANION_FILES)throw Error(name+' has too many pictures to sync.');}
-   }
-  };
-  const folders=new Map();
-  for(const folder of [...await ownFolders(file),...(text==null?[]:linkedFolders(text))])if(!folders.has(fold(folder)))folders.set(fold(folder),folder);
-  for(const folder of folders.values())await walk(path.join(dir,folder),folder,0);
+  const own=await ownFolders(file),folders=new Map();
+  for(const folder of [...own,...await strayFolders(file,text,new Set(own.map(fold)))])if(!folders.has(fold(folder)))folders.set(fold(folder),folder);
+  for(const folder of folders.values()){out.push(...await folderFiles(dir,folder,evicted));if(out.length>COMPANION_FILES)throw Error(name+' has too many pictures to sync.');}
   if(evicted.length){
    for(const picture of evicted)try{download(picture,platform);}catch{}
    throw localError('Pictures of '+name+' are not downloaded from iCloud Drive yet.','UNAVAILABLE');
@@ -138,24 +179,88 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   const temp=path.join(path.dirname(file),'.'+path.basename(file)+'.'+crypto.randomUUID()+'.tmp');
   try{await fs.writeFile(temp,bytes);await fs.rename(temp,file);}finally{await fs.rm(temp,{force:true});}
  }
+ const SAFE_PART=/^[^\u0000-\u001f\u007f\\:*?"<>|]+$/;
+ const validRel=rel=>{const parts=String(rel).split('/');return parts.length>1&&/\.assets$/i.test(parts[0])&&parts.every(part=>part&&part!=='.'&&part!=='..'&&SAFE_PART.test(part));};
+ const numbered=(inner,n)=>{const at=inner.lastIndexOf('/'),dir=inner.slice(0,at+1),base=inner.slice(at+1),dot=base.lastIndexOf('.');return dot>0?dir+base.slice(0,dot)+' ('+n+')'+base.slice(dot):dir+base+' ('+n+')';};
+ const textOf=bytes=>{const buffer=Buffer.from(bytes);if(buffer.length>LINK_TEXT_BYTES)return null;const text=buffer.toString('utf8');return Buffer.from(text,'utf8').equals(buffer)?text:null;};
  /**
-  * The picture folders sync may remove files from for a Notepad taking this revision: only its own (named for it). Never a
-  * folder its text, old or new, merely links to or its companion list merely names: that may be another Notepad's (a copy made
-  * in Finder or Explorer links the original's, a revision may newly link it), and a revision that never had that Notepad's
-  * latest pictures must not take them. A picture left there is a stray at worst, never a loss.
+  * A Notepad's incoming pictures placed here, by one rule: every picture goes into the sidecar folder of the name it has HERE
+  * (`target`), whatever folder the sending computer kept it in, and its writing's links and its notemind.json (sourceName, the
+  * attachments its meta names) are pointed at that folder with the rewrite NoteMind's own save uses (src/markdown-files.cjs).
+  * A picture never lands in a folder named for another Notepad here. Payloads from 1.7 builds before this rule
+  * (`layout` other than 2) listed folders the Notepad merely linked: only the sending Notepad's own folders, by its name
+  * (`payload.from`), are taken from them; the rest are left out, never written. Returns {bytes, files: [{rel, bytes}], rewritten}.
   */
- const ownedFolders=async name=>new Set((await ownFolders(abs(name))).map(fold));
- const topFolder=rel=>fold(rel.split('/')[0]);
- /** A Notepad's picture folders as the payload has them: its files written, any others in the folders it owns removed. */
- async function writeCompanions(name,companions){
-  const dir=path.dirname(abs(name)),keep=new Set(),owned=await ownedFolders(name);
-  for(const {rel,bytes} of companions||[]){
-   const target=path.join(dir,...rel.split('/'));
-   if(path.relative(dir,target).startsWith('..'))continue;
-   keep.add(fold(rel));
-   await writeWhole(target,bytes);
+ function placeCompanions(target,payload,sender){
+  const bytes=payload.bytes;
+  if(!/\.md$/i.test(target))return {bytes,files:[],rewritten:false};
+  const markdown=require('./markdown-files.cjs');
+  const own=markdown.sidecarFolder(abs(target)),from=String(payload.from||sender||target).split('/').pop();
+  const senderSide=fold(markdown.sidecarFolder(from)),senderOwn=new Set([senderSide,fold(markdown.legacyFolder(from))]);
+  let list=(payload.companions||[]).filter(c=>c&&typeof c.rel==='string'&&c.bytes&&validRel(c.rel));
+  if(payload.layout!==2)list=list.filter(c=>senderOwn.has(fold(c.rel.split('/')[0])));
+  // The sender's sidecar first, so its files keep their names here and its notemind.json is the one kept.
+  const rank=c=>fold(c.rel.split('/')[0])===senderSide?0:1;
+  list=[...list].sort((a,b)=>rank(a)-rank(b)||(a.rel<b.rel?-1:a.rel>b.rel?1:0));
+  const taken=new Set(['notemind.json']),places=new Map(),folders=new Set(),files=[];let meta=null,rewritten=false;
+  for(const c of list){
+   const parts=c.rel.split('/'),inner=parts.slice(1).join('/');
+   folders.add(fold(parts[0]));
+   if(fold(inner)==='notemind.json'){meta??=c;continue;}
+   let place=inner;for(let n=2;taken.has(fold(place));n++)place=numbered(inner,n);
+   taken.add(fold(place));places.set(fold(c.rel),place);
+   files.push({rel:own+'/'+place,bytes:c.bytes});
+   if(own+'/'+place!==c.rel)rewritten=true;
   }
-  for(const {rel,file} of await companionFiles(name))if(!keep.has(fold(rel))&&owned.has(topFolder(rel)))await drop(file);
+  const mapping=Object.create(null);
+  for(const c of list){const place=places.get(fold(c.rel));if(place!==undefined&&own+'/'+place!==c.rel)mapping[c.rel]=own+'/'+place;}
+  let out=bytes;
+  const text=folders.size?textOf(bytes):null;
+  if(text!=null){
+   const links=Object.create(null);
+   for(const url of markdown.references(text)){
+    if(typeof url!=='string'||/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(url))continue;
+    const cut=url.search(/[?#]/),body=cut<0?url:url.slice(0,cut),tail=cut<0?'':url.slice(cut);
+    let decoded;try{decoded=decodeURIComponent(body);}catch{continue;}
+    const lead=/^(?:\.\/)+/.exec(body)?.[0]??'',raw=body.slice(lead.length).split('/'),parts=decoded.replace(/^(?:\.\/)+/,'').split('/');
+    if(parts.length<2||raw.length!==parts.length||!folders.has(fold(parts[0])))continue;
+    const inner=parts.slice(1).join('/'),place=places.get(fold(parts.join('/')))??inner;
+    const next=own+'/'+(place===inner?raw.slice(1).join('/'):place.split('/').map(encodeURIComponent).join('/'))+tail;
+    if(next!==url){links[url]=next;mapping[url]=next;}
+   }
+   if(Object.keys(links).length){const next=markdown.rewriteAll(text,links);if(next!==text){out=Buffer.from(next,'utf8');rewritten=true;}}
+  }
+  if(meta){
+   const name=path.basename(abs(target));
+   try{
+    const value=JSON.parse(Buffer.from(meta.bytes).toString('utf8'));
+    if(value&&typeof value==='object'&&!Array.isArray(value)){
+     const mapped=item=>typeof item==='string'&&Object.hasOwn(mapping,item)?mapping[item]:item;
+     if(value.sourceName!==name||Object.keys(mapping).length||meta.rel!==own+'/notemind.json'){
+      value.sourceName=name;
+      if(value.meta&&typeof value.meta==='object')value.meta=markdown.remapMeta(value.meta,mapping);
+      if(Array.isArray(value.extraAssets))value.extraAssets=value.extraAssets.map(mapped);
+      files.push({rel:own+'/notemind.json',bytes:Buffer.from(JSON.stringify(value))});rewritten=true;
+     }else files.push({rel:own+'/notemind.json',bytes:meta.bytes});
+    }
+   }catch{}   // metadata that does not read is left out: NoteMind rebuilds it on save
+  }
+  return {bytes:out,files,rewritten};
+ }
+ /**
+  * A Notepad's sidecar folder as the payload has it: its files written, any other file in it to the Recycle Bin / Trash. Only that
+  * one folder, named for this Notepad's name here: never an old-layout folder, a folder its writing links, or another Notepad's.
+  */
+ async function writeCompanions(name,files){
+  if(!/\.md$/i.test(name))return;
+  const dir=path.dirname(abs(name)),own=markdownFolders(abs(name))[0],keep=new Set();
+  for(const {rel,bytes} of files){
+   const parts=rel.split('/');
+   if(fold(parts[0])!==fold(own)||!validRel(rel))continue;
+   keep.add(fold(rel));
+   await writeWhole(path.join(dir,...parts),bytes);
+  }
+  for(const {rel,file} of await folderFiles(dir,own))if(!keep.has(fold(rel)))await drop(file);
  }
 
  async function list(){
@@ -193,14 +298,14 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
  }
 
  async function create({name,payload}){
-  const target=freeName(localName(name)),key=fold(target),file=abs(target);
+  const target=freeName(localName(name)),key=fold(target),file=abs(target),placed=placeCompanions(target,payload,name);
   await lock(file,async()=>{
    if(exists(file))throw localError('A file appeared at '+target+'.','LOCAL_CHANGED');
-   await writeCompanions(target,payload.companions);
-   await writeWhole(file,payload.bytes);
+   await writeCompanions(target,placed.files);
+   await writeWhole(file,placed.bytes);
   });
   names.set(key,target);
-  return {key,name:target};
+  return {key,name:target,rewritten:placed.rewritten};
  }
 
  async function replace(key,{payload,name},{fingerprint:expected=null}={}){
@@ -208,24 +313,35 @@ function createSyncHost({notesFolder,platform=process.platform,lock=(file,job)=>
   const wanted=name&&name!==from?localName(name):from;
   const target=fold(wanted)===key?wanted:freeName(wanted);
   if(target!==from&&openState(file))throw localError(from+' is open.','BUSY');
+  const placed=placeCompanions(target,payload,name||from);
   await lock(file,async()=>{
    if(!exists(file))throw localError(from+' is not here any more.','LOCAL_CHANGED');
    if(openState(file)==='dirty')throw localError(from+' has unsaved edits.','BUSY');   // waits: once saved, it is a change here
    if(expected!=null&&await fingerprint(key)!==expected)throw localError(from+' changed here.','LOCAL_CHANGED');
-   if(target===from){await writeCompanions(from,payload.companions);await writeWhole(file,payload.bytes);return;}
-   // Renamed and rewritten elsewhere: the new version goes in at its new place, then the old file and picture folders go.
-   const old=await companionFiles(from),ownList=await ownFolders(file),own=new Set(ownList.map(fold));   // decided before the move
-   if(fold(target)===key){await writeWhole(file,payload.bytes);await fs.rename(file,abs(target));}
-   else{await writeWhole(abs(target),payload.bytes);await fs.rm(file,{force:true});}
-   await writeCompanions(target,payload.companions);
-   // Only pictures in the old Notepad's own folders go; a folder its old text merely linked may be another Notepad's.
-   const written=new Set((payload.companions||[]).map(c=>fold(path.join(path.dirname(abs(target)),...c.rel.split('/')))));
-   for(const {rel,file:picture} of old)if(own.has(topFolder(rel))&&!written.has(fold(picture))&&exists(picture))await drop(picture);
-   if(/\.md$/i.test(from))for(const folder of new Set(ownList))await fs.rmdir(path.join(path.dirname(file),folder)).catch(()=>{});   // only when left empty
+   if(target===from){await writeCompanions(from,placed.files);await writeWhole(file,placed.bytes);return;}
+   // Renamed and rewritten elsewhere: the new version goes in at its new place with its pictures in its own folder there, then the
+   // old file goes, and the old name's own picture folders (decided before the move) unless the new writing still links one.
+   // Never a folder the old text merely linked: that may be another Notepad's.
+   const ownList=await ownFolders(file);
+   if(fold(target)===key){await writeWhole(file,placed.bytes);await fs.rename(file,abs(target));}
+   else{await writeWhole(abs(target),placed.bytes);await fs.rm(file,{force:true});}
+   await writeCompanions(target,placed.files);
+   const text=textOf(placed.bytes),linked=new Set((text==null?[]:linkedFolders(text)).map(fold)),mine=fold(markdownFolders(abs(target))[0]);
+   for(const folder of new Set(ownList)){
+    if(fold(folder)===mine||linked.has(fold(folder)))continue;
+    for(const {file:picture} of await folderFiles(path.dirname(file),folder))await drop(picture);
+    await removeEmpty(path.join(path.dirname(file),folder));
+   }
   });
   names.delete(key);names.set(fold(target),target);
   if(target===from)try{onPulled(file);}catch{}
-  return {key:fold(target),name:target};
+  return {key:fold(target),name:target,rewritten:placed.rewritten};
+ }
+ /** A folder and the folders inside it, when nothing is left in them (a hidden file or a stray keeps them). */
+ async function removeEmpty(folder){
+  let entries;try{entries=await fs.readdir(folder,{withFileTypes:true});}catch{return;}
+  for(const entry of entries)if(entry.isDirectory())await removeEmpty(path.join(folder,entry.name));
+  await fs.rmdir(folder).catch(()=>{});
  }
 
  async function rename(key,name){

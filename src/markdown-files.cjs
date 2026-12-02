@@ -128,3 +128,4 @@ module.exports={read,prepare,writeMetadata,canonical,canonicalAsync,references,r
 module.exports.legacyFolder=legacyFolder;
 module.exports.remapMeta=remapMeta;
 module.exports.assetMapping=assetMapping;
+module.exports.rewriteAll=rewriteAll;

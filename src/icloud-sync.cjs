@@ -29,6 +29,11 @@
 'use strict';
 
 const SYNC_FORMAT=1,LEGACY_FORMAT=1;
+/** How a record lists a Markdown Notepad's pictures (its sync facts' `companionFormat`). 2: only files in the Notepad's own picture
+ * folders, each "<own folder>/<path inside>", the folder named as the sending computer has it; the receiving computer puts them in
+ * its own sidecar folder for the Notepad and points the links there. Before (1.7 development builds), a list could also hold folders
+ * the Notepad merely linked: only the sending Notepad's own folders, by its name, are taken from those. */
+const COMPANION_FORMAT=2;
 const FILE_TYPE='NoteMindFile',INDEX_TYPE='NoteMindIndex',SYNC_INDEX='notemind-sync',LEGACY_INDEX='notemind-index';
 const PART_BYTES=12*1024*1024,PAYLOAD_LIMIT=240*1024*1024,MAX_PARTS=20,COMPANION_LIMIT=1000;
 const TEXT_CHARS=100000,TEXT_BYTES=600000;
@@ -225,6 +230,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    tag:record.tag,syncId:s.id,name:cleanName(f.path),revision:Number(s.revision)||0,content:typeof s.content==='string'?s.content:'',deleted:Number(s.deleted)===1,
    device:typeof s.device==='string'?s.device.slice(0,64):'',modified:Number(f.modified)||0,bytes:Number(f.bytes),sha256:typeof f.sha256==='string'?f.sha256:'',
    companions:Array.isArray(s.companions)?s.companions.filter(c=>Array.isArray(c)&&cleanCompanion(c[0])&&typeof c[1]==='string'&&RECORD.test(c[1])).map(([rel,rec,size,sha])=>[rel,rec,Number(size)||0,String(sha||'')]):[],
+   layout:Number(s.companionFormat)===COMPANION_FORMAT?COMPANION_FORMAT:1,
    urls:urlsOf(record),
   };
  }
@@ -252,7 +258,8 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
   }
   const payload={bytes,companions};
   if(await hashOf(payload)!==remote.content)throw Error('The iCloud copy is incomplete.');
-  return payload;
+  // How its pictures are listed, and the name they were sent under: the host places them in this computer's own folder for it.
+  return Object.assign(payload,{layout:remote.layout,from:remote.name});
  }
 
  /** The record of this computer's version of a Notepad (or its tombstone), and its pictures' records. */
@@ -267,7 +274,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    path:name,format:LEGACY_FORMAT,modified:now(),bytes:described?payload.bytes.length:0,sha256:described?described.sha:'',text:described?clipText(about?.text):'',
    meta:JSON.stringify({
     pinned:meta.pinned===true,tags:Array.isArray(meta.tags)?meta.tags.filter(tag=>typeof tag==='string').slice(0,20):[],id:typeof meta.id==='string'?meta.id:null,kind:typeof meta.kind==='string'?meta.kind:null,
-    sync:{format:SYNC_FORMAT,id:syncId,revision,content:described?described.content:'',deleted:deleted?1:0,device:String(device).slice(0,64),companions:companions.map(c=>[c.rel,c.record,c.size,c.sha])},
+    sync:{format:SYNC_FORMAT,id:syncId,revision,content:described?described.content:'',deleted:deleted?1:0,device:String(device).slice(0,64),companions:companions.map(c=>[c.rel,c.record,c.size,c.sha]),companionFormat:COMPANION_FORMAT},
    }),
   };
   const assets={};
@@ -459,8 +466,9 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
     if(!remote||remote.deleted||remote.syncId!==syncId)return null;
     const payload=await downloadPayload(remote);
     const made=await host.create({name:remote.name,payload});
-    state.docs[syncId]={key:made.key,local:made.name,name:remote.name,record:record.name,tag:remote.tag,revision:remote.revision,content:remote.content,remoteContent:remote.content,
-     fingerprint:await fingerprintOf(made.key),seen:now(),modified:remote.modified,device:remote.device,companions:remote.companions,bytes:remote.bytes,sha:remote.sha256};
+    const here=await hereOf(made,remote);
+    state.docs[syncId]={key:made.key,local:made.name,name:remote.name,record:record.name,tag:remote.tag,revision:remote.revision,content:here.content,remoteContent:remote.content,
+     fingerprint:await fingerprintOf(made.key),seen:now(),modified:remote.modified,device:remote.device,companions:remote.companions,bytes:remote.bytes,sha:here.sha};
     state.keys[made.key]=syncId;
     locals.set(made.key,{key:made.key,name:made.name});
     touched.set(syncId,entryFor(syncId,state.docs[syncId]));
@@ -511,7 +519,7 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
     const payload=await downloadPayload(remote);
     const made=await host.create({name:remote.name,payload});
     delete state.keys[known.key];
-    adopt(known,remote,{key:made.key,content:remote.content,fingerprint:await fingerprintOf(made.key),local:made.name});
+    adopt(known,remote,{key:made.key,...await hereOf(made,remote),fingerprint:await fingerprintOf(made.key),local:made.name});
     state.keys[made.key]=syncId;
     touched.set(syncId,entryFor(syncId,known));
     return {created:made.key,received:true};
@@ -533,13 +541,14 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    if(!local.changed||local.hash===remote.content){
     // Only the other side wrote (or both wrote the same): take theirs; a name changed only here stays.
     const name=local.nameChanged&&!known.isNew?local.doc.name:remote.name;
-    let at={key:known.key,name:local.doc.name};
+    let at={key:known.key,name:local.doc.name},here={content:remote.content,sha:remote.sha256};
     if(remoteContentChanged&&local.hash!==remote.content){
      const payload=await downloadPayload(remote);
      at=await host.replace(known.key,{payload,name},{fingerprint:local.fingerprint});
+     here=await hereOf(at,remote);
     }else if(name!==local.doc.name)at=await host.rename(known.key,name);
     rekey(known,at.key);
-    adopt(known,remote,{content:remote.content,fingerprint:await fingerprintOf(at.key),local:at.name});
+    adopt(known,remote,{...here,fingerprint:await fingerprintOf(at.key),local:at.name});
     delete known.isNew;
     touched.set(syncId,entryFor(syncId,known));
     const out={changed:at.key,received:remoteContentChanged||remote.name!==local.doc.name};
@@ -581,9 +590,19 @@ function createSync({host,cloud,store,digest,device='',now=()=>Date.now(),log=()
    const syncId=state.keys[known.key];
    delete state.keys[known.key];known.key=key;if(syncId)state.keys[key]=syncId;
   }
-  function adopt(known,remote,{key=known.key,content,fingerprint,local}){
+  function adopt(known,remote,{key=known.key,content,sha=remote.sha256,fingerprint,local}){
    Object.assign(known,{key,local,name:remote.name,tag:remote.tag,revision:remote.revision,content,remoteContent:remote.content,fingerprint,deleted:false,
-    modified:remote.modified,device:remote.device,companions:remote.companions,bytes:remote.bytes,sha:remote.sha256,seen:now()});
+    modified:remote.modified,device:remote.device,companions:remote.companions,bytes:remote.bytes,sha,seen:now()});
+  }
+  /**
+   * What this computer now has of a Notepad it took from iCloud. The same as iCloud's unless the host placed its pictures under
+   * another folder here and pointed the links there (another local name, an old-layout or renamed folder): then what is on disk,
+   * so the Notepad does not read as changed here, and a rename in Finder still finds it by its writing.
+   */
+  async function hereOf(at,remote){
+   if(!at?.rewritten)return {content:remote.content,sha:remote.sha256};
+   try{const described=await describe(await host.read(at.key));return {content:described.content,sha:described.sha};}
+   catch(error){log((at.name??remote.name)+': '+(error?.message??error));return {content:remote.content,sha:remote.sha256};}
   }
   function forget(syncId){
    const known=state.docs[syncId];
