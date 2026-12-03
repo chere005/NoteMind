@@ -47,7 +47,9 @@ import {TabletSurface} from './tablet/renderer/TabletSurface';
 
 import {TabletPage, paintStrokes, screenAspect} from './tablet/renderer/tabletPage';
 
-import {paper, paintPaper, inkOn, usePaper, setPaper} from './tablet/renderer/tabletPaper';
+import {PAPER_COLOURS, paper, paintPaper, inkOn, usePaper, setPaper} from './tablet/renderer/tabletPaper';
+
+;(window as any).NoteMindTabletPaper = Object.freeze({colours: PAPER_COLOURS.map(({value, label}) => Object.freeze({value, label}))});
 
 import {CameraWorkspace,createCameraSession} from './tablet/renderer/CameraWorkspace';
 
@@ -152,7 +154,7 @@ function App(){
  useEffect(()=>{let disposed=false;const edit=e=>{const detail=e.detail;void(async()=>{
   const saved=detail.sheet,valid=saved&&(isHydratedSheet(saved)?await validSheetsAsync([{...saved,strokes:[]}],{valid:()=>!disposed}):await validSheetsAsync([saved],{valid:()=>!disposed})),p=new TabletPage(valid?saved.aspect:screenAspect());
   try{p.backdrop=valid?saved.backdrop:detail.url;if(valid){if(!await p.loadGeometryAsync(saved.strokes,{valid:()=>!disposed}))return;p.restoreExtent(saved.extent);primeSheetSource(saved,p);}else if(p.backdrop){const image=await backdropReady(p.backdrop);if(!image)throw Error('Could not load the picture for editing.');p.setAspect(image.naturalWidth/image.naturalHeight);}
-   p.target=detail.target||null;const item={name:valid?saved.name:'Image',page:p,paper:valid?saved.paper:paper(),fixedAspect:true};await prepareSheetSignature(item,{valid:()=>!disposed});if(disposed)return;bindPage(p);setSheets(old=>[...old,item]);setActive(liveSheets.current.findIndex(row=>row.page===p));setSource('tablet');setBox(null);
+   const paperColour=PAPER_COLOURS.find(one=>one.value===detail.paperColour)?.value;if(paperColour)setPaper({colour:paperColour});p.target=detail.target||null;const item={name:valid?saved.name:'Image',page:p,paper:valid?saved.paper:paperColour?{...paper(),colour:paperColour}:paper(),fixedAspect:true};await prepareSheetSignature(item,{valid:()=>!disposed});if(disposed)return;bindPage(p);setSheets(old=>[...old,item]);setActive(liveSheets.current.findIndex(row=>row.page===p));setSource('tablet');setBox(null);
   }finally{if(!liveSheets.current.some(row=>row.page===p))await p.disposeAsync();}
  })().catch(error=>{if(!disposed&&error.name!=='AbortError')setSaveError(error.message);});};window.addEventListener('tablet-edit-image',edit);return()=>{disposed=true;window.removeEventListener('tablet-edit-image',edit);};},[]);
 

@@ -8,6 +8,7 @@ if (process.platform === 'darwin') {
   validateMacTarget(process.platform, process.arch, arch);
 }
 require('./notices.cjs');
+cp.execFileSync(process.execPath, ['--check', 'src/paper-cleanup.js'], { stdio: 'inherit' });
 if (process.platform === 'darwin') {
   fs.mkdirSync('src/helpers', { recursive: true });
   cp.execFileSync('swiftc', ['-O', '-target', 'arm64-apple-macos13.0', '-o', 'src/helpers/wm-pen', 'tools/pen/wm-pen.swift', '-framework', 'IOKit'], { stdio: 'inherit' });
