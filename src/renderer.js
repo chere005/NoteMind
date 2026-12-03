@@ -124,7 +124,7 @@ function escapeHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').r
 
 function assetUrl(name) { const data = doc.assets[name]; if (!data) return ''; const ext = name.split('.').pop().toLowerCase(); const mime = ({ svg:'image/svg+xml', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', gif:'image/gif', webp:'image/webp', bmp:'image/bmp', avif:'image/avif' })[ext]; return mime ? `data:${mime};base64,${data}` : ''; }
 
-function render(text) { NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));return NoteMindDocument.render(text,doc.assets,doc.meta,NoteMindImagePreviews.url,NoteMindImagePreviews.size); }
+function render(text,options={}) { NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));return NoteMindDocument.render(text,doc.assets,doc.meta,NoteMindImagePreviews.url,NoteMindImagePreviews.size,options); }
 function visualAccess(){rich.contentEditable='true';$('toolbar').querySelectorAll('button').forEach(b=>b.disabled=false);return true;}
 function currentText(){return !visual?sourceBody():richChanged?NoteMindDocument.toMarkdown(rich.innerHTML):doc.text;}
 // The Markdown source view shows the whole file text, front matter and {…} attributes included (FORMAT.md). doc.text stays the

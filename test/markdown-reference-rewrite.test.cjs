@@ -24,7 +24,7 @@ test('native saves preserve multiline, escaped, encoded, and reference image des
 test('remapping changes parsed references while code, escaped syntax and unrelated text stay literal',()=>{
  const literal='`![Example](photo.png)`\n\n```markdown\n![Example](photo.png)\n[picture]: photo.png\n```\n\n    ![Example](photo.png)\n\n!\\[Example](photo.png)\n\n==![Example](photo.png)==';
  const text=literal+'\n\n![Actual](photo.png)\n\n| Literal | Actual |\n|---|---|\n| `![Example](photo.png)` | ![Actual](photo.png) |';
- const saved=markdown.canonical(document(text));intact(saved);assert.ok(saved.text.startsWith(literal+'\n\n'));assert.match(saved.text,/\| `!\[Example\]\(photo\.png\)` \| !\[Actual\]\(assets\//);
+ const saved=markdown.canonical(document(text));intact(saved);assert.ok(saved.text.startsWith(literal.slice(0,literal.indexOf('\n\n=='))+'\n\n==![Example](assets/'));assert.match(saved.text,/==!\[Example\]\(assets\/[^)]+\.png\)==\n\n!\[Actual\]\(assets\/[^)]+\.png\)/);assert.match(saved.text,/\| `!\[Example\]\(photo\.png\)` \| !\[Actual\]\(assets\//);
  assert.equal(markdown.rewrite('![Invalid](photo.png garbage)','photo.png','assets/new.png'),'![Invalid](photo.png garbage)');
 });
 
