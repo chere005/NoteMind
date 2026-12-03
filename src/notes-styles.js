@@ -22,7 +22,7 @@
     const list=el.closest('li')||el.querySelector('li');if(list)return list.classList.contains('task-item')?'task':list.parentElement.tagName.toLowerCase();
     return el.closest('h1,h2,h3,h4,h5,h6,blockquote,pre')?.tagName.toLowerCase()||'p';
   }
-  function update(){const key=current();button.textContent=(styles.find(([id])=>id===key)?.[1]||'Mixed Styles')+' ▾';button.dataset.style=key;}
+  function update(){const key=current(),label=styles.find(([id])=>id===key)?.[1]||'Mixed Styles';button.innerHTML='<span class="bar-label-text">'+label+'</span><span class="menu-chevron" aria-hidden="true"><svg class="wm-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5.25 6.5 2.75 3 2.75-3"/></svg></span>';button.dataset.style=key;}
   function clean(line){return line.replace(/^ {0,3}(?:#{1,6}\s+|>\s?)/,'').replace(/^(\s*)(?:[-*+] |\d+[.)] )(?:\[[ xX]\] )?/,'$1');}
   function applySource(style) {
     const scope=sourceScope();if(style==='pre'&&scope.code){update();return;}const lines=scope.code?scope.text.split('\n'):scope.text.split('\n').map(clean);let text;

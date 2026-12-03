@@ -49,3 +49,82 @@
 .float-menu button[data-active=true]:not(:disabled){background:var(--wm-accent-fill,var(--wm-accent));color:#fff;outline:none}
 .float-menu button[data-active=true] :is(.hint,.float-mark){color:rgba(255,255,255,.85)}
 @container editor (max-width:410px){#toolbar #writingTools{width:64px;min-width:64px;padding:0 5px;gap:3px}#toolbar #writingTools>.wm-icon{display:none}#toolbar #writingTools .bar-label-text,#toolbar #writingTools .menu-chevron{display:inline}}
+
+/* Keep the writing toolbar's hit shapes centered, consistent and calm. */
+#toolbar .toolbar-control,
+#toolbar .toolbar-icon {
+  height: 28px;
+  min-width: 28px;
+  width: 28px;
+  padding: 0;
+  border-radius: 7px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+#toolbar .toolbar-control:hover:not(:disabled),
+#toolbar .toolbar-icon:hover:not(:disabled),
+#toolbar .toolbar-menu:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wm-text) 8%, transparent);
+}
+#toolbar .toolbar-control:active:not(:disabled),
+#toolbar .toolbar-icon:active:not(:disabled),
+#toolbar .toolbar-menu:active:not(:disabled) {
+  background: color-mix(in srgb, var(--wm-text) 14%, transparent);
+}
+#toolbar .toolbar-control[aria-pressed="true"],
+#toolbar .toolbar-icon[aria-pressed="true"] {
+  background: var(--bar-tint);
+  color: var(--wm-accent);
+}
+#toolbar .toolbar-control[aria-pressed="true"]:hover,
+#toolbar .toolbar-icon[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--wm-accent) 18%, transparent);
+}
+#toolbar .toolbar-glyph .wm-icon { width: 17px; height: 17px; }
+#toolbar .toolbar-menu .wm-icon { flex: none; }
+#toolbar .menu-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--wm-faint);
+}
+#toolbar .menu-chevron .wm-icon { width: 11px; height: 11px; }
+#toolbar #heading.toolbar-control {
+  justify-content: space-between;
+  gap: 8px;
+  width: 114px;
+  min-width: 88px;
+  padding: 0 8px;
+  text-align: left;
+}
+#toolbar #heading .bar-label-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#toolbar #heading .menu-chevron { margin-left: auto; }
+#toolbar > .toolbar-group + #listMenu {
+  position: relative;
+  margin-left: 5px;
+  border: 0;
+  border-radius: 7px;
+  padding-left: 6px;
+}
+#toolbar > .toolbar-group + #listMenu::before {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: -6px;
+  width: 1px;
+  background: var(--wm-rule);
+  content: "";
+  pointer-events: none;
+}
+@container editor (max-width:410px) {
+  #toolbar #heading.toolbar-control { width: 88px; min-width: 88px; }
+}
+#toolbar .toolbar-menu {
+  border-radius: 7px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
