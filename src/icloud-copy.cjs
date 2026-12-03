@@ -93,7 +93,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
  const listings=new Map(),pending=new Map(),inFlight=new Map(),fileErrors=new Set(),draftErrors=new Map(),draftRetryCount=new Map(),conflicts=new Map(),missing=new Set(),reported=new Set();
  let running=Promise.resolve(),disposed=false,draftTimer=null,draftFailures=0,draftReadError=null,draftsInFlight=0,watcher=null,checkTimer=null,pollTimer=null,lastPass=0;
  const activity=()=>{try{onActivity();}catch{}};
- const retryDelay=attempt=>Math.min(retryMs*2**Math.min(6,Math.max(0,attempt-1)),300000);
+ const retryDelay=attempt=>Math.min(retryMs*2**Math.min(6,Math.max(0,attempt-1)),30000);
 
  function readJson(file){try{return JSON.parse(fsSync.readFileSync(file,'utf8'));}catch{return null;}}
  async function writeJson(file,value){await fs.mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(temp,JSON.stringify(value)+'\n');await fs.rename(temp,file);}
@@ -417,9 +417,9 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
   * title get " 2", " 3"), and remove the copies of drafts that were deleted, saved to a file or renamed. */
  async function copyDrafts(state){
   let copied=0,removed=0,list;
-  // The library can be briefly unreadable (its archive worker is restarted while a large Notepad opens): keep every
-  // copy as it is and try again a little later, a few times.
-  try{list=await drafts();draftFailures=0;draftReadError=null;}catch(error){draftReadError=error.message;report(error);if(++draftFailures<=DRAFT_RETRIES)scheduleDrafts(retryDelay(draftFailures));return {copied,removed};}
+  // The library can be briefly unreadable while the archive worker is replaced: keep every copy and retry with a
+  // capped backoff until the draft list is readable again.
+  try{list=await drafts();draftFailures=0;draftReadError=null;}catch(error){draftReadError=error.message;report(error);scheduleDrafts(retryDelay(++draftFailures));return {copied,removed};}
   const taken=new Set(Object.entries(state.copies).filter(([,entry])=>typeof entry?.source==='string').map(([name])=>name.toLowerCase())),current=new Set();
   list=[...(Array.isArray(list)?list:[])].filter(d=>d&&typeof d.id==='string'&&typeof d.file==='string').sort((a,b)=>String(a.created||'').localeCompare(String(b.created||''))||a.id.localeCompare(b.id));
   const currentIds=new Set(list.map(draft=>draft.id));
@@ -686,7 +686,7 @@ function createICloudCopy({home,notesFolder,target,iCloudRoot=target?path.dirnam
    await writeJson(stateFile,state);
    if(result.copied||result.removed){log('iCloud copy: '+result.copied+' copied, '+result.removed+' removed (drafts)');changedFolder();}
    return result;
-  }).catch(error=>{draftReadError=error.message;report(error);if(++draftFailures<=DRAFT_RETRIES)scheduleDrafts(retryDelay(draftFailures));return {copied:0,removed:0};}).finally(()=>{draftsInFlight--;activity();});
+  }).catch(error=>{draftReadError=error.message;report(error);scheduleDrafts(retryDelay(++draftFailures));return {copied:0,removed:0};}).finally(()=>{draftsInFlight--;activity();});
  }
 
  function scheduleDrafts(ms){

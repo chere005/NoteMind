@@ -25,7 +25,7 @@ class NotesStore {
  constructor(root, recoveryRoot = path.join(root, 'recovery')) { this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); }
  async readIndexState() {
   let encoded;try{encoded=await fs.readFile(path.join(this.root,'index.json'));}catch(error){if(error.code!=='ENOENT')throw error;return{index:{records:Object.create(null),smartFolders:[],deleted:[],sort:'manual'},encoded:null};}
-  try{const index=await archiveCodec.parseJson(encoded);if(!index||typeof index!=='object'||Array.isArray(index)||!index.records||typeof index.records!=='object'||Array.isArray(index.records))throw Error('The Notepad library index is damaged.');Object.setPrototypeOf(index.records,null);return{index,encoded};}catch(error){require('./archive-input-ownership.cjs').discardPrivateArchiveBytes(encoded);throw error;}
+  try{const index=await archiveCodec.runOutsideRawScope(()=>archiveCodec.parseJson(encoded));if(!index||typeof index!=='object'||Array.isArray(index)||!index.records||typeof index.records!=='object'||Array.isArray(index.records))throw Error('The Notepad library index is damaged.');Object.setPrototypeOf(index.records,null);return{index,encoded};}catch(error){require('./archive-input-ownership.cjs').discardPrivateArchiveBytes(encoded);throw error;}
  }
  async readIndex() {const state=await this.readIndexState();try{return state.index;}finally{require('./archive-input-ownership.cjs').discardPrivateArchiveBytes(state.encoded);}}
 

@@ -168,7 +168,9 @@
       }
       const shown = rect.bottom > rect.top;
       const image = shown && isImageBlock(node);
-      return { top: rect.top, bottom: rect.bottom, image, solid: shown && !image && isSolidBlock(node) };
+      const solid = shown && !image && isSolidBlock(node);
+      const block = { top: rect.top, bottom: rect.bottom, image, solid };
+      return solid ? textLines(node, block) : block;
     }
 
     // The blocks from `spread` before `first` to `spread` after `last`. The empty paragraph the editor keeps
@@ -204,7 +206,15 @@
       const under = topLevel(target);
       if (under) {
         const block = measure(under);
-        if (!block.image || (y > block.top + REACH && y < block.bottom - REACH)) return null;
+        if (block.image) {
+          if (y > block.top + REACH && y < block.bottom - REACH) return null;
+        } else if (!block.solid) return null;
+        else {
+          // A heading's box can receive clicks in the whitespace above its text. Keep ordinary text clicks
+          // native, while letting that blank margin open the Body paragraph beside the picture.
+          const lines = textLines(under, block);
+          if (y >= lines.top && y <= lines.bottom) return null;
+        }
       }
       let first = null;
       let last = null;

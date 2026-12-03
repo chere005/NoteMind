@@ -268,7 +268,7 @@ test('drafts are copied only while the setting is on, and what is waiting is cop
  assert.equal(t.timers.length,0,'flushing leaves nothing scheduled');
 });
 
-test('when the library cannot be read for a moment, every copy stays and drafts are tried again later, a few times',async()=>{
+test('when the library cannot be read, every copy stays and bounded retries continue until it recovers',async()=>{
  let failing=1;
  const t=setup({drafts:store=>failing-->0?Promise.reject(Error('The raw archive worker was lost during this operation.')):libraryDrafts(store)});
  await draft(t.store,'Old Cooking Notes','flour');
@@ -281,10 +281,13 @@ test('when the library cannot be read for a moment, every copy stays and drafts 
  await t.runTimers();
  assert.deepEqual(list(t.target),['Drafts/Old Cooking Notes.nm']);
  assert.notEqual(read(path.join(t.target,'Drafts','Old Cooking Notes.nm')),'an earlier copy','the retry copies the draft');
- failing=Infinity;let tries=0;
- t.copy.libraryChanged();
- while(t.timers.length&&tries<20){tries++;await t.runTimers();}
- assert.equal(tries,6,'one try and five retries, then it waits for the next change');
+ failing=Infinity;
+ for(let tries=0;tries<8;tries++)await t.copy.syncDrafts();
+ assert.equal(t.timers.length,1,'a capped-backoff retry remains scheduled after repeated failures');
+ assert.equal(t.copy.status().draftsFailed,true,'persistent failures remain visible');
+ failing=0;
+ await t.runTimers();
+ assert.equal(t.copy.status().draftsFailed,false,'a readable library clears the error');
 });
 
 test('copy status tracks the source filename independently from its neighbours',async()=>{

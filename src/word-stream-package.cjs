@@ -335,6 +335,9 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
           if (end < 0) break;
           at = end + 1;
         }
+      } else if (type === "notemind_page_break") {
+        writer.write('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+        paragraphs++;
       } else if (type === "hr") {
         writer.write('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:color="AAAAAA" w:space="1" w:sz="4"/></w:pBdr></w:pPr></w:p>');
         paragraphs++;

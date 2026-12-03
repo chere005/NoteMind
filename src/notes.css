@@ -109,3 +109,5 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
 .graphic-dialog .dialog-actions .grow{flex:1}
 .graphic-dialog .dialog-actions .default{background:var(--wm-accent);border-color:var(--wm-accent);color:#fff}
 .graphic-dialog .dialog-actions .default:disabled{opacity:.5;cursor:default}
+
+#rich hr.notemind-page-break{position:relative;display:block;border:0;border-top:1px dashed var(--wm-muted);height:0;margin:28px 0 24px;overflow:visible}#rich hr.notemind-page-break::after{content:"Page break";position:absolute;left:50%;top:-9px;transform:translateX(-50%);padding:0 8px;background:var(--wm-page);color:var(--wm-muted);font:11px/16px system-ui,sans-serif;white-space:nowrap}

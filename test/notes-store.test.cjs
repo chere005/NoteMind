@@ -1,5 +1,18 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {NotesStore,titleOf}=require('../src/notes-store.cjs'),format=require('../src/notepad-format.cjs'),render=require('../src/document-renderer.cjs');
+test('iCloud draft listings do not inherit an expired raw archive lease',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-store-raw-scope-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const store=new NotesStore(root),id='draft-one';await fs.mkdir(store.recoveryRoot,{recursive:true});
+ await fs.writeFile(path.join(root,'index.json'),JSON.stringify({records:{[id]:{id,title:'Draft',text:'Unsaved note',created:'2026-01-01'}}}));
+ await fs.writeFile(path.join(store.recoveryRoot,id+'.wm'),'archive');
+ const codec=require('../src/archive-codec.cjs'),parse=codec.parseJson;
+ codec.parseJson=async bytes=>{assert.equal(codec.rawScope.getStore(),undefined,'library index parsing is unscoped');return JSON.parse(bytes.toString('utf8'));};
+ try{
+  const stale={entered:true,released:true,lost:true,epoch:-1,lease:'expired',tokens:new Set()};
+  const drafts=await codec.rawScope.run(stale,()=>require('../src/icloud-copy.cjs').libraryDrafts(store));
+  assert.deepEqual(drafts.map(({id,title})=>({id,title})),[{id,title:'Draft'}]);
+ }finally{codec.parseJson=parse;}
+});
 test('library title fallback resolves exceptional prefixes cooperatively and keeps escaped text literal',async t=>{const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-store-title-')),store=new NotesStore(root);t.after(()=>fs.rm(root,{recursive:true,force:true}));const doc=await store.register({text:' '.repeat(70000)+'\\[Exact\\] \\<br\\>',assets:{},meta:{}});assert.equal(doc.title,'[Exact] <br>');assert.equal((await store.record(doc.id)).title,'[Exact] <br>');assert.equal(await require('../src/notes-store.cjs').resolveTitleOf(' '.repeat(70000)+'File name'),'File name');});
 test('draft recovery, metadata, smart filters, and versions survive a fresh store',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-store-')),store=new NotesStore(root);

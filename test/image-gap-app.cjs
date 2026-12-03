@@ -1,6 +1,6 @@
 // Hidden app check: the text cursor can be put between two adjacent inserted drawings with a real click.
 // Run: node_modules/.bin/electron test/hidden-runner.cjs image-gap-app
-const {app} = require('electron'), fs = require('node:fs'), path = require('node:path');
+const {app,nativeTheme} = require('electron'), fs = require('node:fs'), path = require('node:path');
 const root = path.resolve('test-results/image-gap-app-' + Date.now());
 fs.mkdirSync(root, {recursive: true});
 process.env.NOTEMIND_DATA = root;
@@ -32,7 +32,7 @@ app.on('browser-window-created', (_, w) => {
     };
     // What sits in the note, in order: 'pane' for an inserted drawing, the text of a paragraph, 'gap' for an open gap.
     const blocks = () => js(`[...document.querySelectorAll('#rich>*')].map(e=>e.querySelector('.graphics-pane')?'pane':
-      e.querySelector('[data-editor-control="image-gap"]')?'gap':e.hasAttribute('data-editor-tail')?'tail':e.textContent)`);
+      e.matches('p')&&e.querySelector('img[data-asset]')?'picture':e.querySelector('[data-editor-control="image-gap"]')?'gap':e.hasAttribute('data-editor-tail')?'tail':e.textContent)`);
     const caretBlock = () => js(`(()=>{const s=getSelection();if(!s.rangeCount)return -1;let n=s.getRangeAt(0).startContainer;
       while(n&&n.parentNode!==document.getElementById('rich'))n=n.parentNode;
       return n?[...document.getElementById('rich').children].indexOf(n):-1})()`);
@@ -96,6 +96,31 @@ app.on('browser-window-created', (_, w) => {
       const afterUndo = await assetState();
       check(afterUndo.names.join() === beforeDelete.names.join() && afterUndo.text === beforeDelete.text &&
         afterUndo.assets.includes(removed + '.json'), 'One undo restores the drawing, its sidecar, and the text');
+
+      const svg=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="420" height="220"><rect width="420" height="220" fill="#324b66"/><circle cx="210" cy="110" r="72" fill="#78b9f2"/></svg>').toString('base64');
+      await js(`window.NoteMindNotes.createImportTarget({text:'![Picture](assets/picture.svg)\\n\\n## Next heading',assets:{'assets/picture.svg':'${svg}'},meta:{}});switchMode(true)`);
+      await pause(500);
+      const between = await js(`(()=>{const image=rich.querySelector('img[data-asset]'),heading=[...rich.querySelectorAll('h2')].find(node=>node.textContent.includes('Next heading'));if(!image||!heading)return null;const imageBlock=image.closest('p')||image,range=document.createRange();range.selectNodeContents(heading);const top=range.getBoundingClientRect().top,bottom=imageBlock.getBoundingClientRect().bottom;return{x:Math.round(image.getBoundingClientRect().left+image.getBoundingClientRect().width/2),y:Math.round((top+bottom)/2),gap:top-bottom}})()`);
+      check(between&&between.gap>4,'The picture and following heading leave a clickable whitespace gap');
+      const beforeHeadingClick=await blocks(),pictureIndex=beforeHeadingClick.indexOf('picture');
+      await mouse(between.x,between.y);
+      const afterHeadingClick=await blocks();
+      check(afterHeadingClick[pictureIndex+1]==='gap'&&String(afterHeadingClick[pictureIndex+2]).includes('Next heading'),
+        'Clicking between a picture and heading opens a Body paragraph');
+      check(await caretBlock()===pictureIndex+1,'The cursor is placed in the picture-to-heading paragraph');
+
+      await js(`switchMode(false);source.focus();source.setSelectionRange(source.value.length,source.value.length);document.getElementById('insertMenu').click()`);
+      await pause(200);
+      check(await js(`!!document.querySelector('.float-menu [data-menu-label="Page Break"]')`),'Insert menu offers Page Break');
+      for(const theme of ['light','dark']){nativeTheme.themeSource=theme;await pause(250);fs.writeFileSync(path.join(root,'page-break-menu-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());}
+      nativeTheme.themeSource='system';
+      await js(`document.querySelector('.float-menu [data-menu-label="Page Break"]').click()`);
+      check(await js(`source.value.includes('\\\\newpage')`),'Insert menu adds the page-break Markdown marker');
+      await js(`switchMode(true)`);
+      check(await js(`!!rich.querySelector('hr[data-page-break]')`),'The inserted page break remains visible in rich view');
+      check(await js(`currentText().includes('\\\\newpage')`),'The rich view serializes the page break back to Markdown');
+      for(const theme of ['light','dark']){nativeTheme.themeSource=theme;await pause(250);fs.writeFileSync(path.join(root,'page-break-editor-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());}
+      nativeTheme.themeSource='system';
       report.ok = true;
     } catch (error) {
       report.ok = false;
