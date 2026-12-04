@@ -46,7 +46,8 @@ function fixture(choice){
   $:()=>status
  };
  vm.createContext(context);
- return{tab,status,events,save:vm.runInContext('('+source.slice(start,end).trim()+')',context)};
+ const save=vm.runInContext(source.slice(start,end)+'\nsaveActive;',context);
+ return{tab,status,events,save};
 }
 
 test('a save race offers the same reload path instead of exposing the IPC error',async()=>{

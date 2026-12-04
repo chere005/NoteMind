@@ -9,58 +9,57 @@ app.whenReady().then(async()=>{
  const {register}=require('../src/pdf-reference-service.cjs');service=register({root:path.join(profile,'PDF Markup')}).get();const allowed=new Set(['open','stats','info','page','text','ink','save','serialize','previous','close','retain','cancel','export']);
  const {ArchiveCodec}=require('../src/archive-codec.cjs');codec=new ArchiveCodec();assets=new(require('../src/document-asset-sessions.cjs').DocumentAssetSessions)({raw:codec});require('../src/document-asset-ipc.cjs')(ipcMain,assets);ipcMain.handle('document-call',(event,packet)=>{if(packet.operation!=='pdfInk')throw Error('Invalid fixture document method');return assets.run(event.sender,packet,doc=>service.inkDocument(event.sender,doc,packet.args[0],codec));});
  const preload=path.join(profile,'preload.cjs');await fsp.writeFile(preload,`const{contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('notemind',{testSource:${JSON.stringify(file)},documentCall:packet=>ipcRenderer.invoke('document-call',packet),documentAssets:{begin:header=>ipcRenderer.invoke('document-asset-upload-begin',header),write:(id,part)=>ipcRenderer.invoke('document-asset-upload-write',id,part),finish:id=>ipcRenderer.invoke('document-asset-upload-finish',id),cancel:id=>ipcRenderer.invoke('document-asset-upload-cancel',id),read:(id,token,offset)=>ipcRenderer.invoke('document-asset-read',id,token,offset),release:id=>ipcRenderer.invoke('document-asset-release',id)},reference:Object.fromEntries(${JSON.stringify([...allowed])}.map(method=>[method,async(...args)=>{const packet=await ipcRenderer.invoke('pdf-reference-call',method,args);if(packet.version!==1)throw Error('Invalid reference reply');if(!packet.ok)throw Object.assign(Error(packet.error.message),{name:packet.error.name,code:packet.error.code});return packet.value;}])),preferenceGet:async()=>null,preferenceSet:async()=>{},onPreference:()=>()=>{},ocrRead:async()=>({text:'Fixture text'}),ocrCancel:async()=>{}});`);
- const html=path.join(output,'fixture.html');await fsp.writeFile(html,'<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\' file: data: blob:; script-src \'self\' file:; style-src \'self\' file: \'unsafe-inline\'; img-src \'self\' data: blob:; worker-src \'self\' file: blob:"><base href="'+require('node:url').pathToFileURL(path.resolve('src')+path.sep).href+'"><link rel="stylesheet" href="style.css"><style>html,body,#root{height:100%;width:100%;margin:0;color:#ddd;background:#202024;font:12px system-ui}#root>.camera{height:100%;display:flex;flex-direction:column} .bar-row{display:flex;align-items:center;gap:4px}.bar-btn{height:28px;min-width:28px;color:inherit;background:transparent;border:0}.bar-btn:hover{background:#555}.bar-btn:disabled{opacity:.4}.grow{flex:1}.camera-body{flex:1;min-height:0}[hidden]{display:none!important}</style><link rel="stylesheet" href="'+require('node:url').pathToFileURL(path.join(output,'entry.css')).href+'"><link rel="stylesheet" href="chrome-match.css"><div id="root"></div><script src="'+require('node:url').pathToFileURL(path.join(output,'entry.js')).href+'"></script>');
+ const themeStyles=pagesOnly?'<link rel="stylesheet" href="style.css">':'',chromeStyles=pagesOnly?'<link rel="stylesheet" href="chrome-match.css">':'';
+ const html=path.join(output,'fixture.html');await fsp.writeFile(html,'<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\' file: data: blob:; script-src \'self\' file:; style-src \'self\' file: \'unsafe-inline\'; img-src \'self\' data: blob:; worker-src \'self\' file: blob:"><base href="'+require('node:url').pathToFileURL(path.resolve('src')+path.sep).href+'">'+themeStyles+'<style>html,body,#root{height:100%;width:100%;margin:0;color:#ddd;background:#202024;font:12px system-ui}#root>.camera{height:100%;display:flex;flex-direction:column} .bar-row{display:flex;align-items:center;gap:4px}.bar-btn{height:28px;min-width:28px;color:inherit;background:transparent;border:0}.bar-btn:hover{background:#555}.bar-btn:disabled{opacity:.4}.grow{flex:1}.camera-body{flex:1;min-height:0}[hidden]{display:none!important}</style><link rel="stylesheet" href="'+require('node:url').pathToFileURL(path.join(output,'entry.css')).href+'">'+chromeStyles+'<div id="root"></div><script src="'+require('node:url').pathToFileURL(path.join(output,'entry.js')).href+'"></script>');
  window=new BrowserWindow({show:false,focusable:false,width:1080,height:760,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,preload}});window.webContents.on('console-message',event=>{if(event.level==='warning'||event.level==='error'||Number(event.level)>=2)errors.push(event.message);});window.webContents.on('render-process-gone',(_e,details)=>errors.push('renderer gone '+details.reason));await window.loadFile(html);await until(`!!document.querySelector('[data-tablet="surface"]')&&!document.querySelector('.pdf-reference-loading')`);
  const opened=[...service.owner(window.webContents).values()][0],initial=await service.stats(window.webContents,opened.id),rect=await run(`(()=>{const p=document.querySelector('.pdf-reference-paper').getBoundingClientRect(),s=document.querySelector('.pdf-reference-stage').getBoundingClientRect();return{page:[p.width,p.height],stage:[s.width,s.height],fits:p.left>=s.left&&p.top>=s.top&&p.right<=s.right+1&&p.bottom<=s.bottom+1}})()`);assert.equal(initial.pageCount,100);assert.ok(initial.knownSizes<=9);assert.ok(rect.fits);assert.ok(rect.page[0]>250&&rect.page[1]>400,'page meaningfully fills the tablet viewport');assert.ok(opened.sourceFile?.file,'actual source opened from its immutable verified file');assert.equal(Object.hasOwn(opened,'bytes'),false);assert.equal(await run('testMarkupTransport'),'scoped-raw-assets');results.push({phase:'initial',stats:initial,rect,sourceTransport:'verified-file-196608-byte-chunks',markupTransport:'scoped-raw-assets'});
- const pages='[aria-label="PDF page thumbnails"]',measure=()=>run(`(() => {
-  const stage=document.querySelector('.pdf-reference-stage'),paper=document.querySelector('.pdf-reference-paper'),rail=document.querySelector('.pdf-reference-thumbs');
-  return {stage:stage.clientWidth,paper:paper.clientWidth,rail:rail.offsetWidth,hidden:rail.hidden};
- })()`);
- const paperFitsStage=`(() => {
-  const stage=document.querySelector('.pdf-reference-stage'),paper=document.querySelector('.pdf-reference-paper');
-  return Math.abs(paper.clientWidth-Math.min(stage.clientWidth-16,(stage.clientHeight-16)*.6))<=1;
- })()`;
- const originalWindowSize=window.getContentSize();window.setContentSize(420,760);
- await until(`document.querySelector('.pdf-reference-body').clientWidth===420&&${paperFitsStage}`);
- await until(`!!document.querySelector('.pdf-reference-thumbs button')`);
- assert.equal(await run(`document.querySelector('${pages}').getAttribute('aria-expanded')`),'true');
- assert.equal(await run(`document.getElementById(document.querySelector('${pages}').getAttribute('aria-controls')).className`),'pdf-reference-thumbs');
- const withRail=await measure();assert.ok(withRail.rail>=64&&withRail.rail<=74,'thumbnail navigation keeps its own compact width');
- await run(`document.querySelector('${pages}').focus()`);
- for(const type of ['keyDown','keyUp'])window.webContents.sendInputEvent({type,keyCode:'Space'});
- await until(`document.querySelector('.pdf-reference-thumbs').hidden&&document.querySelector('.pdf-reference-paper').clientWidth>${withRail.paper+40}`);
- assert.equal(await run(`document.activeElement.matches('${pages}')`),true);
- const withoutRail=await measure();assert.equal(withoutRail.rail,0);assert.equal(withoutRail.stage,withRail.stage+withRail.rail);
- assert.equal(await run(`document.querySelector('${pages}').getAttribute('aria-expanded')`),'false');
- await run(`document.querySelector('[title="Select an area of the PDF"]').click()`);
- await until(`!!document.querySelector('.pdf-reference-read')`);
- assert.deepEqual(await measure(),withoutRail);
- await run(`document.querySelector('${pages}').focus()`);
- for(const type of ['keyDown','keyUp'])window.webContents.sendInputEvent({type,keyCode:'Space'});
- await until(`!document.querySelector('.pdf-reference-thumbs').hidden`);
- await until(paperFitsStage);
- assert.deepEqual(await measure(),withRail);
- assert.equal(await run(`document.querySelector('[aria-label="PDF page number"]').value`),'1');
- assert.equal(await run(`document.querySelector('[title="Select an area of the PDF"]').getAttribute('aria-pressed')`),'true');
- await run(`document.querySelector('${pages}').click()`);
- await until(`document.querySelector('.pdf-reference-thumbs').hidden&&${paperFitsStage}`);
- for(const theme of ['light','dark']){
-  nativeTheme.themeSource=theme;
-  await until(`matchMedia('(prefers-color-scheme: ${theme})').matches`);
-  await window.capturePage().then(image=>fsp.writeFile(path.join(output,'pages-hidden-'+theme+'.png'),image.toPNG()));
-  await run(`document.querySelector('${pages}').click()`);
-  await until(`!document.querySelector('.pdf-reference-thumbs').hidden&&${paperFitsStage}`);
-  await window.capturePage().then(image=>fsp.writeFile(path.join(output,'pages-visible-'+theme+'.png'),image.toPNG()));
+ if(pagesOnly){
+  const pages='[aria-label="PDF page thumbnails"]',measure=()=>run(`(() => {
+   const stage=document.querySelector('.pdf-reference-stage'),paper=document.querySelector('.pdf-reference-paper'),rail=document.querySelector('.pdf-reference-thumbs');
+   return {stage:stage.clientWidth,paper:paper.clientWidth,rail:rail.offsetWidth,hidden:rail.hidden};
+  })()`);
+  const paperFitsStage=`(() => {
+   const stage=document.querySelector('.pdf-reference-stage'),paper=document.querySelector('.pdf-reference-paper');
+   return Math.abs(paper.clientWidth-Math.min(stage.clientWidth-16,(stage.clientHeight-16)*.6))<=1;
+  })()`;
+  window.setContentSize(420,760);
+  await until(`document.querySelector('.pdf-reference-body').clientWidth===420&&${paperFitsStage}`);
+  await until(`!!document.querySelector('.pdf-reference-thumbs button')`);
+  assert.equal(await run(`document.querySelector('${pages}').getAttribute('aria-expanded')`),'true');
+  assert.equal(await run(`document.getElementById(document.querySelector('${pages}').getAttribute('aria-controls')).className`),'pdf-reference-thumbs');
+  const withRail=await measure();assert.ok(withRail.rail>=64&&withRail.rail<=74,'thumbnail navigation keeps its own compact width');
+  await run(`document.querySelector('${pages}').focus()`);
+  for(const type of ['keyDown','keyUp'])window.webContents.sendInputEvent({type,keyCode:'Space'});
+  await until(`document.querySelector('.pdf-reference-thumbs').hidden&&document.querySelector('.pdf-reference-paper').clientWidth>${withRail.paper+40}`);
+  assert.equal(await run(`document.activeElement.matches('${pages}')`),true);
+  const withoutRail=await measure();assert.equal(withoutRail.rail,0);assert.equal(withoutRail.stage,withRail.stage+withRail.rail);
+  assert.equal(await run(`document.querySelector('${pages}').getAttribute('aria-expanded')`),'false');
+  await run(`document.querySelector('[title="Select an area of the PDF"]').click()`);
+  await until(`!!document.querySelector('.pdf-reference-read')`);
+  assert.deepEqual(await measure(),withoutRail);
+  await run(`document.querySelector('${pages}').focus()`);
+  for(const type of ['keyDown','keyUp'])window.webContents.sendInputEvent({type,keyCode:'Space'});
+  await until(`!document.querySelector('.pdf-reference-thumbs').hidden`);
+  await until(paperFitsStage);
+  assert.deepEqual(await measure(),withRail);
+  assert.equal(await run(`document.querySelector('[aria-label="PDF page number"]').value`),'1');
+  assert.equal(await run(`document.querySelector('[title="Select an area of the PDF"]').getAttribute('aria-pressed')`),'true');
   await run(`document.querySelector('${pages}').click()`);
   await until(`document.querySelector('.pdf-reference-thumbs').hidden&&${paperFitsStage}`);
+  for(const theme of ['light','dark']){
+   nativeTheme.themeSource=theme;
+   await until(`matchMedia('(prefers-color-scheme: ${theme})').matches`);
+   await window.capturePage().then(image=>fsp.writeFile(path.join(output,'pages-hidden-'+theme+'.png'),image.toPNG()));
+   await run(`document.querySelector('${pages}').click()`);
+   await until(`!document.querySelector('.pdf-reference-thumbs').hidden&&${paperFitsStage}`);
+   await window.capturePage().then(image=>fsp.writeFile(path.join(output,'pages-visible-'+theme+'.png'),image.toPNG()));
+   await run(`document.querySelector('${pages}').click()`);
+   await until(`document.querySelector('.pdf-reference-thumbs').hidden&&${paperFitsStage}`);
+  }
+  nativeTheme.themeSource='system';
+  results.push({phase:'pages-toggle',withRail,withoutRail,keyboard:true,inkAndRead:true});
+  await finish();return;
  }
- nativeTheme.themeSource='system';
- await run(`document.querySelector('${pages}').click();document.querySelector('[title="Write and edit ink on this PDF"]').click()`);
- await until(`!document.querySelector('.pdf-reference-thumbs').hidden`);
- window.setContentSize(...originalWindowSize);
- await until(`document.querySelector('.pdf-reference-stage').clientWidth>${withRail.stage}`);
- results.push({phase:'pages-toggle',withRail,withoutRail,keyboard:true,inkAndRead:true});
- if(pagesOnly){await finish();return;}
  await run(`document.querySelector('[data-precision="in"]').click()`);await until(`Number(document.querySelector('[data-tablet="surface"]').dataset.precisionZoom)===2`);
  await run(`document.querySelector('.pdf-reference-footer [title="Zoom in"]').click()`);await until(`document.querySelector('[title="Fit the entire PDF page"]').textContent==='125%'`);
  await run(`document.querySelector('[title="Fit the entire PDF page"]').click()`);await until(`Number(document.querySelector('[data-tablet="surface"]').dataset.precisionZoom)===1&&document.querySelector('[title="Fit the entire PDF page"]').textContent==='100%'`);

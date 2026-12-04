@@ -19,11 +19,11 @@ test('editing a graphic accepts escaped URLs, references, and titled links',()=>
 test('graphic replacement rejects stale data and names mentioned only as text',()=>{
  for(const [text,options]of [['![A](assets/a.png)',{expectedData:'STALE'}],['assets/a.png\n\n`![A](assets/a.png)`',{}],['![B](assets/a.png-copy.png)',{}]]){const h=replace(text,options);assert.equal(h.event.defaultPrevented,true);assert.equal(h.alerted,true);assert.equal(h.tab.doc.text,text);assert.equal(h.tab.doc.assets['assets/edited.png'],undefined);}
 });
-test('a docked drawing save cannot overwrite another reference to the same graphic',()=>{
+test('saving a shared drawing keeps its images and links pointing to the updated asset',()=>{
  for(const extra of ['![B](assets/a.png)','[Image file](assets/a.png)']){
   const text='![A](assets/a.png)\n\n'+extra,h=replace(text);
-  assert.equal(h.event.defaultPrevented,true);assert.equal(h.alerted,true);
-  assert.equal(h.tab.doc.text,text);assert.equal(h.tab.doc.assets['assets/a.png'],'OLD');assert.equal(h.tab.doc.assets['assets/edited.png'],undefined);
+  assert.equal(h.event.defaultPrevented,undefined);assert.equal(h.alerted,false);
+  assert.equal(h.tab.doc.text,text.replaceAll('assets/a.png','assets/edited.png'));assert.equal(h.tab.doc.assets['assets/edited.png'],'NEW');
  }
 });
 

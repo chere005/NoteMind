@@ -13,6 +13,7 @@ app.disableHardwareAcceleration();
 
 const noteFile = path.join(root, 'Docked.nm');
 const otherFile = path.join(root, 'Other.nm');
+const sharedFile = path.join(root, 'Shared drawing.nm');
 const originalImage = 'assets/docked.svg';
 const originalId = 'docked-drawing-fixture';
 const sheetName = 'Docked fixture';
@@ -31,6 +32,10 @@ fs.writeFileSync(noteFile, format.encode({
 }));
 const otherBytes = format.encode({ id: 'unrelated-note-fixture', text: '# Other note\n\nThis note stays as it is.', assets: {} });
 fs.writeFileSync(otherFile, otherBytes);
+const sharedText = `![First shared occurrence](${originalImage})\n\n![Second shared occurrence](${originalImage})`;
+fs.writeFileSync(sharedFile, format.encode({
+  ...format.decode(fs.readFileSync(noteFile)), id: 'shared-docked-fixture', text: sharedText,
+}));
 
 const report = { root, checks: [], pictures: [], unexpectedSaveDialogs: 0 };
 dialog.showSaveDialog = async () => {
@@ -251,6 +256,32 @@ app.on('browser-window-created', (_, window) => {
         'the original Notepad displays its single updated cell after both Wacom saves');
       check(await JS(() => window.fixtureAlerts.length === 0), 'drawing and saving show no error dialog');
       await capture('docked-wacom');
+
+      await open(sharedFile);
+      await JS(() => { if (!$('pane').hidden) $('paneToggle').click(); });
+      const second = pane + ' img[alt="Second shared occurrence"]';
+      await until('both shared previews to decode', () => JS(selector => {
+        const images = [...document.querySelectorAll(selector + ' img')];
+        return images.length === 2 && images.every(image => image.complete && image.naturalWidth > 0);
+      }, pane));
+      await JS(selector => document.querySelector(selector).scrollIntoView({block:'nearest'}), second);
+      await drag(second, 'pen', [.39, .42], [.72, .64]);
+      const sharedName = await until('both shared previews to refresh together', () => JS((selector, original) => {
+        const names = [...document.querySelectorAll(selector + ' img')].map(image => image.dataset.asset);
+        return names.length === 2 && names[0] && names[0] !== original && names[0] === names[1] && names[0];
+      }, pane, originalImage));
+      check(await JS(selector => {
+        const cells = [...document.querySelectorAll(selector)];
+        return !cells[0]?.querySelector('[data-docked-surface]') &&
+          !!cells[1]?.querySelector('[data-docked-surface]') && $('pane').hidden;
+      }, pane), 'shared preview refresh keeps the direct drawing surface on the second occurrence');
+      await until('the updated shared drawing to reach disk', () => {
+        const shared = format.decode(fs.readFileSync(sharedFile));
+        const sidecar = shared.assets[sharedName + '.json'];
+        return shared.text === sharedText.replaceAll(originalImage, sharedName) &&
+          !!sidecar && graphics.decodeBase64(sidecar).strokes.length === 2;
+      });
+      check(true, 'both shared occurrences save the same updated drawing and sidecar');
       report.ok = true;
     } catch (error) {
       report.ok = false;

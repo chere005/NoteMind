@@ -14,6 +14,7 @@ const PANE = '.graphics-pane:not(.floating-graphics)';
 type Target = {tabId: string; assetName: string; inkOnly: boolean};
 type Session = {
   pane: HTMLElement;
+  occurrence: number;
   overlay: HTMLElement;
   controller: AbortController;
   pointer: number | null;
@@ -56,6 +57,10 @@ function markPane(pane: HTMLElement, drawing: boolean) {
 
 function picturePane(target: Element | null) {
   return target?.closest<HTMLElement>(PANE) ?? null;
+}
+
+function panesForAsset(editor: HTMLElement, asset: string) {
+  return Array.from(editor.querySelectorAll<HTMLElement>(PANE)).filter(pane => pane.dataset.graphicsPane === asset);
 }
 
 function reachesSurface(session: Session, target: EventTarget | null) {
@@ -122,7 +127,7 @@ export function DockedDrawing({colour, width}: {colour: string; width: number}) 
           if (!editorAPI().NoteMindReplaceGraphics(target, draft)) throw Error('The docked drawing could not be updated.');
           session.saved = strokes;
           if (active.current === session) {
-            const replacement = [...editor.querySelectorAll<HTMLElement>(PANE)].find(pane => pane.dataset.graphicsPane === target.assetName);
+            const replacement = panesForAsset(editor, target.assetName)[session.occurrence];
             if (replacement) {
               session.pane = replacement;
               markPane(replacement, true);
@@ -171,7 +176,8 @@ export function DockedDrawing({colour, width}: {colour: string; width: number}) 
     const overlay = document.createElement('span');
     overlay.className = 'docked-drawing-layer';
     overlay.dataset.editorControl = 'docked-drawing';
-    const session: Session = {pane, overlay, controller: new AbortController(), pointer: opening?.pointerId ?? null,
+    const occurrence = panesForAsset(editor, image.dataset.asset!).indexOf(pane);
+    const session: Session = {pane, occurrence, overlay, controller: new AbortController(), pointer: opening?.pointerId ?? null,
       pending: opening ? [opening] : [], surface: null, ready: false, closed: false};
     active.current = session;
     markPane(pane, true);
@@ -243,8 +249,7 @@ export function DockedDrawing({colour, width}: {colour: string; width: number}) 
         if (!session) return;
         event.preventDefault();event.stopPropagation();
         void finish(session).then(() => {
-          const currentPane = session.target ? [...editor.querySelectorAll<HTMLElement>(PANE)]
-            .find(cell => cell.dataset.graphicsPane === session.target?.assetName) : pane;
+          const currentPane = session.target ? panesForAsset(editor, session.target.assetName)[session.occurrence] : pane;
           currentPane?.querySelector<HTMLButtonElement>('[data-edit-graphics]')?.click();
         }, () => {});
         return;
