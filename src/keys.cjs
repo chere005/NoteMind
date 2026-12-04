@@ -7,6 +7,7 @@ const table=[
  {id:'fmtStrike',label:'Strikethrough',key:'CmdOrCtrl+Shift+X'},
  {id:'fmtCode',label:'Inline Code'},
  {id:'fmtHighlight',label:'Highlight'},
+ {id:'fmtLink',label:'Link…',key:'CmdOrCtrl+K'},
  '-',
  ...[1,2,3,4,5,6].map(n=>({id:'fmtHeading'+n,label:'Heading '+n,key:'CmdOrCtrl+'+n})),
  {id:'fmtBody',label:'Body',key:'CmdOrCtrl+7'},

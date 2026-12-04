@@ -74,6 +74,56 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await menuClick('Date');
   const renderedDate=await js(`(()=>({text:rich.querySelector('p')?.textContent,focus:document.activeElement.id}))()`);
   check(renderedDate.text===`Before ${isoDate}${isoDate}after`&&renderedDate.focus==='rich','Date inserts the remembered format at the rendered caret: '+JSON.stringify(renderedDate));
+
+  const passage='Before reader guide after';
+  const linkLabel='reader guide';
+  const linkStart=passage.indexOf(linkLabel),linkEnd=linkStart+linkLabel.length;
+  const address='https://example.invalid/guide';
+  const updatedAddress='https://example.invalid/guide/revised';
+  const linkedText=url=>`Before [${linkLabel}](${url}) after`;
+  const prepareLinkSelection=async rendered=>{
+   await js(`switchMode(false);source.value=${JSON.stringify(passage)};source.focus();source.setSelectionRange(${linkStart},${linkEnd});source.dispatchEvent(new Event('input'))`);
+   if(rendered)await js(`(()=>{switchMode(true);rich.focus();const text=rich.querySelector('p').firstChild;getSelection().setBaseAndExtent(text,${linkStart},text,${linkEnd});})()`);
+  };
+  const openFormat=async()=>{await js("document.getElementById('writingTools').click()");await pause(70);};
+  const currentLink=()=>js(`(()=>{const a=rich.querySelector('a');return a&&{address:a.getAttribute('href'),label:a.textContent};})()`);
+  const openLinkContext=async()=>{
+   await js(`(()=>{
+    const a=rich.querySelector('a'),bounds=a.getBoundingClientRect();
+    getSelection().collapse(rich.querySelector('p').firstChild,0);
+    a.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:bounds.left+2,clientY:bounds.top+2}));
+   })()`);
+   await pause(70);
+  };
+  const enterLinkAddress=value=>js(`(()=>{const input=document.querySelector('dialog[open] [data-link-url]');input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  const submitLink=async label=>{
+   await js(`(()=>{[...document.querySelectorAll('dialog[open] button')].find(button=>button.textContent===${JSON.stringify(label)}).click();})()`);
+   await pause(70);
+  };
+  await prepareLinkSelection(true);
+  await openFormat();await menuClick('Link…');
+  await enterLinkAddress(address);
+  for(const theme of ['light','dark']){
+   nativeTheme.themeSource=theme;await pause(150);
+   fs.writeFileSync(path.join(root,'web-link-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());
+  }
+  nativeTheme.themeSource='system';
+  await submitLink('Add Link');
+  const added=await currentLink();
+  check(added?.address===address&&added.label===linkLabel&&await js('currentText()')===linkedText(address),'Format links only the selected text in the rendered editor');
+  await openLinkContext();await menuClick('Edit Link…');
+  check(await js(`document.querySelector('dialog[open] [data-link-url]').value`)===address,'right-click Edit Link opens the clicked address');
+  await enterLinkAddress(updatedAddress);await submitLink('Save Link');
+  check((await currentLink())?.address===updatedAddress&&await js('currentText()')===linkedText(updatedAddress),'editing the address preserves the original linked label');
+  await openLinkContext();await menuClick('Remove Link');
+  check(!await currentLink()&&await js('currentText()')===passage,'right-click Remove Link retains the original label and surrounding text');
+  await prepareLinkSelection(false);
+  await openFormat();await menuClick('Link…');
+  await enterLinkAddress(address);await submitLink('Add Link');
+  check([linkedText(address),linkedText(`<${address}>`)].includes(await js('source.value')),'Format links the selected text in Markdown source');
+  await toggle();
+  check((await currentLink())?.address===address,'the Markdown link survives a mode switch');
+
   w.setContentSize(1100,800);await pause(160);
   check(await js(`(()=>{const bounds=$('toolbar').getBoundingClientRect();return ['drawingButton','insertMenu','writingTools'].every(id=>{const rect=$(id).getBoundingClientRect();return rect.width>=28&&rect.right<=bounds.right+1;});})()`),'Draw, Insert and Format fit beside the sidebar and capture pane at a narrow width');
   check(Menu.getApplicationMenu().items.some(item=>item.label==='Notepad'),'Notepad application menu remains installed');

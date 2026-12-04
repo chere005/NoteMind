@@ -69,7 +69,7 @@
  // The Markdown pane had no context menu of its own.
  source.addEventListener('contextmenu',event=>{
   event.preventDefault();const skip=new Set(['Insert Table','Table','Collapse Headings','Expand Headings']);
-  window.notemindMenu([...items(event),...window.NoteMindWriting.items().filter(item=>item==='-'||!skip.has(item.label))],event.clientX,event.clientY);
+  window.notemindMenu([...items(event),...window.NoteMindFormat.linkItems(event),'-',...window.NoteMindWriting.items().filter(item=>item==='-'||!skip.has(item.label))],event.clientX,event.clientY);
  });
  window.NoteMindClipboard={paste,drop,items,markdownFromHtml};
 })();

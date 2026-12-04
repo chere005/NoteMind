@@ -57,6 +57,7 @@
  const formatItems=()=>[
   {label:'Strikethrough',checked:visual&&rich.contains(getSelection()?.anchorNode)&&document.queryCommandState('strikeThrough'),run:()=>window.NoteMindFormat.commands.fmtStrike()},
   {label:'Inline Code',run:()=>window.NoteMindFormat.commands.fmtCode()},{label:'Highlight',run:()=>window.NoteMindWriting.format('highlight')},
+  ...window.NoteMindFormat.linkItems(),
   ...(!$('indentButton').getClientRects().length?['-',...['Indent','Outdent'].map(label=>({label,disabled:!window.NoteMindWriting.indentKind(),run:()=>window.NoteMindFormat.commands['fmt'+label]()}))]:[]),
   ...(getSelection()?.anchorNode?.parentElement?.closest('td,th')?['-',{label:'Table',submenu:window.NoteMindWriting.items().find(item=>item.label==='Table')?.submenu||[]}]:[]),'-',
   {label:'Collapse Headings',run:()=>window.NoteMindWriting.collapseAll(true)},{label:'Expand Headings',run:()=>window.NoteMindWriting.collapseAll(false)}
