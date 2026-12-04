@@ -61,6 +61,10 @@ const graphicNode=n=>n.nodeType===1&&n.hasAttribute('data-graphic')&&n.hasAttrib
 // A graphic without any text is still a block, never blank.
 const blankGraphic=td.rules.blankRule.replacement;td.rules.blankRule.replacement=(content,n)=>graphicNode(n)?graphicMarkdown(content,n):blankGraphic(content,n);
 td.addRule('editorControls',{filter:n=>n.hasAttribute('data-editor-control'),replacement:()=>''});
+td.addRule('stackedImageJoin',{
+ filter:n=>n.nodeName==='SPAN'&&n.classList.contains('image-join-line')&&n.classList.contains('stacked'),
+ replacement:content=>content.trim()?'\n\n'+content.trim()+'\n\n':''
+});
 td.addRule('attachment',{filter:n=>n.nodeName==='A'&&n.hasAttribute('data-attachment'),replacement:(_,n)=>'['+(n.getAttribute('data-title')||'Attachment').replace(/[\\[\]]/g,'\\$&')+']('+md.normalizeLink(n.getAttribute('data-attachment'))+')'});
 td.addRule('tables',{filter:'table',replacement:(_,node)=>{const rows=Array.from(node.querySelectorAll('tr')).filter(row=>row.closest('table')===node).map(row=>Array.from(row.children).filter(n=>['TD','TH'].includes(n.nodeName)).map(n=>td.turndown(n.innerHTML).trim().replace(/ *\n/g,'<br>').replace(/\|/g,'\\|')));if(!rows.length)return '';const width=Math.max(...rows.map(r=>r.length));const line=row=>'| '+Array.from({length:width},(_,i)=>row[i]||'').join(' | ')+' |';return '\n\n'+[line(rows[0]),line(Array(width).fill('---')),...rows.slice(1).map(line)].join('\n')+'\n\n';}});
 const linkOpen=md.renderer.rules.link_open || ((tokens,i,opts,env,self)=>self.renderToken(tokens,i,opts));

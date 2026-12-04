@@ -107,20 +107,25 @@
     return !!node && node.nodeType === 1 && !/\S/.test(node.textContent) && !node.querySelector('img,table,hr,input');
   }
 
-  function createGapParagraph(owner) {
-    const paragraph = owner.createElement('p');
-    const filler = owner.createElement('br');
+  function createGapParagraph(owner, tag = 'p') {
+    const paragraph = owner.createElement(tag);
+    const filler = owner.createElement(tag === 'p' ? 'br' : 'span');
+    if (tag !== 'p') {
+      // A zero-width marker gives the inline caret a line box without changing Markdown whitespace.
+      filler.textContent = '\u200b';
+      filler.setAttribute('contenteditable', 'false');
+    }
     filler.setAttribute('data-editor-control', FILLER);
     paragraph.appendChild(filler);
     return paragraph;
   }
 
-  // True while the paragraph still holds nothing but its line break.
+  // True while the gap still holds only its placeholder.
   function isUnusedGap(paragraph) {
     let breaks = 0;
     for (let child = paragraph.firstChild; child; child = child.nextSibling) {
       if (child.nodeType === 3 && child.data === '') continue;
-      if (child.nodeType !== 1 || child.tagName !== 'BR') return false;
+      if (child.nodeType !== 1 || (child.tagName !== 'BR' && child.getAttribute('data-editor-control') !== FILLER)) return false;
       breaks += 1;
     }
     return breaks <= 1;
@@ -129,6 +134,7 @@
   function install(editor) {
     const wrap = editor.parentElement;
     let gap = null;
+    let gapJoin = null;
     let caretHome = null;
     let pointerDown = false;
     let swallowClick = false;
@@ -208,11 +214,74 @@
       return direction < 0 ? boundaryPlace(next, block) : boundaryPlace(block, next);
     }
 
+    function pictureAnchor(image) {
+      const picture = pictureNode(image);
+      const link = picture.closest('a');
+      return link?.querySelectorAll('img[data-asset]').length === 1 ? link : picture;
+    }
+
+    function picturesIn(block) {
+      return Array.from(block.querySelectorAll('img[data-asset]')).filter(image => !image.closest('.attachment-card'));
+    }
+
+    function pictureJoin(previous, next, stacked = previous.getBoundingClientRect().bottom <= next.getBoundingClientRect().top + 1) {
+      const from = pictureAnchor(previous), before = pictureAnchor(next);
+      if (from === before || from.parentNode !== before.parentNode) return null;
+      const space = document.createRange();
+      space.setStartAfter(from);
+      space.setEndBefore(before);
+      if (space.toString().trim() || space.cloneContents().querySelector('img,table,hr,input,button')) return null;
+      return { previous, next, before, stacked };
+    }
+
+    // A Markdown soft break or a wrapped image row can put several pictures in one paragraph.
+    // Use the images' own edges and give the seam an editable caret even in a zero-line-height paragraph.
+    function joinAtPoint(block, x, y) {
+      if (!block?.querySelector) return null;
+      const pictures = picturesIn(block);
+      if (pictures.length < 2) return null;
+      const rects = pictures.map(picture => picture.getBoundingClientRect());
+      for (let i = 1; i < pictures.length; i++) {
+        const above = rects[i - 1], below = rects[i];
+        if (!above.height || !below.height) continue;
+        const stacked = above.bottom <= below.top + 1;
+        const reach = Math.min(REACH, above.height / 4, below.height / 4);
+        const near = stacked
+          ? y >= above.bottom - reach && y <= below.top + reach
+          : above.right <= below.left + 1 && x >= above.right - reach && x <= below.left + reach &&
+            y >= Math.max(above.top, below.top) && y <= Math.min(above.bottom, below.bottom);
+        if (near) {
+          const join = pictureJoin(pictures[i - 1], pictures[i], stacked);
+          if (join) return join;
+        }
+      }
+      return null;
+    }
+
     function pictureSide(image, direction) {
       const block = topLevel(image);
       if (isStandalonePicture(block)) return blockSide(block, direction);
-      const picture = pictureNode(image);
-      return { inline: picture.closest('a') || picture, end: direction > 0 };
+      if (isImageBlock(block)) {
+        const pictures = picturesIn(block);
+        const next = pictures[pictures.indexOf(image) + direction];
+        if (!next) return blockSide(block, direction);
+        const join = direction < 0 ? pictureJoin(next, image) : pictureJoin(image, next);
+        if (join) return { join };
+      }
+      return { inline: pictureAnchor(image), end: direction > 0 };
+    }
+
+    function crossPictureBlock(block, direction, caret = null) {
+      const pictures = picturesIn(block);
+      if (direction < 0) pictures.reverse();
+      const boundary = document.createRange();
+      const next = pictures.find(image => {
+        if (!caret) return true;
+        boundary.selectNode(pictureAnchor(image));
+        boundary.collapse(direction < 0);
+        return direction * caret.compareBoundaryPoints(Range.START_TO_START, boundary) < 0;
+      });
+      return next ? pictureSide(next, direction) : blockSide(block, direction);
     }
 
     // A press in the space next to a picture goes to the text on that side. The picture's center still selects it.
@@ -222,21 +291,24 @@
       const image = target.closest('img[data-asset]');
       const control = target.closest(CONTROLS);
       if (control && !(image && control.matches('a:not(.attachment-card)'))) return null;
+      if (gap?.contains(target)) return null;
       const bounds = editor.getBoundingClientRect();
-      if (x < bounds.left || x > bounds.right) return null;
+      const under = topLevel(target);
+      const join = joinAtPoint(under, x, y);
+      if (join) return { join };
+      let side = null;
       if (image) {
         const rect = image.getBoundingClientRect();
         const reach = Math.min(REACH, rect.width / 4);
-        if (x <= rect.left + reach) return pictureSide(image, -1);
-        if (x >= rect.right - reach) return pictureSide(image, 1);
+        if (x <= rect.left + reach) side = pictureSide(image, -1);
+        else if (x >= rect.right - reach) side = pictureSide(image, 1);
       }
-      const under = topLevel(target);
       if (under) {
         const block = measure(under);
         if (block.image) {
           const reach = Math.min(REACH, (block.bottom - block.top) / 4);
-          if (y > block.top + reach && y < block.bottom - reach) return null;
-        } else if (!block.solid) return null;
+          if (y > block.top + reach && y < block.bottom - reach) return side;
+        } else if (!block.solid) return side;
         else {
           // A heading's box can receive clicks in the whitespace above its text. Keep ordinary text clicks
           // native, while letting that blank margin open the Body paragraph beside the picture.
@@ -244,10 +316,15 @@
           if (y >= lines.top && y <= lines.bottom) return null;
         }
       }
-      let first = null;
-      let last = null;
+      let first = under;
+      let last = under;
+      const visible = wrap.getBoundingClientRect();
+      const left = Math.max(bounds.left, visible.left);
+      const right = Math.min(bounds.right, visible.right);
+      const column = right - left > 2 ? Math.min(right - 1, Math.max(left + 1, x)) : x;
       const probe = offset => {
-        const node = topLevel(document.elementFromPoint(x, y + offset));
+        const node = topLevel(document.elementFromPoint(x, y + offset)) ||
+          (column !== x && topLevel(document.elementFromPoint(column, y + offset)));
         if (!node) return false;
         if (!first || first.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING) first = node;
         if (!last || last.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) last = node;
@@ -259,14 +336,18 @@
         for (let offset = REACH + PROBE; offset <= SPACE && !probe(-offset); offset += PROBE);
         for (let offset = REACH + PROBE; offset <= SPACE && !probe(offset); offset += PROBE);
       }
-      if (!first) return null;
+      if (!first) return side;
+      if (!under) {
+        const inner = joinAtPoint(first, x, y) || (last !== first && joinAtPoint(last, x, y));
+        if (inner) return { join: inner };
+      }
       const waiting = !!gap && gap.isConnected && isUnusedGap(gap);
       const { nodes, tail, atStart, atEnd } = span(first, last, waiting ? 2 : 1, null);
       // The paragraph that is already open does not separate its pictures: their edges lead back into it.
       const opened = waiting ? nodes.indexOf(gap) : -1;
       if (opened >= 0) nodes.splice(opened, 1);
       const found = findGap(nodes.map(measure), y, { reach: REACH, atStart, atEnd });
-      if (!found) return null;
+      if (!found) return side;
       if (found.index === opened) return { reuse: gap };
       return boundaryPlace(nodes[found.index - 1], nodes[found.index] || tail);
     }
@@ -280,6 +361,7 @@
     function dropUnusedGap() {
       const paragraph = gap;
       gap = null;
+      gapJoin = null;
       if (paragraph && paragraph.isConnected && isUnusedGap(paragraph)) paragraph.remove();
     }
 
@@ -288,6 +370,7 @@
       if (!gap) return;
       if (!gap.isConnected || !isUnusedGap(gap)) {
         gap = null;
+        gapJoin = null;
         return;
       }
       if (pointerDown || caretInside(gap)) return;
@@ -295,12 +378,20 @@
     }
 
     function open(place, reveal) {
+      if (place.join && gapJoin?.next === place.join.next && gap?.isConnected) place = { reuse: gap };
       if (place.reuse !== gap) dropUnusedGap();
       root.NoteMindPicture?.clear();
       caretHome = place.inline ? topLevel(place.inline) : place.reuse;
       if (!caretHome) {
-        gap = createGapParagraph(document);
-        editor.insertBefore(gap, place.before);
+        gap = createGapParagraph(document, place.join ? 'span' : 'p');
+        if (place.join) {
+          gapJoin = place.join;
+          gap.classList.add('image-join-line');
+          if (gapJoin.stacked) gap.classList.add('stacked');
+          gapJoin.before.before(gap);
+        } else {
+          editor.insertBefore(gap, place.before);
+        }
         caretHome = gap;
       }
       editor.focus({ preventScroll: true });
@@ -371,7 +462,10 @@
     // Typing or Return in the paragraph makes it the note's own.
     document.addEventListener('input', event => {
       if (!gap || !editor.contains(event.target)) return;
-      if (!gap.isConnected || !isUnusedGap(gap) || /^insert/.test(event.inputType || '')) gap = null;
+      if (!gap.isConnected || !isUnusedGap(gap) || /^insert/.test(event.inputType || '')) {
+        gap = null;
+        gapJoin = null;
+      }
     }, true);
 
     // Deleting in the unused paragraph would only merge it into a picture's paragraph and mark the note changed.
@@ -468,7 +562,12 @@
         open(pictureSide(picture, direction), true);
         return;
       }
-      if (horizontal && gap && caretInside(gap) && isUnusedGap(gap)) {
+      if (vertical && gapJoin && caretInside(gap) && isUnusedGap(gap)) {
+        event.preventDefault();
+        open(pictureSide(direction < 0 ? gapJoin.previous : gapJoin.next, direction), true);
+        return;
+      }
+      if (horizontal && gap && !gapJoin && caretInside(gap) && isUnusedGap(gap)) {
         const next = neighbour(gap, direction);
         const image = isImageBlock(next) && (next.matches(PICTURE) ? next : next.querySelector(PICTURE));
         if (image && image.matches(GRAPHIC)) {
@@ -495,25 +594,40 @@
       if (!horizontal && !vertical) return;
       if (!selection.rangeCount || !selection.isCollapsed) return;
       const current = topLevel(selection.anchorNode);
-      if (!current) return;
+      if (!current) {
+        if (!vertical || selection.anchorNode !== editor) return;
+        let offset = selection.anchorOffset + (direction < 0 ? -1 : 0);
+        while (editor.childNodes[offset] && !isBlockNode(editor.childNodes[offset])) offset += direction;
+        const next = editor.childNodes[offset];
+        if (!isImageBlock(next)) return;
+        event.preventDefault();
+        open(crossPictureBlock(next, direction), true);
+        return;
+      }
       if (isStandalonePicture(current)) {
         event.preventDefault();
         open(blockSide(current, direction), true);
         return;
       }
       if (!vertical) return;
+      if (isImageBlock(current)) {
+        event.preventDefault();
+        open(crossPictureBlock(current, direction, selection.getRangeAt(0)), true);
+        return;
+      }
       const { nodes, tail, atStart, atEnd } = span(current, current, 2, current);
       const blocks = nodes.map(measure);
       const at = nodes.indexOf(current);
       if (at < 0) return;
       if (!isBlank(current) && !caretOnEdgeLine(blocks[at], caretRect(selection), direction)) return;
-      const index = findArrowGap(blocks, at, direction, { atStart, atEnd });
-      if (index < 0) {
-        if (!isImage(blocks[at + direction])) return;
+      const adjacent = nodes[at + direction];
+      if (!isHard(blocks[at]) && isImage(blocks[at + direction])) {
         event.preventDefault();
-        open(blockSide(nodes[at + direction], direction), true);
+        open(crossPictureBlock(adjacent, direction), true);
         return;
       }
+      const index = findArrowGap(blocks, at, direction, { atStart, atEnd });
+      if (index < 0) return;
       event.preventDefault();
       open(index === nodes.length && tail ? { reuse: tail } : { before: nodes[index] || null }, true);
     });

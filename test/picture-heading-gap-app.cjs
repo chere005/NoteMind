@@ -1,10 +1,13 @@
-// Hidden app check: with real pointer input, a press on the boundary between a picture and a heading (or a quote,
-// list, code block, table or timeline) opens a Body paragraph there, on either side of the picture; ArrowUp and
+// Hidden app check: with real pointer input, a press between adjacent pictures places a text cursor there.
+// A press between a picture and a heading (or a quote, list, code block, table or timeline) opens a Body paragraph there; ArrowUp and
 // ArrowDown stop there too; a boundary with a Body paragraph keeps the press for that paragraph; and a click on the
 // picture or timeline itself still selects it. Writes light and dark pictures of an opened gap.
 // Run: node_modules/.bin/electron test/hidden-runner.cjs picture-heading-gap-app
+// Run only the adjacent-picture checks by appending --adjacent-only.
 const {app, nativeTheme} = require('electron'), fs = require('node:fs'), path = require('node:path');
-const root = path.resolve(process.env.NOTEMIND_GAP_ROOT || 'test-results/picture-heading-gap-app-' + Date.now());
+const adjacentOnly = process.argv.includes('--adjacent-only');
+const reportName = adjacentOnly ? 'picture-adjacent-gap-app' : 'picture-heading-gap-app';
+const root = path.resolve(process.env.NOTEMIND_GAP_ROOT || 'test-results/' + reportName + '-' + Date.now());
 fs.mkdirSync(root, {recursive: true});
 process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
@@ -47,10 +50,10 @@ app.on('browser-window-created', (_, w) => {
       while(n&&n.parentNode!==rich)n=n.parentNode;return n?[...rich.children].indexOf(n):-1})()`);
     const style = () => js(`document.getElementById('heading').dataset.style`);
     let png = '';
-    const open = async source => {
-      await js(`(()=>{addTab({path:null,text:${JSON.stringify(source)},assets:{'assets/pic.png':${JSON.stringify(png)}},meta:{}});
+    const open = async (source, {assets = {'assets/pic.png': png}, meta = {}} = {}) => {
+      await js(`(()=>{addTab({path:null,text:${JSON.stringify(source)},assets:${JSON.stringify(assets)},meta:${JSON.stringify(meta)}});
         switchMode(true);rich.focus();})()`);
-      await js(`(async()=>{for(let n=0;n<80;n++){const i=rich.querySelector('img[data-asset]');if(!i||i.complete&&i.naturalWidth)break;
+      await js(`(async()=>{for(let n=0;n<80;n++){const images=[...rich.querySelectorAll('img[data-asset]')];if(images.every(img=>img.complete&&img.naturalWidth))break;
         await new Promise(r=>setTimeout(r,25));}})()`);
       await pause(300);
     };
@@ -63,7 +66,105 @@ app.on('browser-window-created', (_, w) => {
         r.setStart(node,${end}?node.length:0);r.collapse(true);rich.focus();getSelection().removeAllRanges();getSelection().addRange(r);})()`);
       await pause(80);
     };
-    try {
+    async function verifyAdjacentPictures(pic) {
+      const next = '![Second image](assets/next.png)';
+      const assets = {'assets/pic.png': png, 'assets/next.png': png};
+      const pointBetweenPictures = (margin, corner, right) => js(`(()=>{
+        const [first,second]=rich.querySelectorAll('img[data-asset]'),a=first.getBoundingClientRect(),b=second.getBoundingClientRect();
+        const horizontal=Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top)&&b.left>=a.right-1;
+        const x=Math.round(horizontal?(a.right+b.left)/2:${margin}?a.left-6:${corner}?a.left+2:${right}?a.right-3:(Math.max(a.left,b.left)+Math.min(a.right,b.right))/2);
+        const y=Math.round(horizontal?(Math.max(a.top,b.top)+Math.min(a.bottom,b.bottom))/2:${corner}?a.bottom-2:(a.bottom+b.top)/2);
+        const target=document.elementFromPoint(x,y);
+        return {x,y,horizontal,firstHeight:a.height,secondHeight:b.height,overhang:x>rich.getBoundingClientRect().right,target:target?.className||target?.tagName};
+      })()`);
+      const caretBesidePictures = position => js(`(()=>{
+        const [first,second]=rich.querySelectorAll('img[data-asset]'),selection=getSelection();
+        if(!first||!second||!selection.isCollapsed||!selection.rangeCount||!rich.contains(selection.anchorNode))return false;
+        const caret=selection.getRangeAt(0),edge=document.createRange();
+        const compare=(image,side)=>{edge[side==='before'?'setStartBefore':'setStartAfter'](image);edge.collapse(true);return caret.compareBoundaryPoints(Range.START_TO_START,edge);};
+        if(${JSON.stringify(position)}==='before')return compare(first,'before')<=0;
+        if(${JSON.stringify(position)}==='after')return compare(second,'after')>=0;
+        return compare(first,'after')>=0&&compare(second,'before')<=0;
+      })()`);
+      const picturePoint = (index, height) => js(`(()=>{const rect=rich.querySelectorAll('img[data-asset]')[${index}].getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height*${height})};})()`);
+      for (const example of [
+        {name: 'adjacent standalone pictures near the left margin', separator: '\n\n', margin: true},
+        {name: 'adjacent standalone pictures near the first bottom corner', separator: '\n\n', corner: true},
+        {name: 'adjacent standalone pictures at the center', separator: '\n\n'},
+        {name: 'adjacent standalone pictures with the first selected', separator: '\n\n', selected: true},
+        {name: 'adjacent standalone pictures at the selected picture’s right edge', separator: '\n\n', selected: true, right: true},
+        {name: 'wide pictures after scrolling horizontally', separator: '\n\n', wide: true, right: true},
+        {name: 'pictures separated by a single Markdown newline', separator: '\n'},
+        {name: 'imported picture panes in one paragraph', separator: '\n', panes: true},
+        {name: 'side-by-side pictures separated by Markdown spaces', separator: '   ', horizontal: true},
+      ]) {
+        const width = example.wide ? 900 : example.horizontal ? 160 : null;
+        const meta = width ? {imageWidths: {'assets/pic.png': width, 'assets/next.png': width}} : {};
+        if (example.panes) meta.graphicsPanes = {'assets/pic.png': {version: 1}, 'assets/next.png': {version: 1}};
+        await open(pic + example.separator + next, {assets, meta});
+        if (example.wide) await js(`rich.parentElement.scrollLeft=rich.parentElement.scrollWidth`);
+        if (example.selected) {
+          const first = await picturePoint(0, .5);
+          await click(first.x, first.y);
+          check(await js(`NoteMindPicture.selected()?.dataset.asset`) === 'assets/pic.png', 'the first picture can be selected before clicking the gap');
+        }
+        const point = await pointBetweenPictures(!!example.margin, !!example.corner, !!example.right);
+        check(point.firstHeight > 0 && point.secondHeight > 0 && point.horizontal === !!example.horizontal,
+          example.name + ': both pictures are visible in the intended layout: ' + JSON.stringify(point));
+        if (example.wide) check(point.overhang, 'the wide-picture click is outside the document column');
+        await click(point.x, point.y);
+        check(await caretBesidePictures('between') && !await js('NoteMindPicture.selected()'),
+          example.name + ': clicking between puts the text cursor there: ' + JSON.stringify({point,blocks:await blocks()}));
+        await type('Between');
+        const written = await text();
+        check(example.separator === '\n\n' ? written === [pic, 'Between', next].join('\n\n') :
+          written.startsWith(pic) && written.endsWith(next) && written.slice(pic.length, -next.length).trim() === 'Between',
+          example.name + ': typed text saves between the pictures: ' + JSON.stringify(written));
+        if (example.margin) {
+          for (const theme of ['light', 'dark']) {
+            nativeTheme.themeSource = theme;
+            await pause(200);
+            const file = path.join(root, 'picture-adjacent-gap-' + theme + '.png');
+            fs.writeFileSync(file, (await w.webContents.capturePage()).toPNG());
+            report.pictures.push(file);
+          }
+          nativeTheme.themeSource = 'system';
+        }
+        if (example.wide) await js(`rich.parentElement.scrollLeft=0`);
+      }
+
+      const standalone = [pic, next].join('\n\n');
+      await open(standalone, {assets});
+      const firstEdge = await picturePoint(0, .02);
+      await click(firstEdge.x, firstEdge.y);
+      check(await caretBesidePictures('before'), 'vertical navigation starts at the caret before the first picture');
+      for (const [move, stop] of [['Down', 'between'], ['Down', 'after'], ['Up', 'between'], ['Up', 'before']]) {
+        await key(move);
+        check(await caretBesidePictures(stop) && !await js('NoteMindPicture.selected()'),
+          'Arrow' + move + ' reaches the ' + stop + ' position in the picture run: ' + JSON.stringify(await blocks()));
+      }
+      check(await text() === standalone, 'moving across picture boundaries leaves the document unchanged');
+      await key('Down');
+      await type('Keyboard');
+      check(await text() === [pic, 'Keyboard', next].join('\n\n'), 'typing at the keyboard stop saves a paragraph between the pictures');
+
+      await open([pic, next].join('\n'), {assets});
+      for (const [index, move] of [[0, 'Down'], [1, 'Up']]) {
+        const point = await picturePoint(index, .5);
+        await click(point.x, point.y);
+        check(await js('NoteMindPicture.selected()?.dataset.asset') === ['assets/pic.png', 'assets/next.png'][index],
+          'the picture before Arrow' + move + ' is selected in the shared paragraph');
+        await key(move);
+        check(await caretBesidePictures('between') && !await js('NoteMindPicture.selected()'),
+          'Arrow' + move + ' from a selected picture reaches the shared paragraph boundary');
+      }
+      for (const [move, stop] of [['Down', 'after'], ['Up', 'between'], ['Up', 'before']]) {
+        await key(move);
+        check(await caretBesidePictures(stop), 'Arrow' + move + ' reaches the ' + stop + ' spot for pictures in the same paragraph');
+      }
+    }
+
+    async function run() {
       w.setContentSize(1100, 900);
       w.webContents.focus();
       cdp.attach('1.3');
@@ -74,6 +175,8 @@ app.on('browser-window-created', (_, w) => {
         return c.toDataURL('image/png').split(',')[1]})()`);
       const pic = '![Image](assets/pic.png)';
       const timeline = '```timeline\n- 2025: A\n```';
+      await verifyAdjacentPictures(pic);
+      if (adjacentOnly) return;
 
       // A press between a picture and each kind of block that is not a Body paragraph opens a Body line there.
       const cases = [
@@ -276,6 +379,9 @@ app.on('browser-window-created', (_, w) => {
       await click(graphic.x, graphic.y);
       check(await js(`[...document.querySelectorAll('.graphic-selection')].some(b=>!b.hidden)`) &&
         !(await blocks()).includes('gap'), 'a click on a timeline selects it');
+    }
+    try {
+      await run();
       report.ok = true;
     } catch (error) {
       report.ok = false;
@@ -283,7 +389,7 @@ app.on('browser-window-created', (_, w) => {
       fs.writeFileSync(path.join(root, 'failure.png'), (await w.webContents.capturePage()).toPNG());
     }
     fs.mkdirSync('test-results', {recursive: true});
-    fs.writeFileSync('test-results/picture-heading-gap-app.json', JSON.stringify(report, null, 2));
+    fs.writeFileSync(path.resolve('test-results', reportName + '.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report, null, 2));
     app.exit(report.ok ? 0 : 1);
   });

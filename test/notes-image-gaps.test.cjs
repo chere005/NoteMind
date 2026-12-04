@@ -242,6 +242,22 @@ test('text typed into the gap saves as a paragraph between the picture lines and
   }
 });
 
+test('a caret inside a shared picture paragraph preserves its whitespace until a stacked line is typed', () => {
+  const view = editor(pictures.replace('\n\n', '\n'));
+  const baseline = renderer.toMarkdown(view.rich.innerHTML);
+  const line = gaps.createGapParagraph(view.document, 'span');
+  line.classList.add('image-join-line', 'stacked');
+  const paragraph = view.blocks()[0];
+  paragraph.insertBefore(line, paragraph.querySelector('.graphics-pane'));
+  assert.equal(gaps.isUnusedGap(line), true);
+  assert.equal(renderer.toMarkdown(view.rich.innerHTML), baseline);
+  line.insertBefore(view.document.createTextNode('Between'), line.firstChild);
+  assert.equal(gaps.isUnusedGap(line), false);
+  const saved = renderer.toMarkdown(view.rich.innerHTML).replace(/ +\n/g, '\n');
+  assert.equal(saved, pictures.replace('\n\n', '\n\nBetween\n\n'));
+  assert.equal(editor(saved).blocks()[1].textContent, 'Between');
+});
+
 test('a gap paragraph stops being unused as soon as it holds anything but its line break', () => {
   const document = createWindow('').document;
   const paragraph = gaps.createGapParagraph(document);

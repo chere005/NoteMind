@@ -5,7 +5,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');
 
-test('a click between a picture and a heading or other non-Body block opens a Body line in the real editor', {
+test('clicks beside and between pictures place the caret in the real editor', {
   skip: process.platform === 'darwin' ? false : 'the hidden app check needs the Mac app',
   timeout: 150000,
 }, () => {
@@ -13,6 +13,6 @@ test('a click between a picture and a heading or other non-Body block opens a Bo
   assert.ok(result, 'the check wrote no report: ' + (run.stderr || run.error || '').toString().slice(0, 600));
   assert.equal(result.ok, true, result.error);
   assert.equal(run.status, 0);
-  assert.ok(result.checks.length >= 60, 'every step ran: ' + result.checks.length);
-  assert.equal(result.pictures.length, 6);
+  assert.ok(result.checks.length >= 75, 'every step ran: ' + result.checks.length);
+  assert.equal(result.pictures.length, 8);
 });
