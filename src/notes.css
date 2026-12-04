@@ -49,7 +49,8 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
 .picture-selection[hidden]{display:none}
 .picture-selection-tools{position:absolute;right:0;top:-36px;display:flex;gap:2px;padding:2px;background:var(--wm-chrome);border:1px solid var(--wm-rule);border-radius:4px;pointer-events:auto}
 .picture-selection-tools button{padding:3px 7px;white-space:nowrap}
-.picture-resize-handle{position:absolute;right:0;bottom:0;width:14px;height:14px;padding:0;border:2px solid #fff;background:#1683ff;cursor:nwse-resize;touch-action:none;pointer-events:auto}
+.picture-resize-handle{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;padding:0;border:2px solid #fff;background:#1683ff;cursor:nwse-resize;touch-action:none;pointer-events:auto}
+.picture-selection:not(.graphic-selection)>.picture-resize-handle{right:0;bottom:0}
 
 #rich img[data-asset]{max-width:640px;height:auto}
 #rich .attachment-card img[data-asset]{max-width:100%}
