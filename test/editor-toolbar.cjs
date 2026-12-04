@@ -53,28 +53,94 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await js("document.querySelector('[data-command=italic]').click()");check(await js("document.getElementById('source').value.includes('*')"),'formatting control remains usable after repeated mode switches');
   const menuClick=async label=>{await js(`document.querySelector('.float-menu [data-menu-label="${label}"]').click()`);await pause(70);};
   const openInsert=async()=>{await js("document.getElementById('insertMenu').click()");await pause(70);};
-  const datePreview=()=>js(`document.querySelector('.float-menu [data-menu-label="Date"] .hint')?.textContent`);
-  await js(`source.value='Before after';source.focus();source.setSelectionRange(7,7);source.dispatchEvent(new Event('input'))`);
+  const dateRow = '.float-menu:not(.sub) [data-menu-label="Date"]';
+  const dateChoice = label => `.float-menu.sub [data-menu-label="${label}"]`;
+  const hint = selector => js(`document.querySelector(${JSON.stringify(selector + ' .hint')})?.firstChild?.textContent`);
+  const datePreference = () => js(`localStorage.getItem('notemind.insertDateFormat')`);
+  const pointAt = selector => js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+   return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
+  const moveTo = async selector => {
+   const point = await pointAt(selector);
+   w.webContents.sendInputEvent({type:'mouseMove',...point});
+   await pause(80);
+   return point;
+  };
+  const pointerClick = async selector => {
+   const point = await moveTo(selector);
+   for (const type of ['mouseDown','mouseUp']) w.webContents.sendInputEvent({type,button:'left',clickCount:1,...point});
+   await pause(80);
+  };
+  const menuKey = async keyCode => {
+   for (const type of ['keyDown','keyUp']) w.webContents.sendInputEvent({type,keyCode});
+   await pause(80);
+  };
+  const keyboardDate = async () => {
+   await js("document.getElementById('insertMenu').focus()");
+   await menuKey('Down');
+   await menuKey('D');
+   check(await js(`document.activeElement.dataset.menuLabel==='Date'`),'the Date row is reachable from Insert by keyboard');
+  };
+  const resetDateNote = () => {
+   w.webContents.sendInputEvent({type:'mouseMove',x:1,y:1});
+   return js(`switchMode(false);source.value='Before () after';source.focus();source.setSelectionRange(8,8);source.dispatchEvent(new Event('input'))`);
+  };
+  const dateText = value => `Before (${value}) after`;
+  const dateWritten = (value, rendered = false) => js(`!document.querySelector('.float-menu')&&document.activeElement===${rendered?'rich':'source'}&&
+   ${rendered?"rich.querySelector('p')?.textContent":"source.value"}===${JSON.stringify(dateText(value))}`);
+  await js(`window.fixtureDate=Date;window.Date=new Proxy(Date,{construct(target,args,newTarget){return Reflect.construct(target,args.length?args:[2032,5,17,13,45],newTarget)}});
+   localStorage.removeItem('notemind.insertDateFormat');void 0`);
+  const [fullDate, shortDate] = await js(`['full','short'].map(dateStyle=>new Intl.DateTimeFormat(undefined,{dateStyle}).format(new Date(2032,5,17,13,45)))`);
+  const isoDate = '2032-06-17';
+  await resetDateNote();
   await openInsert();
-  const fullDate=await datePreview();
-  check(fullDate===await js(`new Intl.DateTimeFormat(undefined,{dateStyle:'full'}).format(new Date())`),'Date previews the default full date');
-  await menuClick('Date');
-  check(await js(`source.value`)===`Before ${fullDate}after`&&await js(`document.activeElement===source&&!document.querySelector('.float-menu')`),'Date inserts its exact preview in one click in Markdown and returns focus');
-  await js(`source.value='Before after';source.setSelectionRange(7,7);source.dispatchEvent(new Event('input'))`);
-  await openInsert();await menuClick('Date Format');
-  const isoDate=await js(`document.querySelector('.float-menu.sub [data-menu-label="ISO Date"] .hint')?.textContent`);
-  check(/^\d{4}-\d{2}-\d{2}$/.test(isoDate),'Date Format shows a preview for the ISO option');
-  await menuClick('ISO Date');
-  check(await js(`source.value`)===`Before ${isoDate}after`&&await js(`localStorage.getItem('notemind.insertDateFormat')`)==='iso','choosing a date format inserts its preview and remembers the format');
-  await toggle();
-  await js(`(()=>{const rich=document.getElementById('rich'),range=document.createRange(),text=rich.querySelector('p').firstChild;rich.focus();range.setStart(text,7);range.collapse(true);getSelection().removeAllRanges();getSelection().addRange(range);})()`);
-  await pause(50);await openInsert();
-  check(await datePreview()===isoDate,'Date previews the previously chosen format in the rendered editor');
+  check(await js(`Array.from(document.querySelectorAll('.float-menu:not(.sub) [data-menu-label^="Date"]'),button=>button.dataset.menuLabel).join()==='Date'`), 'Insert has one Date row');
+  check(await hint(dateRow) === fullDate,'Date previews the fallback full date');
+  await moveTo(dateRow);
+  check(await hint(dateChoice('ISO Date')) === isoDate && await hint(dateChoice('Short Date')) === shortDate &&
+   await js(`source.value==='Before () after'`),'hovering Date shows the exact alternative previews without inserting');
+  await pointerClick(dateRow);
+  check(await dateWritten(fullDate),'clicking Date inserts its preview and returns focus to Markdown');
+
+  await js(`(()=>{
+   localStorage.setItem('notemind.insertDateFormat','iso');
+   window.fixtureDateWrites=0;
+   window.fixtureStorageSet=Storage.prototype.setItem;
+   Storage.prototype.setItem=function(key,value){
+    if(this===localStorage&&key==='notemind.insertDateFormat')window.fixtureDateWrites++;
+    return window.fixtureStorageSet.call(this,key,value);
+   };
+  })()`);
+  await resetDateNote();
+  await openInsert();
+  check(await hint(dateRow) === isoDate,'Date previews the saved ISO format');
+  await moveTo(dateRow);
   for(const theme of ['light','dark']){nativeTheme.themeSource=theme;await pause(150);fs.writeFileSync(path.join(root,'date-menu-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());}
   nativeTheme.themeSource='system';
-  await menuClick('Date');
-  const renderedDate=await js(`(()=>({text:rich.querySelector('p')?.textContent,focus:document.activeElement.id}))()`);
-  check(renderedDate.text===`Before ${isoDate}${isoDate}after`&&renderedDate.focus==='rich','Date inserts the remembered format at the rendered caret: '+JSON.stringify(renderedDate));
+  await pointerClick(dateChoice('Short Date'));
+  check(await dateWritten(shortDate) && await datePreference() === 'iso' && await js('fixtureDateWrites===0'),'clicking an alternative inserts it once without writing the date preference');
+
+  await resetDateNote();
+  await keyboardDate();
+  await menuKey('Right');
+  check(await js(`document.activeElement.closest('.float-menu.sub')?.getAttribute('aria-label')==='Date'`),'Right Arrow opens the Date formats and focuses a choice');
+  await menuKey('Left');
+  check(await js(`document.activeElement.dataset.menuLabel==='Date'&&!document.querySelector('.float-menu.sub')`),'Left Arrow returns to the Date row');
+  await menuKey('Enter');
+  check(await dateWritten(isoDate) && await datePreference() === 'iso','Enter on Date inserts the remembered format in Markdown');
+
+  await resetDateNote();
+  await toggle();
+  await js(`(()=>{const text=rich.querySelector('p').firstChild;rich.focus();getSelection().collapse(text,8);})()`);
+  await keyboardDate();
+  await moveTo(dateRow);
+  check(await js(`document.activeElement.dataset.menuLabel==='Date'&&!!document.querySelector('.float-menu.sub')`),'hovered Date keeps focus on the parent until a choice is requested');
+  await menuKey('Right');
+  check(await js(`document.activeElement.dataset.menuLabel==='Full Date'&&!!document.activeElement.closest('.float-menu.sub')`),'Right Arrow focuses the first option in an already-open Date submenu');
+  await menuKey('S');
+  check(await js(`document.activeElement.dataset.menuLabel==='Short Date'`),'the Date submenu supports keyboard selection');
+  await menuKey('Enter');
+  check(await dateWritten(shortDate,true) && await datePreference() === 'iso' && await js('fixtureDateWrites===0'),'Enter on an alternative inserts it at the rendered caret without changing the saved format');
+  await js(`window.Date=window.fixtureDate;Storage.prototype.setItem=window.fixtureStorageSet;void 0`);
 
   const passage='Before reader guide after';
   const linkLabel='reader guide';

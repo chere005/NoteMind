@@ -176,6 +176,7 @@
 .float-menu button:disabled { color: var(--wm-faint); }
 .float-menu button .float-label { flex: 0 1 auto; }
 .float-menu .hint { margin-left: auto; padding-left: 18px; font-size: 11px; color: var(--wm-faint); }
+.float-submenu-chevron { margin-inline-start: 7px; }
 .float-menu button:hover:not(:disabled) .hint, .float-menu button:focus-visible:not(:disabled) .hint { color: rgba(255, 255, 255, 0.8); }
 .float-menu hr { border: 0; border-top: 1px solid var(--wm-rule); margin: 4px 2px; }
 .float-mark { width: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--wm-accent); font-size: 11px; }

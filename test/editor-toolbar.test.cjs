@@ -14,5 +14,8 @@ test('the writing toolbar uses consistent icons and centered hover targets',{
   assert.equal(result.ok,true,result.error);
   assert.equal(run.status,0);
   assert.ok(result.checks.length>=26,'every toolbar and behavior check ran: '+result.checks.length);
-  for(const theme of ['light','dark'])for(const state of ['','hover-'])assert.ok(fs.existsSync(path.join(result.root,'toolbar-'+state+theme+'.png')),theme+' '+(state?'hovered ':'')+'toolbar capture exists');
+  for (const theme of ['light','dark']) for (const state of ['toolbar-', 'toolbar-hover-', 'date-menu-']) {
+    const name = state + theme + '.png';
+    assert.ok(fs.existsSync(path.join(result.root, name)), name + ' capture exists');
+  }
 });

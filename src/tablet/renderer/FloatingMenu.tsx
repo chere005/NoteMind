@@ -14,6 +14,7 @@ export type MenuItem =
   | { custom: ReactNode | ((close: () => void) => ReactNode) }
   | {
     label: string
+    /** Activate this row. If it also has a submenu, hover or ArrowRight opens its choices. */
     onClick?: () => void
     disabled?: boolean
     /** Items that open beside this one. */
@@ -102,7 +103,7 @@ function MenuLevel({items,doc,token,id,label,dataBar,point,anchor,initialFocus="
     else{left=menuLeft(width,point.x,!!point.right,point.leftX,viewport.width);top=point.above?Math.max(4,point.y-height):Math.max(4,Math.min(point.y,viewport.height-height-4))}
     setAt({x:left,y:top})
   },[items,anchor,point?.x,point?.y,viewport.width,viewport.height])
-  useLayoutEffect(()=>{if(anchor&&initialFocus==="none")return;const list=buttons();focus(initialFocus==='first'?list[0]:initialFocus==='last'?list.at(-1):box.current)},[])
+  useLayoutEffect(()=>{if(anchor&&initialFocus==="none")return;const list=buttons();focus(initialFocus==='first'?list[0]:initialFocus==='last'?list.at(-1):box.current)},[initialFocus])
   const ticks=items.some(item=>typeof item==='object'&&'label' in item&&item.checked!==undefined)
   return <div ref={box} className={'float-menu'+(anchor?' sub':'')} role="menu" aria-label={label} id={id} data-bar={dataBar} data-menu-owner={token} tabIndex={-1} style={{left:at.x,top:at.y,maxWidth:Math.max(0,Math.min(360,viewport.width-8)),maxHeight:Math.max(0,viewport.height-8)}} onScroll={()=>setOpen(null)} onContextMenu={event=>{event.preventDefault();event.stopPropagation()}}
     onKeyDown={event=>{
@@ -122,12 +123,23 @@ function MenuLevel({items,doc,token,id,label,dataBar,point,anchor,initialFocus="
       const show=(anchor:HTMLElement,keyboard=false)=>setOpen({index,anchor,keyboard})
       return <div className="float-row" key={index} onMouseEnter={event=>{if(item.disabled){setOpen(null);focus(box.current);return}const button=event.currentTarget.querySelector('button');focus(button);nested?show(button):setOpen(null)}}>
         <button role={item.checked!==undefined||item.toggle!==undefined?'menuitemcheckbox':'menuitem'} tabIndex={-1} aria-checked={item.checked??item.toggle} aria-haspopup={nested?'menu':undefined} aria-expanded={nested?expanded:undefined} aria-controls={expanded?childId:undefined} data-menu-label={item.label} title={item.title??item.label+(item.hint?' ('+chordGlyphs(item.hint,hostPlatform())+')':nested?' options':'')} data-menu-index={index} data-active={activeIndex===index?true:undefined} onFocus={()=>setActiveIndex(index)} disabled={item.disabled} data-bar={item.dataBar} className={item.danger?'danger':undefined}
-          onKeyDown={event=>{if(unavailableKey(event))return;if(nested&&['ArrowRight','Enter',' '].includes(event.key)){event.preventDefault();event.stopPropagation();show(event.currentTarget,true)}else if(!nested&&['Enter',' '].includes(event.key)){event.preventDefault();event.stopPropagation();event.currentTarget.click()}}}
-          onClick={event=>{if(nested){show(event.currentTarget,event.detail===0);return}if(!item.keepOpen&&item.toggle===undefined)onClose("action");item.onClick?.()}}>
+          onKeyDown={event=>{
+            if(unavailableKey(event))return
+            const activate=event.key==='Enter'||event.key===' '
+            if(nested&&(event.key==='ArrowRight'||activate&&!item.onClick)){
+              event.preventDefault();event.stopPropagation();show(event.currentTarget,true)
+            }else if(activate){
+              event.preventDefault();event.stopPropagation();event.currentTarget.click()
+            }
+          }}
+          onClick={event=>{if(nested&&!item.onClick){show(event.currentTarget,event.detail===0);return}if(!item.keepOpen&&item.toggle===undefined)onClose("action");item.onClick?.()}}>
           {ticks&&<span className="float-mark" aria-hidden="true">{item.checked?'✓':null}</span>}
           {item.icon&&<span className="float-icon" aria-hidden="true"><Icon name={item.icon} size={14}/></span>}
           <span className="float-label" style={item.labelStyle}>{item.label}</span>
-          {item.toggle!==undefined?<span className={'float-switch'+(item.toggle?' on':'')} aria-hidden="true"/>:nested?<span className="hint" aria-hidden="true">›</span>:item.hint?<span className="hint">{chordGlyphs(item.hint,hostPlatform())}</span>:null}
+          {item.toggle!==undefined?<span className={'float-switch'+(item.toggle?' on':'')} aria-hidden="true"/>:(item.hint||nested)&&<span className="hint">
+            {item.hint&&chordGlyphs(item.hint,hostPlatform())}
+            {nested&&<span className={item.hint?'float-submenu-chevron':undefined} aria-hidden="true">›</span>}
+          </span>}
         </button>
         {nested&&expanded&&createPortal(<MenuLevel key={index} items={nested} doc={doc} token={token} id={childId} label={item.label} anchor={open.anchor} initialFocus={open.keyboard?'first':'none'} onClose={onClose} onTab={onTab} onBack={()=>{const parent=open.anchor;setOpen(null);parent.focus({preventScroll:true})}}/>,menuRoot(doc))}
       </div>
