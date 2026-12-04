@@ -1,0 +1,318 @@
+const {app, nativeTheme} = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const format = require('../src/notepad-format.cjs');
+
+const root = path.resolve('test-results', 'paper-batch-' + Date.now());
+const data = path.join(root, 'data');
+fs.mkdirSync(data, {recursive: true});
+process.env.NOTEMIND_DATA = data;
+process.env.NOTEMIND_HOME = data;
+delete process.env.NOTEMIND_UPDATE_API;
+delete process.env.NOTEMIND_ICLOUD_DIR;
+delete process.env.NOTEMIND_PAD_OWNER;
+app.setPath('documents', root);
+app.disableHardwareAcceleration();
+
+const file = path.join(root, 'Field notebook with working scans and original references.nm');
+const red = {asset: 'assets/north-scan.png', alt: 'North transect observations in red pencil', width: 305};
+const blue = {asset: 'assets/south-scan.png', alt: 'South transect measurements in blue ink', width: 285};
+const reference = {...red, alt: 'Original north transect scan retained for comparison'};
+const pages = [red, blue];
+const pictures = [reference, ...pages];
+const link = (picture, asset = picture.asset) => `![${picture.alt}](${asset})`;
+const note = [
+  '# Field notebook with original measurements and working transcriptions',
+  'The team met at the access gate before sunrise. Keep the photo of the original notebook below for comparison with the working transcription and subsequent corrections.',
+  link(reference), '## Conditions and sampling notes',
+  'Rain stopped around midnight. Standing water remained on the lower trail and a shallow stream crossed the approach to the second marker. We moved both stakes to slightly higher ground so they would remain visible.',
+  'The north-facing slope held more leaf litter than the south-facing slope. Samples from the wet hollow looked darker than the samples collected near the ridge. Record the soil texture before comparing the measurements.',
+  '## Scans for the working transcription',
+  'The marks below identify the repeat measurements. Keep the red and blue annotations distinct when cleaning the paper.',
+  link(red), link(blue),
+  '## Follow-up observations',
+  'Verify the time on the handheld meter and compare it with the field recording before copying the measurements into the shared log.',
+].join('\n\n');
+const report = {root, checks: [], consoleErrors: []};
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function scanFixture(north) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 480;
+  canvas.height = 290;
+  const context = canvas.getContext('2d');
+  const background = context.createLinearGradient(0, 0, 480, 290);
+  background.addColorStop(0, north ? '#ebd9b6' : '#d2dce3');
+  background.addColorStop(1, north ? '#faefdb' : '#f0f3e9');
+  context.fillStyle = background;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = north ? '#962e37' : '#21477e';
+  context.fillStyle = context.strokeStyle;
+  context.lineWidth = 3;
+  context.font = 'italic 27px Georgia';
+  context.fillText(north ? 'North transect' : 'South transect', 50, 55);
+  context.beginPath();
+  context.moveTo(48, 75);
+  context.lineTo(270, 76);
+  context.lineTo(314, 72);
+  context.stroke();
+  context.fillText(north ? '7:25  •  wet hollow' : '8:10  •  near the ridge', 74, 124);
+  context.fillText(north ? '12 cm at stake B' : '8 cm at stake C', 78, 179);
+  context.fillText(north ? 'Repeat at noon' : 'Compare after drying', 65, 237);
+  context.fillStyle = north ? '#f38e94' : '#84b8f6';
+  context.fillRect(47, 102, 8, 99);
+  context.fillStyle = '#323232';
+  context.fillRect(66, 128, 3, 65);
+  const paper = context.getImageData(90, 150, 1, 1).data;
+  context.fillStyle = `rgb(${[...paper.slice(0, 3)].map(channel => Math.round(channel * 0.80)).join(',')})`;
+  context.fillRect(89, 139, 3, 19);
+  return canvas.toDataURL('image/png').split(',')[1];
+}
+
+function sampleScan(image) {
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0);
+  const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data];
+  return {paper: pixel(15, 15), marker: pixel(49, 150), ink: pixel(67, 150), pencil: pixel(90, 150)};
+}
+
+app.once('browser-window-created', (_, window) => {
+  window.setContentSize(1240, 860);
+  window.webContents.setBackgroundThrottling(false);
+  window.webContents.on('console-message', (_event, details) => {
+    if (details?.level === 'error') report.consoleErrors.push(details.message);
+  });
+  window.webContents.once('did-finish-load', async () => {
+    const js = (fn, ...args) => window.webContents.executeJavaScript(`(${fn})(${args.map(arg => JSON.stringify(arg)).join(', ')})`);
+    const check = (value, label) => { assert.ok(value, label); report.checks.push(label); };
+    const until = async (label, read) => {
+      const end = Date.now() + 6500;
+      while (Date.now() < end) {
+        const result = await read();
+        if (result) return result;
+        await pause(50);
+      }
+      throw Error('Timed out waiting for ' + label);
+    };
+    const screenshot = async name => fs.writeFileSync(path.join(root, name + '.png'), (await window.webContents.capturePage()).toPNG());
+    const selector = alt => `#rich img[alt=${JSON.stringify(alt)}]`;
+    const menuItem = '.float-menu [data-menu-label="Adjust Paper Cleanup…"]';
+    const dialog = 'dialog[data-paper-cleanup][open]';
+    const preview = dialog + ' [data-cleanup-preview]';
+    const pager = dialog + ' select[data-cleanup-page]';
+    const open = () => js(selector => !!document.querySelector(selector), dialog);
+    const choosePage = index => js((selector, index) => {
+      const select = document.querySelector(selector);
+      select.value = String(index);
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    }, pager, index);
+    const click = selector => js(selector => {
+      const control = document.querySelector(selector);
+      if (!control || control.disabled) throw Error('Missing enabled control: ' + selector);
+      control.click();
+    }, selector);
+    const pointAt = target => js(selector => {
+      const image = document.querySelector(selector);
+      image.scrollIntoView({block: 'center'});
+      const rect = image.getBoundingClientRect();
+      return {x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2)};
+    }, target);
+    const clickScan = async (picture, modifiers = []) => {
+      const point = await pointAt(selector(picture.alt));
+      window.webContents.focus();
+      window.webContents.sendInputEvent({type: 'mouseMove', ...point, modifiers});
+      window.webContents.sendInputEvent({type: 'mouseDown', ...point, clickCount: 1, button: 'left', modifiers});
+      window.webContents.sendInputEvent({type: 'mouseUp', ...point, clickCount: 1, button: 'left', modifiers});
+    };
+    const clickAt = async target => {
+      const point = await pointAt(target);
+      window.webContents.sendInputEvent({type: 'mouseMove', ...point});
+      window.webContents.sendInputEvent({type: 'mouseDown', ...point, clickCount: 1, button: 'left'});
+      window.webContents.sendInputEvent({type: 'mouseUp', ...point, clickCount: 1, button: 'left'});
+    };
+    const selected = () => js(() => [...document.querySelectorAll('#rich img[data-paper-selected]')].map(image => image.alt));
+    const matches = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
+    const selectBatch = async () => {
+      await clickScan(blue);
+      await js(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      await clickScan(red, ['shift']);
+      await until('the two working scans selected', async () => matches(await selected(), pages.map(page => page.alt)));
+    };
+    const adjustBatch = async () => {
+      const target = selector(blue.alt);
+      const {x, y} = await pointAt(target);
+      await js((target, clientX, clientY) => {
+        document.querySelector(target).dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true, button: 2, clientX, clientY,
+        }));
+      }, target, x, y);
+      await until('the batch cleanup menu', () => js(selector => !!document.querySelector(selector), menuItem));
+      await clickAt(menuItem);
+      await until('the two-page cleanup dialog', () => js(selector => document.querySelector(selector)?.options.length === 2, pager));
+    };
+    const state = () => js(() => [...rich.querySelectorAll('img[data-asset]')].map(image => {
+      let block = image;
+      while (block.parentElement !== rich) block = block.parentElement;
+      const rect = image.getBoundingClientRect();
+      return {asset: image.dataset.asset, alt: image.alt, block: [...rich.children].indexOf(block),
+        width: Math.round(rect.width), height: Math.round(rect.height), docked: !!image.closest('.graphics-pane:not(.floating-graphics)')};
+    }));
+    const pixels = selector => window.webContents.executeJavaScript(`(() => {
+      const image = document.querySelector(${JSON.stringify(selector)});
+      return image?.complete && image.naturalWidth && !image.hidden ? (${sampleScan})(image) : null;
+    })()`);
+    const slider = (name, value) => js((dialog, name, value) => {
+      const input = document.querySelector(`${dialog} input[name="${name}"]`);
+      input.value = String(value);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    }, dialog, name, value);
+    const setAdjustments = async () => {
+      await slider('backgroundCleanup', 100);
+      await slider('textLightness', 60);
+    };
+    const readyPreview = () => js(selector => document.querySelector(selector)?.disabled === false, dialog + ' [data-cleanup-apply]');
+    const white = rgba => rgba.every(channel => channel === 255);
+    const markers = [[243, 142, 148, 255], [132, 184, 246, 255]];
+    const brightness = rgba => (rgba[0] + rgba[1] + rgba[2]) / 3;
+    const inspectPreview = (index, condition, label) => until(label, async () => {
+      if (!await readyPreview()) return false;
+      const sample = await pixels(preview);
+      return sample && white(sample.paper) && matches(sample.marker, markers[index]) && condition(sample) && sample;
+    });
+    const save = () => js(() => window.NoteMindNotes.saveActive());
+    const archive = () => format.decode(fs.readFileSync(file));
+    const reload = () => js(file => window.NoteMindNotes.reloadFromDisk(activeTab, file), file);
+
+    try {
+      await until('editor startup', () => js(() => window.NoteMindNotes?.ready));
+      const assets = {[red.asset]: await js(scanFixture, true), [blue.asset]: await js(scanFixture, false)};
+      const imageWidths = Object.fromEntries(pages.map(page => [page.asset, page.width]));
+      const graphicsPanes = Object.fromEntries(pages.map(page => [page.asset, {version: 1, docked: true}]));
+      fs.writeFileSync(file, format.encode({id: 'paper-batch-fixture', text: note, assets, meta: {imageWidths, graphicsPanes}}));
+      const initialBytes = fs.readFileSync(file);
+      await js(async file => addTab(await window.notemind.openPath(file)), file);
+      await until('the three original scans', async () =>
+        (await state()).length === pictures.length && await pixels(selector(blue.alt)));
+      const before = await state();
+      check(before.every((image, index) => image.asset === pictures[index].asset && image.width === pictures[index].width && image.docked),
+        'the working scans and unselected shared reference start at their saved sizes');
+
+      nativeTheme.themeSource = 'light';
+      await until('light appearance', () => js(() => !matchMedia('(prefers-color-scheme: dark)').matches));
+      await selectBatch();
+      await adjustBatch();
+      assert.deepEqual(await js(selector => [...document.querySelector(selector).options].map(option => [option.value, option.text]), pager),
+        pages.map((page, index) => [String(index), `Page ${index + 1} — ${page.alt}`]));
+      check(await js(selector => document.querySelector(selector).textContent === 'Apply to 2 Pages', dialog + ' [data-cleanup-apply]'),
+        'the batch dialog lists only the two working scans in document order');
+      check(matches(await selected(), pages.map(page => page.alt)),
+        'opening the batch dialog by mouse keeps its two pages selected');
+      await choosePage(0);
+      const darkRed = await inspectPreview(0, sample => !white(sample.pencil), 'the red marks and pencil in the initial preview');
+      await screenshot('paper-batch-light');
+      await choosePage(1);
+      const darkBlue = await inspectPreview(1, sample => !white(sample.pencil), 'the blue marks and pencil in the second preview');
+      await setAdjustments();
+      const adjustedBlue = await inspectPreview(1, sample => white(sample.pencil) && brightness(sample.ink) - brightness(darkBlue.ink) > 30,
+        'the shared settings to brighten dark ink and remove faint marks on the blue-marked page');
+      await choosePage(0);
+      const adjustedRed = await inspectPreview(0, sample => white(sample.pencil) && brightness(sample.ink) - brightness(darkRed.ink) > 30,
+        'the same settings to brighten dark ink and remove faint marks on the red-marked page');
+      check(await js(selector => [...document.querySelector(selector).querySelectorAll('input[type=range]')].map(input => input.value).join(',') === '100,60', dialog),
+        'changing pages keeps both settings and each page retains its original ink hue');
+      nativeTheme.themeSource = 'dark';
+      await until('dark appearance', () => js(() => matchMedia('(prefers-color-scheme: dark)').matches));
+      await choosePage(1);
+      await inspectPreview(1, sample => matches(sample, adjustedBlue), 'the final blue preview');
+      await screenshot('paper-batch-dark');
+
+      // Pause the real worker's result on the second page so Cancel is exercised during Apply.
+      await choosePage(0);
+      await inspectPreview(0, sample => matches(sample, adjustedRed), 'the cached first page before applying');
+      await js(() => {
+        const service = window.NoteMindPaperCleanup;
+        window.paperBatchFixture = {};
+        window.NoteMindPaperCleanup = {clean: async (...args) => {
+          const result = await service.clean(...args);
+          const {signal} = args[2];
+          await new Promise(resolve => {
+            window.paperBatchFixture.resume = () => {
+              window.NoteMindPaperCleanup = service;
+              window.paperBatchFixture.aborted = signal.aborted;
+              resolve();
+            };
+          });
+          return result;
+        }};
+      });
+      await click(dialog + ' [data-cleanup-apply]');
+      await until('the second page result during Apply', () => js(() => !!window.paperBatchFixture.resume));
+      await click(dialog + ' [data-cleanup-cancel]');
+      check(await js(() => {
+        window.paperBatchFixture.resume();
+        return window.paperBatchFixture.aborted;
+      }), 'Cancel aborts the in-progress batch even when the first page is ready');
+      await until('Cancel to close the batch dialog', async () => !await open());
+      const assetNames = await js(() => Object.keys(doc.assets).sort());
+      check(matches(await state(), before) && matches(assetNames, Object.keys(assets).sort()) &&
+        await js(() => currentText()) === note && fs.readFileSync(file).equals(initialBytes),
+        'cancelling an in-progress Apply leaves every page and the saved archive unchanged');
+
+      await selectBatch();
+      await adjustBatch();
+      await choosePage(0);
+      await setAdjustments();
+      await inspectPreview(0, sample => matches(sample, adjustedRed), 'the reopened red preview using the shared adjustments');
+      await click(dialog + ' [data-cleanup-apply]');
+      const after = await until('Apply to close and replace both scans', async () => {
+        const scans = await state();
+        return scans.length === 3 && scans[1].asset !== red.asset && scans[2].asset !== blue.asset && !await open() && scans;
+      });
+      const next = after.slice(1).map(picture => picture.asset);
+      const nextText = pages.reduce((text, page, index) => text.replace(link(page), link(page, next[index])), note);
+      const nextPlacement = [before[0], ...before.slice(1).map((picture, index) => ({...picture, asset: next[index]}))];
+      check(next[0] !== next[1] && matches(after, nextPlacement) && await js(() => currentText()) === nextText,
+        'Apply replaces both selected scans in place and leaves their shared reference untouched');
+      check(await save(), 'the adjusted batch saves to the existing Notepad');
+      const saved = archive();
+      check(saved.text === nextText && saved.assets[red.asset] === assets[red.asset] &&
+        next.every((asset, index) => saved.assets[asset] && saved.meta.imageWidths[asset] === pages[index].width && saved.meta.graphicsPanes[asset]?.docked),
+        'the saved archive preserves both widths and docked metadata plus the exact bytes of the shared original');
+
+      for (const [index, expected] of [adjustedRed, adjustedBlue].entries()) {
+        const png = saved.assets[next[index]];
+        const archived = await window.webContents.executeJavaScript(`(async () => {
+          const image = new Image();
+          image.src = 'data:image/png;base64,' + ${JSON.stringify(png)};
+          await image.decode();
+          return (${sampleScan})(image);
+        })()`);
+        assert.deepEqual(archived, expected, 'Saved page ' + (index + 1) + ' differs from its preview');
+      }
+      report.checks.push('both archived cleanup images match their selected previews');
+      await js(() => {
+        rich.focus();
+        window.dispatchEvent(new CustomEvent('notemind-command', {detail: 'undoText'}));
+      });
+      await until('one Undo to restore both original scans', async () => matches(await state(), before));
+      check(await save() && archive().text === note && next.every(asset => !archive().assets[asset]) &&
+        Object.entries(assets).every(([asset, png]) => archive().assets[asset] === png),
+        'one Undo restores both source scans and removes both generated images from the saved archive');
+      check(await reload() && matches(await state(), before), 'the restored Notepad reopens with all three pictures at their original sizes');
+      report.ok = true;
+    } catch (error) {
+      report.ok = false;
+      report.error = error.stack;
+      await screenshot('failure').catch(() => {});
+    }
+    fs.writeFileSync(path.resolve('test-results', 'paper-batch-app.json'), JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(report, null, 2));
+    app.exit(report.ok ? 0 : 1);
+  });
+});
+require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+setTimeout(() => app.exit(1), 50000).unref();

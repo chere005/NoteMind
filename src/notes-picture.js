@@ -31,31 +31,64 @@
   d.onclose=()=>{releaseCrop();cleanup();d.remove();};document.body.append(d);dimensions();draw();d.showModal();shown=true;
   }finally{if(!shown)cleanup();}
  }
- function applyPixels(img,name,data,{pruneOriginal=false}={}){
-  const original=img.dataset.asset,width=doc.meta?.imageWidths?.[original];
-  const graphic=Object.hasOwn(doc.assets,original+'.json')?null:doc.meta?.graphicsPanes?.[original];
-  const pane=graphic&&img.closest('.graphics-pane');
-  let remove=[],meta=doc.meta;
+ function applyPixels(img,name,data){applyPictureEdits([{img,name,data}]);}
+
+ function applyPictureEdits(edits,{pruneOriginal=false}={}){
+  const previousAssets=doc.assets,previousMeta=doc.meta,add={};
+  const replacements=edits.map(({img,name,data})=>{
+   const original=img.dataset.asset;
+   const graphic=Object.hasOwn(doc.assets,original+'.json')?null:previousMeta?.graphicsPanes?.[original];
+   const pane=graphic&&img.closest('.graphics-pane');
+   add[name]=data;
+   return {img,name,data,original,graphic,pane,width:previousMeta?.imageWidths?.[original]};
+  });
+  let remove=[],meta=previousMeta;
   if(pruneOriginal){
-   // Serialize this placement with the new name to keep other uses of the old asset.
-   img.dataset.asset=name;
+   // Serialize the new placements together so shared originals survive wherever they are still used.
+   for(const {img,name} of replacements)img.dataset.asset=name;
    try{
     const text=NoteMindDocument.toMarkdown(rich.innerHTML);
-    const pruned=NoteMindPruneReplacedAssets(NoteMindDocument.md,{...doc,text},original);
+    const pruned=NoteMindPruneReplacedAssets(NoteMindDocument.md,{...doc,text},replacements.map(item=>item.original));
     remove=pruned.removed;meta=pruned.meta;
-   }finally{img.dataset.asset=original;}
-   window.NoteMindAssetAdmission?.admit(doc.assets,{add:{[name]:data},remove,chunks:(owned,key)=>window.NoteMindDocumentSync?.assetChunks(owned,key)});
+   }finally{
+    for(const {img,original} of replacements)img.dataset.asset=original;
+   }
+   window.NoteMindAssetAdmission?.admit(doc.assets,{add,remove,chunks:(owned,key)=>window.NoteMindDocumentSync?.assetChunks(owned,key)});
+  }
+  let imageWidths,graphicsPanes;
+  for(const {name,width,graphic} of replacements){
+   if(width){imageWidths??={...meta.imageWidths};imageWidths[name]=width;}
+   if(graphic){graphicsPanes??={...meta.graphicsPanes};graphicsPanes[name]=graphic;}
+  }
+  if(imageWidths)meta={...meta,imageWidths};
+  if(graphicsPanes)meta={...meta,graphicsPanes};
+  let assets=previousAssets,restore=null;
+  if(pruneOriginal){
+   assets=window.NoteMindDocumentSync?.copyAssets(previousAssets)||{...previousAssets};
+   for(const key of remove)delete assets[key];
+   const attrs=['data-asset','src','width','height','loading','decoding'];
+   restore=replacements.map(({img,pane})=>({
+    img,pane,values:attrs.map(key=>[key,img.getAttribute(key)]),paneName:pane?.getAttribute('data-graphics-pane')
+   }));
   }
   NoteMindHistory.transaction(()=>{
-   for(const key of remove)delete doc.assets[key];
-   doc.assets[name]=data;
-   if(width)meta={...meta,imageWidths:{...meta.imageWidths,[name]:width}};
-   if(graphic){
-    meta={...meta,graphicsPanes:{...meta.graphicsPanes,[name]:graphic}};
-    if(pane)pane.dataset.graphicsPane=name;
+   doc.assets=Object.assign(assets,add);
+   try{
+    for(const {img,name,data,pane} of replacements){
+     NoteMindImagePreviews.apply(img,name,data,'image/png');
+     if(pane)pane.dataset.graphicsPane=name;
+    }
+   }catch(error){
+    if(restore){
+     doc.assets=previousAssets;
+     for(const {img,pane,values,paneName} of restore){
+      for(const [key,value] of values){if(value===null)img.removeAttribute(key);else img.setAttribute(key,value);}
+      if(pane){if(paneName===null)pane.removeAttribute('data-graphics-pane');else pane.setAttribute('data-graphics-pane',paneName);}
+     }
+    }
+    throw error;
    }
    doc.meta=meta;
-   NoteMindImagePreviews.apply(img,name,data,'image/png');
    richChanged=true;markDirty();
   });
  }
@@ -122,13 +155,24 @@
   });
  }
 
- async function applyPaperCleanup(picture,result,signal){
-  confirmPaperPicture(picture,true);
+ async function cleanedPicture(result,signal){
   const url=await cleanedImageURL(result.blob,signal);
+  return {name:'assets/picture-'+crypto.randomUUID()+'.png',data:url.slice(url.indexOf(',')+1)};
+ }
+
+ function applyPaperCleanup(edits,signal){
   signal.throwIfAborted();
-  confirmPaperPicture(picture,true);
-  applyPixels(picture.img,'assets/picture-'+crypto.randomUUID()+'.png',url.slice(url.indexOf(',')+1),{pruneOriginal:true});
-  document.getElementById('status').textContent='Paper cleaned.';
+  for(const {picture} of edits)confirmPaperPicture(picture,true);
+  applyPictureEdits(edits.map(({picture,name,data})=>({img:picture.img,name,data})),{pruneOriginal:true});
+  document.getElementById('status').textContent=edits.length===1?'Paper cleaned.':edits.length+' pages cleaned.';
+ }
+
+ async function cleanPicture(picture,paperColour,options,signal){
+  const bitmap=await loadPaperBitmap(picture,signal);
+  try{
+   signal.throwIfAborted();
+   return await NoteMindPaperCleanup.clean(bitmap,paperColour,{...options,signal});
+  }finally{bitmap.close();}
  }
 
  async function cleanOnce(img,paperColour,inPlace){
@@ -138,13 +182,11 @@
   const controller=new AbortController();
   cleanupRequest=controller;
   const {signal}=controller;
-  let bitmap;
   try{
-   bitmap=await loadPaperBitmap(picture,signal);
-   signal.throwIfAborted();
-   const result=await NoteMindPaperCleanup.clean(bitmap,paperColour,{signal,...(inPlace?cleanupDefaults:null)});
+   const result=await cleanPicture(picture,paperColour,inPlace?cleanupDefaults:null,signal);
    if(inPlace){
-    await applyPaperCleanup(picture,result,signal);
+    const replacement=await cleanedPicture(result,signal);
+    applyPaperCleanup([{picture,...replacement}],signal);
     rich.focus({preventScroll:true});
     return;
    }
@@ -158,12 +200,14 @@
    }}}));
    if(document.getElementById('pane').hidden)document.getElementById('paneToggle').click();
   }catch(error){if(!signal.aborted)throw error;}
-  finally{bitmap?.close();if(cleanupRequest===controller)cleanupRequest=null;}
+  finally{if(cleanupRequest===controller)cleanupRequest=null;}
  }
 
- function adjustCleanup(img){
-  const picture=paperPicture(img);
-  confirmPaperPicture(picture,true);
+ function adjustCleanup(selection){
+  const images=Array.isArray(selection)?[...new Set(selection)]:[selection];
+  if(!images.length)return;
+  const pictures=images.map(paperPicture),batch=pictures.length>1;
+  for(const picture of pictures)confirmPaperPicture(picture,true);
   cleanupRequest?.abort();
   const controller=new AbortController();
   cleanupRequest=controller;
@@ -174,6 +218,7 @@
   dialog.setAttribute('aria-labelledby','paper-cleanup-title');
   dialog.innerHTML=`
    <h2 id="paper-cleanup-title">Adjust Paper Cleanup</h2>
+   ${batch?'<label class="cleanup-page-picker">Preview page <select data-cleanup-page></select></label>':''}
    <div class="picture-preview"><img data-cleanup-preview alt="Cleaned picture preview" hidden></div>
    <div class="cleanup-sliders">
     <label>Background cleanup <output for="paper-cleanup-strength"></output>
@@ -188,11 +233,19 @@
    <p class="picture-message" role="status"></p>
    <div class="dialog-buttons">
     <button type="button" data-cleanup-cancel>Cancel</button>
-    <button type="submit" data-cleanup-apply disabled>Apply to Picture</button>
+    <button type="submit" data-cleanup-apply disabled>${batch?'Apply to '+pictures.length+' Pages':'Apply to Picture'}</button>
    </div>`;
   const preview=dialog.querySelector('[data-cleanup-preview]'),message=dialog.querySelector('[role=status]');
-  const apply=dialog.querySelector('[data-cleanup-apply]'),fields=[...dialog.querySelectorAll('input[type=range]')];
+  const apply=dialog.querySelector('[data-cleanup-apply]'),page=dialog.querySelector('[data-cleanup-page]');
+  const fields=[...dialog.querySelectorAll('input[type=range]')];
   for(const field of fields)field.value=cleanupDefaults[field.name];
+  if(page){
+   const choices=pictures.map(({img},index)=>{
+    const label=img.alt?.trim();
+    return new Option('Page '+(index+1)+(label?' — '+label:''),String(index));
+   });
+   page.append(...choices);
+  }
   let original,previewJob,timer,url,previewResult,applying=false;
   function updateValues(){
    for(const field of fields){
@@ -202,19 +255,27 @@
    }
   }
   const options=()=>({...cleanupDefaults,...Object.fromEntries(fields.map(field=>[field.name,field.valueAsNumber]))});
-  async function runPreview(){
-   const job=new AbortController();
+  async function runPreview(picture){
+   const job=new AbortController(),settings=options();
    previewJob=job;
    try{
-    const bitmap=await createImageBitmap(original);
-    const result=await NoteMindPaperCleanup.clean(bitmap,'white',{...options(),signal:job.signal});
+    confirmPaperPicture(picture,true);
+    if(original?.name!==picture.name){
+     const bitmap=await loadPaperBitmap(picture,job.signal);
+     if(job.signal.aborted||signal.aborted){bitmap.close();return;}
+     original?.bitmap.close();
+     original={name:picture.name,bitmap};
+    }
+    const bitmap=await createImageBitmap(original.bitmap);
+    const result=await NoteMindPaperCleanup.clean(bitmap,'white',{...settings,signal:job.signal});
     if(job.signal.aborted||signal.aborted)return;
+    confirmPaperPicture(picture,true);
     const next=URL.createObjectURL(result.blob);
     if(url)URL.revokeObjectURL(url);
     url=next;preview.src=url;preview.hidden=false;
-    previewResult=result;message.textContent='';apply.disabled=false;
+    previewResult={name:picture.name,result,settings};message.textContent='';apply.disabled=false;
    }catch(error){
-    if(!job.signal.aborted&&!signal.aborted)message.textContent=error.message;
+    if(!job.signal.aborted&&!signal.aborted){preview.hidden=true;message.textContent=error.message;}
    }finally{if(previewJob===job)previewJob=null;}
   }
   function schedulePreview(){
@@ -223,51 +284,66 @@
    previewJob?.abort();
    previewResult=null;
    apply.disabled=true;
-   if(!original||signal.aborted)return;
-   message.textContent='Updating preview…';
-   timer=setTimeout(runPreview,150);
+   if(applying||signal.aborted)return;
+   const picture=pictures[page?.selectedIndex]||pictures[0];
+   message.textContent=original?.name===picture.name?'Updating preview…':'Loading picture…';
+   timer=setTimeout(()=>runPreview(picture),150);
   }
   for(const field of fields)field.oninput=schedulePreview;
+  if(page)page.onchange=()=>{preview.hidden=true;schedulePreview();};
   dialog.querySelector('[data-cleanup-cancel]').onclick=()=>controller.abort();
   dialog.oncancel=event=>{event.preventDefault();controller.abort();};
   apply.onclick=async()=>{
    if(!previewResult||applying||signal.aborted)return;
+   const selectedPreview=previewResult,processed=new Map(),edits=[];
    applying=true;apply.disabled=true;
    for(const field of fields)field.disabled=true;
+   if(page)page.disabled=true;
+   let bytes=0,index=0;
+   const limits=window.NoteMindAssetAdmission?.limits;
    try{
-    message.textContent='Cleaning picture…';
-    await applyPaperCleanup(picture,previewResult,signal);
+    for(const picture of pictures)confirmPaperPicture(picture,true);
+    for(const picture of pictures){
+     confirmPaperPicture(picture,true);
+     let replacement=processed.get(picture.name);
+     if(!replacement){
+      message.textContent=batch?'Cleaning page '+(index+1)+' of '+pictures.length+'…':'Cleaning picture…';
+      const result=picture.name===selectedPreview.name?selectedPreview.result:await cleanPicture(picture,'white',selectedPreview.settings,signal);
+      bytes+=result.blob.size;
+      if(limits&&(result.blob.size>limits.entry||bytes>limits.total))throw Error('The cleaned pictures exceed the Notepad asset limit.');
+      replacement=await cleanedPicture(result,signal);
+      processed.set(picture.name,replacement);
+     }
+     edits.push({picture,...replacement});
+     index++;
+    }
+    applyPaperCleanup(edits,signal);
     dialog.close();
    }catch(error){
-    if(!signal.aborted)message.textContent=error.message;
+    if(!signal.aborted)message.textContent=batch&&index<pictures.length?'Page '+(index+1)+' could not be cleaned. '+error.message:error.message;
    }finally{
     applying=false;
-    if(!signal.aborted){apply.disabled=false;for(const field of fields)field.disabled=false;}
+    if(!signal.aborted){
+     apply.disabled=false;
+     for(const field of fields)field.disabled=false;
+     if(page)page.disabled=false;
+    }
    }
   };
   signal.addEventListener('abort',()=>{
    if(dialog.open)dialog.close();
-   clearTimeout(timer);previewJob?.abort();original?.close();
+   clearTimeout(timer);previewJob?.abort();original?.bitmap.close();
    if(url)URL.revokeObjectURL(url);
    dialog.remove();
    if(cleanupRequest===controller)cleanupRequest=null;
   },{once:true});
   dialog.onclose=()=>{
    controller.abort();
-   if(!cleanupRequest&&activeTab===picture.tab)rich.focus({preventScroll:true});
+   if(!cleanupRequest&&activeTab===pictures[0].tab)rich.focus({preventScroll:true});
   };
   document.body.append(dialog);
   dialog.showModal();
-  updateValues();
-  message.textContent='Loading picture…';
-  void (async()=>{
-   try{
-    original=await loadPaperBitmap(picture,signal);
-    if(signal.aborted){original.close();return;}
-    confirmPaperPicture(picture,true);
-    schedulePreview();
-   }catch(error){if(!signal.aborted)message.textContent=error.message;}
-  })();
+  schedulePreview();
  }
  function displayWidth(img,width){
   if(width){img.setAttribute('data-image-width','');img.style.width=width+'px';}
@@ -324,14 +400,101 @@
  // A selected picture has a display resize handle and quick rotation controls outside the editable text.
  function installSelection(){
   const box=document.createElement('div');box.className='picture-selection';box.hidden=true;box.innerHTML='<div class="picture-selection-tools"><button type="button" data-rotate="-90" aria-label="Rotate picture left" title="Rotate picture 90° left">↶</button><button type="button" data-rotate="90" aria-label="Rotate picture right" title="Rotate picture 90° right">↷</button><button type="button" data-edit aria-label="Crop or resize picture" title="Crop or resize this picture">Crop…</button></div><button type="button" class="picture-resize-handle" aria-label="Drag to resize picture" title="Drag to resize the picture while keeping its proportions"></button>';document.body.append(box);
-  let selected=null,owner=null,drag=null;
+  const selector='img[data-asset]';
+  const mac=window.notemind?.platform==='darwin'||/Mac/i.test(window.navigator?.platform||'');
+  const imageAt=target=>{const img=target.closest?.(selector);return img&&rich.contains(img)?img:null;};
+  const eligibleImages=()=>Array.from(rich.querySelectorAll(selector)).filter(canCleanInPlace);
+  let selected=null,images=[],anchor=null,extent=null,owner=null,drag=null,contextSelection=null;
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>place()):null;
-  const clear=()=>{selected=null;owner=null;observer?.disconnect();box.hidden=true;if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);};
-  function place(){if(!selected||!selected.isConnected||owner!==activeTab||!visual){clear();return;}const r=selected.getBoundingClientRect();if(!r.width||!r.height){box.hidden=true;return;}box.hidden=false;box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';const editor=rich.closest?.('.editor-wrap')?.getBoundingClientRect();if(editor)box.style.clipPath=`inset(${editor.top-r.top}px ${r.right-editor.right}px ${r.bottom-editor.bottom}px ${editor.left-r.left}px)`;}
+  const current=()=>owner===activeTab&&visual&&images.length>0&&images.every(img=>img.isConnected&&rich.contains(img));
+  const unmark=()=>{if(images.length>1)for(const img of images)img.removeAttribute('data-paper-selected');};
+  const clear=()=>{unmark();selected=anchor=extent=owner=null;images=[];observer?.disconnect();box.hidden=true;if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);};
+  function place(){if(!current()){clear();return;}if(!selected){box.hidden=true;return;}const r=selected.getBoundingClientRect();if(!r.width||!r.height){box.hidden=true;return;}box.hidden=false;box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';const editor=rich.closest?.('.editor-wrap')?.getBoundingClientRect();if(editor)box.style.clipPath=`inset(${editor.top-r.top}px ${r.right-editor.right}px ${r.bottom-editor.bottom}px ${editor.left-r.left}px)`;}
   function commit(img,canvas,tab){if(tab!==activeTab||!img.isConnected)return;const data=canvas.toDataURL('image/png').split(',')[1],name='assets/picture-'+crypto.randomUUID()+'.png';applyPixels(img,name,data);img.addEventListener('load',place,{once:true});place();}
-  const select=img=>{observer?.disconnect();observer?.observe(img);selected=img;owner=activeTab;place();};
-  rich.addEventListener('click',e=>{const img=e.target.closest?.('img[data-asset]');if(!img||!rich.contains(img)){clear();return;}select(img);});
-  document.addEventListener('pointerdown',e=>{if(!box.contains(e.target)&&!(selected&&(e.target===selected||selected.contains(e.target))))clear();},true);
+  function selectImages(next,start=next[0],end=next.at(-1)){
+   if(drag||!next.length)clear();
+   if(!next.length)return;
+   unmark();observer?.disconnect();
+   images=next;anchor=start;extent=end;owner=activeTab;
+   selected=next.length===1?next[0]:null;
+   if(selected)observer?.observe(selected);
+   else for(const img of next)img.setAttribute('data-paper-selected','');
+   place();
+  }
+  const select=img=>selectImages([img]);
+  function extend(to){
+   const pages=eligibleImages(),end=pages.indexOf(to),start=current()?pages.indexOf(anchor):-1;
+   if(end<0)return;
+   const from=start<0?end:start;
+   selectImages(pages.slice(Math.min(from,end),Math.max(from,end)+1),pages[from],to);
+  }
+  function toggle(img){
+   const previous=current()?images:[],removing=previous.includes(img);
+   const next=eligibleImages().filter(page=>page===img?!removing:previous.includes(page));
+   selectImages(next,removing?(next.includes(anchor)?anchor:next[0]):img,removing?next.at(-1):img);
+  }
+  function nativeImages(){
+   const selection=window.getSelection?.();
+   if(!visual||!selection?.rangeCount||selection.isCollapsed)return [];
+   const range=selection.getRangeAt(0);
+   if(!rich.contains(range.startContainer)||!rich.contains(range.endContainer))return [];
+   return eligibleImages().filter(img=>range.intersectsNode(img));
+  }
+  function cleanupSelection(img){
+   const pressed=contextSelection;
+   contextSelection=null;
+   if(current()&&images.length>1)return images.includes(img)?images.filter(canCleanInPlace):[];
+   const native=pressed?.tab===activeTab&&pressed.img===img?pressed.images.filter(canCleanInPlace):nativeImages();
+   return native.includes(img)?native:[];
+  }
+  const toggleModifier=e=>e.metaKey||(!mac&&e.ctrlKey);
+  const modifiedClick=e=>!e.altKey&&e.pointerType!=='pen'&&(e.shiftKey||toggleModifier(e));
+  rich.addEventListener('click',e=>{
+   if(e.button>0||e.defaultPrevented||mac&&e.ctrlKey)return;
+   const img=imageAt(e.target);
+   if(!img){clear();return;}
+   if(modifiedClick(e)&&canCleanInPlace(img)){
+    e.preventDefault();e.stopImmediatePropagation();
+    rich.focus({preventScroll:true});
+    if(e.shiftKey)extend(img);else toggle(img);
+   }else select(img);
+  });
+  document.addEventListener('pointerdown',e=>{
+   contextSelection=null;
+   const img=imageAt(e.target);
+   if(e.button===2||mac&&e.button===0&&e.ctrlKey){
+    if(img){const native=nativeImages();if(native.length>1&&native.includes(img))contextSelection={tab:activeTab,img,images:native};}
+    return;
+   }
+   if(e.button!==0||box.contains(e.target))return;
+   if(images.length>1&&e.target.closest?.('.float-menu,.context-actions,[data-paper-cleanup]'))return;
+   if(img&&modifiedClick(e)&&canCleanInPlace(img)){e.preventDefault();return;}
+   if(!selected||img!==selected)clear();
+  },true);
+  rich.addEventListener('keydown',e=>{
+   if(e.defaultPrevented||e.isComposing||e.keyCode===229||!visual)return;
+   if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){
+    const native=nativeImages();
+    const target=current()&&(images.length>1||native.length<2)?extent:native[0];
+    if(!target)return;
+    e.preventDefault();
+    const rect=target.getBoundingClientRect();
+    target.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:rect.left,clientY:rect.top}));
+    return;
+   }
+   if(!current()||e.altKey||e.ctrlKey||e.metaKey)return;
+   if(e.key==='Escape'&&images.length>1){e.preventDefault();clear();return;}
+   if(!e.shiftKey&&images.length>1&&(e.key==='Delete'||e.key==='Backspace')){e.preventDefault();return;}
+   const direction=e.key==='ArrowDown'||e.key==='ArrowRight'?1:e.key==='ArrowUp'||e.key==='ArrowLeft'?-1:0;
+   if(!direction)return;
+   if(!e.shiftKey){if(images.length>1)clear();return;}
+   const pages=eligibleImages(),index=pages.indexOf(extent),next=pages[index+direction];
+   if(index<0||!next)return;
+   e.preventDefault();
+   extend(next);
+   next.scrollIntoView({block:'nearest',inline:'nearest'});
+  },true);
+  rich.addEventListener('beforeinput',()=>{if(images.length>1)clear();});
   window.addEventListener('scroll',place,true);window.addEventListener('resize',place);
   new MutationObserver(place).observe(rich,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
   box.querySelector('[data-edit]').onclick=()=>{if(!selected)return;const img=selected;clear();edit(img).catch(error=>alert(error.message));};
@@ -369,7 +532,7 @@
   }
   handle.onpointerup=e=>finish(e,false);handle.onpointercancel=e=>finish(e,true);handle.onlostpointercapture=e=>finish(e,true);
   // notes-image-gaps.js selects with the keyboard and deletes the selected picture.
-  return {selected:()=>selected?.isConnected&&owner===activeTab?selected:null,select,clear};
+  return {selected:()=>current()?selected:null,select,clear,cleanupSelection};
  }
  window.NoteMindPicture={edit,editSize,canCleanInPlace,adjustCleanup,cleanInPlace:img=>cleanOnce(img,'white',true),cleanForTablet:(img,colour)=>cleanOnce(img,colour,false),...(typeof rich!=='undefined'&&document.body?installSelection():null)};
 })();

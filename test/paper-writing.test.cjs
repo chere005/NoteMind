@@ -91,3 +91,45 @@ test('the cleanup worker flattens onto the selected paper palette only when requ
   assert.ok(answers.at(-1).writingPixels>0);
  }
 });
+
+test('paper cleanup keeps light and fluorescent highlights across tinted paper and shadows',()=>{
+ const width=420,height=260,pixels=new Uint8ClampedArray(width*height*4);
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const shade=30*(1-x/width)*(1-y/height),cool=(1-x/width)*(1-y/height);
+  pixels.set([247-shade-cool*12,243-shade,227-shade+cool*27,255],(y*width+x)*4);
+ }
+ const marks=[
+  {x:25,y:85,w:242,h:18,colour:[249,248,206,255]},
+  {x:12,y:28,w:77,h:13,colour:[219,214,158,255]},
+  {x:219,y:130,w:175,h:16,colour:[246,172,221,255]},
+  {x:90,y:185,w:165,h:15,colour:[198,236,160,255]},
+  {x:276,y:208,w:128,h:16,colour:[171,220,239,255]},
+ ];
+ const paint=({x,y,w,h,colour})=>{
+  for(let row=y;row<y+h;row++)for(let column=x;column<x+w;column++)pixels.set(colour,(row*width+column)*4);
+ };
+ for(const mark of marks)paint(mark);
+ paint({x:110,y:80,w:4,h:30,colour:[48,50,91,255]});
+ paint({x:405,y:15,w:1,h:1,colour:[250,230,130,255]});
+
+ const get=(result,x,y)=>[...result.pixels.slice((y*width+x)*4,(y*width+x)*4+4)];
+ const dark=paperWriting(pixels,width,height,'#1c1c1e',{textLightness:0});
+ const light=paperWriting(pixels,width,height,'#1c1c1e',{backgroundCleanup:100,textLightness:75});
+ for(const {x,y,w,h,colour} of marks){
+  assert.deepEqual(get(dark,x+Math.floor(w/2),y+Math.floor(h/2)),colour,'keep the highlight RGB');
+  assert.deepEqual(get(light,x+Math.floor(w/2),y+Math.floor(h/2)),colour,'cleanup settings must not recolor highlights');
+ }
+ assert.deepEqual(get(dark,111,93),[0,0,0,255]);
+ assert.deepEqual(get(light,111,93),[191,191,191,255]);
+ for(const [x,y] of [[2,2],[50,20],[180,50],[290,112],[405,15],[408,240]])
+  assert.equal(get(dark,x,y)[3],0,'paper, shadow and isolated chromatic noise should clear');
+});
+
+test('a highlight without handwriting is content, even at the highest background cleanup',()=>{
+ const width=128,height=80,pixels=new Uint8ClampedArray(width*height*4),yellow=[251,250,206,255];
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++)
+  pixels.set(x>=16&&x<113&&y>=37&&y<44?yellow:[248,243,225,255],(y*width+x)*4);
+ const result=paperWriting(pixels,width,height,'#1c1c1e',{backgroundCleanup:100});
+ assert.equal(result.writingPixels,97*7);
+ assert.deepEqual([...result.pixels.slice((40*width+64)*4,(40*width+64)*4+4)],yellow);
+});

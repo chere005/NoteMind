@@ -333,7 +333,13 @@ rich.addEventListener('contextmenu',event=>{
  if(!img)return;
  event.preventDefault();
  const x=event.clientX,y=event.clientY;
- const picture=window.NoteMindPicture,items=[
+ const picture=window.NoteMindPicture,selection=picture.cleanupSelection?.(img);
+ if(selection?.length>1){
+  window.notemindMenu([{label:'Adjust Paper Cleanup…',run:()=>picture.adjustCleanup(selection)}],x,y,
+   {label:`Actions for ${selection.length} selected pictures`});
+  return;
+ }
+ const items=[
   {label:'Resize, Rotate or Crop…',run:()=>picture.edit(img)},
   {label:'Display Size…',run:()=>picture.editSize(img)},
   {label:'Edit with Tablet',run:()=>editGraphics(img)}
