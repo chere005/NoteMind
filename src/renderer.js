@@ -57,7 +57,7 @@ function activateTab(tab) { if (activeTab === tab) return; rememberCurrent(); ac
 
 function addTab(next,options) { if(next?.__notemindAssetTokens?.transfer)return window.NoteMindDocumentSync.hydrate(next).then(loaded=>addTab(loaded,options));try{return addTabOwned(next,options);}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
 function addTabOwned(next,{placeholder=false,historyView}={}) {
- const show=tab=>historyView&&!historyView.isCurrent()?false:activateTab(tab,{fromHistory:!!historyView});
+ const show=tab=>historyView&&!historyView.isCurrent()?false:activateTab(tab,{navigation:historyView?.navigation});
  const externalRevisionKept=next?.externalRevisionKept;
  const externalRevisionChecked=next?.externalRevisionChecked,externalRevisionReloaded=next?.externalRevisionReloaded;
  const externalCheckHandled=next?.externalCheckHandled;

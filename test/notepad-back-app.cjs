@@ -62,19 +62,25 @@ app.once('browser-window-created', (_, win) => {
     const activeId = () => js(() => doc.id);
     const arrives = key => until(`${key} to become active`, async () => await activeId() === archives[key].id);
     const isOpen = id => js(id => tabs.some(tab => tab.doc.id === id), id);
-    const backDisabled = () => js(() => document.querySelector('[data-tab-back]')?.disabled === true);
-    const exhausted = async label => check(await until(label, backDisabled), label);
     const button = '[data-tab-back]';
+    const forward = '[data-tab-forward]';
+    const disabled = selector => js(selector => document.querySelector(selector)?.disabled === true, selector);
+    const backDisabled = () => disabled(button);
+    const forwardDisabled = () => disabled(forward);
+    const exhausted = async label => check(await until(label, backDisabled), label);
     const sidebarToggle = '#tab-switches button[aria-controls="sidebar"]';
-    const backBesideSidebar = () => js((backSelector, toggleSelector) => {
-      const back = document.querySelector(backSelector), toggle = document.querySelector(toggleSelector);
-      if (!back || !toggle || back.nextElementSibling !== toggle) return false;
-      const a = back.getBoundingClientRect(), b = toggle.getBoundingClientRect();
-      const gap = b.left - a.right;
-      return a.width >= 24 && b.width >= 24 && gap >= -1 && gap <= 12 &&
-        Math.abs(a.top + a.height / 2 - b.top - b.height / 2) <= 1 &&
-        /back/i.test(back.getAttribute('aria-label') || back.title);
-    }, button, sidebarToggle);
+    const navigationOrder = () => js((backSelector, forwardSelector, toggleSelector) => {
+      const back = document.querySelector(backSelector), forward = document.querySelector(forwardSelector);
+      const toggle = document.querySelector(toggleSelector);
+      if (!back || !forward || !toggle || back.nextElementSibling !== forward || forward.nextElementSibling !== toggle) return false;
+      const [a, b, c] = [back, forward, toggle].map(control => control.getBoundingClientRect());
+      const nextTo = (left, right) => {
+        const gap = right.left - left.right;
+        return gap >= -1 && gap <= 12 && Math.abs(left.top + left.height / 2 - right.top - right.height / 2) <= 1;
+      };
+      return [a, b, c].every(rect => rect.width >= 24) && nextTo(a, b) && nextTo(b, c) &&
+        /back/i.test(back.getAttribute('aria-label') || back.title) && /forward/i.test(forward.getAttribute('aria-label') || forward.title);
+    }, button, forward, sidebarToggle);
     const expectSidebar = shown => until(shown ? 'the sidebar to be revealed' : 'the sidebar to be hidden', () =>
       js((selector, shown) => document.getElementById('sidebar').hidden === !shown &&
         document.querySelector(selector)?.getAttribute('aria-expanded') === String(shown), sidebarToggle, shown));
@@ -82,6 +88,39 @@ app.once('browser-window-created', (_, win) => {
     const clickBack = async key => {
       await until('Back to become enabled', async () => !await backDisabled());
       await js(selector => document.querySelector(selector).click(), button);
+      await arrives(key);
+    };
+    const pointerClick = async selector => {
+      const point = await js(selector => {
+        const rect = document.querySelector(selector).getBoundingClientRect();
+        return {x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2)};
+      }, selector);
+      win.webContents.focus();
+      win.webContents.sendInputEvent({type: 'mouseMove', ...point});
+      win.webContents.sendInputEvent({type: 'mouseDown', ...point, clickCount: 1, button: 'left'});
+      win.webContents.sendInputEvent({type: 'mouseUp', ...point, clickCount: 1, button: 'left'});
+    };
+    const clickForward = async key => {
+      await until('Forward to become enabled', async () => !await forwardDisabled());
+      await pointerClick(forward);
+      await arrives(key);
+    };
+    const enterOn = async (selector, label, key) => {
+      await until(`${label} to become enabled`, async () => !await disabled(selector));
+      check(await js(selector => {
+        const control = document.querySelector(selector);
+        control.focus();
+        return document.activeElement === control;
+      }, selector), `${label} is keyboard focusable`);
+      const input = win.webContents.debugger;
+      input.attach('1.3');
+      try {
+        const enter = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+        await input.sendCommand('Input.dispatchKeyEvent', {type: 'keyDown', ...enter, text: '\r'});
+        await input.sendCommand('Input.dispatchKeyEvent', {type: 'keyUp', ...enter});
+      } finally {
+        input.detach();
+      }
       await arrives(key);
     };
     const clickTab = (id, action = '.name') => js((id, action) => {
@@ -115,10 +154,10 @@ app.once('browser-window-created', (_, win) => {
     try {
       await until('editor startup', () => js(() => !!window.NoteMindNotes?.ready));
       await arrives('A');
-      await until('the Back button', () => js(selector => !!document.querySelector(selector), button));
-      check(await backDisabled(), 'Back starts disabled when a single Notepad opens');
+      await until('both history controls', () => js((back, forward) => !!document.querySelector(back) && !!document.querySelector(forward), button, forward));
+      check(await backDisabled() && await forwardDisabled(), 'Back and Forward start disabled when a single Notepad opens');
       await expectSidebar(true);
-      check(await backBesideSidebar(), 'Back sits immediately left of the sidebar toggle and has an accessible name');
+      check(await navigationOrder(), 'Back and Forward sit in order immediately left of the sidebar toggle, with accessible names');
 
       await js(async file => { await window.notemind.notes.scan([file]); }, archives.B.file);
       const link = 'notemind:' + archives.B.id;
@@ -127,43 +166,27 @@ app.once('browser-window-created', (_, win) => {
       await pause(100);
       const beforeLink = await js(() => NoteMindScroll.anchor());
       check(beforeLink.v === 1 && beforeLink.block > 10, 'the link sits well into a long rendered Notepad');
-      const point = await js(href => {
-        const rect = rich.querySelector(`a[href="${href}"]`).getBoundingClientRect();
-        return {x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2)};
-      }, link);
-      win.webContents.focus();
-      win.webContents.sendInputEvent({type: 'mouseMove', ...point});
-      win.webContents.sendInputEvent({type: 'mouseDown', ...point, clickCount: 1, button: 'left'});
-      win.webContents.sendInputEvent({type: 'mouseUp', ...point, clickCount: 1, button: 'left'});
+      await pointerClick(`#rich a[href="${link}"]`);
       await arrives('B');
-      check(!await backDisabled(), 'the clicked internal link enables Back in its destination');
+      check(!await backDisabled() && await forwardDisabled(), 'the clicked internal link enables Back and leaves Forward disabled');
       await toggleSidebar();
       await expectSidebar(false);
-      check(await backBesideSidebar() && !await backDisabled(), 'Back stays immediately left of the sidebar toggle while the sidebar is hidden');
+      check(await navigationOrder() && !await backDisabled() && await forwardDisabled(), 'the history controls stay in order while the sidebar is hidden');
       await toggleSidebar();
       await expectSidebar(true);
-      check(await backBesideSidebar() && !await backDisabled(), 'Back and its history stay in place when the sidebar returns');
-      for (const theme of ['light', 'dark']) await screenshot(theme);
-      nativeTheme.themeSource = 'system';
-      check(await js(selector => {
-        const back = document.querySelector(selector);
-        back.focus();
-        return document.activeElement === back;
-      }, button), 'Back can take focus in its new position');
-      const input = win.webContents.debugger;
-      input.attach('1.3');
-      const enter = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
-      await input.sendCommand('Input.dispatchKeyEvent', {type: 'keyDown', ...enter, text: '\r'});
-      await input.sendCommand('Input.dispatchKeyEvent', {type: 'keyUp', ...enter});
-      input.detach();
-      await arrives('A');
+      check(await navigationOrder() && !await backDisabled() && await forwardDisabled(), 'the history controls and their states stay in place when the sidebar returns');
+      await enterOn(button, 'Back', 'A');
       await until('the reading position to return', () => js(before => {
         const now = NoteMindScroll.anchor();
         return now.v === 1 && now.block === before.block && Math.abs(now.offset - before.offset) <= 2 && document.activeElement === rich;
       }, beforeLink));
       await exhausted('Enter on Back restores the link source and its reading position and exhausts history');
+      await clickForward('B');
+      check(await forwardDisabled() && !await backDisabled() && await js(text => currentText() === text && document.activeElement === rich, texts.B),
+        'clicking Forward returns to the link destination and disables Forward at the end');
+      await clickBack('A');
       await switchTab('A');
-      check(await backDisabled(), 'selecting the active tab does not add a visit');
+      check(await backDisabled() && !await forwardDisabled(), 'selecting the active tab leaves both sides of history intact');
 
       await switchTab('B');
       const selection = await js(() => {
@@ -175,11 +198,28 @@ app.once('browser-window-created', (_, win) => {
       check(selection.start >= 0, 'the Markdown selection is positioned inside the working note');
       await sidebar('C');
       await clickBack('B');
-      check(await js(({start, end, label}) => !visual && document.activeElement === source && source.selectionStart === start &&
-        source.selectionEnd === end && source.selectionDirection === 'backward' && source.value.slice(start, end) === label, selection),
-      'Back restores the previous Markdown tab and its selection after a sidebar switch');
+      const selectionRestored = () => js(({start, end, label}) => !visual && document.activeElement === source &&
+        source.selectionStart === start && source.selectionEnd === end && source.selectionDirection === 'backward' &&
+        source.value.slice(start, end) === label, selection);
+      check(await selectionRestored(), 'Back restores the previous Markdown tab and its selection after a sidebar switch');
+      check(!await backDisabled() && !await forwardDisabled() && await navigationOrder(), 'both arrows are enabled in the middle of the visit history');
+      for (const theme of ['light', 'dark']) await screenshot(theme);
+      nativeTheme.themeSource = 'system';
       await clickBack('A');
       await exhausted('two Back clicks walk earlier tab and sidebar visits without bouncing');
+      await enterOn(forward, 'Forward', 'B');
+      check(await selectionRestored(), 'Enter on Forward restores the Markdown tab and its selection');
+      await clickForward('C');
+      check(await forwardDisabled(), 'two Forward actions revisit the tab and sidebar destinations and reach the end');
+
+      await clickBack('B');
+      await clickBack('A');
+      await switchTab('C');
+      check(await forwardDisabled(), 'a new visit after Back drops the old forward path');
+      await clickBack('A');
+      await clickForward('C');
+      check(await forwardDisabled(), 'Forward follows the new choice without returning to the discarded branch');
+      await clickBack('A');
 
       await switchTab('B');
       await sidebar('C');
@@ -189,6 +229,11 @@ app.once('browser-window-created', (_, win) => {
         'Back reopens the previous saved Notepad in one tab after it was closed');
       await clickBack('A');
       await exhausted('reopening a previous saved tab does not add a new visit');
+      await close(archives.B.id);
+      await clickForward('B');
+      check(await js(file => doc.path === file && tabs.filter(tab => tab.doc.path === file).length === 1, archives.B.file),
+        'Forward reopens the saved destination once after it was closed');
+      await clickBack('A');
 
       for (const {choice, label} of [{choice: 1, label: 'kept'}, {choice: 2, label: 'permanently deleted'}]) {
         draftCloseChoice = choice;
@@ -216,7 +261,8 @@ app.once('browser-window-created', (_, win) => {
       report.ok = false;
       report.error = error.stack;
       report.state = await js(() => ({id: doc.id, visual, scroll: NoteMindScroll.anchor(), status: document.getElementById('status').textContent,
-        disabled: document.querySelector('[data-tab-back]')?.disabled, tabs: tabs.map(tab => ({id: tab.doc.id, path: tab.doc.path}))})).catch(() => null);
+        backDisabled: document.querySelector('[data-tab-back]')?.disabled, forwardDisabled: document.querySelector('[data-tab-forward]')?.disabled,
+        tabs: tabs.map(tab => ({id: tab.doc.id, path: tab.doc.path}))})).catch(() => null);
       const image = await win.webContents.capturePage().catch(() => null);
       if (image) fs.writeFileSync(path.join(root, 'failure.png'), image.toPNG());
     }

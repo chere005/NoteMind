@@ -73,3 +73,43 @@ test('Back releases a reopened document whose asset load finishes after a newer 
  assert.equal(context.activeTab,third);
  assert.equal(history.canGoBack(),true);
 });
+
+test('Forward keeps its visit after a failed file check and a new visit replaces that future',async()=>{
+ const f=fixture(),{context,tab,other}=f;
+ other.doc={id:'second',path:'/notes/second.nm',revision:'original'};
+ const third={id:'c',blocks:other.blocks};
+ context.tabs.push(third);
+ context.NoteMindNotes={ready:true};
+ const history=context.NoteMindNotepadHistory;
+ context.activateTab(other);
+ assert.equal(history.canGoForward(),false);
+ assert.equal(await history.back(),true);
+ assert.equal(context.activeTab,tab);
+ assert.equal(history.canGoForward(),true);
+ context.activateTab(tab);
+ assert.equal(history.canGoForward(),true);
+
+ context.notemind={checkOpenFile:async()=>{throw Error('temporarily unavailable');}};
+ assert.equal(await history.forward(),false);
+ assert.equal(context.activeTab,tab);
+ assert.equal(history.canGoForward(),true);
+ assert.equal(history.canGoBack(),false);
+
+ let answer;
+ context.notemind.checkOpenFile=()=>new Promise(resolve=>answer=resolve);
+ const pending=history.forward();
+ await Promise.resolve();
+ assert.equal(history.canGoForward(),false);
+ context.activateTab(third);
+ answer({action:'same',revision:'original'});
+ assert.equal(await pending,false);
+ assert.equal(context.activeTab,third);
+ assert.equal(history.canGoForward(),false);
+
+ assert.equal(await history.back(),true);
+ assert.equal(context.activeTab,tab);
+ assert.equal(await history.forward(),true);
+ assert.equal(context.activeTab,third);
+ assert.equal(history.canGoForward(),false);
+ assert.equal(history.canGoBack(),true);
+});
