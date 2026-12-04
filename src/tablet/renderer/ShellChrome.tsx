@@ -42,17 +42,17 @@ export function ShellChrome({source,onResetDrawing}){
    <button className={'bar-btn'+(editing?' tint':'')} data-sidebar="edit" title={editing?'Hide duplicate and delete controls':'Show duplicate and delete controls on Notepads'} aria-label={editing?'Done organizing':'Organize Notepads'} aria-pressed={editing} onClick={()=>{setEditing(!editing);window.dispatchEvent(new CustomEvent('sidebar-edit',{detail:!editing}))}}><Icon name={editing?'check':'edit'}/></button>
    <MenuButton icon="more" name="Notepads options" title="Notepads options" dataBar="sidebar-menu" items={()=>toMenu(window.NoteMindSidebar?.menuItems()||[])}/>
   </>)}
-  {portal('tab-switches',<button className={'bar-btn'+(sidebar?' tint':'')} title={sidebar?'Hide Notepads sidebar':'Show Notepads sidebar'} aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded={sidebar} onClick={()=>click('sidebarToggle')}><Icon name="sidebar"/></button>)}
-  {portal('editor-mode',<button className={'bar-btn editor-mode'+(visual?' tint':'')} title={visual?'Show Markdown source':'Show rendered page'} aria-label="Rendered view" aria-pressed={visual} onClick={()=>click(visual?'markdown':'visual')}><Icon name="eye"/></button>)}
-  {portal('tab-new',<button hidden={sidebar} className="bar-btn tab-new" title="New Notepad" aria-label="New Notepad" onClick={()=>click('new')}><Icon name="plus"/></button>)}
-  {portal('tab-list',<>
+  {portal('tab-switches',<>
    <button type="button" className="bar-btn" data-tab-back="" title="Back to Previous Notepad" aria-label="Back to Previous Notepad" disabled={!backAvailable}
     onMouseDown={event=>{if(event.button===0)event.preventDefault()}} onClick={()=>window.NoteMindNotepadHistory?.back()}><Icon name="headL"/></button>
-   <MenuButton icon="more" name="Notepad options" title="Save, find and manage the open Notepad" dataBar="notepad-menu" items={()=>[
-    ...(window.NoteMindMenus?.noteItems()||[]),'-',
-    {label:`Open Notepads (${count})`,submenu:Array.from(document.querySelectorAll('.document-tab>button:first-child')).map((button:HTMLButtonElement)=>({label:button.textContent||'Untitled',checked:button.getAttribute('aria-selected')==='true',onClick:()=>button.click()}))},
-   ]}/>
+   <button className={'bar-btn'+(sidebar?' tint':'')} title={sidebar?'Hide Notepads sidebar':'Show Notepads sidebar'} aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded={sidebar} onClick={()=>click('sidebarToggle')}><Icon name="sidebar"/></button>
   </>)}
+  {portal('editor-mode',<button className={'bar-btn editor-mode'+(visual?' tint':'')} title={visual?'Show Markdown source':'Show rendered page'} aria-label="Rendered view" aria-pressed={visual} onClick={()=>click(visual?'markdown':'visual')}><Icon name="eye"/></button>)}
+  {portal('tab-new',<button hidden={sidebar} className="bar-btn tab-new" title="New Notepad" aria-label="New Notepad" onClick={()=>click('new')}><Icon name="plus"/></button>)}
+  {portal('tab-list',<MenuButton icon="more" name="Notepad options" title="Save, find and manage the open Notepad" dataBar="notepad-menu" items={()=>[
+   ...(window.NoteMindMenus?.noteItems()||[]),'-',
+   {label:`Open Notepads (${count})`,submenu:Array.from(document.querySelectorAll('.document-tab>button:first-child')).map((button:HTMLButtonElement)=>({label:button.textContent||'Untitled',checked:button.getAttribute('aria-selected')==='true',onClick:()=>button.click()}))},
+  ]}/>)}
   {portal('capture-toggle',<button className={'bar-btn'+(visible?' tint':'')} data-bar="capture-toggle" title={visible?'Hide capture pane':'Show drawing, camera or document pane'} aria-label="Toggle capture pane" aria-expanded={visible} aria-controls="pane" onClick={()=>click('paneToggle')}><Icon name="window"/></button>)}
  </>;
 }

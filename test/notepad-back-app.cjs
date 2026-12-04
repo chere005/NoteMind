@@ -65,6 +65,20 @@ app.once('browser-window-created', (_, win) => {
     const backDisabled = () => js(() => document.querySelector('[data-tab-back]')?.disabled === true);
     const exhausted = async label => check(await until(label, backDisabled), label);
     const button = '[data-tab-back]';
+    const sidebarToggle = '#tab-switches button[aria-controls="sidebar"]';
+    const backBesideSidebar = () => js((backSelector, toggleSelector) => {
+      const back = document.querySelector(backSelector), toggle = document.querySelector(toggleSelector);
+      if (!back || !toggle || back.nextElementSibling !== toggle) return false;
+      const a = back.getBoundingClientRect(), b = toggle.getBoundingClientRect();
+      const gap = b.left - a.right;
+      return a.width >= 24 && b.width >= 24 && gap >= -1 && gap <= 12 &&
+        Math.abs(a.top + a.height / 2 - b.top - b.height / 2) <= 1 &&
+        /back/i.test(back.getAttribute('aria-label') || back.title);
+    }, button, sidebarToggle);
+    const expectSidebar = shown => until(shown ? 'the sidebar to be revealed' : 'the sidebar to be hidden', () =>
+      js((selector, shown) => document.getElementById('sidebar').hidden === !shown &&
+        document.querySelector(selector)?.getAttribute('aria-expanded') === String(shown), sidebarToggle, shown));
+    const toggleSidebar = () => js(selector => document.querySelector(selector).click(), sidebarToggle);
     const clickBack = async key => {
       await until('Back to become enabled', async () => !await backDisabled());
       await js(selector => document.querySelector(selector).click(), button);
@@ -103,14 +117,8 @@ app.once('browser-window-created', (_, win) => {
       await arrives('A');
       await until('the Back button', () => js(selector => !!document.querySelector(selector), button));
       check(await backDisabled(), 'Back starts disabled when a single Notepad opens');
-      check(await js(selector => {
-        const back = document.querySelector(selector), options = document.querySelector('[data-bar="notepad-menu"]');
-        const a = back.getBoundingClientRect(), b = options.getBoundingClientRect();
-        const gap = Math.max(a.left, b.left) - Math.min(a.right, b.right);
-        return a.width >= 24 && b.width >= 24 && gap >= -1 && gap <= 12 &&
-          Math.abs(a.top + a.height / 2 - b.top - b.height / 2) <= 1 &&
-          /back/i.test(back.getAttribute('aria-label') || back.title);
-      }, button), 'Back sits immediately beside Notepad Options and has an accessible name');
+      await expectSidebar(true);
+      check(await backBesideSidebar(), 'Back sits immediately left of the sidebar toggle and has an accessible name');
 
       await js(async file => { await window.notemind.notes.scan([file]); }, archives.B.file);
       const link = 'notemind:' + archives.B.id;
@@ -129,14 +137,31 @@ app.once('browser-window-created', (_, win) => {
       win.webContents.sendInputEvent({type: 'mouseUp', ...point, clickCount: 1, button: 'left'});
       await arrives('B');
       check(!await backDisabled(), 'the clicked internal link enables Back in its destination');
+      await toggleSidebar();
+      await expectSidebar(false);
+      check(await backBesideSidebar() && !await backDisabled(), 'Back stays immediately left of the sidebar toggle while the sidebar is hidden');
+      await toggleSidebar();
+      await expectSidebar(true);
+      check(await backBesideSidebar() && !await backDisabled(), 'Back and its history stay in place when the sidebar returns');
       for (const theme of ['light', 'dark']) await screenshot(theme);
       nativeTheme.themeSource = 'system';
-      await clickBack('A');
+      check(await js(selector => {
+        const back = document.querySelector(selector);
+        back.focus();
+        return document.activeElement === back;
+      }, button), 'Back can take focus in its new position');
+      const input = win.webContents.debugger;
+      input.attach('1.3');
+      const enter = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+      await input.sendCommand('Input.dispatchKeyEvent', {type: 'keyDown', ...enter, text: '\r'});
+      await input.sendCommand('Input.dispatchKeyEvent', {type: 'keyUp', ...enter});
+      input.detach();
+      await arrives('A');
       await until('the reading position to return', () => js(before => {
         const now = NoteMindScroll.anchor();
         return now.v === 1 && now.block === before.block && Math.abs(now.offset - before.offset) <= 2 && document.activeElement === rich;
       }, beforeLink));
-      await exhausted('Back returns to the link source and its reading position and exhausts history');
+      await exhausted('Enter on Back restores the link source and its reading position and exhausts history');
       await switchTab('A');
       check(await backDisabled(), 'selecting the active tab does not add a visit');
 
