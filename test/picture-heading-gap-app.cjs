@@ -5,10 +5,12 @@
 // Run: node_modules/.bin/electron test/hidden-runner.cjs picture-heading-gap-app
 // Run only the adjacent-picture checks by appending --adjacent-only.
 // Run only the mixed-layout margin and style check by appending --purple-only.
+// Run only the docked-picture gaps beside empty blocks by appending --empty-heading-only.
 const {app, nativeTheme} = require('electron'), fs = require('node:fs'), path = require('node:path');
 const adjacentOnly = process.argv.includes('--adjacent-only');
 const purpleOnly = process.argv.includes('--purple-only');
-const reportName = purpleOnly ? 'picture-purple-gap-app' : adjacentOnly ? 'picture-adjacent-gap-app' : 'picture-heading-gap-app';
+const emptyHeadingOnly = process.argv.includes('--empty-heading-only');
+const reportName = emptyHeadingOnly ? 'picture-empty-heading-gap-app' : purpleOnly ? 'picture-purple-gap-app' : adjacentOnly ? 'picture-adjacent-gap-app' : 'picture-heading-gap-app';
 const root = path.resolve(process.env.NOTEMIND_GAP_ROOT || 'test-results/' + reportName + '-' + Date.now());
 fs.mkdirSync(root, {recursive: true});
 process.env.NOTEMIND_DATA = path.join(root, 'data');
@@ -257,6 +259,125 @@ app.on('browser-window-created', (_, w) => {
       check(await text() === expectedText(item.at, '### Inserted from the style picker'), 'the line retains the style chosen in the menu');
     }
 
+    async function verifyEmptyHeadingMargins(pic, timeline) {
+      const firstAsset = 'assets/pic.png';
+      const secondAsset = 'assets/later.png';
+      const second = `![Later picture](${secondAsset})`;
+      const firstHeading = '## Following notes';
+      const secondHeading = '## Later notes';
+      const note = ['Body text before the first docked picture.', pic, '## ', firstHeading, timeline,
+        'Body text between the timeline and the later picture.', second, '## ', '## ', '## ', secondHeading];
+      const original = note.join('\n\n');
+      const options = {
+        assets: { [firstAsset]: png, [secondAsset]: png },
+        meta: { graphicsPanes: {
+          [firstAsset]: {version: 1, docked: true}, [secondAsset]: {version: 1, docked: true},
+        } },
+      };
+      const spotAt = (picture, neighbor, xOffset, row, before = false) => js(`(()=>{
+        const pane=rich.children[${picture}].querySelector('.graphics-pane:not(.floating-graphics)'),
+          neighbor=rich.children[${neighbor}],wrap=rich.parentElement;
+        neighbor.scrollIntoView({block:'center',inline:'nearest'});
+        const image=pane.getBoundingClientRect(),next=neighbor.getBoundingClientRect(),
+          column=rich.getBoundingClientRect(),viewport=wrap.getBoundingClientRect();
+        const before=${before},direction=before?-1:1;
+        const edge=before?Math.floor(image.top)-1:Math.ceil(image.bottom);
+        const last=before?Math.ceil(next.bottom)+3:Math.floor(next.top)-3;
+        const row=${JSON.stringify(row)},x=Math.round(column.left+${xOffset});
+        const y=row==='edge'?edge:row==='near'?edge+direction*Math.min(8,Math.abs(last-edge)):Math.round(edge+(last-edge)*.8);
+        const target=document.elementFromPoint(x,y);
+        return {x,y,edge,last,hit:target?.className||target?.tagName,
+          inGap:(last-y)*direction>=0&&x>=viewport.left&&x<viewport.right&&y>=viewport.top&&y<viewport.bottom};
+      })()`);
+      const insert = async (spot, label, source, renderedIndex, sourceIndex = renderedIndex) => {
+        const before = await blocks();
+        await click(spot.x, spot.y);
+        const after = await blocks(), at = await caretBlock();
+        const [line] = after.splice(at, 1);
+        check(at === renderedIndex && (line === 'gap' || line === 'p:') && await style() === 'p' &&
+          JSON.stringify(after) === JSON.stringify(before) && await text() === source.join('\n\n'),
+        label + ' opens its own Body line immediately beside the picture: ' + JSON.stringify({spot, at, line, after}));
+        await type('Words beside picture');
+        check(await text() === [...source.slice(0, sourceIndex), 'Words beside picture', ...source.slice(sourceIndex)].join('\n\n'),
+          label + ' saves its own Body paragraph and preserves existing blocks: ' + JSON.stringify(await text()));
+      };
+      for (const item of [
+        {image: pic, heading: firstHeading, emptyCount: 1},
+        {image: second, heading: secondHeading, emptyCount: 3},
+      ]) {
+        const picture = note.indexOf(item.image), heading = note.indexOf(item.heading);
+        for (const xOffset of [-6, 12]) for (const row of ['edge', 'near', 'lower margin']) {
+          await open(original, options);
+          const before = await blocks();
+          const spot = await spotAt(picture, heading, xOffset, row);
+          const label = `${item.emptyCount} empty H2 blocks, ${row}, ${xOffset < 0 ? 'left inset' : 'inside the paper'}`;
+          const empty = before.slice(picture + 1, heading);
+          check(before[picture] === 'picture' && empty.length === item.emptyCount && empty.every(block => block === 'h2:') &&
+            spot.inGap, label + ' has the intended docked layout: ' + JSON.stringify({spot, before}));
+          await insert(spot, label, note, picture + 1);
+        }
+      }
+
+      await open(original, options);
+      await caretAt(note.indexOf(firstHeading), false);
+      await key('Up');
+      check(await caretBlock() === 2 && (await blocks())[2] === 'gap' && await style() === 'p',
+        'ArrowUp skips the empty H2 and opens a Body line immediately after the picture');
+
+      const above = [firstHeading, '## ', '## ', pic, 'Body text below the picture.', timeline];
+      for (const [xOffset, row] of [[-6, 'edge'], [12, 'upper margin']]) {
+        await open(above.join('\n\n'), options);
+        const spot = await spotAt(3, 0, xOffset, row, true);
+        check(spot.inGap, 'there is room above the picture under two empty H2 blocks: ' + JSON.stringify(spot));
+        await insert(spot, 'two empty H2 blocks above the picture, ' + row, above, 3);
+      }
+
+      await open(above.join('\n\n'), options);
+      await caretAt(0, true);
+      await key('Down');
+      check(await caretBlock() === 3 && (await blocks())[3] === 'gap' && await style() === 'p',
+        'ArrowDown skips the empty H2 blocks and opens a Body line immediately before the picture');
+
+      const bare = [firstHeading, pic, secondHeading, timeline];
+      for (const before of [false, true]) {
+        await open(bare.join('\n\n'), options);
+        const height = await js(`(()=>{
+          const blank=document.createElement('div');
+          rich.children[1].insertAdjacentElement('${before ? 'beforebegin' : 'afterend'}',blank);
+          return blank.getBoundingClientRect().height;
+        })()`);
+        const spot = await spotAt(before ? 2 : 1, before ? 0 : 3, -6, 'near', before);
+        check(height === 0 && spot.inGap, 'a zero-height DIV sits beside the docked picture: ' + JSON.stringify({height, spot}));
+        await insert(spot, 'zero-height DIV ' + (before ? 'above' : 'below') + ' the picture', bare, 2, before ? 1 : 2);
+      }
+
+      const folded = [firstHeading, pic, 'Ordinary text in a hidden paragraph.', secondHeading, timeline];
+      await open(folded.join('\n\n'), options);
+      await js(`rich.children[2].classList.add('heading-folded')`);
+      const foldedSpot = await spotAt(1, 3, 12, 'near');
+      check(foldedSpot.inGap && await js(`rich.children[2].getBoundingClientRect().height===0`),
+        'a folded paragraph is outside the visible layout');
+      await insert(foldedSpot, 'folded paragraph below the picture', folded, 2);
+
+      await open(bare.join('\n\n'), options);
+      const blank = await js(`(()=>{
+        const line=document.createElement('p');
+        line.dataset.fixtureBlank='';
+        line.append(document.createElement('br'));
+        rich.children[1].insertAdjacentElement('afterend',line);
+        return line.getBoundingClientRect().height;
+      })()`);
+      const spot = await spotAt(1, 2, -6, 'edge');
+      check(blank > 0 && spot.inGap, 'a visible, editable Body line follows the docked picture: ' + JSON.stringify({blank, spot}));
+      const before = await blocks();
+      await click(spot.x, spot.y);
+      check(await js(`rich.children[2].matches('p[data-fixture-blank]')`) && await caretBlock() === 2 && await style() === 'p' &&
+        JSON.stringify(await blocks()) === JSON.stringify(before), 'the boundary click reuses the existing blank Body line');
+      await type('Words in existing line');
+      check(await text() === [bare[0], pic, 'Words in existing line', ...bare.slice(2)].join('\n\n'),
+        'typing in the reused line saves its own Body paragraph: ' + JSON.stringify(await text()));
+    }
+
     async function run() {
       w.setContentSize(1100, 900);
       w.webContents.focus();
@@ -268,6 +389,10 @@ app.on('browser-window-created', (_, w) => {
         return c.toDataURL('image/png').split(',')[1]})()`);
       const pic = '![Image](assets/pic.png)';
       const timeline = '```timeline\n- 2025: A\n```';
+      if (emptyHeadingOnly) {
+        await verifyEmptyHeadingMargins(pic, timeline);
+        return;
+      }
       if (purpleOnly) {
         await verifyMixedLayoutMargins(pic, timeline);
         return;
@@ -275,6 +400,7 @@ app.on('browser-window-created', (_, w) => {
       await verifyAdjacentPictures(pic);
       if (adjacentOnly) return;
       await verifyMixedLayoutMargins(pic, timeline);
+      await verifyEmptyHeadingMargins(pic, timeline);
 
       // A press between a picture and each kind of block that is not a Body paragraph opens a Body line there.
       const cases = [

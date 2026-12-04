@@ -138,11 +138,19 @@
     let swallowClick = false;
 
     const editable = () => !editor.hidden && editor.isContentEditable;
-    const isBlockNode = node => node.nodeType === 1 || (node.nodeType === 3 && /\S/.test(node.data));
+    // Blank Markdown blocks and folded content can remain in the DOM without occupying any page space.
+    // They retain their source positions, while the pointer and vertical arrows use the visible neighbors.
+    const isBlockNode = node => node.nodeType === 1 ? node.getBoundingClientRect().height > 0 :
+      node.nodeType === 3 && /\S/.test(node.data);
 
     function topLevel(node) {
       while (node && node.parentNode !== editor) node = node.parentNode;
       return node || null;
+    }
+
+    function hitBlock(node) {
+      const block = topLevel(node);
+      return block && isBlockNode(block) ? block : null;
     }
 
 		function markPicture(node) {
@@ -205,6 +213,12 @@
 
     function boundaryPlace(above, below) {
       if (above?.tagName === 'P' && isBlank(above)) return { reuse: above, end: true };
+      // Keep a new line immediately beside its picture even when several blocks in between have no box.
+      if (isImageBlock(above)) {
+        let next = above.nextSibling;
+        while (next?.nodeType === 3 && !/\S/.test(next.data)) next = next.nextSibling;
+        if (next && next !== below && !isBlockNode(next)) return { before: next };
+      }
       if (below?.tagName === 'P' && isBlank(below)) return { reuse: below };
       return { before: below || null };
     }
@@ -289,11 +303,13 @@
       if (!editable() || !target || !target.closest) return null;
       if (target !== wrap && !editor.contains(target)) return null;
       const image = target.closest('img[data-asset]');
+      const block = topLevel(target);
+      const under = block && isBlockNode(block) ? block : null;
       const control = target.closest(CONTROLS);
-      if (control && !(image && control.matches('a:not(.attachment-card)'))) return null;
+      if (control && !(image && control.matches('a:not(.attachment-card)')) &&
+          !(block && !under && control.hasAttribute('data-editor-control'))) return null;
       if (gap?.contains(target)) return null;
       const bounds = editor.getBoundingClientRect();
-      const under = topLevel(target);
       const join = joinAtPoint(under, x, y);
       if (join) return { join };
       let side = null;
@@ -317,8 +333,8 @@
       const right = Math.min(bounds.right, visible.right);
       const column = right - left > 2 ? Math.min(right - 1, Math.max(left + 1, x)) : x;
       const probe = offset => {
-        const node = topLevel(document.elementFromPoint(x, y + offset)) ||
-          (column !== x && topLevel(document.elementFromPoint(column, y + offset)));
+        const node = hitBlock(document.elementFromPoint(x, y + offset)) ||
+          (column !== x && hitBlock(document.elementFromPoint(column, y + offset)));
         if (!node) return false;
         if (!first || first.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING) first = node;
         if (!last || last.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) last = node;
@@ -603,6 +619,13 @@
         if (!isImageBlock(next)) return;
         event.preventDefault();
         open(blockSide(next, -direction), true);
+        return;
+      }
+      if (vertical && !isBlockNode(current)) {
+        const above = neighbour(current, -1), below = neighbour(current, 1);
+        if (!isImageBlock(above) && !isImageBlock(below)) return;
+        event.preventDefault();
+        open(boundaryPlace(above, below), true);
         return;
       }
       if (isStandalonePicture(current)) {
