@@ -113,5 +113,29 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
 
 #rich hr.notemind-page-break{position:relative;display:block;border:0;border-top:1px dashed var(--wm-muted);height:0;margin:28px 0 24px;overflow:visible}#rich hr.notemind-page-break::after{content:"Page break";position:absolute;left:50%;top:-9px;transform:translateX(-50%);padding:0 8px;background:var(--wm-page);color:var(--wm-muted);font:11px/16px system-ui,sans-serif;white-space:nowrap}
 
-#rich .notemind-footnote-ref{font-size:.78em;vertical-align:super;line-height:0;white-space:nowrap}#rich .notemind-footnote-ref a{color:var(--wm-accent);text-decoration:none;padding:0 1px}#rich .notemind-footnotes{margin:2em 0 1em;padding-top:.8em;border-top:1px solid var(--wm-rule);font-size:.88em}#rich .notemind-footnotes h2{margin:0 0 .45em;font-size:1em}#rich .notemind-footnotes ol{padding-left:1.8em;margin:.4em 0}#rich .notemind-footnotes li{padding:.18em 0}#rich .notemind-footnote-backref{margin-left:.45em;color:var(--wm-muted);text-decoration:none}#rich blockquote.note-callout{box-sizing:border-box;padding:10px 14px;border:1px solid color-mix(in srgb,var(--wm-accent) 22%,var(--wm-rule));border-left:3px solid var(--wm-accent);border-radius:7px;background:color-mix(in srgb,var(--wm-accent) 7%,var(--wm-page));font-style:normal;color:var(--wm-text)}#rich .note-callout .notemind-callout-label{display:block;margin:0 0 4px;font-size:.78em;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--wm-accent)}#rich blockquote.note-callout-warning,#rich blockquote.note-callout-caution{border-color:color-mix(in srgb,var(--wm-danger,#b64034) 22%,var(--wm-rule));border-left-color:var(--wm-danger,#b64034);background:color-mix(in srgb,var(--wm-danger,#b64034) 7%,var(--wm-page))}#rich .note-callout-warning .notemind-callout-label,#rich .note-callout-caution .notemind-callout-label{color:var(--wm-danger,#b64034)}#rich blockquote.note-callout-important{border-left-color:var(--wm-accent)}
+#rich .notemind-footnote-ref{font-size:.78em;vertical-align:super;line-height:0;white-space:nowrap}#rich .notemind-footnote-ref a{color:var(--wm-accent);text-decoration:none;padding:0 1px}#rich .notemind-footnotes{margin:2em 0 1em;padding-top:.8em;border-top:1px solid var(--wm-rule);font-size:.88em}#rich .notemind-footnotes h2{margin:0 0 .45em;font-size:1em}#rich .notemind-footnotes ol{padding-left:1.8em;margin:.4em 0}#rich .notemind-footnotes li{padding:.18em 0}#rich .notemind-footnote-backref{margin-left:.45em;color:var(--wm-muted);text-decoration:none}
+
+#rich blockquote.note-callout {
+  --callout-accent: var(--wm-accent);
+  padding: 2px 0 2px 12px;
+  border: 0;
+  border-inline-start: 2px solid color-mix(in srgb, var(--callout-accent) 66%, var(--wm-rule));
+  color: var(--wm-text);
+  font-style: normal;
+}
+#rich blockquote:is(.note-callout-warning,.note-callout-caution) {
+  --callout-accent: var(--wm-danger);
+}
+#rich .note-callout > * { margin-block: .55em; }
+#rich .note-callout > :first-child { margin-block-start: 0; }
+#rich .note-callout > :last-child { margin-block-end: 0; }
+#rich .note-callout .notemind-callout-label {
+  display: block;
+  margin-bottom: .2em;
+  color: color-mix(in srgb, var(--callout-accent) 70%, var(--wm-text));
+  font-size: .85em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
 .reference-form{display:grid;gap:12px;min-width:min(380px,calc(100vw - 72px))}.reference-field{display:grid;gap:5px;color:var(--wm-text);font-size:13px;font-weight:600}.reference-field input,.reference-field textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid var(--wm-rule);border-radius:6px;background:var(--wm-page);color:var(--wm-text);font:inherit;font-weight:400;resize:vertical}.reference-field input:focus,.reference-field textarea:focus{outline:2px solid color-mix(in srgb,var(--wm-accent) 48%,transparent);outline-offset:1px}.reference-field small{color:var(--wm-muted);font-size:12px;font-weight:400;line-height:1.4}

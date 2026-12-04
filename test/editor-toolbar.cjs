@@ -1,5 +1,6 @@
 const {app,Menu,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
-const root=path.resolve('test-results/editor-toolbar-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
+const root=path.resolve('test-results/editor-toolbar-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;process.env.NOTEMIND_HOME=path.join(root,'home');app.setPath('documents',root);app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
+const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve('src');
 const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
 app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;const js=s=>w.webContents.executeJavaScript(s.includes(';')&&!s.startsWith('(()=>')?'(()=>{'+s+'})()':s),check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name)};
  try{
@@ -124,6 +125,44 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await toggle();
   check((await currentLink())?.address===address,'the Markdown link survives a mode switch');
 
+  const legacyId='legacy-reference_01',legacyTitle='Legacy [Field Guide]',legacyPath=path.join(root,'Field Guide.wm');
+  const legacyText='Saved material from the legacy archive.';
+  fs.writeFileSync(legacyPath,require(path.join(sourceRoot,'notepad-format.cjs')).encode({id:legacyId,title:legacyTitle,text:legacyText,assets:{}}));
+  check((await js(`window.notemind.notes.scan([${JSON.stringify(legacyPath)}])`)).includes(legacyId),'the library indexes the legacy file by its saved identity');
+  const draftId='draft-reference_02',draftTitle='Recovered field journal',draftText='Material kept in a draft.';
+  await js(`window.notemind.notes.draft(${JSON.stringify({id:draftId,title:draftTitle,text:draftText,assets:{},meta:{},path:null,dirty:true,visual:false})})`);
+  const waitFor=async condition=>{
+   for(let attempt=0;attempt<60;attempt++){if(await js(condition))return true;await pause(40);}
+   return false;
+  };
+  const pickerRow=title=>`[...document.querySelectorAll('dialog[open] .notes-record-open')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(title)})`;
+  const pickNote=async title=>{
+   await openInsert();await menuClick('Link to Notepad…');
+   check(await waitFor(`!!(${pickerRow(title)})`),'Link to Notepad lists '+title);
+  };
+  const chooseNote=title=>js(`(${pickerRow(title)}).click()`);
+  const clearSourceForLink=()=>js(`switchMode(false);source.value='Before () after';source.focus();source.setSelectionRange(8,8);source.dispatchEvent(new Event('input'))`);
+  await clearSourceForLink();
+  const from=await js(`(()=>{switchMode(true);const text=rich.querySelector('p').firstChild;rich.focus();getSelection().collapse(text,8);return doc.id;})()`);
+  await pickNote(legacyTitle);
+  for(const theme of ['light','dark']){
+   nativeTheme.themeSource=theme;await pause(150);
+   fs.writeFileSync(path.join(root,'notepad-link-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());
+  }
+  nativeTheme.themeSource='system';
+  await chooseNote(legacyTitle);
+  check(await waitFor(`!document.querySelector('dialog[open]')&&rich.querySelector('p a')?.getAttribute('href')==='notemind:${legacyId}'`),'choosing a saved Notepad inserts an inline link after the picker closes');
+  check(await js(`rich.querySelectorAll('p').length===1&&rich.querySelector('p').textContent===${JSON.stringify(`Before (${legacyTitle}) after`)}&&document.activeElement===rich`),'visual insertion preserves the title and surrounding text and returns editor focus');
+  await js(`switchMode(false);switchMode(true);rich.querySelector('a[href="notemind:${legacyId}"]').click()`);
+  check(await waitFor(`doc.id==='${legacyId}'&&document.activeElement===rich`)&&await js('currentText()')===legacyText,'the rendered link opens and focuses the saved legacy file');
+
+  await js(`activateTab(tabs.find(tab=>tab.doc.id===${JSON.stringify(from)}))`);
+  await clearSourceForLink();await pickNote(draftTitle);await chooseNote(draftTitle);
+  const draftLink=`Before ([${draftTitle}](notemind:${draftId})) after`;
+  check(await waitFor(`source.value===${JSON.stringify(draftLink)}&&document.activeElement===source`),'the picker inserts the draft link at the Markdown caret and returns focus');
+  await js(`switchMode(true);rich.querySelector('a[href="notemind:${draftId}"]').click()`);
+  check(await waitFor(`doc.id==='${draftId}'&&!doc.path&&document.activeElement===source`)&&await js('currentText()')===draftText,'the rendered link reopens the kept draft with its identity and editor focus');
+
   w.setContentSize(1100,800);await pause(160);
   check(await js(`(()=>{const bounds=$('toolbar').getBoundingClientRect();return ['drawingButton','insertMenu','writingTools'].every(id=>{const rect=$(id).getBoundingClientRect();return rect.width>=28&&rect.right<=bounds.right+1;});})()`),'Draw, Insert and Format fit beside the sidebar and capture pane at a narrow width');
   check(Menu.getApplicationMenu().items.some(item=>item.label==='Notepad'),'Notepad application menu remains installed');
@@ -131,4 +170,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
  }catch(error){report.ok=false;report.error=error.stack;}
  fs.writeFileSync('test-results/editor-toolbar.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),15000).unref();
+require(path.join(sourceRoot,'main.cjs'));setTimeout(()=>app.exit(1),25000).unref();

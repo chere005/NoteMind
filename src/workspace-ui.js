@@ -51,7 +51,7 @@
    {label:'Image…',icon:'image',run:()=>$('insertImage').click()},{label:'Table…',icon:'table',run:()=>$('insertTable').click()},
    {label:'Page Break',run:()=>window.NoteMindWriting.insertMarkdown('\n\n\\newpage\n\n')},{label:'Attachment…',run:()=>command('attachFiles')},{label:'Scan Pages…',icon:'camera',run:()=>command('scanPages')},'-',
    {label:'Date',hint:date.hint,title:`Insert ${date.hint}`,run:date.run},{label:'Date Format',submenu:dates},
-   {label:'Timeline…',run:()=>window.NoteMindGraphicBlocks.create('timeline')},{label:'Link to Notepad…',icon:'link',run:()=>command('insertNoteLink')}
+   {label:'Timeline…',run:()=>window.NoteMindGraphicBlocks.create('timeline')},{label:'Link to Notepad…',icon:'link',run:()=>window.NoteMindLibrary.library({link:true,insertion})}
   ];
  }
  const formatItems=()=>[
