@@ -19,7 +19,7 @@ const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'
 const fileOperationRequests=new(require('./file-operation-requests.cjs').FileOperationRequests)();
 let win, padController;
 const projectHome=process.env.NOTEMIND_HOME||app.getPath('userData'),projectService=require('./projects.cjs')(projectHome,process.env.NOTEMIND_WORKSPACES||path.join(projectHome,'workspaces'),path.join(process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_HOME?projectHome:app.getPath('documents'),'NoteMind Projects'));
-const welcome=require('./welcome.cjs')(()=>win,openPath,projectService);
+const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>features.openProjectWindow(file),project=>features.openWorkspaceWindow(project));
 const pdfReferences=require('./pdf-reference-service.cjs').register();
 const documentIO=require('./document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();})));
 const notepadFormat=require('./notepad-format.cjs');
@@ -142,16 +142,65 @@ const instance = app.requestSingleInstanceLock();
 const closeOnly=process.argv.includes('--close-window');
 if (!instance||closeOnly) app.quit();
 
-const documentArg = args => args.slice(1).find(arg => !arg.startsWith('-') && /\.(nm|wm|wmpr|md|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(arg));
+const documentExtension = /\.(nm|wm|wmpr|md|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
+const documentArg = args => args.slice(1).find(arg => !arg.startsWith('-') && documentExtension.test(arg));
 
-let pendingDocument = documentArg(process.argv),guidePending=process.argv.includes('--tour');
-let showWelcomeAtStart=!process.env.NOTEMIND_DATA&&!process.argv.includes('--workspace')&&!pendingDocument&&!guidePending;
+const firstDocument=documentArg(process.argv),startupFiles=firstDocument?[path.resolve(firstDocument)]:[];
+let pendingDocument=null,guidePending=process.argv.includes('--tour');
+let startingUp=true,openingFiles=0,showWelcomeAtStart=false;
 
-app.on('open-file', (event, file) => { event.preventDefault(); if (!/\.(nm|wm|wmpr|md|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(file)) return; if (win && !win.isDestroyed() && !win.webContents.isLoading()) {win.show();win.focus();welcome.dispose();win.webContents.send('file:open-request', path.resolve(file));} else pendingDocument = file; });
+const revealWorkspace=()=>{
+  if(!win||win.isDestroyed())return;
+  if(win.isMinimized())win.restore();
+  win.show();win.focus();
+};
+const projectOpenError=error=>dialog.showErrorBox('Open Project',error.message);
+async function openProjectRequest(file) {
+  const opened=await features.openProjectWindow(file);
+  welcome.dispose();
+  return opened;
+}
+async function openFileRequest(file) {
+  openingFiles++;
+  try{
+    if(await projectService.isProject(file)){await openProjectRequest(file);return;}
+    if(win&&!win.isDestroyed()&&!win.webContents.isLoading()){
+      revealWorkspace();welcome.dispose();win.webContents.send('file:open-request',file);
+    } else pendingDocument=file;
+  }finally{openingFiles--;}
+}
+function receiveFile(file,directory=process.cwd()){
+  if(!documentExtension.test(file)||quitting)return;
+  const requested=path.resolve(directory,file);
+  if(startingUp)startupFiles.push(requested);
+  else void openFileRequest(requested).catch(projectOpenError);
+}
+app.on('open-file',(event,file)=>{event.preventDefault();receiveFile(file);});
+app.on('second-instance',(_,args,directory)=>{
+  if(args.includes('--close-window')){win?.close();return;}
+  const file=documentArg(args);
+  if(file){receiveFile(file,directory);return;}
+  if(!win||win.isDestroyed())return;
+  revealWorkspace();
+  if(args.includes('--tour')){welcome.dispose();win.webContents.send('menu:command','welcomeNote');}
+});
 
-app.on('second-instance', (_, args) => { if(args.includes('--close-window')){win?.close();return;}const file = documentArg(args); if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (file) win.webContents.send('file:open-request', path.resolve(file)); else if(args.includes('--tour')){welcome.dispose();win.webContents.send('menu:command','welcomeNote');} } else if (file) pendingDocument = file; });
-
-if (instance&&!closeOnly) app.whenReady().then(() => {
+if (instance&&!closeOnly) app.whenReady().then(async () => {
+  // Finder may supply the project after argv. Keep receiving launch requests
+  // while recognizing a legacy archive or handing an earlier project to its owner.
+  let projectRequested=false;
+  const receivedFiles=new Set();
+  while(startupFiles.length){
+    const file=startupFiles.shift(),key=keyPath(file);
+    if(receivedFiles.has(key))continue;
+    receivedFiles.add(key);
+    if(!await projectService.isProject(file)){pendingDocument=file;continue;}
+    projectRequested=true;
+    if(await openProjectRequest(file).catch(projectOpenError)===null)pendingDocument=file;
+  }
+  startingUp=false;
+  if(projectRequested&&!pendingDocument){app.quit();return;}
+  showWelcomeAtStart=!process.env.NOTEMIND_DATA&&!process.argv.includes('--workspace')&&!pendingDocument&&!guidePending;
 
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => callback(webContents === win?.webContents && permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'video')));
 
@@ -211,7 +260,7 @@ if (instance&&!closeOnly) app.whenReady().then(() => {
       {label:'Close Window',click:()=>win.close()},
     ]},
 
-    {label:'Projects',submenu:[{label:'New Project…',accelerator:'CmdOrCtrl+Shift+N',click:command('projectNew')},{label:'Open Project…',click:command('projectOpen')},{label:'Open Recent',submenu:recentMenu(recentProjects,file=>projectService.open(file).then(project=>win?.webContents.send('workspace:open',project)).catch(error=>dialog.showErrorBox('Open Project',error.message)))},{label:'Open Default Workspace',click:command('projectDefault')},{type:'separator'},{label:'Save Project As…',click:command('projectSaveAs')},{label:'Rename Project…',click:command('projectRename')},{label:'Open Project in New Window',click:command('workspaceWindow')},{type:'separator'},{label:'Add Folder…',accelerator:'CmdOrCtrl+Shift+A',click:command('chooseFolder')},{label:'Add Files…',click:command('projectAddFiles')}]},
+    {label:'Projects',submenu:[{label:'New Project…',accelerator:'CmdOrCtrl+Shift+N',click:command('projectNew')},{label:'Open Project…',click:command('projectOpen')},{label:'Open Recent',submenu:recentMenu(recentProjects,file=>openProjectRequest(file).catch(projectOpenError))},{label:'Open Default Workspace',click:command('projectDefault')},{type:'separator'},{label:'Save Project As…',click:command('projectSaveAs')},{label:'Rename Project…',click:command('projectRename')},{label:'Open Project in New Window',click:command('workspaceWindow')},{type:'separator'},{label:'Add Folder…',accelerator:'CmdOrCtrl+Shift+A',click:command('chooseFolder')},{label:'Add Files…',click:command('projectAddFiles')}]},
 
     { label: 'Edit', submenu: [{label:'Undo',accelerator:'CmdOrCtrl+Z',click:command('undoText')}, {label:'Redo',accelerator:process.platform==='darwin'?'CmdOrCtrl+Shift+Z':'Ctrl+Y',click:command('redoText')},{label:'Undo File Action',click:command('undoFile')},{label:'Redo File Action',click:command('redoFile')}, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: paste }, { role: 'selectAll' },{type:'separator'},{label:'Find in Notepad',accelerator:'CmdOrCtrl+F',click:command('findNote')},{label:'Find and Replace…',accelerator:process.platform==='darwin'?'Alt+Cmd+F':'Ctrl+H',click:command('findReplace')},{label:'Find Next',accelerator:'F3',click:command('findNext')},{label:'Find Previous',accelerator:'Shift+F3',click:command('findPrevious')},{label:'Use Selection for Find',accelerator:'CmdOrCtrl+E',click:command('findSelection')},{label:'Search Notepads',accelerator:'CmdOrCtrl+Shift+F',click:command('searchNotepads')}] },
 
@@ -299,7 +348,7 @@ if (instance&&!closeOnly) app.whenReady().then(() => {
 
 
 // The Dock icon brings back the Welcome screen while the workspace window is hidden.
-app.on('activate',()=>{if(win&&!win.isDestroyed()&&!win.isVisible())welcome.show();});
+app.on('activate',()=>{if(!startingUp&&!openingFiles&&win&&!win.isDestroyed()&&!win.isVisible())welcome.show();});
 app.on('window-all-closed', () => { globalShortcut.unregisterAll();pen?.dispose(); app.quit(); });
 
 ipcMain.handle('dirty', (event,value,canDelete) => {const window=BrowserWindow.fromWebContents(event.sender);if(!window)return;window.isDirty=value;if(typeof canDelete==='boolean'){window.canDelete=canDelete;if(window===win){const item=Menu.getApplicationMenu()?.getMenuItemById('delete-note');if(item)item.enabled=canDelete;}}});

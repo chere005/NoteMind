@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {spawn} = require('node:child_process');
 const {pack, unpack} = require('./zip.cjs');
+const {keyPath}=require('./path-key.cjs');
 module.exports = function installFeatures(window, projectService) {
  const win = () => window();
  const drawingSaves=require('./drawing-save-transport.cjs').installDrawingSaveTransport(ipcMain),outputWrites=new Set();let outputClosed=false,outputDisposal=null,outputQuitReady=false,outputQuitWaiting=null;
@@ -36,17 +37,32 @@ module.exports = function installFeatures(window, projectService) {
  ipcMain.handle('workspace-open',()=>outputWrite(async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile'],filters:[{name:'Project',extensions:['wmpr','wm']}]});return result.canceled?null:projectService.open(result.filePaths[0]);}));
  ipcMain.handle('choose-files',async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile','multiSelections'],filters:[{name:'Notepads and text files',extensions:['nm','wm','md','txt','py']}]});return result.canceled?[]:result.filePaths;});
  ipcMain.handle('workspace-seed', async () => { try { return JSON.parse(await fs.readFile(path.join(app.getPath('userData'),'workspace.json'),'utf8')); } catch { return null; } });
- ipcMain.handle('workspace-window', (_, workspace) => outputWrite(async()=>{
+ async function launchWorkspace(workspace, registered=false){
   if (!workspace || !/^[a-zA-Z0-9-]+$/.test(workspace.id) || !Array.isArray(workspace.folders)) throw Error('Invalid workspace');
-  await registry.put(workspace);if(workspace.file)await recents.remember(workspace.file,'project');
-  const profile = workspace.id==='default'?home:path.join(root,workspace.id); await fs.mkdir(profile,{recursive:true});
-  await fs.writeFile(path.join(profile,'workspace.json'),JSON.stringify(workspace));
+  const profile=workspace.id==='default'?home:path.join(root,workspace.id),current=win();
+  if(current&&!current.isDestroyed()&&keyPath(profile)===keyPath(app.getPath('userData'))){
+   if(current.isMinimized())current.restore();
+   current.show();current.focus();
+   return process.pid;
+  }
+  if(!registered){await registry.put(workspace);if(workspace.file)await recents.remember(workspace.file,'project');}
+  await fs.mkdir(profile,{recursive:true});
+  const seed=path.join(profile,'workspace.json'),temp=seed+'.'+require('node:crypto').randomUUID()+'.tmp';
+  try{await fs.writeFile(temp,JSON.stringify(workspace),{flag:'wx'});await fs.rename(temp,seed);}finally{await fs.unlink(temp).catch(()=>{});}
   const args = app.isPackaged ? [] : [app.getAppPath()];
   const child = spawn(process.execPath,args,{detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,NOTEMIND_DATA:profile,NOTEMIND_HOME:home,NOTEMIND_WORKSPACES:root}});
   await new Promise((resolve,reject)=>{child.on('error',reject);child.once('spawn',()=>{if(!Number.isSafeInteger(child.pid)||child.pid<=0)reject(Error('The project window could not start.'));else resolve();});});
   child.unref();
   return child.pid;
- }));
+ }
+ const openWorkspaceWindow=workspace=>outputWrite(()=>launchWorkspace(workspace));
+ const openProjectWindow=file=>outputWrite(async()=>{
+  const project=await projectService.open(file);
+  // An explicitly opened Default Workspace belongs to this startup process.
+  if(project.id==='default'&&!win()&&keyPath(home)===keyPath(app.getPath('userData')))return null;
+  return launchWorkspace(project,true);
+ });
+ ipcMain.handle('workspace-window',(_,workspace)=>openWorkspaceWindow(workspace));
  ipcMain.handle('export-image', (_, data, extension='png', name) => outputWrite(async()=>{
   if(!['png','svg'].includes(extension)) throw Error('Unsupported image type');
   const result=await dialog.showSaveDialog(win(),{defaultPath:`${(typeof name==='string'&&name.replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').trim().slice(0,80))||'Drawing'}.${extension}`,filters:[{name:'Image',extensions:[extension]}]});
@@ -73,6 +89,6 @@ module.exports = function installFeatures(window, projectService) {
   const transfer=require('./sheet-load-transport.cjs').shared.beginFor(event.sender,{encodedSheets:[{metadata:{},bytes:drawing.encodedSheet}]},{scope:'drawing',maxBytes:150*1024*1024});return {file,fileRevision:drawing.fileRevision,transfer};
  });
  ipcMain.handle('python-select',()=>outputWrite(async()=>{const r=await dialog.showOpenDialog(win(),{title:'Select Python interpreter',properties:['openFile']});if(r.canceled)return null;await fs.writeFile(path.join(app.getPath('userData'),'python.json'),JSON.stringify({executable:r.filePaths[0]}));return r.filePaths[0];}));
- return {dispose};
+ return {dispose,openWorkspaceWindow,openProjectWindow};
 };
 
