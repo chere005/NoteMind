@@ -231,37 +231,6 @@ async function editGraphics(img) {
   window.dispatchEvent(new CustomEvent('tablet-edit-image',{detail}));if($('pane').hidden)$('paneToggle').click();return true;
  }catch(error){if(controller.signal.aborted)return false;throw error;}finally{if(graphicsEditAbort===controller)graphicsEditAbort=null;}
 }
-let paperCleanupRun=0,paperCleanupAbort=null;
-async function cleanPaperForTablet(img,paperColour) {
- const run=++paperCleanupRun;paperCleanupAbort?.abort();const controller=new AbortController();paperCleanupAbort=controller;
- const sync=window.NoteMindDocumentSync,tab=activeTab,name=img.dataset.asset;
- if(!tab||!name||!Object.hasOwn(tab.doc.assets,name))throw Error('The original picture is no longer open.');
- const expectedData=tab.doc.assets[name],expectedSidecar=tab.doc.assets[name+'.json'],expectedIdentity=sync?.assetIdentity?.(tab.doc.assets,name);
- let captured,bitmap;
- try{
-  captured=sync?.capture({...tab.doc,assets:sync.copyAssets(tab.doc.assets)})||{assets:{...tab.doc.assets}};
-  if(typeof createImageBitmap!=='function')throw Error('This version of NoteMind cannot clean paper images.');
-  const ext=name.split('.').pop().toLowerCase(),type=sync?.isRef?.(expectedData)?sync.info(captured.assets,name).mime:({svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',avif:'image/avif'})[ext];
-  if(!/^image\//.test(type||''))throw Error('The original picture is unavailable.');
-  if(sync?.withAssetBytes)bitmap=await sync.withAssetBytes(captured.assets,name,{signal:controller.signal},bytes=>createImageBitmap(new Blob([bytes],{type})));
-  else{const sourceImage=new Image();sourceImage.src=assetUrl(name);await sourceImage.decode();bitmap=await createImageBitmap(sourceImage);}
-  if(controller.signal.aborted||run!==paperCleanupRun||!tabs.includes(tab))return false;
-  const pending=window.NoteMindPaperCleanup?.clean(bitmap,paperColour,{signal:controller.signal});
-  if(!pending)throw Error('Paper cleanup is unavailable.');bitmap=null;
-  const result=await pending;
-  const same=expectedIdentity!==undefined?Object.hasOwn(tab.doc.assets,name)&&sync.assetIdentity(tab.doc.assets,name)===expectedIdentity:tab.doc.assets[name]===expectedData;
-  if(controller.signal.aborted||run!==paperCleanupRun||!tabs.includes(tab))return false;
-  if(!same||tab.doc.assets[name+'.json']!==expectedSidecar)throw Error('The original picture changed while it was being cleaned. Open it again to use the latest version.');
-  if(result.blob.size>64*1024*1024)throw Error('The cleaned picture is too large to open in Tablet.');
-  const bytes=new Uint8Array(await result.blob.arrayBuffer()),chunks=[];
-  for(let offset=0;offset<bytes.length;offset+=24576)chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset,offset+24576))));
-  const stillSame=expectedIdentity!==undefined?Object.hasOwn(tab.doc.assets,name)&&sync.assetIdentity(tab.doc.assets,name)===expectedIdentity:tab.doc.assets[name]===expectedData;
-  if(!stillSame||tab.doc.assets[name+'.json']!==expectedSidecar||controller.signal.aborted||run!==paperCleanupRun||!tabs.includes(tab))throw Error('The original picture changed while it was being cleaned. Open it again to use the latest version.');
-  const url='data:image/png;base64,'+chunks.join('');
-  window.dispatchEvent(new CustomEvent('tablet-edit-image',{detail:{url,paperColour,target:{tabId:tab.id,assetName:name,inkOnly:tab.doc.meta?.graphicsPanes?.[name]?.inkOnly===true,docked:tab.doc.meta?.graphicsPanes?.[name]?.docked,...(expectedIdentity!==undefined?{expectedIdentity}:{expectedData})}}}));
-  if($('pane').hidden)$('paneToggle').click();return true;
- }catch(error){if(controller.signal.aborted)return false;throw error;}finally{bitmap?.close?.();sync?.releaseDocument?.(captured);if(paperCleanupAbort===controller)paperCleanupAbort=null;}
-}
 function insertAsset(name, data, sheet=null, sidecar=null,sidecarChunks=null,imageChunks=null,inkOnly=false,docked=undefined,displayWidth=undefined) {
  if(doc.path&&!/\.(nm|wm|md)$/i.test(doc.path)){alert('Save as a .nm or .md Notepad before adding graphics.');return false;}
  if(visual&&rich.contentEditable!=='true')return false;
@@ -353,7 +322,29 @@ document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.
 
 function moveTab(tab,by){const i=tabs.indexOf(tab),j=i+by;if(j>=0&&j<tabs.length){[tabs[i],tabs[j]]=[tabs[j],tabs[i]];updateTitle();}}
 
-rich.addEventListener('contextmenu',e=>{const img=e.target.closest('img[data-asset]');if(!img)return;e.preventDefault();const x=e.clientX,y=e.clientY,choices=window.NoteMindTabletPaper?.colours||[{value:'white',label:'White'},{value:'cream',label:'Cream'},{value:'dark',label:'Dark'}];window.notemindMenu([{label:'Resize, Rotate or Crop…',run:()=>window.NoteMindPicture.edit(img)},{label:'Display Size…',run:()=>window.NoteMindPicture.editSize(img)},{label:'Edit with Tablet',run:()=>action(()=>editGraphics(img))},{label:'Clean up paper for Tablet…',run:()=>window.notemindMenu(choices.map(choice=>({label:choice.label+' paper',run:()=>action(()=>cleanPaperForTablet(img,choice.value))})),x,y)},{label:'Read Text',run:()=>action(()=>readDocumentImage(img))},{label:'Copy Image',run:()=>action(()=>copyDocumentImage(img))}],x,y);});
+rich.addEventListener('contextmenu',event=>{
+ const img=event.target.closest('img[data-asset]');
+ if(!img)return;
+ event.preventDefault();
+ const x=event.clientX,y=event.clientY;
+ const picture=window.NoteMindPicture,items=[
+  {label:'Resize, Rotate or Crop…',run:()=>picture.edit(img)},
+  {label:'Display Size…',run:()=>picture.editSize(img)},
+  {label:'Edit with Tablet',run:()=>editGraphics(img)}
+ ];
+ if(picture.canCleanInPlace(img))items.push(
+  {label:'Clean Up Paper in Place',run:()=>picture.cleanInPlace(img)},
+  {label:'Adjust Paper Cleanup…',run:()=>picture.adjustCleanup(img)}
+ );
+ items.push(
+  {label:'Clean up paper for Tablet…',run:()=>window.notemindMenu(window.NoteMindTabletPaper.colours.map(choice=>({
+   label:choice.label+' paper',run:()=>picture.cleanForTablet(img,choice.value)
+  })),x,y)},
+  {label:'Read Text',run:()=>readDocumentImage(img)},
+  {label:'Copy Image',run:()=>copyDocumentImage(img)}
+ );
+ window.notemindMenu(items,x,y);
+});
 
 window.NoteMindReplaceGraphics=(target,detail)=>window.dispatchEvent(new CustomEvent('tablet-replace',{cancelable:true,detail:{...detail,target}}));
 window.NoteMindFlushGraphics=async target=>{

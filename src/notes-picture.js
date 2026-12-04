@@ -31,14 +31,243 @@
   d.onclose=()=>{releaseCrop();cleanup();d.remove();};document.body.append(d);dimensions();draw();d.showModal();shown=true;
   }finally{if(!shown)cleanup();}
  }
- function applyPixels(img,name,data){
-  const width=doc.meta?.imageWidths?.[img.dataset.asset];
+ function applyPixels(img,name,data,{pruneOriginal=false}={}){
+  const original=img.dataset.asset,width=doc.meta?.imageWidths?.[original];
+  const graphic=Object.hasOwn(doc.assets,original+'.json')?null:doc.meta?.graphicsPanes?.[original];
+  const pane=graphic&&img.closest('.graphics-pane');
+  let remove=[],meta=doc.meta;
+  if(pruneOriginal){
+   // Serialize this placement with the new name to keep other uses of the old asset.
+   img.dataset.asset=name;
+   try{
+    const text=NoteMindDocument.toMarkdown(rich.innerHTML);
+    const pruned=NoteMindPruneReplacedAssets(NoteMindDocument.md,{...doc,text},original);
+    remove=pruned.removed;meta=pruned.meta;
+   }finally{img.dataset.asset=original;}
+   window.NoteMindAssetAdmission?.admit(doc.assets,{add:{[name]:data},remove,chunks:(owned,key)=>window.NoteMindDocumentSync?.assetChunks(owned,key)});
+  }
   NoteMindHistory.transaction(()=>{
+   for(const key of remove)delete doc.assets[key];
    doc.assets[name]=data;
-   if(width)doc.meta={...doc.meta,imageWidths:{...doc.meta.imageWidths,[name]:width}};
+   if(width)meta={...meta,imageWidths:{...meta.imageWidths,[name]:width}};
+   if(graphic){
+    meta={...meta,graphicsPanes:{...meta.graphicsPanes,[name]:graphic}};
+    if(pane)pane.dataset.graphicsPane=name;
+   }
+   doc.meta=meta;
    NoteMindImagePreviews.apply(img,name,data,'image/png');
    richChanged=true;markDirty();
   });
+ }
+
+ const cleanupDefaults=Object.freeze({backgroundCleanup:50,textLightness:11,flattenPaper:true});
+ let cleanupRequest=null;
+ function canCleanInPlace(img){
+  const name=img.dataset.asset;
+  return rich.contentEditable==='true'&&rich.contains(img)&&/\.(?:png|jpe?g|webp|bmp|avif)$/i.test(name)&&
+   !img.closest('.attachment-card')&&Object.hasOwn(doc.assets,name)&&!Object.hasOwn(doc.assets,name+'.json');
+ }
+
+ function paperPicture(img){
+  const tab=activeTab,name=img.dataset.asset,sync=window.NoteMindDocumentSync;
+  if(!tab||!rich.contains(img)||!Object.hasOwn(tab.doc.assets,name))throw Error('The original picture is no longer open.');
+  return {tab,img,name,sync,data:tab.doc.assets[name],sidecar:tab.doc.assets[name+'.json'],identity:sync?.assetIdentity?.(tab.doc.assets,name)};
+ }
+
+ function confirmPaperPicture(picture,inPlace){
+  const {tab,img,name,sync,data,sidecar,identity}=picture;
+  if(!tabs.includes(tab)||inPlace&&(activeTab!==tab||img.dataset.asset!==name||!canCleanInPlace(img)))throw Error('The original picture is no longer open.');
+  const assets=tab.doc.assets;
+  const same=identity===undefined?assets[name]===data:Object.hasOwn(assets,name)&&sync.assetIdentity(assets,name)===identity;
+  if(!same||assets[name+'.json']!==sidecar)throw Error('The original picture changed while it was being cleaned. Open it again to use the latest version.');
+ }
+
+ async function loadPaperBitmap(picture,signal){
+  const {tab,img,name,sync,data}=picture;
+  const maxPixels=16*1024*1024;
+  const sizeError=()=>Error('This picture is too large to clean up safely.');
+  if(img.naturalWidth*img.naturalHeight>maxPixels)throw sizeError();
+  let bitmap;
+  try{
+   if(sync?.withAssetBytes){
+    const assets=sync.copyAssets(tab.doc.assets,[name]);
+    const mime=sync.isRef(data)?sync.info(assets,name).mime:NoteMindDocument.mime(name);
+    if(!mime?.startsWith('image/'))throw Error('The original picture is unavailable.');
+    await sync.withAssetBytes(assets,name,{signal},async bytes=>{
+     bitmap=await createImageBitmap(new Blob([bytes],{type:mime}));
+    });
+   }else{
+    const image=new Image();image.src=assetUrl(name);await image.decode();
+    signal.throwIfAborted();
+    bitmap=await createImageBitmap(image);
+   }
+   signal.throwIfAborted();
+   if(bitmap.width*bitmap.height>maxPixels)throw sizeError();
+   return bitmap;
+  }catch(error){bitmap?.close();throw error;}
+ }
+
+ function cleanedImageURL(blob,signal){
+  signal.throwIfAborted();
+  if(blob.size>64*1024*1024)throw Error('The cleaned picture is too large.');
+  return new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   const abort=()=>reader.abort();
+   reader.onload=()=>resolve(reader.result);
+   reader.onerror=()=>reject(reader.error||Error('The cleaned picture could not be read.'));
+   reader.onabort=()=>reject(signal.reason);
+   reader.onloadend=()=>signal.removeEventListener('abort',abort);
+   reader.readAsDataURL(blob);
+   signal.addEventListener('abort',abort,{once:true});
+  });
+ }
+
+ async function applyPaperCleanup(picture,result,signal){
+  confirmPaperPicture(picture,true);
+  const url=await cleanedImageURL(result.blob,signal);
+  signal.throwIfAborted();
+  confirmPaperPicture(picture,true);
+  applyPixels(picture.img,'assets/picture-'+crypto.randomUUID()+'.png',url.slice(url.indexOf(',')+1),{pruneOriginal:true});
+  document.getElementById('status').textContent='Paper cleaned.';
+ }
+
+ async function cleanOnce(img,paperColour,inPlace){
+  const picture=paperPicture(img);
+  confirmPaperPicture(picture,inPlace);
+  cleanupRequest?.abort();
+  const controller=new AbortController();
+  cleanupRequest=controller;
+  const {signal}=controller;
+  let bitmap;
+  try{
+   bitmap=await loadPaperBitmap(picture,signal);
+   signal.throwIfAborted();
+   const result=await NoteMindPaperCleanup.clean(bitmap,paperColour,{signal,...(inPlace?cleanupDefaults:null)});
+   if(inPlace){
+    await applyPaperCleanup(picture,result,signal);
+    rich.focus({preventScroll:true});
+    return;
+   }
+   const url=await cleanedImageURL(result.blob,signal);
+   signal.throwIfAborted();
+   confirmPaperPicture(picture,false);
+   const {tab,name,data,identity}=picture,graphic=tab.doc.meta?.graphicsPanes?.[name];
+   window.dispatchEvent(new CustomEvent('tablet-edit-image',{detail:{url,paperColour,target:{
+    tabId:tab.id,assetName:name,inkOnly:graphic?.inkOnly===true,docked:graphic?.docked,
+    ...(identity===undefined?{expectedData:data}:{expectedIdentity:identity})
+   }}}));
+   if(document.getElementById('pane').hidden)document.getElementById('paneToggle').click();
+  }catch(error){if(!signal.aborted)throw error;}
+  finally{bitmap?.close();if(cleanupRequest===controller)cleanupRequest=null;}
+ }
+
+ function adjustCleanup(img){
+  const picture=paperPicture(img);
+  confirmPaperPicture(picture,true);
+  cleanupRequest?.abort();
+  const controller=new AbortController();
+  cleanupRequest=controller;
+  const {signal}=controller;
+  const dialog=document.createElement('dialog');
+  dialog.className='shell-dialog picture-editor paper-cleanup-dialog';
+  dialog.dataset.paperCleanup='';
+  dialog.setAttribute('aria-labelledby','paper-cleanup-title');
+  dialog.innerHTML=`
+   <h2 id="paper-cleanup-title">Adjust Paper Cleanup</h2>
+   <div class="picture-preview"><img data-cleanup-preview alt="Cleaned picture preview" hidden></div>
+   <div class="cleanup-sliders">
+    <label>Background cleanup <output for="paper-cleanup-strength"></output>
+     <input type="range" id="paper-cleanup-strength" name="backgroundCleanup" min="0" max="100" autofocus>
+     <span class="cleanup-scale"><span>Gentle</span><span>Strong</span></span>
+    </label>
+    <label>Text lightness <output for="paper-cleanup-text"></output>
+     <input type="range" id="paper-cleanup-text" name="textLightness" min="0" max="100">
+     <span class="cleanup-scale"><span>Dark</span><span>Light</span></span>
+    </label>
+   </div>
+   <p class="picture-message" role="status"></p>
+   <div class="dialog-buttons">
+    <button type="button" data-cleanup-cancel>Cancel</button>
+    <button type="submit" data-cleanup-apply disabled>Apply to Picture</button>
+   </div>`;
+  const preview=dialog.querySelector('[data-cleanup-preview]'),message=dialog.querySelector('[role=status]');
+  const apply=dialog.querySelector('[data-cleanup-apply]'),fields=[...dialog.querySelectorAll('input[type=range]')];
+  for(const field of fields)field.value=cleanupDefaults[field.name];
+  let original,previewJob,timer,url,previewResult,applying=false;
+  function updateValues(){
+   for(const field of fields){
+    const value=field.value+'%';
+    field.parentElement.querySelector('output').value=value;
+    field.setAttribute('aria-valuetext',value);
+   }
+  }
+  const options=()=>({...cleanupDefaults,...Object.fromEntries(fields.map(field=>[field.name,field.valueAsNumber]))});
+  async function runPreview(){
+   const job=new AbortController();
+   previewJob=job;
+   try{
+    const bitmap=await createImageBitmap(original);
+    const result=await NoteMindPaperCleanup.clean(bitmap,'white',{...options(),signal:job.signal});
+    if(job.signal.aborted||signal.aborted)return;
+    const next=URL.createObjectURL(result.blob);
+    if(url)URL.revokeObjectURL(url);
+    url=next;preview.src=url;preview.hidden=false;
+    previewResult=result;message.textContent='';apply.disabled=false;
+   }catch(error){
+    if(!job.signal.aborted&&!signal.aborted)message.textContent=error.message;
+   }finally{if(previewJob===job)previewJob=null;}
+  }
+  function schedulePreview(){
+   updateValues();
+   clearTimeout(timer);
+   previewJob?.abort();
+   previewResult=null;
+   apply.disabled=true;
+   if(!original||signal.aborted)return;
+   message.textContent='Updating preview…';
+   timer=setTimeout(runPreview,150);
+  }
+  for(const field of fields)field.oninput=schedulePreview;
+  dialog.querySelector('[data-cleanup-cancel]').onclick=()=>controller.abort();
+  dialog.oncancel=event=>{event.preventDefault();controller.abort();};
+  apply.onclick=async()=>{
+   if(!previewResult||applying||signal.aborted)return;
+   applying=true;apply.disabled=true;
+   for(const field of fields)field.disabled=true;
+   try{
+    message.textContent='Cleaning picture…';
+    await applyPaperCleanup(picture,previewResult,signal);
+    dialog.close();
+   }catch(error){
+    if(!signal.aborted)message.textContent=error.message;
+   }finally{
+    applying=false;
+    if(!signal.aborted){apply.disabled=false;for(const field of fields)field.disabled=false;}
+   }
+  };
+  signal.addEventListener('abort',()=>{
+   if(dialog.open)dialog.close();
+   clearTimeout(timer);previewJob?.abort();original?.close();
+   if(url)URL.revokeObjectURL(url);
+   dialog.remove();
+   if(cleanupRequest===controller)cleanupRequest=null;
+  },{once:true});
+  dialog.onclose=()=>{
+   controller.abort();
+   if(!cleanupRequest&&activeTab===picture.tab)rich.focus({preventScroll:true});
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  updateValues();
+  message.textContent='Loading picture…';
+  void (async()=>{
+   try{
+    original=await loadPaperBitmap(picture,signal);
+    if(signal.aborted){original.close();return;}
+    confirmPaperPicture(picture,true);
+    schedulePreview();
+   }catch(error){if(!signal.aborted)message.textContent=error.message;}
+  })();
  }
  function displayWidth(img,width){
   if(width){img.setAttribute('data-image-width','');img.style.width=width+'px';}
@@ -142,5 +371,5 @@
   // notes-image-gaps.js selects with the keyboard and deletes the selected picture.
   return {selected:()=>selected?.isConnected&&owner===activeTab?selected:null,select,clear};
  }
- window.NoteMindPicture={edit,editSize,...(typeof rich!=='undefined'&&document.body?installSelection():null)};
+ window.NoteMindPicture={edit,editSize,canCleanInPlace,adjustCleanup,cleanInPlace:img=>cleanOnce(img,'white',true),cleanForTablet:(img,colour)=>cleanOnce(img,colour,false),...(typeof rich!=='undefined'&&document.body?installSelection():null)};
 })();
