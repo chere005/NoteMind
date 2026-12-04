@@ -19,5 +19,12 @@ test('editing a graphic accepts escaped URLs, references, and titled links',()=>
 test('graphic replacement rejects stale data and names mentioned only as text',()=>{
  for(const [text,options]of [['![A](assets/a.png)',{expectedData:'STALE'}],['assets/a.png\n\n`![A](assets/a.png)`',{}],['![B](assets/a.png-copy.png)',{}]]){const h=replace(text,options);assert.equal(h.event.defaultPrevented,true);assert.equal(h.alerted,true);assert.equal(h.tab.doc.text,text);assert.equal(h.tab.doc.assets['assets/edited.png'],undefined);}
 });
+test('a docked drawing save cannot overwrite another reference to the same graphic',()=>{
+ for(const extra of ['![B](assets/a.png)','[Image file](assets/a.png)']){
+  const text='![A](assets/a.png)\n\n'+extra,h=replace(text);
+  assert.equal(h.event.defaultPrevented,true);assert.equal(h.alerted,true);
+  assert.equal(h.tab.doc.text,text);assert.equal(h.tab.doc.assets['assets/a.png'],'OLD');assert.equal(h.tab.doc.assets['assets/edited.png'],undefined);
+ }
+});
 
 test('compact replacement identities advance after each save and reject stale source keys',()=>{const original={},next={},last={},keys=new Map([['OLD',original],['NEW',next],['LAST',last]]),sync={copyAssets:assets=>({...assets}),copyHints(){},assetIdentity:(assets,name)=>keys.get(assets[name])};const h=replace('![A](assets/a.png)',{expectedIdentity:original,sync});assert.equal(h.event.defaultPrevented,undefined);assert.equal(h.target.expectedIdentity,next);assert.equal(Object.hasOwn(h.target,'expectedData'),false);assert.equal(h.again('assets/last.png','LAST').defaultPrevented,undefined);assert.equal(h.target.expectedIdentity,last);assert.match(h.tab.doc.text,/assets\/last.png/);const stale=replace('![A](assets/a.png)',{expectedIdentity:{},sync});assert.equal(stale.event.defaultPrevented,true);assert.equal(stale.tab.doc.assets['assets/edited.png'],undefined);});

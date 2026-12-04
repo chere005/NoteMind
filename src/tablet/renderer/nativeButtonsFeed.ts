@@ -22,7 +22,7 @@ const SIDE_BUTTONS = 6
 type ContactPoint = { clientX: number; clientY: number; pad: boolean; start: boolean; buttons: number; pressure: number; tiltX: number; tiltY: number }
 
 /** Use raw contact on the drawing surface under the tip. A driver gesture already in progress keeps its owner. */
-export function watchDisplayContact(surface: HTMLElement, canStart: () => boolean, ownsContact: (owns: boolean) => void): () => void {
+export function watchDisplayContact(surface: HTMLElement, canStart: (target: Element) => boolean, ownsContact: (owns: boolean) => void): () => void {
 	const view = surface.ownerDocument.defaultView
 	const pen = (window as any).wm?.pen
 	if (!view || !pen?.onContactPoint) return () => {}
@@ -57,7 +57,7 @@ export function watchDisplayContact(surface: HTMLElement, canStart: () => boolea
 			// the driver may have turned into a click, a frozen pointer or a scroll.
 			if ((point.buttons & SIDE_BUTTONS) === 0) return
 			const target = surface.ownerDocument.elementFromPoint(point.clientX, point.clientY)
-			if (!canStart() || !surface.contains(target) || target?.closest('button')) return
+			if (!target || !surface.contains(target) || target.closest('button') || !canStart(target)) return
 			ownsContact(true)
 		} else if (!last) return
 		last = point

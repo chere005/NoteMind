@@ -21,7 +21,7 @@ import { displayMouseContact, displayPlacesHold, holdBegins, inContact, penLifte
 import { watchDisplayContact } from "./nativeButtonsFeed"
 import { isPadMirrorEvent, MIRROR_MOUSE_POINTER_ID } from "./padMirrorInput"
 import { penNear, penSettings, sheetPressSettings, useSheetTools } from "./penSettings"
-import { setTabletUndo } from "./tabletFocus"
+import { addDockedTabletUndo, setTabletUndo } from "./tabletFocus"
 import {
   boxFromPoints, hitBox, moveBox, paintStrokes, resizeBox, SHEET_REF, strokeUnder,strokeUnderAsync,
   paintStrokesYielding,
@@ -73,6 +73,8 @@ export interface SurfaceHandle {
   leave(): void
   /** Freeze the displayed pixels before encoding, if they represent this exact immutable snapshot. */
   preview(snapshot: ReturnType<typeof snapshotDrawing>): Promise<string> | null
+  /** Replay the contact that opened a docked cell while its editable ink was loading. */
+  acceptPointer(event: PointerEvent): void
 }
 
 interface Props {
@@ -92,6 +94,7 @@ interface Props {
   /** A fixed reference page keeps its own visible paper independently of drawing preferences. */
   paperOverride?: Paper
   showPrecisionControls?: boolean
+  dockedView?: Rect
   onDrawingZoom?(zoom: number | null): void
 }
 
@@ -128,8 +131,9 @@ const CURSORS: Record<Exclude<BoxHit, null>, string> = {
 }
 
 export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSurface(
-  { page, colour, width, box, onBox, onEdited, frame: regionBox = null, buttons = null, paperOverride,
-    showPrecisionControls = true, onDrawingZoom }, handle) {
+  { page, colour, width, box, onBox, onEdited, frame: boundedFrame = null, buttons = null, paperOverride,
+    showPrecisionControls = true, dockedView, onDrawingZoom }, handle) {
+  const regionBox = boundedFrame || dockedView || null
   const host = useRef<HTMLDivElement | null>(null)
   const wrap = useRef<HTMLDivElement | null>(null)
   const [fit, setFit] = useState({ x: 0, y: 0, width: 0, height: 0, viewport: { ...UNIT_SHEET } })
@@ -394,7 +398,7 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
         }
       }
       // All available paper is writable. Only the viewport expands: canonical ink and its history never stretch.
-      const baseView = latest.current.page.fitViewport(rect)
+      const baseView = dockedView || latest.current.page.fitViewport(rect)
       const sheetView = rect.width>0&&rect.height>0?precision.configure(onDrawingZoom?latest.current.page.extent:baseView,rect,latest.current.page.aspect):baseView
       viewport.current = sheetView
       const box = { x: 0, y: 0, width: rect.width, height: rect.height, viewport: sheetView }
@@ -435,7 +439,7 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
       frame.current = null
     }
     // Another sheet (a tab): listen to it and paint it whole. Its size is the same (every sheet has the tablet's shape).
-  }, [schedule, page])
+  }, [schedule, page, dockedView])
 
   useLayoutEffect(() => {
     const file = page.backdrop
@@ -503,12 +507,15 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
   }
 
   useEffect(() => {
-    setTabletUndo((which, byPen) => {
+    const undo = (which: "undo" | "redo", byPen: boolean) => {
       const focused = !byPen && wrap.current !== null && wrap.current.contains(wrap.current.ownerDocument.activeElement)
-      return (hovered.current || focused) ? act(which) : false
-    })
+      const overDocked = dockedView && wrap.current?.matches(':hover')
+      return (hovered.current || overDocked || focused) ? act(which) : false
+    }
+    if (dockedView) return addDockedTabletUndo(undo)
+    setTabletUndo(undo)
     return () => setTabletUndo(null)
-  }, [act])
+  }, [act, dockedView])
 
   // Esc takes the box away (not from a text field, which keeps its Esc). It goes first and stops there, so it
   // does not also let go of the pen feed.
@@ -548,6 +555,11 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
     size: () => size.current,
     view: () => ({...viewport.current}),
     leave,
+    acceptPointer: event => {
+      if (event.type === 'pointerdown') { quietAt.current = null; hovered.current = true; down(event) }
+      else if (event.type === 'pointermove') move(event)
+      else up(event)
+    },
     preview: snapshot => {
       const current=latest.current,ink=canvas.current,paperLayer=backdrop.current,shown=viewport.current,painted=paintedPaper.current
       const ready=paintedInk.current
@@ -892,12 +904,12 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
   const selectedInk=selectedRegion?rectOnView(selectedRegion,fit.viewport):null
   const capture=inkSelect.area&&buttons?{bringOff:buttons.bringOff,bring:()=>leaveFor(buttons.bring),picture:()=>leaveFor(buttons.picture),copy:buttons.copy}:undefined
   const shownBox = box ? rectOnView(box, fit.viewport) : null
-  const shownRegion = regionBox ? rectOnView(regionBox, fit.viewport) : null
+  const shownRegion = regionBox && !dockedView ? rectOnView(regionBox, fit.viewport) : null
   return (
     <div className="tablet-host" ref={host} data-tablet="host"
          onPointerMove={(event) => { lastAt.current = { x: event.clientX, y: event.clientY } }}
          onPointerDown={(event) => { if (event.target === host.current) latest.current.onBox(null) }}>
-      <div className="tablet" ref={wrap} tabIndex={0} data-tablet="surface" data-paper={paper.kind} data-paper-colour={paper.colour}
+      <div className="tablet" ref={wrap} tabIndex={0} data-tablet={dockedView ? 'docked-surface' : 'surface'} data-docked-surface={dockedView ? '' : undefined} data-paper={paper.kind} data-paper-colour={paper.colour}
            data-sheet-viewport={JSON.stringify(fit.viewport)} data-precision-zoom={precision.zoom}
            style={{ cursor: precision.panning?"grabbing":precision.panArmed?"grab":"crosshair", left: fit.x, top: fit.y, width: fit.width, height: fit.height,
              backgroundColor: colourOfPaper(paper.colour).paper }}

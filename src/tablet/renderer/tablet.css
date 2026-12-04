@@ -15,6 +15,13 @@
 .tablet-host .tablet canvas.paper { z-index: 0; }
 .tablet-host .tablet canvas.ink { z-index: 1; }
 
+#rich .graphics-pane > [data-draw-graphics] { position:absolute;left:6px;top:6px;z-index:6;padding:5px 9px;line-height:1.3;background:var(--wm-chrome);color:var(--wm-text);border:1px solid var(--wm-rule);opacity:0;pointer-events:none; }
+#rich .graphics-pane:hover > [data-draw-graphics], #rich .graphics-pane:focus-within > [data-draw-graphics], #rich .graphics-pane[data-docked-drawing] > [data-draw-graphics] { opacity:1;pointer-events:auto; }
+#rich .graphics-pane[data-docked-drawing] > [data-edit-graphics] { z-index:6; }
+#rich .docked-drawing-layer { position:absolute;inset:0;z-index:1;pointer-events:none; }
+#rich .docked-drawing-layer .tablet-host { background:transparent;pointer-events:none; }
+#rich .docked-drawing-layer [data-docked-surface], #rich .docked-drawing-layer .ink-selection-actions { pointer-events:auto; }
+
 /* The dashed box: what is outside it is dimmed (the camera's even-odd fill), its edge is dashed, its corners can be dragged. */
 .tablet .box-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
 .tablet .box {
