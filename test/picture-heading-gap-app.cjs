@@ -1,12 +1,14 @@
 // Hidden app check: with real pointer input, a press between adjacent pictures places a text cursor there.
 // A press between a picture and a heading (or a quote, list, code block, table or timeline) opens a Body paragraph there; ArrowUp and
-// ArrowDown stop there too; a boundary with a Body paragraph keeps the press for that paragraph; and a click on the
-// picture or timeline itself still selects it. Writes light and dark pictures of an opened gap.
+// ArrowDown stop there too. A boundary with Body text opens its own line without changing the neighboring text.
+// A click on the picture or timeline itself still selects it. Writes light and dark pictures of an opened gap.
 // Run: node_modules/.bin/electron test/hidden-runner.cjs picture-heading-gap-app
 // Run only the adjacent-picture checks by appending --adjacent-only.
+// Run only the mixed-layout margin and style check by appending --purple-only.
 const {app, nativeTheme} = require('electron'), fs = require('node:fs'), path = require('node:path');
 const adjacentOnly = process.argv.includes('--adjacent-only');
-const reportName = adjacentOnly ? 'picture-adjacent-gap-app' : 'picture-heading-gap-app';
+const purpleOnly = process.argv.includes('--purple-only');
+const reportName = purpleOnly ? 'picture-purple-gap-app' : adjacentOnly ? 'picture-adjacent-gap-app' : 'picture-heading-gap-app';
 const root = path.resolve(process.env.NOTEMIND_GAP_ROOT || 'test-results/' + reportName + '-' + Date.now());
 fs.mkdirSync(root, {recursive: true});
 process.env.NOTEMIND_DATA = path.join(root, 'data');
@@ -14,7 +16,7 @@ process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const report = {root, checks: [], pictures: []};
+const report = {root, checks: [], pictures: [], purplePictures: []};
 let started = false;
 app.on('browser-window-created', (_, w) => {
   if (started) return;
@@ -164,6 +166,97 @@ app.on('browser-window-created', (_, w) => {
       }
     }
 
+    async function verifyMixedLayoutMargins(pic, timeline) {
+      const opening = 'The opening paragraph has several lines of ordinary writing. There is enough text to wrap and to distinguish the end of this paragraph from a new line underneath it. The next block is an image.';
+      const following = 'This paragraph follows the timeline. It has its own text and needs to remain independent when a new line is inserted before or after it. Another image follows this paragraph.';
+      const firstAsset = 'assets/pic.png', secondAsset = 'assets/lower.png';
+      const note = [opening, pic, '## References', '## Field notes', timeline, following, '![Another image](' + secondAsset + ')'];
+      const original = note.join('\n\n');
+      const openMixed = () => open(original, {
+        assets: { [firstAsset]: png, [secondAsset]: png },
+        meta: { graphicsPanes: {
+          [firstAsset]: { version: 1, docked: true },
+          [secondAsset]: { version: 1, docked: true },
+        } },
+      });
+      const cases = [
+        {name: 'Body to image', at: 1, from: 0, end: true, key: 'Down'},
+        {name: 'image to heading', at: 2, from: 2, end: false, key: 'Up'},
+        {name: 'heading to timeline', at: 4, from: 3, end: true, key: 'Down'},
+        {name: 'timeline to Body', at: 5, from: 5, end: false, key: 'Up'},
+        {name: 'Body to second image', at: 6, from: 5, end: true, key: 'Down'},
+      ];
+      const margin = (at, offset) => js(`(()=>{
+        const above=rich.children[${at - 1}],below=rich.children[${at}];
+        below.scrollIntoView({block:'center',inline:'nearest'});
+        const upper=above.getBoundingClientRect(),lower=below.getBoundingClientRect();
+        const bounds=rich.getBoundingClientRect(),paper=rich.parentElement.getBoundingClientRect();
+        const x=Math.round(bounds.left+${offset}),y=Math.round((upper.bottom+lower.top)/2);
+        return {x,y,space:lower.top-upper.bottom,onPaper:x>=paper.left&&x<paper.right&&y>=paper.top&&y<paper.bottom};
+      })()`);
+      const assertBodyLine = async (item, before, context) => {
+        const after = await blocks();
+        const [line] = after.splice(item.at, 1);
+        check((line === 'gap' || line === 'p:') && await caretBlock() === item.at && await style() === 'p' &&
+          JSON.stringify(after) === JSON.stringify(before), context + ' opens a new Body line at ' + item.at + ': ' + JSON.stringify(after));
+        check(await text() === original, context + ' changes no Markdown until the line is used');
+      };
+      const expectedText = (at, addition) => [...note.slice(0, at), addition, ...note.slice(at)].join('\n\n');
+      for (const item of cases) {
+        for (const offset of [-6, 7]) {
+          await openMixed();
+          const before = await blocks();
+          const spot = await margin(item.at, offset);
+          const context = item.name + ' mouse ' + (offset < 0 ? 'in the left paper inset' : 'inside the text inset');
+          check(spot.onPaper && spot.space > 0, context + ' has visible whitespace: ' + JSON.stringify(spot));
+          await click(spot.x, spot.y);
+          await assertBodyLine(item, before, context);
+          if (offset > 0) {
+            await type('Inserted text');
+            check(await text() === expectedText(item.at, 'Inserted text'), context + ' saves a standalone paragraph');
+          }
+        }
+        await openMixed();
+        const before = await blocks();
+        await caretAt(item.from, item.end);
+        await key(item.key);
+        const context = item.name + ' Arrow' + item.key;
+        await assertBodyLine(item, before, context);
+        await type('Typed after the arrow');
+        check(await text() === expectedText(item.at, 'Typed after the arrow'), context + ' keeps the typed text in the new paragraph');
+      }
+
+      await openMixed();
+      const before = await blocks(), item = cases[2], spot = await margin(item.at, -6);
+      await click(spot.x, spot.y);
+      await assertBodyLine(item, before, 'the line receiving a text style');
+      for (const theme of ['light', 'dark']) {
+        nativeTheme.themeSource = theme;
+        await pause(350);
+        const file = path.join(root, 'picture-purple-gap-' + theme + '.png');
+        fs.writeFileSync(file, (await w.webContents.capturePage()).toPNG());
+        report.purplePictures.push(file);
+      }
+      nativeTheme.themeSource = 'system';
+      w.webContents.send('menu:command', 'fmtHeading2');
+      await pause(150);
+      check(await style() === 'h2' && await caretBlock() === item.at, 'Heading 2 changes the style of the new Body line');
+      await type('Inserted styled heading');
+      check(await text() === expectedText(item.at, '## Inserted styled heading'), 'the styled line saves as Heading 2 between the preceding heading and timeline: ' + JSON.stringify(await text()));
+
+      await openMixed();
+      const menuSpot = await margin(item.at, 7);
+      await click(menuSpot.x, menuSpot.y);
+      const centerOf = selector => js(`(()=>{const e=${selector},r=e.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
+      const picker = await centerOf(`document.getElementById('heading')`);
+      await click(picker.x, picker.y);
+      const heading = await centerOf(`[...document.querySelectorAll('.float-menu button')].find(e=>e.textContent.trim()==='Heading 3')`);
+      await click(heading.x, heading.y);
+      check(await style() === 'h3' && await caretBlock() === item.at, 'the style picker changes the new line to Heading 3');
+      await type('Inserted from the style picker');
+      check(await text() === expectedText(item.at, '### Inserted from the style picker'), 'the line retains the style chosen in the menu');
+    }
+
     async function run() {
       w.setContentSize(1100, 900);
       w.webContents.focus();
@@ -175,8 +268,13 @@ app.on('browser-window-created', (_, w) => {
         return c.toDataURL('image/png').split(',')[1]})()`);
       const pic = '![Image](assets/pic.png)';
       const timeline = '```timeline\n- 2025: A\n```';
+      if (purpleOnly) {
+        await verifyMixedLayoutMargins(pic, timeline);
+        return;
+      }
       await verifyAdjacentPictures(pic);
       if (adjacentOnly) return;
+      await verifyMixedLayoutMargins(pic, timeline);
 
       // A press between a picture and each kind of block that is not a Body paragraph opens a Body line there.
       const cases = [
@@ -236,17 +334,17 @@ app.on('browser-window-created', (_, w) => {
         'an unused line goes away when the cursor leaves: ' + JSON.stringify(await blocks()));
       check(await text() === [pic, '# COVID-19', 'After'].join('\n\n'), 'and the note is unchanged');
 
-      // Both sides of a picture lead into the neighboring Body text at the correct end.
+      // Both sides of a picture open their own Body line between it and neighboring text.
       await open(['Before', pic, 'After'].join('\n\n'));
       spot = await boundary(0, 1);
       await click(spot.x, spot.y);
-      check(await caretBlock() === 0, 'the boundary above a picture puts the cursor in the preceding Body paragraph');
-      await type(' above');
-      spot = await boundary(1, 2);
+      check(await caretBlock() === 1 && (await blocks())[1] === 'gap', 'the boundary above a picture opens its own Body line');
+      await type('Above');
+      spot = await boundary(2, 3);
       await click(spot.x, spot.y);
-      check(await caretBlock() === 2, 'the boundary below a picture puts the cursor in the following Body paragraph');
-      await type('Below ');
-      check(await text() === ['Before above', pic, 'Below After'].join('\n\n'), 'typing at both boundaries keeps the original paragraphs');
+      check(await caretBlock() === 3 && (await blocks())[3] === 'gap', 'the boundary below a picture opens its own Body line');
+      await type('Below');
+      check(await text() === ['Before', 'Above', pic, 'Below', 'After'].join('\n\n'), 'typing at both boundaries keeps the original paragraphs');
 
       const picturePoint = (x, y) => js(`(()=>{const r=rich.querySelector('img[data-asset]').getBoundingClientRect();
         return {x:Math.round(r.left+r.width*${x}),y:Math.round(r.top+r.height*${y})}})()`);
@@ -294,12 +392,15 @@ app.on('browser-window-created', (_, w) => {
       check(inline.replaceAll('\u00a0', ' ') === 'Before left ' + pic + ' right after',
         'left and right edges of an inline picture keep the text in one paragraph: ' + JSON.stringify(inline));
 
-      // ArrowDown from the text above the picture stops between the picture and the heading.
+      // ArrowDown from text stops before the picture, then between the picture and the heading.
       await open(['Intro', pic, '# COVID-19'].join('\n\n'));
       await caretAt(0, true);
       await key('Down');
+      check(JSON.stringify(await blocks()) === JSON.stringify(['p:Intro', 'gap', 'picture', 'h1:COVID-19']),
+        'ArrowDown stops in a Body line before the picture: ' + JSON.stringify(await blocks()));
+      await key('Down');
       check(JSON.stringify(await blocks()) === JSON.stringify(['p:Intro', 'picture', 'gap', 'h1:COVID-19']),
-        'ArrowDown passes the picture to the line above the heading: ' + JSON.stringify(await blocks()));
+        'the next ArrowDown stops in a Body line after the picture: ' + JSON.stringify(await blocks()));
       await type('D');
       check(await text() === ['Intro', pic, 'D', '# COVID-19'].join('\n\n'), 'ArrowDown, then typing: ' + JSON.stringify(await text()));
       // ArrowUp from the start of the heading stops right above it.

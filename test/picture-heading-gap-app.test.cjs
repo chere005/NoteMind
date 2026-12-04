@@ -1,6 +1,6 @@
 // Runs the hidden app check of caret gaps beside pictures (test/picture-heading-gap-app.cjs): real clicks between a
-// picture and a heading, quote, list, code block, table or timeline open a Body line; a Body paragraph keeps the
-// click; ArrowUp/ArrowDown stop there; clicks on the picture or timeline still select it.
+// picture and a neighboring Body, heading, quote, list, code block, table or timeline open a Body line.
+// ArrowUp and ArrowDown visit those lines; clicks on the picture or timeline still select it.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');

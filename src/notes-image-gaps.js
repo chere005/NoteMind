@@ -1,8 +1,7 @@
 // Caret positions beside pictures in the rich view.
 //
-// The edge of a standalone picture leads to the neighboring Body paragraph, or to a temporary Body line when
-// its neighbor is another picture, a heading, a list, or another non-Body block. Unused lines are removed when
-// the caret leaves them, and their editor-only line break never reaches the saved Markdown.
+// Each edge of a standalone picture offers its own Body line. Unused lines are removed when the caret
+// leaves them, and their editor-only line break never reaches the saved Markdown.
 (function (root) {
   const REACH = 10;
   // How far, in steps of PROBE, a press in the space between blocks looks for the blocks on either side.
@@ -47,21 +46,20 @@
   }
 
   // The caret is in blocks[at] and moves one line up (direction < 0) or down. Returns the index an empty
-  // paragraph goes before when the next stop is a gap (a boundary between a picture and a picture, a solid block
-  // or the document edge), otherwise -1.
+  // paragraph goes before when the next stop is a picture boundary, otherwise -1. An empty line already at a
+  // boundary counts as a stop, so the next arrow press crosses the picture.
   function findArrowGap(blocks, at, direction, options = {}) {
+    if (!blocks[at]) return -1;
     const step = direction < 0 ? -1 : 1;
     let near = at;
     if (!isImage(blocks[at])) {
       near = at + step;
       if (!isImage(blocks[near])) return -1;
-      // From a heading, quote, list or code block the first stop is the boundary with the picture next to it.
-      if (isHard(blocks[at])) return step < 0 ? at : near;
+      if (!blocks[at].blank) return step < 0 ? at : near;
     }
     const far = near + step;
     if (far < 0) return options.atStart === false ? -1 : 0;
     if (far >= blocks.length) return options.atEnd === false ? -1 : blocks.length;
-    if (!isHard(blocks[far])) return -1;
     return step < 0 ? near : far;
   }
 
@@ -165,7 +163,7 @@
       return next;
     }
 
-    function measure(node) {
+    function measure(node, y) {
       let rect;
       if (node.nodeType === 1) {
         rect = node.getBoundingClientRect();
@@ -178,7 +176,9 @@
       const image = shown && isImageBlock(node);
       const solid = shown && !image && isSolidBlock(node);
       const block = { top: rect.top, bottom: rect.bottom, image, solid };
-      return solid ? textLines(node, block) : block;
+      const bodyEdge = node.nodeType === 1 && node.tagName === 'P' && !image && !node.querySelector(PICTURE) &&
+        (y <= rect.top + REACH || y >= rect.bottom - REACH);
+      return solid || bodyEdge ? textLines(node, block) : block;
     }
 
     // The blocks from `spread` before `first` to `spread` after `last`. The empty paragraph the editor keeps
@@ -204,8 +204,8 @@
     }
 
     function boundaryPlace(above, below) {
-      if (above && !isImageBlock(above) && !isSolidBlock(above)) return { reuse: above, end: true };
-      if (below && !isImageBlock(below) && !isSolidBlock(below)) return { reuse: below };
+      if (above?.tagName === 'P' && isBlank(above)) return { reuse: above, end: true };
+      if (below?.tagName === 'P' && isBlank(below)) return { reuse: below };
       return { before: below || null };
     }
 
@@ -304,17 +304,11 @@
         else if (x >= rect.right - reach) side = pictureSide(image, 1);
       }
       if (under) {
-        const block = measure(under);
+        const block = measure(under, y);
         if (block.image) {
           const reach = Math.min(REACH, (block.bottom - block.top) / 4);
           if (y > block.top + reach && y < block.bottom - reach) return side;
-        } else if (!block.solid) return side;
-        else {
-          // A heading's box can receive clicks in the whitespace above its text. Keep ordinary text clicks
-          // native, while letting that blank margin open the Body paragraph beside the picture.
-          const lines = textLines(under, block);
-          if (y >= lines.top && y <= lines.bottom) return null;
-        }
+        } else if (y >= block.top && y <= block.bottom) return side;
       }
       let first = under;
       let last = under;
@@ -346,7 +340,7 @@
       // The paragraph that is already open does not separate its pictures: their edges lead back into it.
       const opened = waiting ? nodes.indexOf(gap) : -1;
       if (opened >= 0) nodes.splice(opened, 1);
-      const found = findGap(nodes.map(measure), y, { reach: REACH, atStart, atEnd });
+      const found = findGap(nodes.map(node => measure(node, y)), y, { reach: REACH, atStart, atEnd });
       if (!found) return side;
       if (found.index === opened) return { reuse: gap };
       return boundaryPlace(nodes[found.index - 1], nodes[found.index] || tail);
@@ -381,6 +375,7 @@
       if (place.join && gapJoin?.next === place.join.next && gap?.isConnected) place = { reuse: gap };
       if (place.reuse !== gap) dropUnusedGap();
       root.NoteMindPicture?.clear();
+      root.NoteMindGraphicBlocks?.clear();
       caretHome = place.inline ? topLevel(place.inline) : place.reuse;
       if (!caretHome) {
         gap = createGapParagraph(document, place.join ? 'span' : 'p');
@@ -562,6 +557,12 @@
         open(pictureSide(picture, direction), true);
         return;
       }
+      const graphic = vertical && root.NoteMindGraphicBlocks?.selected?.();
+      if (graphic && (selection.isCollapsed || !selection.toString())) {
+        event.preventDefault();
+        open(blockSide(graphic, direction), true);
+        return;
+      }
       if (vertical && gapJoin && caretInside(gap) && isUnusedGap(gap)) {
         event.preventDefault();
         open(pictureSide(direction < 0 ? gapJoin.previous : gapJoin.next, direction), true);
@@ -601,7 +602,7 @@
         const next = editor.childNodes[offset];
         if (!isImageBlock(next)) return;
         event.preventDefault();
-        open(crossPictureBlock(next, direction), true);
+        open(blockSide(next, -direction), true);
         return;
       }
       if (isStandalonePicture(current)) {
@@ -616,12 +617,13 @@
         return;
       }
       const { nodes, tail, atStart, atEnd } = span(current, current, 2, current);
-      const blocks = nodes.map(measure);
+      const blocks = nodes.map(node => measure(node));
       const at = nodes.indexOf(current);
       if (at < 0) return;
-      if (!isBlank(current) && !caretOnEdgeLine(blocks[at], caretRect(selection), direction)) return;
+      blocks[at].blank = !isHard(blocks[at]) && isBlank(current);
+      if (!blocks[at].blank && !caretOnEdgeLine(blocks[at], caretRect(selection), direction)) return;
       const adjacent = nodes[at + direction];
-      if (!isHard(blocks[at]) && isImage(blocks[at + direction])) {
+      if (blocks[at].blank && isImage(blocks[at + direction])) {
         event.preventDefault();
         open(crossPictureBlock(adjacent, direction), true);
         return;
@@ -629,7 +631,7 @@
       const index = findArrowGap(blocks, at, direction, { atStart, atEnd });
       if (index < 0) return;
       event.preventDefault();
-      open(index === nodes.length && tail ? { reuse: tail } : { before: nodes[index] || null }, true);
+      open(boundaryPlace(nodes[index - 1], nodes[index] || tail), true);
     });
   }
 

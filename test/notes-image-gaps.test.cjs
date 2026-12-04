@@ -72,18 +72,19 @@ test('overlapping zones around a short picture resolve to the nearer boundary', 
 test('ArrowUp and ArrowDown stop at a boundary that has pictures on both sides', () => {
   const kinds = flags => flags.map(value => ({ image: value }));
   const row = kinds([false, true, true, true, false]);
-  assert.equal(gaps.findArrowGap(row, 0, 1), 2, 'down from text passes the first picture');
-  assert.equal(gaps.findArrowGap(row, 4, -1), 3, 'up from text passes the last picture');
+  assert.equal(gaps.findArrowGap(row, 0, 1), 1, 'down from text stops before the first picture');
+  assert.equal(gaps.findArrowGap(row, 4, -1), 4, 'up from text stops after the last picture');
   assert.equal(gaps.findArrowGap(row, 1, 1), 2, 'down from beside a picture');
   assert.equal(gaps.findArrowGap(row, 2, -1), 2, 'up from beside a picture');
-  assert.equal(gaps.findArrowGap(row, 3, 1), -1, 'text follows: left to the browser');
-  assert.equal(gaps.findArrowGap(row, 1, -1), -1, 'text precedes: left to the browser');
+  assert.equal(gaps.findArrowGap(row, 3, 1), 4, 'down stops after the last picture');
+  assert.equal(gaps.findArrowGap(row, 1, -1), 1, 'up stops before the first picture');
   const opened = kinds([true, false, true, true]);
+  opened[1].blank = true;
   assert.equal(gaps.findArrowGap(opened, 1, 1), 3, 'down from an opened gap reaches the next one');
   assert.equal(gaps.findArrowGap(opened, 1, -1), 0, 'up from the gap under a leading picture');
   assert.equal(gaps.findArrowGap(opened, 1, -1, { atStart: false }), -1);
-  assert.equal(gaps.findArrowGap(kinds([false, true]), 0, 1), 2, 'down past a trailing picture');
-  assert.equal(gaps.findArrowGap(kinds([false, true]), 0, 1, { atEnd: false }), -1);
+  assert.equal(gaps.findArrowGap(kinds([false, true]), 0, 1), 1, 'down stops before a trailing picture');
+  assert.equal(gaps.findArrowGap(kinds([false, true]), 1, 1, { atEnd: false }), -1);
   assert.equal(gaps.findArrowGap(kinds([false, false, true, true]), 0, 1), -1, 'the next block is text');
   assert.equal(gaps.findArrowGap(kinds([false]), 0, 1), -1);
 });
@@ -119,16 +120,17 @@ test('blocks with no adjacent image, and hidden blocks, offer no picture boundar
 test('ArrowUp and ArrowDown stop between a picture and a heading or other solid block', () => {
   const row = (...kinds) => kinds.map(kind => ({ image: kind === 'image', solid: kind === 'solid' }));
   const doc = row('text', 'image', 'solid', 'text');
-  assert.equal(gaps.findArrowGap(doc, 0, 1), 2, 'down from text passes the picture to the boundary above the heading');
+  assert.equal(gaps.findArrowGap(doc, 0, 1), 1, 'down from text stops before the picture');
   assert.equal(gaps.findArrowGap(doc, 2, -1), 2, 'up from the heading stops right above it');
   assert.equal(gaps.findArrowGap(doc, 1, 1), 2, 'down from beside the picture');
   assert.equal(gaps.findArrowGap(doc, 2, 1), -1, 'down from the heading into text: left to the browser');
   const flipped = row('text', 'solid', 'image', 'text');
   assert.equal(gaps.findArrowGap(flipped, 1, 1), 2, 'down from the heading stops right below it');
-  assert.equal(gaps.findArrowGap(flipped, 3, -1), 2, 'up from text passes the picture to the boundary below the heading');
+  assert.equal(gaps.findArrowGap(flipped, 3, -1), 3, 'up from text stops after the picture');
   assert.equal(gaps.findArrowGap(flipped, 2, -1), 2, 'up from beside the picture');
   assert.equal(gaps.findArrowGap(flipped, 1, -1), -1, 'up from the heading into text');
   const opened = row('image', 'text', 'image', 'solid');
+  opened[1].blank = true;
   assert.equal(gaps.findArrowGap(opened, 1, 1), 3, 'down from an opened gap reaches the boundary at the heading');
   assert.equal(gaps.findArrowGap(row('solid', 'text', 'image', 'text'), 1, -1), -1, 'text between: left to the browser');
   assert.equal(gaps.findArrowGap(row('solid', 'solid'), 0, 1), -1, 'no picture');
