@@ -366,7 +366,6 @@ window.addEventListener('notemind-command',e=>{if(e.detail==='moveTabLeft')moveT
 
 $('documentTabs').onwheel=e=>{e.currentTarget.scrollLeft+=e.deltaY};
 
-window.notemind.onWorkspaceOpen?.(workspace=>window.notemind.workspaceWindow(workspace));
 
 rich.addEventListener('click',e=>{const b=e.target.closest('[data-edit-graphics]');if(!b)return;e.preventDefault();const img=b.parentElement.querySelector('img[data-asset]');if(img)action(()=>editGraphics(img));});
 // New drawing: a blank drawing block at the caret, opened at once in the Drawing pane.

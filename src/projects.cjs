@@ -4,11 +4,24 @@ const fs=require('node:fs/promises'),path=require('node:path');
 module.exports=function projects(home,root,migrationDir){
  const workspaces=require('./workspaces.cjs'),recents=require('./recents.cjs')(path.join(home,'recent.json'));
  const defaultFile=path.join(home,'Default Workspace.wmpr'),registry=workspaces.store(root,defaultFile,migrationDir);
- const isProject=file=>/\.wmpr$/i.test(file);
+ const isProjectFile=file=>/\.wmpr$/i.test(file);
+ async function isProject(file){
+  if(isProjectFile(file))return true;
+  if(!/\.(wm|nm)$/i.test(file))return false;
+  // Legacy projects share the Notepad extension. Read only the bounded archive
+  // directory here so routing an ordinary Notepad never opens its images twice.
+  let archive;
+  try{
+   const {ArchiveSource}=require('./archive-version-source.cjs');
+   archive=await ArchiveSource.open(await fs.realpath(file));
+   return archive.files.has('workspace.json');
+  }catch{return false;}
+  finally{await archive?.close();}
+ }
  async function open(file){
-  file=path.resolve(file);
+  file=await fs.realpath(file);
   let project;
-  if(isProject(file))project=await workspaces.readProject(file,await registry.byFile(file));
+  if(isProjectFile(file))project=await workspaces.readProject(file,await registry.byFile(file));
   else{const bytes=await fs.readFile(file);project=await workspaces.convertLegacy(file,bytes);}
   await registry.put(project);
   await recents.remember(project.file,'project');
