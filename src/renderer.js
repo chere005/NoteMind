@@ -55,8 +55,9 @@ function rememberCurrent() { if (!activeTab) return; doc.text = currentText(); s
 
 function activateTab(tab) { if (activeTab === tab) return; rememberCurrent(); activeTab = tab; doc = tab.doc; dirty = tab.dirty; visual = tab.visual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; $('status').textContent = 'Ready'; if (visual) visualAccess();(visual?rich:source).focus({preventScroll:true});updateTitle(); window.NoteMindNotes?.changedView(); }
 
-function addTab(next,{placeholder=false}={}) { if(next?.__notemindAssetTokens?.transfer)return window.NoteMindDocumentSync.hydrate(next).then(loaded=>addTab(loaded,{placeholder}));try{return addTabOwned(next,{placeholder});}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
-function addTabOwned(next,{placeholder=false}={}) {
+function addTab(next,options) { if(next?.__notemindAssetTokens?.transfer)return window.NoteMindDocumentSync.hydrate(next).then(loaded=>addTab(loaded,options));try{return addTabOwned(next,options);}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
+function addTabOwned(next,{placeholder=false,historyView}={}) {
+ const show=tab=>historyView&&!historyView.isCurrent()?false:activateTab(tab,{fromHistory:!!historyView});
  const externalRevisionKept=next?.externalRevisionKept;
  const externalRevisionChecked=next?.externalRevisionChecked,externalRevisionReloaded=next?.externalRevisionReloaded;
  const externalCheckHandled=next?.externalCheckHandled;
@@ -73,30 +74,34 @@ function addTabOwned(next,{placeholder=false}={}) {
   if(!tabs.includes(closing))tabs.push(closing);
   if(externalRevisionKept)closing.ignoredExternalRevision=externalRevisionKept;
   if(!externalRevisionKept&&next.path&&next.revision&&next.revision!==closing.doc.revision&&!next.dirty){
-   void window.NoteMindNotes.reloadFromDisk(closing,next.path).then(()=>activateTab(closing)).catch(error=>$('status').textContent=error.message);
-  }else activateTab(closing);
-  return;
+   return window.NoteMindNotes.reloadFromDisk(closing,next.path).then(()=>show(closing)).catch(error=>{$('status').textContent=error.message;return false;});
+  }
+  return show(closing);
  }
  if(next.path){
   const found=tabs.find(tab=>tab.doc.path&&(notePathKey(tab.doc.path)===notePathKey(next.path)||next.id&&tab.doc.id===next.id));
   if(found){
    if(externalRevisionKept)found.ignoredExternalRevision=externalRevisionKept;
    if(externalRevisionReloaded&&notePathKey(found.doc.path)===notePathKey(next.path)){
-    void window.NoteMindNotes.reloadFromDisk(found,next.path).then(ok=>{if(ok){found.externalRevisionChecked=found.doc.revision;activateTab(found);}}).catch(error=>$('status').textContent=error.message);
-    return found;
+    return window.NoteMindNotes.reloadFromDisk(found,next.path).then(ok=>{
+     if(!ok)return false;
+     found.externalRevisionChecked=found.doc.revision;
+     return show(found);
+    }).catch(error=>{$('status').textContent=error.message;return false;});
    }
    if(notePathKey(found.doc.path)!==notePathKey(next.path)){
     rememberCurrent();if(found.dirty)found.doc.path=next.path;else Object.assign(found.doc,next);
     if(found===activeTab){doc=found.doc;refreshEditor();}updateTitle();window.NoteMindNotes?.schedule();
    }
-   activateTab(found);return;
+   return show(found);
   }
  }
  if(next.path&&tabs.length===1&&activeTab&&!activeTab.dirty&&!doc.path&&!currentText().trim()&&!Object.keys(doc.assets||{}).length){tabs=[];activeTab=null;}
  const tab={id:++nextTabId,doc:next,placeholder,dirty:!!next.imported||!!next.dirty,
   hadImageAssets:Object.keys(next.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name)),
-  visual:next.visual??!/\.py$/i.test(next.path||''),ignoredExternalRevision,externalRevisionChecked,externalCheckHandled};
- tabs.push(tab);activateTab(tab);
+  visual:historyView?.visual??next.visual??!/\.py$/i.test(next.path||''),ignoredExternalRevision,externalRevisionChecked,externalCheckHandled};
+ if(historyView?.scroll)tab.scroll=historyView.scroll;
+ tabs.push(tab);return show(tab);
 }
 
 function requestCloseTab(tab) {
@@ -296,6 +301,7 @@ window.addEventListener('notemind-new-in-folder', e => addTab({ path: null, text
 function belongsTo(file, folder) { const norm = notePathKey; const a = norm(file), b = norm(folder); return a === b || a.startsWith(b + '/'); }
 
 function removeTrashedTabs(affected) {
+ window.NoteMindNotepadHistory?.forget(affected);
  const index=tabs.indexOf(activeTab),wasActive=affected.includes(activeTab);
  tabs=tabs.filter(tab=>!affected.includes(tab));
  for(let i=closedTabs.length-1;i>=0;i--)if(affected.some(tab=>tab.doc.path&&belongsTo(closedTabs[i],tab.doc.path)))closedTabs.splice(i,1);

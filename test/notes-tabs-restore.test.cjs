@@ -12,3 +12,64 @@ test('a reload choice refreshes the tab before it becomes active',async()=>{cons
 test('keeping the current file version records the external revision and a failed check leaves the active tab alone',async()=>{const f=fixture();f.tab.doc={path:'/notes/current.nm',revision:'old'};f.other.doc={path:'/notes/other.nm',revision:'old'};f.context.notemind={checkOpenFile:async()=>({action:'keep',revision:'new'})};await f.context.activateTab(f.other);assert.equal(f.other.ignoredExternalRevision,'new');assert.equal(f.context.activeTab,f.other);f.context.notemind.checkOpenFile=async()=>{throw Error('offline')};await f.context.activateTab(f.tab);assert.equal(f.context.activeTab,f.other);});
 test('markdown line anchors use the same synchronous and current-intent ownership',()=>{const f=fixture();f.context.visual=false;f.tab.scroll={v:0,line:10};f.apply();assert.equal(f.wrap.scrollTop,230);f.wrap.scrollTop=23;f.frame();f.frame();assert.equal(f.wrap.scrollTop,23);});
 test('invalid saved anchors are ignored rather than producing nonfinite scroll assignments',()=>{const f=fixture();for(const place of [{v:1,block:-1,offset:0},{v:1,block:1,offset:Infinity},{v:0,line:NaN}]){f.tab.scroll=place;f.apply();}assert.equal(f.assignments.length,0);assert.equal(f.frames.length,0);});
+
+test('Back preserves an earlier visit when external checking fails or a tab switch supersedes it',async()=>{
+ const f=fixture(),{context,tab,other}=f;
+ tab.doc={id:'first',path:'/notes/first.nm',revision:'original'};
+ const third={id:'c',blocks:other.blocks};
+ context.tabs.push(third);
+ context.NoteMindNotes={ready:true};
+ const history=context.NoteMindNotepadHistory;
+ context.activateTab(other);
+ context.notemind={checkOpenFile:async()=>{throw Error('temporarily unavailable');}};
+ assert.equal(await history.back(),false);
+ assert.equal(context.activeTab,other);
+ assert.equal(history.canGoBack(),true);
+
+ let answer;
+ context.notemind.checkOpenFile=()=>new Promise(resolve=>answer=resolve);
+ const pending=history.back();
+ await Promise.resolve();
+ assert.equal(history.canGoBack(),false);
+ context.activateTab(third);
+ answer({action:'same',revision:'original'});
+ assert.equal(await pending,false);
+ assert.equal(context.activeTab,third);
+ assert.equal(await history.back(),true);
+ assert.equal(context.activeTab,other);
+ context.notemind.checkOpenFile=async()=>({action:'same',revision:'original'});
+ assert.equal(await history.back(),true);
+ assert.equal(context.activeTab,tab);
+ assert.equal(history.canGoBack(),false);
+});
+
+test('Back releases a reopened document whose asset load finishes after a newer switch',async()=>{
+ const f=fixture(),{context,tab,other}=f;
+ tab.doc={id:'first',path:'/notes/first.nm'};
+ const third={id:'c',blocks:other.blocks};
+ context.tabs.push(third);
+ let startLoad,finishLoad,opened=0;
+ const loading=new Promise(resolve=>startLoad=resolve);
+ const released=[],loaded={id:'first',path:'/notes/renamed.nm'};
+ context.NoteMindNotes={ready:true,api:{resolve:async id=>{
+  assert.equal(id,'first');
+  return {__notemindAssetTokens:{transfer:'pending'}};
+ }}};
+ context.NoteMindDocumentSync={
+  hydrate:()=>new Promise(resolve=>{finishLoad=resolve;startLoad();}),
+  releaseDocument:doc=>released.push(doc),
+ };
+ context.addTab=()=>{opened++;};
+ const history=context.NoteMindNotepadHistory;
+ context.activateTab(other);
+ context.tabs.shift();
+ const pending=history.back();
+ await loading;
+ context.activateTab(third);
+ finishLoad(loaded);
+ assert.equal(await pending,false);
+ assert.equal(opened,0);
+ assert.deepEqual(released,[loaded]);
+ assert.equal(context.activeTab,third);
+ assert.equal(history.canGoBack(),true);
+});
