@@ -16,10 +16,45 @@ async function fixture({paths=true,count=2}={}){
  c.activateTab=target=>{if(c.activeTab===target)return;c.rememberCurrent();c.activeTab=target;c.doc=target.doc;c.dirty=target.dirty;source.value=target.doc.text;};
  c.window.NoteMindNoteTitle=require('../src/notes-title.js'); vm.createContext(c);vm.runInContext(fs.readFileSync('src/notes-core.js','utf8'),c);
  const renderer=fs.readFileSync('src/renderer.js','utf8');require('./helpers/editor-publication.cjs').install(c,renderer);vm.runInContext(renderer.slice(renderer.indexOf('function addTab('),renderer.indexOf('\nfunction escapeHtml')),c);
+ vm.runInContext(renderer.slice(renderer.indexOf('function removeTrashedTabs('),renderer.indexOf("\nwindow.addEventListener('notemind-path-renamed'")),c);
  const notes=c.window.NoteMindNotes;await notes.startup(null);
  function edit(tab,text){if(c.activeTab===tab){source.value=text;c.dirty=true;}else tab.doc.text=text;tab.dirty=true;notes.changed(tab);}
  return {c,a,b,cTab,api,notes,hooks,events,sessions,stored,elements,source,edit};
 }
+
+test('closing a never-saved tab offers cancel, keep, save as and permanent deletion of the same owner',async()=>{
+ for(const choice of ['cancel','keep','save','delete']){
+  const h=await fixture({paths:false});
+  h.a.doc.title='Closing fixture';
+  h.api.closeDraftChoice=async title=>{assert.equal(title,'Closing fixture');return choice;};
+  let purged;
+  h.api.purgeDraft=async id=>{purged=id;h.stored.delete(id);};
+  await h.notes.flush();
+  h.a.doc.title='Closing fixture';
+  assert.equal(await h.c.requestCloseTab(h.a),choice!=='cancel');
+  assert.equal(h.c.tabs.includes(h.a),choice==='cancel');
+  assert.equal(h.c.tabs.includes(h.b),true);
+  assert.equal(purged,choice==='delete'?'A':undefined);
+  assert.equal(h.stored.has('A'),choice!=='delete');
+  assert.equal(h.events.some(event=>event.type==='save-start'),choice==='save');
+  if(choice==='delete')assert.ok(!h.sessions.at(-1).tabs.some(tab=>tab.id==='A'));
+ }
+});
+
+test('a pending permanent draft close cannot delete a concurrent Save As destination',async()=>{
+ const h=await fixture({paths:false}),choice=deferred();
+ let prompts=0;
+ h.api.closeDraftChoice=()=>{prompts++;return choice.promise;};
+ h.api.purgeDraft=async()=>assert.fail('The saved note must never reach the draft purge');
+ const closing=h.c.requestCloseTab(h.a);
+ assert.equal(h.c.requestCloseTab(h.a),closing);
+ assert.equal(await h.notes.saveActive(true),true);
+ choice.resolve('delete');
+ assert.equal(await closing,false);
+ assert.equal(prompts,1);
+ assert.equal(h.a.doc.path,'/fixture/saved.nm');
+ assert.equal(h.c.tabs.includes(h.a),true);
+});
 
 test('closing asset captures survive asynchronous preparation after tab removal and retire on success or failure',async()=>{
  for(const fail of [false,true]){

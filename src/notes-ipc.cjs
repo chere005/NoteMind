@@ -24,6 +24,14 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  ipcMain.handle('notes-meta',async(_,id,meta)=>{const entry=await store.patch(id,meta);send();return entry;});
  ipcMain.handle('notes-resolve',(event,id)=>scope(event,async()=>{const r=await store.record(id);if(typeof store.recoveryState==='function'){const state=await store.recoveryState(id);return state?.dirty||state?.unknown||!r.path?{...await store.loadDraft(id),path:r.path}:openPath(r.path)}const draft=await store.loadDraft(id).catch(()=>null);return draft?.dirty?{...draft,path:r.path}:r.path?openPath(r.path):store.loadDraft(id)}));
  ipcMain.handle('notes-delete-draft',async(_,id)=>{const deleted=await store.deleteDraft(id);send();return deleted;});
+ ipcMain.handle('notes-purge-draft',async(_,id)=>{const deleted=await store.purgeDraft(id);send();return deleted;});
+ ipcMain.handle('notes-close-draft-choice',async(event,title)=>{
+  const parent=BrowserWindow.fromWebContents(event.sender)||getWin(),name=String(title||'Untitled').slice(0,160);
+  const {response}=await dialog.showMessageBox(parent,{type:'question',message:'Close “'+name+'”?',
+   detail:'You can save this Notepad as a file, keep it as a draft, or permanently delete it.',
+   buttons:['Save As…','Keep Draft','Delete Permanently','Cancel'],defaultId:1,cancelId:3,noLink:true});
+  return ['save','keep','delete','cancel'][response]||'cancel';
+ });
  ipcMain.handle('notes-versions',(_,id)=>store.versions(id));
  ipcMain.handle('notes-version',async(event,id,version)=>scope(event,()=>store.versionDoc(id,version)));
  ipcMain.handle('notes-snapshot',(_,doc,label)=>store.version(doc,label));

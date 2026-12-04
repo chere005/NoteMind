@@ -3,6 +3,8 @@ const path = require('node:path');
 const {randomUUID, createHash} = require('node:crypto');
 const archiveCodec = require('./archive-codec.cjs');
 const {keyPath}=require('./path-key.cjs');
+const PERMANENT='permanently-deleted';
+const deletedNoteMessage=action=>`This Notepad is in Recently Deleted. Restore it before ${action}.`;
 const digest = data => createHash('sha256').update(data).digest('hex');
 const titleOf = text => String(text || '').split(/\r?\n/).map(s => s.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/<br\s*\/?>/gi, ' ').replace(/[*_`=]/g, '').trim()).find(Boolean)?.slice(0, 100) || 'Untitled';
 const resolveTitleOf=async text=>(await require('./notes-title.js').resolveAutomaticTitleInfo(text)).title;
@@ -66,7 +68,7 @@ class NotesStore {
    const other=index.records[id];
    if(other?.deleted){
     if(doc.path&&!existing&&options.adoptDraft!==true)id=randomUUID();
-    else throw Error('This Notepad is in Recently Deleted. Restore it before editing.');
+    else throw Error(other.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('editing'));
    }else if(other&&doc.path&&!other.path&&options.adoptDraft!==true)id=randomUUID();
    else if(other?.path && doc.path && keyPath(other.path)!==keyPath(doc.path) && await fs.stat(other.path).catch(()=>null)) id=randomUUID();
    const previous=index.records[id] || {}, now=new Date().toISOString();
@@ -100,7 +102,7 @@ class NotesStore {
    return librarySettings(index);
  }); }
  async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...meta});return r;}); }
- async record(id) { const r=(await this.readIndex()).records[id]; if(!r || r.deleted) throw Error('This Notepad could not be found. Restore it from Recently Deleted if needed.'); return r; }
+ async record(id) { const r=(await this.readIndex()).records[id]; if(!r || r.deleted) throw Error(r?.deleted===PERMANENT?'This draft was permanently deleted.':'This Notepad could not be found. Restore it from Recently Deleted if needed.'); return r; }
  async rename(from,to) { return this.transaction(index=>{for(const r of Object.values(index.records)){if(r.path && (keyPath(r.path)===keyPath(from)||keyPath(r.path).startsWith(keyPath(from)+path.sep))) r.path=to+r.path.slice(from.length);}}); }
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
@@ -123,7 +125,7 @@ class NotesStore {
   });
  }
  async recoveryState(id) {
-  if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error('This Notepad is in Recently Deleted. Restore it before opening.');
+  if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));
   let folder=this.recoveryRoot;try{await fs.access(path.join(folder,id+'.wm'));}catch{folder=record?.recoveryRoot||folder;}
   const file=path.join(folder,id+'.wm');
   for(let attempt=0;attempt<3;attempt++)try{
@@ -138,7 +140,7 @@ class NotesStore {
   }catch(error){if(error.code==='ENOENT')return null;return {id,path:record?.path,dirty:true,unknown:true};}
   return {id,path:record?.path,dirty:true,unknown:true};
  }
- async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error('This Notepad is in Recently Deleted. Restore it before opening.');let folder=this.recoveryRoot;try{await fs.access(path.join(folder,id+'.wm'));}catch{folder=record?.recoveryRoot||folder;}let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:record.path}:{} )},receipt=state.pendingCommit;
+ async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));let folder=this.recoveryRoot;try{await fs.access(path.join(folder,id+'.wm'));}catch{folder=record?.recoveryRoot||folder;}let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:record.path}:{} )},receipt=state.pendingCommit;
   if(receipt?.path&&recovered.path&&keyPath(receipt.path)===keyPath(recovered.path)&&/^[a-f0-9]{64}$/.test(receipt.revision)){
    try{const committed=await archiveCodec.readCommitted(receipt.path,receipt.revision);if(committed){const clean={...recovered,...committed,id,path:recovered.path,revision:receipt.revision,dirty:false};delete clean.pendingCommit;return clean;}}catch{}
   }
@@ -146,6 +148,27 @@ class NotesStore {
  async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
  async recover() { const session=await this.session();if(!session)return null; const index=await this.readIndex(),tabs=[];for(const t of session.tabs){if(index.records[t.id]?.deleted)continue;try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
  async deleteDraft(id) {return this.transaction(async index=>{const record=index.records[id];if(!record||record.deleted)throw Error('This draft is no longer available.');if(record.path)throw Error('Use Move to Trash for a saved Notepad.');const item={id:randomUUID(),kind:'draft',noteId:id,path:null,name:record.title,deletedAt:new Date().toISOString(),recoveryRoot:record.recoveryRoot||this.recoveryRoot};item.saved=path.join(this.root,'deleted',item.id);await fs.mkdir(item.saved,{recursive:true});for(const ext of ['.wm','.json'])await fs.copyFile(path.join(item.recoveryRoot,id+ext),path.join(item.saved,id+ext));index.deleted.push(item);record.deleted=item.id;return item.id;});}
+ async purgeDraft(id) {
+  if(typeof id!=='string'||!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');
+  // Commit a content-free tombstone before removing files so a late autosave cannot resurrect the draft.
+  const cleanup=await this.transaction(index=>{
+   const record=index.records[id];
+   if(record?.path)throw Error('Use Move to Trash for a saved Notepad.');
+   if(record?.deleted&&record.deleted!==PERMANENT)throw Error('This draft is no longer available.');
+   const roots=record?.purge?.roots||[...new Set([this.recoveryRoot,record?.recoveryRoot].filter(Boolean))];
+   const versions=record?.purge?.versions||(record?.versions||[]).map(({id,storage})=>({id,storage}));
+   index.records[id]={id,path:null,deleted:PERMANENT,purge:{roots,versions}};
+   return index.records[id].purge;
+  });
+  for(const root of cleanup.roots)for(const ext of ['.wm','.json'])await fs.rm(path.join(root,id+ext),{force:true});
+  for(const version of cleanup.versions){
+   if(!/^[\w-]{1,80}$/.test(version.id))continue;
+   const ext=version.storage==='snapshot-v1'?'.snapshot.json':'.wm';
+   await fs.rm(path.join(this.root,'versions',version.id+ext),{force:true});
+  }
+  await this.transaction(index=>{const record=index.records[id];if(record?.deleted===PERMANENT)delete record.purge;});
+  return true;
+ }
  async version(doc, label='Saved') {
   if(!doc.id)return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
   return this.queueVersion(doc.id,label,async options=>{canonical ||=await require('./markdown-files.cjs').canonicalAsync(captured);return archiveCodec.publishVersion(canonical,options);});
@@ -159,7 +182,7 @@ class NotesStore {
  async queueVersion(noteId,label,publishVersion) {
   // Keep calls for one note ordered, without holding the whole-library lock during hashing and asset I/O.
   const run=async()=>{
-   const record=(await this.readIndex()).records[noteId];if(!record)return;const last=(record.versions||[]).at(-1);
+   const record=(await this.readIndex()).records[noteId];if(!record||record.deleted===PERMANENT)return;const last=(record.versions||[]).at(-1);
    if(last?.storage==='snapshot-v1'&&last.objectCount&&this.snapshotObjects.size===0){
     // This is an optimization hint only; publication still validates objects before committing a reference.
     try{const info=await archiveCodec.readSnapshot(this.root,last.id,{referencesOnly:true});for(const hash of info.knownHashes){this.snapshotObjects.set(hash,null);while(this.snapshotObjects.size>2048)this.snapshotObjects.delete(this.snapshotObjects.keys().next().value);}}catch{}
@@ -171,11 +194,13 @@ class NotesStore {
    }
    const matches=entry=>entry&&(entry.hash===prepared.contentHash||(verifiedLegacyID===entry.id&&prepared.legacyHash&&entry.hash===prepared.legacyHash));
    if(prepared.unchanged){
-    const needed=await this.transaction(index=>{const current=index.records[noteId];return !!current&&!matches((current.versions||[]).at(-1));});
+    const needed=await this.transaction(index=>{const current=index.records[noteId];return !!current&&current.deleted!==PERMANENT&&!matches((current.versions||[]).at(-1));});
     if(!needed)return;const legacyHash=prepared.legacyHash;prepared=await publish({});prepared.legacyHash=legacyHash;
    }
    for(const hash of prepared.objectHashes){this.snapshotObjects.set(hash,null);while(this.snapshotObjects.size>2048)this.snapshotObjects.delete(this.snapshotObjects.keys().next().value);}
-   return this.transaction(index=>{const r=index.records[noteId];if(!r)return;const history=r.versions||[];if(matches(history.at(-1)))return;const created=new Date().toISOString();r.versions=history.concat({id,created,label,hash:prepared.contentHash,storage:'snapshot-v1',objectCount:prepared.objectCount});return id;});
+   const installed=await this.transaction(index=>{const r=index.records[noteId];if(!r)return;if(r.deleted===PERMANENT)return false;const history=r.versions||[];if(matches(history.at(-1)))return;const created=new Date().toISOString();r.versions=history.concat({id,created,label,hash:prepared.contentHash,storage:'snapshot-v1',objectCount:prepared.objectCount});return id;});
+   if(installed===false)await fs.rm(require('./snapshot-store.cjs').manifestFile(this.root,id),{force:true});
+   return installed||undefined;
   };
   const next=(this.versionPending.get(noteId)||Promise.resolve()).catch(()=>{}).then(run);this.versionPending.set(noteId,next);
   try{return await next;}finally{if(this.versionPending.get(noteId)===next)this.versionPending.delete(noteId);}

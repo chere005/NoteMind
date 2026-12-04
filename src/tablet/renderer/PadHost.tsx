@@ -16,7 +16,7 @@ const FRAME='notemind-pen-display'
  * `onSeparateDisplay`: whether the Wacom display is a screen of its own the drawing can have a window on (an extended desktop, the
  * pen display window enabled). Mirrored, or with no display, it is not, and the drawing has no Wacom window to take the shape of.
  */
-export function PadHost({children,onDisplaySize,onSeparateDisplay}:{children:ReactNode;onDisplaySize?:(size:DrawingDisplay)=>void;onSeparateDisplay?:(separate:boolean)=>void}){
+export function PadHost({children,onDisplaySize,onSeparateDisplay,onDrawingContextMenu}:{children:ReactNode;onDisplaySize?:(size:DrawingDisplay)=>void;onSeparateDisplay?:(separate:boolean)=>void;onDrawingContextMenu?:React.MouseEventHandler<HTMLDivElement>}){
  const [state,setState]=useState<PadState|null>(null),[target,setTarget]=useState<HTMLElement|null>(null),[frame,setFrame]=useState('')
  const [chromeRoot,setChromeRoot]=useState<HTMLDivElement|null>(null),orientation=useOrientation(),follow=usePadChromeOrientation()
  const [overlay,setOverlay]=useState<HTMLElement|null>(null)
@@ -70,7 +70,7 @@ export function PadHost({children,onDisplaySize,onSeparateDisplay}:{children:Rea
   }catch(error){console.error('Could not open the pen display',error);if(pad&&!pad.closed)pad.close();setTarget(null)}
  },[state?.available,state?.enabled,state?.owned])
  return <PaneChromeContext.Provider value={chrome}>
-  {target&&<div ref={setChromeRoot} className={'pad-placeholder tablet-pane camera'+(viewport?.document?' doc-pane':'')}>
+  {target&&<div ref={setChromeRoot} className={'pad-placeholder tablet-pane camera'+(viewport?.document?' doc-pane':'')} onContextMenuCapture={onDrawingContextMenu}>
    <div className="pane-chrome-slot" data-pane-slot="tabs"/>
    <div className="pane-chrome-slot" data-pane-slot="pen"/>
    <div className="pane-chrome-slot" data-pane-slot="header"/>

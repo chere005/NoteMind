@@ -47,14 +47,22 @@ function drawingClipboard({clipboard, ClipboardItem, nativeImage}) {
 				checkImage(bytes);
 				return {image: 'data:' + type + ';base64,' + bytes.toString('base64')};
 			}
-			return null;
+			return readNativeImage();
 		}
 		const ink = readClipboardInk(clipboard.readHTML());
 		if (ink?.strokes.length) return {ink};
-		const image = clipboard.readImage();
-		if (image.isEmpty()) return null;
-		checkImage(image.toPNG());
-		return {image: image.toDataURL()};
+		return readNativeImage();
+	}
+
+	function readNativeImage() {
+		const image = clipboard.readImage?.();
+		if (!image || image.isEmpty()) return null;
+		const size = image.getSize?.();
+		if (size && size.width * size.height > MAX_IMAGE_PIXELS) throw Error('The clipboard picture exceeds the 16 Mi pixel image limit.');
+		const bytes = image.toPNG();
+		if (bytes.length > 32 * 1024 * 1024) throw Error('The pasted picture is too large.');
+		checkImage(bytes);
+		return {image: 'data:image/png;base64,' + bytes.toString('base64')};
 	}
 	return {copy, read};
 }

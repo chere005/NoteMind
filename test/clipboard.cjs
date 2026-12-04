@@ -1,5 +1,5 @@
-const {app}=require('electron'),fs=require('node:fs'),path=require('node:path');
-const root=path.resolve('test-results/clipboard-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
+const {app,ipcMain,Menu,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve('test-results/clipboard-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;process.env.NOTEMIND_TEST_NO_PAD='1';app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;
@@ -35,6 +35,36 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   check(['Cut','Copy','Paste','Select All','Text Style','Bold'].every(l=>labels.includes(l))&&!labels.includes('Insert Table'),'The Markdown pane has a context menu too');
   check(await js(()=>typeof window.notemind.spell.misspelled==='function'&&typeof window.notemind.editNative==='function'&&typeof window.notemind.pathForFile==='function'),'The spelling, native edit and dropped-file hooks are available');
   fs.writeFileSync(path.join(root,'clipboard.png'),(await w.webContents.capturePage()).toPNG());
+  let drawingReads=0;const nativePastes=[];
+  ipcMain.removeHandler('read-drawing-clipboard');
+  ipcMain.handle('read-drawing-clipboard',()=>{drawingReads++;return {image:'data:image/png;base64,'+png};});
+  ipcMain.removeHandler('edit-native');
+  ipcMain.handle('edit-native',(_,action,fromPad)=>{nativePastes.push({action,fromPad});});
+  const until=async(name,ready)=>{for(let n=0;n<100;n++){if(await ready())return;await pause(40);}throw Error('Timed out waiting for '+name);};
+  const paste=Menu.getApplicationMenu().items.find(item=>item.label==='Edit')?.submenu.items.find(item=>item.label==='Paste');
+  check(paste?.accelerator==='CmdOrCtrl+V','The native Edit menu exposes the regular Paste shortcut');
+  await js(()=>{document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));source.focus();});
+  paste.click(paste,w);
+  await until('native Notepad paste',()=>nativePastes.length===1);
+  check(nativePastes[0].action==='paste'&&drawingReads===0,'The native Paste command still goes to a focused Notepad');
+  await js(()=>document.dispatchEvent(new CustomEvent('notemind-command',{detail:'source:tablet',bubbles:true})));
+  const count=()=>js(()=>document.querySelectorAll('#pane .sheet-tabs [role=tab]').length);
+  await until('the drawing sheet',()=>js(()=>!!document.querySelector('#pane [data-tablet=surface]')?.clientWidth));
+  const original=await count();
+  await js(()=>document.querySelector('#pane [data-tablet=surface]').focus());
+  paste.click(paste,w);
+  await until('the native Paste picture sheet',async()=>await count()===original+1);
+  check(drawingReads===1,'Native Edit Paste opens a drawable clipboard image and keeps the existing drawing');
+  await js(()=>{const sheet=document.querySelector('#pane [data-tablet=surface]');sheet.focus();sheet.dispatchEvent(new KeyboardEvent('keydown',{key:'v',code:'KeyV',metaKey:true,bubbles:true,cancelable:true}));});
+  await until('the shortcut picture sheet',async()=>await count()===original+2);
+  check(drawingReads===2,'The Drawing sheet keyboard shortcut pastes an image in one action');
+  await js(()=>{const sheet=document.querySelector('#pane [data-tablet=surface]'),bounds=sheet.getBoundingClientRect();sheet.dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true,clientX:bounds.left+60,clientY:bounds.top+60}));});
+  await until('the Drawing context menu',()=>js(()=>!!document.querySelector('[aria-label="Drawing actions"] [data-menu-label="Paste"]')));
+  try{for(const theme of ['light','dark']){nativeTheme.themeSource=theme;await pause(160);fs.writeFileSync(path.join(root,'drawing-paste-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());}}
+  finally{nativeTheme.themeSource='system';}
+  await js(()=>document.querySelector('[aria-label="Drawing actions"] [data-menu-label="Paste"]').click());
+  await until('the right-click picture sheet',async()=>await count()===original+3);
+  check(drawingReads===3&&await js(()=>document.querySelector('#pane .sheet-tabs [aria-selected=true] .name')?.textContent==='Image'),'Drawing right-click Paste selects the new drawable image sheet');
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({html:rich.innerHTML.slice(0,800),text:currentText(),source:source.value})).catch(()=>null);}
  fs.writeFileSync('test-results/clipboard.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);

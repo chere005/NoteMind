@@ -87,6 +87,9 @@ test('native clipboard writes image and editable ink atomically, preferring ink 
 	assert.equal((await api.read()).image, 'data:image/png;base64,' + png.toString('base64'));
 	items = [new ClipboardItem({'text/plain':'text'})];
 	assert.equal(await api.read(), null);
+	items = [new ClipboardItem({'image/tiff':new Blob([png], {type:'image/tiff'})})];
+	clipboard.readImage = () => ({isEmpty:() => false, getSize:() => ({width:800,height:600}), toPNG:() => png});
+	assert.equal((await api.read()).image, 'data:image/png;base64,' + png.toString('base64'));
 });
 
 test('close prompts follow the Wacom close button and fall back when the pen window has closed', async () => {

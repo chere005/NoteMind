@@ -144,6 +144,15 @@ app.on('browser-window-created', (_, window) => {
       await JS(() => {
         window.fixtureAlerts = [];
         window.alert = message => window.fixtureAlerts.push(String(message));
+        window.fixturePointers = [];
+        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+          window.addEventListener(type, event => {
+            if (!(event.target instanceof Element) || !event.target.closest('#rich,#pane')) return;
+            window.fixturePointers.push([event.type, event.pointerType, event.buttons, event.target.tagName,
+              event.target.getAttribute('data-tablet') || event.target.className]);
+            if (window.fixturePointers.length > 24) window.fixturePointers.shift();
+          }, true);
+        }
         if (!$('pane').hidden) $('paneToggle').click();
       });
       await open(noteFile);
@@ -227,9 +236,19 @@ app.on('browser-window-created', (_, window) => {
         fs.readFileSync(otherFile).equals(otherBytes) && await JS(file => doc.path === file, otherFile),
         'Save to Original updates the same cell even with another Notepad active');
 
-      await open(noteFile);
-      check(await JS(selector => document.querySelectorAll(selector).length === 1, pane),
-        'the original Notepad retains a single cell after both Wacom saves');
+      await until('the original tab to accept the save receipt', () => JS(file => {
+        const owner = tabs.find(tab => tab.doc.path === file);
+        return owner && !owner.dirty && !owner.saveError;
+      }, noteFile));
+      await JS(file => {
+        const control = [...$('documentTabs').querySelectorAll('[role=tab]')].find(tab => tab.title === file);
+        if (!control) throw Error('The original Notepad tab is missing.');
+        control.click();
+      }, noteFile);
+      await until('the original Notepad tab to activate', () => JS(file => doc.path === file, noteFile));
+      check(await JS((selector, name) => document.querySelectorAll(selector).length === 1 &&
+        document.querySelector(selector + ' img')?.dataset.asset === name, pane, explicitSave.name),
+        'the original Notepad displays its single updated cell after both Wacom saves');
       check(await JS(() => window.fixtureAlerts.length === 0), 'drawing and saving show no error dialog');
       await capture('docked-wacom');
       report.ok = true;
@@ -242,6 +261,12 @@ app.on('browser-window-created', (_, window) => {
         sheet: document.querySelector('#pane [role=tab][aria-selected=true] .name')?.textContent,
         paneHidden: $('pane').hidden,
         alerts: window.fixtureAlerts,
+        notes: tabs.map(tab => ({title: tab.doc.title, dirty: tab.dirty, active: tab === activeTab, saveError: tab.saveError})),
+        pointers: window.fixturePointers,
+        docked: [...document.querySelectorAll('#rich [data-docked-drawing]')].map(pane => ({
+          preview: pane.dataset.graphicsPane,
+          surface: pane.querySelector('[data-docked-surface]')?.getBoundingClientRect().toJSON(),
+        })),
       })).catch(() => null);
       fs.writeFileSync(path.join(root, 'failed.png'), (await window.webContents.capturePage()).toPNG());
     }

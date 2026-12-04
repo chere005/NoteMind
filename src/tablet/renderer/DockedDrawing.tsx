@@ -58,6 +58,11 @@ function picturePane(target: Element | null) {
   return target?.closest<HTMLElement>(PANE) ?? null;
 }
 
+function reachesSurface(session: Session, target: EventTarget | null) {
+  const surface = target instanceof Element && target.closest('[data-docked-surface]');
+  return !!surface && session.overlay.contains(surface);
+}
+
 function insidePicture(image: HTMLImageElement, event: PointerEvent) {
   const bounds = image.getBoundingClientRect();
   const margin = Math.min(10, bounds.width / 4, bounds.height / 4);
@@ -198,9 +203,21 @@ export function DockedDrawing({colour, width}: {colour: string; width: number}) 
   }
 
   useLayoutEffect(() => {
-    if (!mounted?.surface || mounted.closed) return;
-    mounted.ready = true;
-    for (const event of mounted.pending.splice(0)) mounted.surface.acceptPointer(event);
+    if (!mounted) return;
+    let frame: number | undefined;
+    const replay = () => {
+      if (mounted.closed || !mounted.overlay.isConnected) return;
+      const bounds = mounted.overlay.querySelector('[data-docked-surface]')?.getBoundingClientRect();
+      // The sheet measures its host before it applies the measured width and height to the input element.
+      if (!mounted.surface || !bounds?.width || !bounds.height) {
+        frame = requestAnimationFrame(replay);
+        return;
+      }
+      mounted.ready = true;
+      for (const event of mounted.pending.splice(0)) mounted.surface.acceptPointer(event);
+    };
+    replay();
+    return () => {if (frame !== undefined) cancelAnimationFrame(frame);};
   }, [mounted]);
 
   useEffect(() => {
@@ -244,8 +261,12 @@ export function DockedDrawing({colour, width}: {colour: string; width: number}) 
       if (session && pane !== session.pane) { void finish(session); }
       const drawing = pane && active.current?.pane === pane ? active.current : null;
       if (target?.closest('button') || !pane || !editor.contains(pane)) return;
-      if (drawing?.ready && drawing.overlay.contains(target)) {
+      if (drawing?.ready && reachesSurface(drawing, target)) {
         drawing.pointer = event.pointerId;
+        if (!reachesSurface(drawing, event.target)) {
+          event.preventDefault();event.stopPropagation();
+          drawing.surface?.acceptPointer(event);
+        }
         return;
       }
       const image = target?.closest<HTMLImageElement>('img[data-asset]');
@@ -263,7 +284,10 @@ export function DockedDrawing({colour, width}: {colour: string; width: number}) 
       if (!session.ready) {
         if (session.pending.length < 4096 || ended) session.pending.push(event);
         event.preventDefault();event.stopPropagation();
-      } else if (event.target === editor) session.surface?.acceptPointer(event);
+      } else {
+        // The opening contact can remain captured by the preview until its replacement sheet takes the pointer.
+        if (!reachesSurface(session, event.target)) session.surface?.acceptPointer(event);
+      }
       if (ended && session.ready) queueMicrotask(() => {void save(session).catch(report);});
     };
     const key = (event: KeyboardEvent) => {

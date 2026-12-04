@@ -53,6 +53,35 @@ test('deleted drafts preserve content and cannot return through recovery or stal
   const item=await store.captureDeleted(file);await fs.unlink(file);await store.finishDeleted(item);await assert.rejects(()=>store.draft(saved),/Recently Deleted/);
  }finally{await fs.rm(root,{recursive:true,force:true});}
 });
+test('permanent draft deletion removes recovery and version files and blocks pending stale saves',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-purge-draft-'));
+ const store=new NotesStore(path.join(root,'library')),other=new NotesStore(store.root,path.join(root,'another-workspace'));
+ const draft=await store.draft({text:'Disposable permanent-delete fixture',assets:{},dirty:true});
+ const version=await store.version(draft,'Fixture version');
+ await store.session({tabs:[{id:draft.id,visual:true}],active:draft.id});
+ const recovery=path.join(store.recoveryRoot,draft.id+'.wm'),unlink=fs.rm;
+ let reached,release;
+ const cleanup=new Promise(resolve=>reached=resolve),gate=new Promise(resolve=>release=resolve);
+ t.after(async()=>{release();await unlink(root,{recursive:true,force:true});});
+ t.mock.method(fs,'rm',async(file,options)=>{if(file===recovery){reached();await gate;}return unlink(file,options);});
+ const deleting=other.purgeDraft(draft.id);
+ await cleanup;
+ try{await assert.rejects(()=>store.draft(draft),/permanently deleted/);}finally{release();}
+ assert.equal(await deleting,true);
+ assert.equal((await store.recover()).tabs.length,0);
+ assert.equal((await other.list()).length,0);
+ assert.equal((await other.deleted()).length,0);
+ assert.deepEqual((await other.readIndex()).records[draft.id],{id:draft.id,path:null,deleted:'permanently-deleted'});
+ await assert.rejects(()=>store.loadDraft(draft.id),/permanently deleted/);
+ for(const file of [recovery,path.join(store.recoveryRoot,draft.id+'.json'),path.join(store.root,'versions',version+'.snapshot.json')]){
+  await assert.rejects(()=>fs.access(file),{code:'ENOENT'});
+ }
+ const savedFile=path.join(root,'Saved.nm'),bytes=format.encode({text:'Already on disk',assets:{}});
+ await fs.writeFile(savedFile,bytes);
+ const saved=await store.register({path:savedFile,text:'Already on disk',assets:{}});
+ await assert.rejects(()=>store.purgeDraft(saved.id),/Move to Trash/);
+ assert.deepEqual(await fs.readFile(savedFile),bytes);
+});
 test('concurrent library instances preserve updates and copies get distinct identities',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-concurrent-')),a=new NotesStore(root),b=new NotesStore(root);await Promise.all(Array.from({length:12},(_,i)=>(i%2?a:b).register({text:'Note '+i,assets:{}})));assert.equal((await a.list({})).length,12);
  const p=path.join(root,'original.wm'),q=path.join(root,'copy.wm');await fs.writeFile(p,'one');await fs.writeFile(q,'two');const one=await a.register({path:p,text:'one',assets:{}}),two=await b.register({...one,path:q});assert.notEqual(one.id,two.id);await a.rename(p,path.join(root,'moved.wm'));assert.equal((await a.record(one.id)).path,path.join(root,'moved.wm'));

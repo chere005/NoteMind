@@ -16,6 +16,7 @@ import {cameraSnapshot} from './camera-persistence.js';
 import {PDFReferenceWorkspace} from './tablet/renderer/PDFReferenceWorkspace';
 import {PadHost} from './tablet/renderer/PadHost';
 import {DrawingStage} from './tablet/renderer/DrawingStage';
+import {elementPoint, menuRoot} from './tablet/renderer/padCoordinates';
 import {DockedDrawing} from './tablet/renderer/DockedDrawing';
 import {DEFAULT_WACOM_SIZE,type DrawingDisplay} from './tablet/shared/layout';
 import {PaneChrome} from './tablet/renderer/PaneChrome';
@@ -249,15 +250,43 @@ function App(){
 		}
 	}catch(error){setSaveError('Could not paste: '+error.message);}
  };
+ const drawingPane=useRef<HTMLDivElement|null>(null);
+ const drawingClipboardTarget=target=>source==='tablet'&&!documentId&&!overviewOpen&&
+  !!target?.closest?.('.tablet-pane')&&!target.closest('input,textarea,select,[contenteditable=true]')&&
+  (showing||target.ownerDocument!==document);
  const drawingClipboardKey=event=>{
-	if(event.defaultPrevented||event.isComposing||event.keyCode===229||!showing&&event.target?.ownerDocument===document||overviewOpen||documentId||source!=='tablet')return;
-	if(event.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;
+	if(event.defaultPrevented||event.isComposing||event.keyCode===229||!drawingClipboardTarget(event.target))return;
 	if(!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey)return;
 	const key=event.key.toLowerCase();
 	if(key!=='c'&&key!=='v')return;
 	event.preventDefault();event.stopPropagation();
 	void(key==='c'?copyDrawing():pasteDrawing());
  };
+ const drawingClipboardPaste=event=>{
+  if(event.defaultPrevented||!drawingClipboardTarget(event.target))return;
+  event.preventDefault();void pasteDrawing();
+ };
+ const drawingClipboardMenu=event=>{
+  if(event.defaultPrevented||!drawingClipboardTarget(event.target)||
+    !event.target.closest('.tablet-stage,.pad-mirror-viewport')||event.target.closest('button,[role=menu]'))return;
+  event.preventDefault();
+  const ownerDocument=event.currentTarget.ownerDocument,root=menuRoot(ownerDocument);
+  const point=root===ownerDocument.body?{x:event.clientX,y:event.clientY}:elementPoint(root,event);
+  window.notemindMenu([{label:'Paste',icon:'image',run:pasteDrawing}],point.x,point.y,{ownerDocument,label:'Drawing actions'});
+ };
+ useEffect(()=>{
+  const paste=event=>{
+   const fromPad=event.detail==='pasteFromDrawingDisplay';
+   if(event.detail!=='paste'&&!fromPad)return;
+   event.preventDefault();
+   const owner=fromPad?drawingPane.current?.ownerDocument:document;
+   const target=owner?.activeElement;
+   if(drawingClipboardTarget(target)||fromPad&&target===owner?.body&&drawingClipboardTarget(drawingPane.current))void pasteDrawing();
+   else void window.notemind.editNative('paste',fromPad).catch(error=>setSaveError(error.message));
+  };
+  window.addEventListener('notemind-command',paste);
+  return()=>window.removeEventListener('notemind-command',paste);
+ },[source,documentId,overviewOpen,showing]);
 
 
  const eraseSelection=async()=>{if(!box)return;try{const chosen=page.current,area={...box},captured=captureReadyDrawing(false,chosen),snapshot=captured&&typeof captured.then==='function'?await captured:captured,replacements=new Map();for(let i=0;i<snapshot.strokes.length;i++){const stroke=snapshot.strokes[i];if(graphics.selected(stroke,area))replacements.set(stroke,null);if(i%4096===4095)await graphics.yieldTask();}if(replacements.size)await beginInkMutation(chosen,()=>replacements,{onCommit:()=>{surface.current?.repaint();refresh()}}).done;}catch(error){setSaveError(error.message)}};
@@ -393,7 +422,7 @@ function App(){
    {drawingZoomLevels.map(level=><option key={level} value={level}>{level}%</option>)}
   </select>
  </div></PaneChrome>;
- return <PadHost onDisplaySize={setDrawingDisplay} onSeparateDisplay={setWacomScreen}><div className="tablet-pane camera" onKeyDown={drawingClipboardKey} onPaste={event=>{if(event.defaultPrevented||source!=='tablet'||documentId||overviewOpen||event.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;event.preventDefault();void pasteDrawing();}}><DockedDrawing colour={colour} width={width}/><ShellChrome source={source} onResetDrawing={drawingTabs&&!overviewOpen?()=>{surface.current?.fitView();setMatchWacom(true);}:undefined}/><PaneChrome slot="tabs">{(mirror,onPad)=><div className="sheet-tabs" role="toolbar" aria-label="Capture pane" data-sheets={documentId?"documents":drawingTabs?"drawing":""}><span id="video-options"><VideoControl source={source} visible={showing} documentActive={!!documentId} documentId={documentId} openDocuments={documents} onDocument={setDocumentId}/></span><div className="sheet-scroll" role="tablist" aria-label={documentId?"Documents":"Sheets and camera pages"} onWheel={e=>{e.currentTarget.scrollLeft+=e.deltaY;}}><div id="camera-tabs" hidden={!!documentId||source!=='camera'} ref={mirror?setMirrorCameraTabs:setCameraTabs}/>{!documentId&&source==='tablet'&&sheets.map((sheet,i)=><SheetTab key={sheet.pageId} name={sheet.name} dirty={(!!sheet.file||!!sheet.page.strokes.length||!!sheet.page.backdrop||!!sheet.strokeCount||hasPendingInkMutations(sheet.page))&&sheet.saved!==sheetSignature(sheet)} selected={!documentId&&source==='tablet'&&active===i} onSelect={()=>{const index=liveSheets.current.findIndex(item=>item.page===sheet.page);if(index<0)return;surface.current?.flush?.();page.current=sheet.page;setDocumentId(null);setSource('tablet');setActive(index);setBox(null);if(sheet.loaded===false)void ensureSheetReady(sheet.page).catch(error=>setSaveError(error.message));}} onRename={name=>{void renameSheet(sheet.page,name).catch(()=>{})}} onClose={sheets.length>1?event=>closeSheet(sheet.page,event?.currentTarget?.ownerDocument!==document):undefined} onDragStart={e=>e.dataTransfer.setData('application/x-notemind-sheet',sheet.pageId)} onDrop={e=>{const id=e.dataTransfer.getData('application/x-notemind-sheet'),before=liveSheets.current,from=before.findIndex(item=>item.pageId===id),to=before.findIndex(item=>item.page===sheet.page);if(from<0||to<0||from===to)return;const selected=page.current,next=[...before];next.splice(to,0,...next.splice(from,1));setSheets(next);setActive(next.findIndex(item=>item.page===selected));}}/>)}{documentId&&documents.map(d=><div key={d.key||d.path} role="tab" tabIndex={documentId===(d.key||d.path)?0:-1} aria-selected={documentId===(d.key||d.path)} data-doc-tab={d.path} data-doc-path={d.path} className={'sheet-tab doc'+(documentId===(d.key||d.path)?' on':'')} title={d.path} onKeyDown={event=>captureTabKey(event,()=>setDocumentId(d.key||d.path))} onClick={()=>setDocumentId(d.key||d.path)} onMouseDown={e=>{if(e.button===1)e.preventDefault()}} onAuxClick={e=>{if(e.button===1){e.preventDefault();closeDocument(d.key||d.path)}}}><Icon name="doc" size={12}/><span className="name">{d.name}</span><button tabIndex={documentId===(d.key||d.path)?0:-1} className="sheet-close" data-doc-close={d.path} aria-label={'Close '+d.name} title="Close this document" onClick={e=>{e.stopPropagation();closeDocument(d.key||d.path)}}><Icon name="close" size={10}/></button></div>)}</div>{drawingTabs&&addPage}
+ return <PadHost onDisplaySize={setDrawingDisplay} onSeparateDisplay={setWacomScreen} onDrawingContextMenu={drawingClipboardMenu}><div ref={drawingPane} className="tablet-pane camera" onKeyDown={drawingClipboardKey} onPaste={drawingClipboardPaste} onContextMenuCapture={drawingClipboardMenu}><DockedDrawing colour={colour} width={width}/><ShellChrome source={source} onResetDrawing={drawingTabs&&!overviewOpen?()=>{surface.current?.fitView();setMatchWacom(true);}:undefined}/><PaneChrome slot="tabs">{(mirror,onPad)=><div className="sheet-tabs" role="toolbar" aria-label="Capture pane" data-sheets={documentId?"documents":drawingTabs?"drawing":""}><span id="video-options"><VideoControl source={source} visible={showing} documentActive={!!documentId} documentId={documentId} openDocuments={documents} onDocument={setDocumentId}/></span><div className="sheet-scroll" role="tablist" aria-label={documentId?"Documents":"Sheets and camera pages"} onWheel={e=>{e.currentTarget.scrollLeft+=e.deltaY;}}><div id="camera-tabs" hidden={!!documentId||source!=='camera'} ref={mirror?setMirrorCameraTabs:setCameraTabs}/>{!documentId&&source==='tablet'&&sheets.map((sheet,i)=><SheetTab key={sheet.pageId} name={sheet.name} dirty={(!!sheet.file||!!sheet.page.strokes.length||!!sheet.page.backdrop||!!sheet.strokeCount||hasPendingInkMutations(sheet.page))&&sheet.saved!==sheetSignature(sheet)} selected={!documentId&&source==='tablet'&&active===i} onSelect={()=>{const index=liveSheets.current.findIndex(item=>item.page===sheet.page);if(index<0)return;surface.current?.flush?.();page.current=sheet.page;setDocumentId(null);setSource('tablet');setActive(index);setBox(null);if(sheet.loaded===false)void ensureSheetReady(sheet.page).catch(error=>setSaveError(error.message));}} onRename={name=>{void renameSheet(sheet.page,name).catch(()=>{})}} onClose={sheets.length>1?event=>closeSheet(sheet.page,event?.currentTarget?.ownerDocument!==document):undefined} onDragStart={e=>e.dataTransfer.setData('application/x-notemind-sheet',sheet.pageId)} onDrop={e=>{const id=e.dataTransfer.getData('application/x-notemind-sheet'),before=liveSheets.current,from=before.findIndex(item=>item.pageId===id),to=before.findIndex(item=>item.page===sheet.page);if(from<0||to<0||from===to)return;const selected=page.current,next=[...before];next.splice(to,0,...next.splice(from,1));setSheets(next);setActive(next.findIndex(item=>item.page===selected));}}/>)}{documentId&&documents.map(d=><div key={d.key||d.path} role="tab" tabIndex={documentId===(d.key||d.path)?0:-1} aria-selected={documentId===(d.key||d.path)} data-doc-tab={d.path} data-doc-path={d.path} className={'sheet-tab doc'+(documentId===(d.key||d.path)?' on':'')} title={d.path} onKeyDown={event=>captureTabKey(event,()=>setDocumentId(d.key||d.path))} onClick={()=>setDocumentId(d.key||d.path)} onMouseDown={e=>{if(e.button===1)e.preventDefault()}} onAuxClick={e=>{if(e.button===1){e.preventDefault();closeDocument(d.key||d.path)}}}><Icon name="doc" size={12}/><span className="name">{d.name}</span><button tabIndex={documentId===(d.key||d.path)?0:-1} className="sheet-close" data-doc-close={d.path} aria-label={'Close '+d.name} title="Close this document" onClick={e=>{e.stopPropagation();closeDocument(d.key||d.path)}}><Icon name="close" size={10}/></button></div>)}</div>{drawingTabs&&addPage}
   <button hidden={!!documentId||source==='off'} type="button" className="bar-btn" aria-label="Page overview" data-page-overview-toggle="" title="Browse and reorder pages" aria-pressed={overviewOpen} onClick={event=>void toggleOverview(event.currentTarget.ownerDocument)}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" fill="none" stroke="currentColor" strokeWidth="1.2"/></svg></button>{!drawingTabs&&addPage}{tabletFiles&&<TabletOptions
     files={tabletFiles}
     canClear={canClearDrawing} onClear={clearDrawing}

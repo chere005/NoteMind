@@ -12,5 +12,5 @@ test('closing the last window goes back to the Welcome screen and Quit still qui
   assert.ok(result, 'the check wrote no report: ' + (run.stderr || run.error || '').toString().slice(0, 600));
   assert.equal(result.ok, true, result.error);
   assert.equal(run.status, 0);
-  assert.equal(result.checks.length, 6);
+  assert.equal(result.checks.length, 9);
 });
