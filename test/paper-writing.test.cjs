@@ -44,3 +44,50 @@ test('blank paper returns no writing so the worker can leave the original untouc
  assert.equal(result.writingPixels,0);
  assert.equal(result.pixels.some((value,index)=>index%4===3&&value!==0),false);
 });
+
+test('background cleanup is monotonic and keeps the established Tablet midpoint',()=>{
+ const {pixels,width,height}=page(),run=backgroundCleanup=>paperWriting(pixels,width,height,'#1c1c1e',{backgroundCleanup});
+ const low=run(0),middle=run(50),high=run(100),alpha=({pixels},x,y)=>pixels[(y*width+x)*4+3];
+ assert.ok(low.writingPixels>middle.writingPixels&&middle.writingPixels>high.writingPixels);
+ assert.ok(alpha(low,133,50)>0,'low cleanup preserves faint marks');
+ assert.equal(alpha(middle,133,50),0,'the midpoint removes show-through');
+ assert.ok(alpha(middle,56,50)>0,'the midpoint retains the pencil mark');
+ assert.equal(alpha(high,56,50),0,'high cleanup removes the faint pencil mark');
+ assert.ok(alpha(high,33,50)>220,'strong writing stays opaque');
+ assert.deepEqual(middle,paperWriting(pixels,width,height,'#1c1c1e'));
+});
+
+test('text lightness adjusts the output shade independently of the writing mask',()=>{
+ const {pixels,width,height}=page(),run=textLightness=>paperWriting(pixels,width,height,'#f2f2f7',{textLightness});
+ const dark=run(0),mid=run(50),light=run(100),stroke=(50*width+33)*4;
+ assert.deepEqual([...dark.pixels.slice(stroke,stroke+3)],[0,0,0]);
+ assert.deepEqual([...mid.pixels.slice(stroke,stroke+3)],[128,128,128]);
+ assert.deepEqual([...light.pixels.slice(stroke,stroke+3)],[255,255,255]);
+ assert.equal(dark.writingPixels,light.writingPixels);
+ assert.deepEqual(dark.pixels.filter((_value,index)=>index%4===3),light.pixels.filter((_value,index)=>index%4===3));
+ assert.throws(()=>run(101),/between 0 and 100/);
+ assert.throws(()=>paperWriting(pixels,width,height,'#1c1c1e',{backgroundCleanup:NaN}),/between 0 and 100/);
+});
+
+test('the cleanup worker flattens onto the selected paper palette only when requested',async()=>{
+ const vm=require('node:vm'),entry=path.join(__dirname,'../src/paper-clean-worker.ts');
+ const code=esbuild.buildSync({entryPoints:[entry],bundle:true,platform:'browser',format:'iife',write:false,logLevel:'silent'}).outputFiles[0].text;
+ const {pixels,width,height}=page(),answers=[],fills=[],self={postMessage:value=>answers.push(value)};
+ class Canvas {
+  getContext(){return{
+   drawImage(){},getImageData:()=>({data:pixels}),putImageData(){},
+   fillRect(x,y,w,h){fills.push([this.globalCompositeOperation,this.fillStyle,x,y,w,h]);}
+  };}
+  async convertToBlob(){return new Blob(['png'],{type:'image/png'});}
+ }
+ vm.runInNewContext(code,{self,OffscreenCanvas:Canvas,ImageData:class{}});
+ const colors={white:'#ffffff',cream:'#f7f0dc',dark:'#1e2025'};
+ for(const [id,[paperColour,fill]] of Object.entries(colors).entries()){
+  await self.onmessage({data:{id:2*id+1,bitmap:{width,height,close(){}},paperColour}});
+  assert.equal(fills.length,id);
+  await self.onmessage({data:{id:2*id+2,bitmap:{width,height,close(){}},paperColour,flattenPaper:true}});
+  assert.deepEqual(fills.at(-1),['destination-over',fill,0,0,width,height]);
+  assert.equal(answers.at(-1).writingPixels,answers.at(-2).writingPixels);
+  assert.ok(answers.at(-1).writingPixels>0);
+ }
+});
