@@ -14,5 +14,5 @@ test('a click between a picture and a heading or other non-Body block opens a Bo
   assert.equal(result.ok, true, result.error);
   assert.equal(run.status, 0);
   assert.ok(result.checks.length >= 60, 'every step ran: ' + result.checks.length);
-  assert.equal(result.pictures.length, 4);
+  assert.equal(result.pictures.length, 6);
 });

@@ -478,6 +478,36 @@ const validName = name => typeof name === 'string' && name.trim() === name && na
 
 ipcMain.handle('create-folder', (_, parent, name) => fileOperationRequests.run(async()=>{ if (!validName(name)) throw Error('Choose a valid folder name.'); const target = path.join(parent, name); return fileActions.create(target); }));
 
+const projectContainsPath=(file,folder)=>{
+ const relative=path.relative(keyPath(folder),keyPath(file));
+ return relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
+};
+const projectFilesAndFolders=project=>({folders:project.folders,files:project.files||[],excluded:project.excluded||[]});
+async function projectContentFolder(project){
+ if(project.readOnly)throw Error('This project uses a newer format and is read only.');
+ if(project.file)return path.dirname(project.file);
+ if(project.id!=='default')throw Error('Open the project before adding files to it.');
+ const folder=process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_HOME?path.join(projectHome,'NoteMind'):notesFolder;
+ await fs.mkdir(folder,{recursive:true});
+ return folder;
+}
+ipcMain.handle('create-project-section',(_,projectId,name)=>fileOperationRequests.run(async()=>{
+ if(!validName(name))throw Error('Choose a valid folder name.');
+ const project=(await projectService.registry.list()).find(item=>item.id===projectId);
+ if(!project)throw Error('Open the project before adding a section to it.');
+ return fileActions.create(path.join(await projectContentFolder(project),name),projectFilesAndFolders(project));
+}));
+ipcMain.handle('copy-project-notepad',(_,source,fromId,toId,folder)=>fileOperationRequests.run(async()=>{
+ if(typeof source!=='string'||!path.isAbsolute(source)||!/\.nm$/i.test(source)||fromId===toId)throw Error('Choose a NoteMind file from another project.');
+ const projects=await projectService.registry.list(),from=projects.find(item=>item.id===fromId),to=projects.find(item=>item.id===toId);
+ const contains=(project,file)=>project.folders.some(root=>projectContainsPath(file,root))&&!(project.excluded||[]).some(root=>projectContainsPath(file,root));
+ if(!from||!to||!contains(from,source)&&!(from.files||[]).some(file=>keyPath(file)===keyPath(source)))throw Error('The original Notepad no longer belongs to that project.');
+ if(folder&&(typeof folder!=='string'||!path.isAbsolute(folder)||!contains(to,folder)))throw Error('The destination folder no longer belongs to this project.');
+ const destination=folder||await projectContentFolder(to);
+ await settleDocumentWrites(source);
+ return fileActions.copyNotepad(source,destination,folder?null:projectFilesAndFolders(to));
+}));
+
 ipcMain.handle('rename-entry', (_, source, name) => fileOperationRequests.run(async()=>{ if (!validName(name)) throw Error('Choose a valid name.'); const target = path.join(path.dirname(source), name); if (source === target) return target; try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; } await settleDocumentWrites(source);await fileActions.rename(source,target);await notesStore.rename(source,target);notesIPC.send();return target; }));
 
 ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async()=>{ const ext = path.extname(source), stem = path.basename(source, ext); for (let i = 1; i < 10000; i++) { const target = path.join(path.dirname(source), `${stem} copy${i === 1 ? '' : ` ${i}`}${ext}`); try { return await fileActions.duplicate(source,target); } catch (error) { if (error.code !== 'EEXIST') throw error; } } throw Error('Could not find an available name.'); }));

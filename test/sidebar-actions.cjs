@@ -1,9 +1,12 @@
-const {app,dialog,shell,Menu}=require('electron'),fs=require('node:fs'),path=require('node:path');
+const {app,dialog,shell,Menu,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const format=require('../src/notepad-format.cjs');
-const root=path.resolve('test-results/sidebar-actions-'+Date.now()),folder=path.join(root,'Notepads'),linked=path.join(root,'Linked.nm'),extra=path.join(root,'Extra.nm'),destination=path.join(root,'Moved');
+const tagsOnly=process.argv.includes('--tags-only'),reportName=tagsOnly?'sidebar-tags':'sidebar-actions';
+const root=path.resolve('test-results',reportName+'-'+Date.now()),folder=path.join(root,'Notepads'),linked=path.join(root,'Linked.nm'),extra=path.join(root,'Extra.nm'),plain=path.join(root,'Plain.txt'),destination=path.join(root,'Moved');
+const plainBytes=Buffer.from('Café\r\n','latin1');
 for(const dir of [folder,destination,path.join(root,'workspaces'),path.join(root,'Bin')])fs.mkdirSync(dir,{recursive:true});
 for(const file of [linked,extra,path.join(folder,'Inside.nm')])fs.writeFileSync(file,format.encode({text:'# '+path.basename(file),assets:{}}));
-fs.writeFileSync(path.join(root,'workspaces/index.json'),JSON.stringify([{id:'default',name:'Default Workspace',folders:[folder],files:[linked]}]));
+fs.writeFileSync(plain,plainBytes);
+fs.writeFileSync(path.join(root,'workspaces/index.json'),JSON.stringify([{id:'default',name:'Default Workspace',folders:[folder],files:[linked,plain]}]));
 process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 let openPaths=[],saveTo=null,trashCount=0;const revealed=[];
 dialog.showOpenDialog=async()=>({canceled:!openPaths.length,filePaths:openPaths.splice(0)});
@@ -25,15 +28,54 @@ app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',asyn
  const command=async id=>{w.webContents.send('menu:command',id);await pause(100);};
  const options=()=>click('[data-bar=sidebar-menu]');
  const closeDialogs=()=>js(()=>document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close()));
- try{
-  await wait(()=>hasRow(linked));await js(()=>{window.confirm=()=>true;});await js(()=>window.NoteMindNotes.flush());
+ async function verifyFileTags(){
+  await js(file=>{const row=[...document.querySelectorAll('#sidebarTree [data-path]')].find(row=>row.dataset.path===file);row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:60,clientY:180}));},linked);await pause(70);
+  await choose('Tags');
+  const tagChecks=()=>js(()=>[...document.querySelectorAll('.float-menu[aria-label="Tags"] [role=menuitemcheckbox]')].map(button=>[button.dataset.menuLabel,button.getAttribute('aria-checked')==='true']));
+  check(JSON.stringify(await tagChecks())===JSON.stringify([['Priority',false]]),'right-click Tags offers only Priority by default');
+  for(const theme of ['light','dark']){
+   nativeTheme.themeSource=theme;await pause(200);
+   fs.writeFileSync(path.join(root,'sidebar-tags-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());
+  }
+  nativeTheme.themeSource='system';
+  await choose('Priority');await wait(()=>format.decode(fs.readFileSync(linked)).meta.tags?.includes('Priority'));
+  check(await js(file=>!tabs.some(tab=>tab.doc.path===file),linked),'a tag persists on a closed note without opening a tab');
+  await rowMenu({path:linked});await choose('Tags');await choose('Add Tag…');await prompt('Ideas');
+  await wait(()=>js(()=>window.NoteMindLibrary.settings.tagCatalog.includes('Ideas')));
+  await rowMenu({path:linked});await choose('Tags');
+  check(JSON.stringify(await tagChecks())===JSON.stringify([['Priority',true],['Ideas',false]]),'a new tag is available alongside the assigned tag');
+  await choose('Rename Tag in List');
+  await click('.float-menu[aria-label="Rename Tag in List"] [data-menu-label="Priority"]');await prompt('Urgent');
+  await wait(()=>js(()=>window.NoteMindLibrary.settings.tagCatalog.includes('Urgent')));
+  await rowMenu({path:linked});await choose('Tags');
+  check(JSON.stringify(await tagChecks())===JSON.stringify([['Urgent',false],['Ideas',false],['Priority',true]]),'renaming in the list preserves removable tags on existing notes');
+  await choose('Priority');await wait(()=>!format.decode(fs.readFileSync(linked)).meta.tags?.includes('Priority'));
+  await rowMenu({path:plain});await choose('Tags');await choose('Ideas');
+  await wait(()=>js(file=>window.notemind.notes.list({tags:['Ideas']}).then(records=>records.some(record=>record.path===file)),plain));
+  check(fs.readFileSync(plain).equals(plainBytes),'tagging plain text preserves its original encoding and line endings');
+ }
+ async function verifyDraftTags(id){
+  await rowMenu({id});await choose('Tags');await choose('Ideas');
+  await wait(()=>format.decode(fs.readFileSync(path.join(root,'note-recovery',id+'.wm'))).meta.tags.includes('Ideas'));
+  check(await js(id=>doc.id===id&&doc.meta.tags.includes('Ideas')&&doc.meta.tags.includes('work'),id),'assigning a tag to an open draft preserves its existing tags and active tab');
+ }
+ async function run(){
+  await wait(()=>hasRow(linked));await js(()=>{window.confirm=()=>true;window.sidebarTestAlerts=[];window.alert=message=>window.sidebarTestAlerts.push(message);});await js(()=>window.NoteMindNotes.flush());
+  if(tagsOnly){
+   await verifyFileTags();
+   const draft=await js(()=>{addTab({path:null,text:'# Draft writing',assets:{},meta:{tags:['work']}});return doc.id;});
+   await js(()=>window.NoteMindNotes.flush());
+   await verifyDraftTags(draft);
+   return;
+  }
   check(await js(()=>[...document.querySelectorAll('button[aria-label="New Notepad"]')].filter(button=>button.getClientRects().length).length===1),'one visible Notepad creation button serves the sidebar and tabs');
   await click('[data-bar=sidebar-new-menu]');check(JSON.stringify(await labels())===JSON.stringify(['New Notepad','New Section…']),'the split plus owns creation choices');await choose('New Section…');await prompt('Research');await wait(()=>fs.existsSync(path.join(folder,'Research')));check(true,'New Section creates a visible folder in the project');
   await click('[data-bar=sidebar-new]');check(await js(folder=>!doc.path&&doc.initialFolder===folder,folder),'New Notepad targets a folder that the sidebar actually shows');
-  await options();check(!(await labels()).some(label=>/^(New|Open Notepad|Add File|Add Folder)/.test(label)),'Notepads options has no duplicate create or add-file entry');await choose('All Notepads…');check(await js(()=>!!document.querySelector('dialog .notes-records')),'All Notepads opens the working library');await closeDialogs();
+  await options();check(!(await labels()).some(label=>/^(New|Open Notepad|Add File|Add Folder)/.test(label)),'Notepads options has no duplicate create or add-file entry');await choose('All Notepads…');await wait(()=>js(()=>!!document.querySelector('dialog[open] .notes-records')));check(true,'All Notepads opens the working library');await closeDialogs();
   openPaths=[extra];await click('#projectMenu');await choose('Add Files…');await wait(()=>hasRow(extra));check(fs.existsSync(extra),'project Add Files links an existing file without moving it');
-  await rowMenu({path:linked});const fileLabels=await labels();check(['Open','Rename…','Duplicate','Move to Folder…','Tags and Pin…','Show in File Manager','Move to Trash…','Remove from Project'].every(label=>fileLabels.includes(label)),'linked files have the full file menu as well as Remove from Project');
-  await choose('Open');await wait(()=>js(file=>doc.path===file,linked));check(true,'Open activates the linked file');
+  await rowMenu({path:linked});const fileLabels=await labels();check(['Open','Rename…','Duplicate','Move to Folder…','Tags','Notepad Details…','Show in File Manager','Move to Trash…','Remove from Project'].every(label=>fileLabels.includes(label)),'linked files have the full file menu as well as Remove from Project');await close();
+  await verifyFileTags();
+  await rowMenu({path:linked});await choose('Open');await wait(()=>js(file=>doc.path===file,linked));check(true,'Open activates the linked file');
   await rowMenu({path:linked});await choose('Rename…');await prompt('Renamed');const renamed=path.join(root,'Renamed.nm');await wait(()=>fs.existsSync(renamed)&&hasRow(renamed));check(!fs.existsSync(linked),'Rename updates the disk file and its project link');
   await rowMenu({path:renamed});await choose('Duplicate');const copy=path.join(root,'Renamed copy.nm');await wait(()=>fs.existsSync(copy)&&hasRow(copy));check(format.decode(fs.readFileSync(copy)).text.includes('Linked'),'Duplicate creates a real file and keeps it in the sidebar');
   openPaths=[destination];await rowMenu({path:copy});await choose('Move to Folder…');const moved=path.join(destination,'Renamed copy.nm');await wait(()=>fs.existsSync(moved)&&hasRow(moved));check(!fs.existsSync(copy),'Move updates the linked path and the disk location');
@@ -42,9 +84,10 @@ app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',asyn
   const draft=await js(()=>{addTab({path:null,text:'# Draft writing',assets:{'assets/ink.svg':btoa('<svg>ink</svg>')}});return doc.id;});await js(()=>window.NoteMindNotes.flush());
   await rowMenu({id:draft});await choose('Rename…');await prompt('Named draft');await wait(()=>js(()=>doc.title==='Named draft'));await js(()=>{switchMode(false);source.value+='\nLatest edit';source.dispatchEvent(new Event('input'));return window.NoteMindNotes.flush();});check(await js(()=>doc.title==='Named draft'),'renaming a draft survives subsequent writing');
   await rowMenu({id:draft});await choose('Duplicate');await wait(()=>js(id=>doc.id!==id&&doc.title==='Named draft copy',draft));const duplicated=await js(()=>doc.id);check(await js(()=>!!doc.assets['assets/ink.svg']&&currentText().includes('Latest edit')),'draft Duplicate preserves the latest writing and binary assets under a new identity');
-  await rowMenu({id:duplicated});await choose('Tags and Pin…');await js(()=>{const dialog=document.querySelector('dialog[open]');dialog.querySelector('[data-tags]').value='work';dialog.querySelector('[data-pin]').checked=true;[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Apply').click();});await wait(()=>js(()=>window.NoteMindLibrary.records.some(record=>record.meta.pinned&&record.meta.tags.includes('work'))));check(true,'Tags and Pin updates the selected draft');
-  await options();await choose('Pinned Notepads');check(await js(()=>!!document.querySelector('.library-filter-back')&&document.querySelectorAll('#sidebarTree [data-note-id]').length===1),'Pinned Notepads filters the sidebar');await click('.library-filter-back');
-  await options();await choose('Tags');await choose('#work');check(await js(()=>!!document.querySelector('.library-filter-back')),'Tags opens a working saved filter');await click('.library-filter-back');
+  await rowMenu({id:duplicated});await choose('Notepad Details…');await js(()=>{const dialog=document.querySelector('dialog[open]');dialog.querySelector('[data-tags]').value='work';dialog.querySelector('[data-pin]').checked=true;[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Apply').click();});await wait(()=>js(()=>window.NoteMindLibrary.records.some(record=>record.meta.pinned&&record.meta.tags.includes('work'))));check(true,'Notepad Details updates the selected draft');
+  await verifyDraftTags(duplicated);
+  await options();await choose('Pinned Notepads');await wait(()=>js(()=>!!document.querySelector('.library-filter-back')&&document.querySelectorAll('#sidebarTree [data-note-id]').length===1));check(true,'Pinned Notepads filters the sidebar');await click('.library-filter-back');
+  await options();await choose('Tags');await choose('#work');await wait(()=>js(()=>!!document.querySelector('.library-filter-back')));check(true,'Tags opens a working saved filter');await click('.library-filter-back');
   for(const [sort,label]of [['manual','Manual'],['title','Title'],['modified','Recently Edited'],['created','Recently Created']]){await options();await choose('Sort Notepads');await choose(label);check(await js(sort=>window.notemind.notes.settings().then(settings=>settings.sort===sort),sort),'Sort '+label+' is persisted');}
   await options();await choose('Smart Folders…');await js(()=>[...document.querySelectorAll('dialog[open] button')].find(button=>button.textContent==='New Smart Folder').click());await js(()=>{const dialog=[...document.querySelectorAll('dialog[open]')].at(-1);dialog.querySelector('[data-name]').value='Work';dialog.querySelector('[data-tags]').value='work';[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Save').click();});await wait(()=>js(()=>!!document.querySelector('.smart-folder-row')));await closeDialogs();check(true,'Smart Folders creates a saved sidebar filter');
   await click('.smart-folder-row');check(await js(()=>!!document.querySelector('.library-filter-back')),'a smart folder applies its rules');await click('.library-filter-back');await js(()=>document.querySelector('.smart-folder-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:60,clientY:140})));await pause(60);await choose('Edit Smart Folder…');await js(()=>{const dialog=document.querySelector('dialog[open]');dialog.querySelector('[data-name]').value='Work renamed';[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Save').click();});await wait(()=>js(()=>document.querySelector('.smart-folder-row')?.textContent==='Work renamed'));check(true,'Edit Smart Folder changes the saved filter');await js(()=>document.querySelector('.smart-folder-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:60,clientY:140})));await pause(60);await choose('Remove Smart Folder');await wait(()=>js(()=>!document.querySelector('.smart-folder-row')));check(true,'Remove Smart Folder removes its definition');
@@ -60,8 +103,9 @@ app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',asyn
   await js(async()=>{for(const tab of [...tabs])await window.NoteMindNotes.trash({id:tab.doc.id,path:tab.doc.path,title:tab.doc.title},false);await window.NoteMindNotes.flush();});check(await js(()=>tabs.length===1&&activeTab.placeholder&&window.notemind.notes.recover().then(session=>session.tabs.length===0)),'deleting the last open Notepad leaves an unlisted blank page rather than a new recovery draft');
   await pause(80);check(Menu.getApplicationMenu().getMenuItemById('delete-note').enabled===false,'the native delete action is disabled on the blank placeholder');
   await js(()=>{switchMode(false);source.value='Fresh writing';source.dispatchEvent(new Event('input'));return window.NoteMindNotes.flush();});check(await js(()=>!activeTab.placeholder&&!!document.querySelector('[data-note-id=\"'+doc.id+'\"]')),'writing on the blank page creates a normal recoverable sidebar draft');
-  report.ok=true;
- }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({status:$('status').textContent,menus:[...document.querySelectorAll('.float-menu')].map(menu=>menu.innerText),dialogs:[...document.querySelectorAll('dialog[open]')].map(dialog=>dialog.innerText),rows:$('sidebarTree').innerText})).catch(()=>null);fs.writeFileSync(path.join(root,'failed.png'),(await w.webContents.capturePage()).toPNG());}
- fs.writeFileSync('test-results/sidebar-actions.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
+ }
+ try{await run();report.ok=true;}
+ catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({status:$('status').textContent,alerts:window.sidebarTestAlerts,menus:[...document.querySelectorAll('.float-menu')].map(menu=>menu.innerText),dialogs:[...document.querySelectorAll('dialog[open]')].map(dialog=>dialog.innerText),rows:$('sidebarTree').innerText})).catch(()=>null);fs.writeFileSync(path.join(root,'failed.png'),(await w.webContents.capturePage()).toPNG());}
+ fs.writeFileSync(path.resolve('test-results',reportName+'.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 }));
 require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();

@@ -25,11 +25,12 @@ test('pictures that touch with no space between still offer the gap', () => {
   assert.equal(gaps.findGap(blocks, 450, { atStart: false, atEnd: false }), null);
 });
 
-test('no gap is offered where text, or any other block, already separates the pictures', () => {
+test('both boundaries beside a Body paragraph are available without taking clicks inside its text', () => {
   const blocks = [image(0, 300), text(312, 338), image(350, 650)];
-  for (const y of [295, 300, 306, 312, 325, 338, 344, 350, 355]) {
-    assert.equal(gaps.findGap(blocks, y, { atStart: false, atEnd: false }), null, 'y=' + y);
-  }
+  const inner = { atStart: false, atEnd: false };
+  for (const y of [295, 300, 306, 312]) assert.deepEqual(gaps.findGap(blocks, y, inner), { index: 1, kind: 'between' });
+  for (const y of [338, 344, 350, 355]) assert.deepEqual(gaps.findGap(blocks, y, inner), { index: 2, kind: 'between' });
+  assert.equal(gaps.findGap(blocks, 325, inner), null);
   const hidden = [image(0, 300), { top: 0, bottom: 0, image: false }, image(312, 600)];
   assert.equal(gaps.findGap(hidden, 306, { atStart: false, atEnd: false }), null);
 });
@@ -40,7 +41,7 @@ test('a leading picture offers a gap at its top edge only when nothing precedes 
   assert.equal(gaps.findGap(blocks, 23), null);
   assert.equal(gaps.findGap(blocks, 1), null);
   assert.equal(gaps.findGap(blocks, 12, { atStart: false }), null);
-  assert.equal(gaps.findGap([text(0, 26), image(38, 400)], 38), null);
+  assert.deepEqual(gaps.findGap([text(0, 26), image(38, 400)], 38), { index: 1, kind: 'between' });
 });
 
 test('a trailing picture offers a gap at its bottom edge only when nothing follows it', () => {
@@ -49,7 +50,7 @@ test('a trailing picture offers a gap at its bottom edge only when nothing follo
   assert.equal(gaps.findGap(blocks, 389), null);
   assert.equal(gaps.findGap(blocks, 411), null);
   assert.equal(gaps.findGap(blocks, 400, { atEnd: false }), null);
-  assert.equal(gaps.findGap([image(38, 400), text(412, 438)], 400, { atStart: false }), null);
+  assert.deepEqual(gaps.findGap([image(38, 400), text(412, 438)], 400, { atStart: false }), { index: 1, kind: 'between' });
 });
 
 test('a lone picture offers both edges and an empty document offers nothing', () => {
@@ -106,8 +107,7 @@ test('a picture next to a heading, quote, list, code block, table or rule offers
   assert.equal(gaps.findGap(sandwich, 350, inner), null);
 });
 
-test('a Body paragraph next to a picture, or two solid blocks, keep the click for themselves', () => {
-  assert.equal(gaps.findGap([image(0, 300), text(312, 338)], 306, { atStart: false, atEnd: false }), null);
+test('blocks with no adjacent image, and hidden blocks, offer no picture boundary', () => {
   assert.equal(gaps.findGap([solid(0, 40), solid(70, 100)], 55), null, 'no picture: nothing to do');
   assert.equal(gaps.findGap([solid(0, 40), text(70, 100)], 55), null);
   assert.equal(gaps.findGap([solid(10, 40)], 5), null, 'a heading at the document edge is not a picture');

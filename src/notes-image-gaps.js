@@ -1,10 +1,8 @@
 // Caret positions beside pictures in the rich view.
 //
-// Every inserted or imported picture is its own top-level paragraph, so a picture next to another picture, or next
-// to any block that is not a Body paragraph (a heading, quote, list, code block, table or rule), leaves no Body
-// text position between them. A press on the boundary, or ArrowUp/ArrowDown towards it, opens an empty paragraph there. The
-// paragraph is removed again when the caret leaves it unused. Its line break carries data-editor-control, which
-// the Markdown serializer drops, so an unused paragraph never reaches the saved text.
+// The edge of a standalone picture leads to the neighboring Body paragraph, or to a temporary Body line when
+// its neighbor is another picture, a heading, a list, or another non-Body block. Unused lines are removed when
+// the caret leaves them, and their editor-only line break never reaches the saved Markdown.
 (function (root) {
   const REACH = 10;
   // How far, in steps of PROBE, a press in the space between blocks looks for the blocks on either side.
@@ -23,9 +21,8 @@
   const isHard = block => isImage(block) || (!!block && block.solid === true);
 
   // blocks: top-level blocks in document order, each {top, bottom, image, solid}; solid marks a block that is not a
-  // Body paragraph (heading, quote, list, code, table, rule). A boundary is a gap when a picture is on one side and a
-  // picture, a solid block or the document edge is on the other. Returns where an empty paragraph belongs for a press
-  // at y, as {index, kind} with the paragraph going before blocks[index], or null.
+  // Body paragraph (heading, quote, list, code, table, rule). Returns the nearest picture boundary for a press
+  // at y as {index, kind}, with blocks[index] below the boundary, or null.
   // atStart/atEnd say whether the list reaches the first/last block of the document.
   function findGap(blocks, y, options = {}) {
     const reach = options.reach === undefined ? REACH : options.reach;
@@ -34,7 +31,8 @@
       const above = blocks[index - 1];
       const below = blocks[index];
       if (!isImage(above) && !isImage(below)) continue;
-      if ((above && !isHard(above)) || (below && !isHard(below))) continue;
+      if ((above && !isHard(above) && (above.bottom <= above.top || y < above.bottom)) ||
+          (below && !isHard(below) && (below.bottom <= below.top || y > below.top))) continue;
       if ((!above && options.atStart === false) || (!below && options.atEnd === false)) continue;
       const upper = above ? above.bottom : below.top;
       const lower = below ? below.top : above.bottom;
@@ -90,6 +88,10 @@
     if (node.matches(GRAPHIC)) return true;
     if (!node.matches(PICTURE) && !node.querySelector(PICTURE)) return false;
     return !node.querySelector('.attachment-card') && !hasOwnText(node);
+  }
+
+  function isStandalonePicture(node) {
+    return isImageBlock(node) && node.querySelectorAll(PICTURE).length <= 1;
   }
 
   // A top-level block that is not a Body paragraph and not a picture: a heading, quote, list, code block, table,
@@ -195,19 +197,45 @@
       return { nodes, tail, atStart, atEnd };
     }
 
-    // Where a press at (x, y) belongs: {before} for a new paragraph, {reuse} for the tail or the paragraph
-    // that is already open there, or null when the press is not on a boundary.
+    function boundaryPlace(above, below) {
+      if (above && !isImageBlock(above) && !isSolidBlock(above)) return { reuse: above, end: true };
+      if (below && !isImageBlock(below) && !isSolidBlock(below)) return { reuse: below };
+      return { before: below || null };
+    }
+
+    function blockSide(block, direction) {
+      const next = neighbour(block, direction);
+      return direction < 0 ? boundaryPlace(next, block) : boundaryPlace(block, next);
+    }
+
+    function pictureSide(image, direction) {
+      const block = topLevel(image);
+      if (isStandalonePicture(block)) return blockSide(block, direction);
+      const picture = pictureNode(image);
+      return { inline: picture.closest('a') || picture, end: direction > 0 };
+    }
+
+    // A press in the space next to a picture goes to the text on that side. The picture's center still selects it.
     function placeAtPoint(target, x, y) {
       if (!editable() || !target || !target.closest) return null;
       if (target !== wrap && !editor.contains(target)) return null;
-      if (target.closest(CONTROLS)) return null;
+      const image = target.closest('img[data-asset]');
+      const control = target.closest(CONTROLS);
+      if (control && !(image && control.matches('a:not(.attachment-card)'))) return null;
       const bounds = editor.getBoundingClientRect();
       if (x < bounds.left || x > bounds.right) return null;
+      if (image) {
+        const rect = image.getBoundingClientRect();
+        const reach = Math.min(REACH, rect.width / 4);
+        if (x <= rect.left + reach) return pictureSide(image, -1);
+        if (x >= rect.right - reach) return pictureSide(image, 1);
+      }
       const under = topLevel(target);
       if (under) {
         const block = measure(under);
         if (block.image) {
-          if (y > block.top + REACH && y < block.bottom - REACH) return null;
+          const reach = Math.min(REACH, (block.bottom - block.top) / 4);
+          if (y > block.top + reach && y < block.bottom - reach) return null;
         } else if (!block.solid) return null;
         else {
           // A heading's box can receive clicks in the whitespace above its text. Keep ordinary text clicks
@@ -240,7 +268,7 @@
       const found = findGap(nodes.map(measure), y, { reach: REACH, atStart, atEnd });
       if (!found) return null;
       if (found.index === opened) return { reuse: gap };
-      return found.index === nodes.length && tail ? { reuse: tail } : { before: nodes[found.index] || null };
+      return boundaryPlace(nodes[found.index - 1], nodes[found.index] || tail);
     }
 
     function caretInside(node) {
@@ -268,7 +296,8 @@
 
     function open(place, reveal) {
       if (place.reuse !== gap) dropUnusedGap();
-      caretHome = place.reuse;
+      root.NoteMindPicture?.clear();
+      caretHome = place.inline ? topLevel(place.inline) : place.reuse;
       if (!caretHome) {
         gap = createGapParagraph(document);
         editor.insertBefore(gap, place.before);
@@ -276,12 +305,18 @@
       }
       editor.focus({ preventScroll: true });
       const range = document.createRange();
-      range.setStart(caretHome, 0);
-      range.collapse(true);
+      if (place.inline) {
+        if (place.end) range.setStartAfter(place.inline);
+        else range.setStartBefore(place.inline);
+        range.collapse(true);
+      } else {
+        range.selectNodeContents(caretHome);
+        range.collapse(!place.end);
+      }
       const selection = getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      if (reveal) caretHome.scrollIntoView({ block: 'nearest' });
+      if (reveal) (place.inline || (caretHome.nodeType === 1 ? caretHome : caretHome.parentElement))?.scrollIntoView({ block: 'nearest' });
     }
 
     function showZone(active) {
@@ -312,7 +347,8 @@
       event.preventDefault();
       event.stopPropagation();
       if (caretHome && caretHome.isConnected) {
-        caretHome.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+        const target = caretHome.nodeType === 1 ? caretHome : caretHome.parentElement;
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
       }
     }, true);
 
@@ -424,8 +460,16 @@
         if (deletePicture(picture, selection)) event.preventDefault();
         return;
       }
-      if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && gap && caretInside(gap) && isUnusedGap(gap)) {
-        const next = neighbour(gap, event.key === 'ArrowLeft' ? -1 : 1);
+      const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+      const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+      const direction = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+      if (picture && (horizontal || vertical) && (selection.isCollapsed || !selection.toString())) {
+        event.preventDefault();
+        open(pictureSide(picture, direction), true);
+        return;
+      }
+      if (horizontal && gap && caretInside(gap) && isUnusedGap(gap)) {
+        const next = neighbour(gap, direction);
         const image = isImageBlock(next) && (next.matches(PICTURE) ? next : next.querySelector(PICTURE));
         if (image && image.matches(GRAPHIC)) {
           event.preventDefault();
@@ -448,20 +492,28 @@
         }
       }
       if (picture && !event.key.startsWith('Shift')) root.NoteMindPicture.clear();
-      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      if (!horizontal && !vertical) return;
       if (!selection.rangeCount || !selection.isCollapsed) return;
       const current = topLevel(selection.anchorNode);
       if (!current) return;
-      const direction = event.key === 'ArrowUp' ? -1 : 1;
+      if (isStandalonePicture(current)) {
+        event.preventDefault();
+        open(blockSide(current, direction), true);
+        return;
+      }
+      if (!vertical) return;
       const { nodes, tail, atStart, atEnd } = span(current, current, 2, current);
       const blocks = nodes.map(measure);
       const at = nodes.indexOf(current);
       if (at < 0) return;
-      const single = blocks[at].image || isBlank(current);
-      const lines = blocks[at].solid ? textLines(current, blocks[at]) : blocks[at];
-      if (!single && !caretOnEdgeLine(lines, caretRect(selection), direction)) return;
+      if (!isBlank(current) && !caretOnEdgeLine(blocks[at], caretRect(selection), direction)) return;
       const index = findArrowGap(blocks, at, direction, { atStart, atEnd });
-      if (index < 0) return;
+      if (index < 0) {
+        if (!isImage(blocks[at + direction])) return;
+        event.preventDefault();
+        open(blockSide(nodes[at + direction], direction), true);
+        return;
+      }
       event.preventDefault();
       open(index === nodes.length && tail ? { reuse: tail } : { before: nodes[index] || null }, true);
     });

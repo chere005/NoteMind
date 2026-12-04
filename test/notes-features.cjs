@@ -29,7 +29,15 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const settings=await js("window.notemind.notes.settings({folder:{name:'Work checklist',tags:['work'],checklists:true,days:7}})");const smart=settings.smartFolders[0];check((await js(`window.notemind.notes.list({smartId:${JSON.stringify(smart.id)}})`)).some(r=>r.id===first),'smart folders combine tags, checklist presence, and edit date');
   await js('window.NoteMindLibrary.refresh()');check(await js("Array.from(document.querySelectorAll('.smart-folder-row')).some(e=>e.textContent==='Work checklist')"),'smart folder appears in the original sidebar row style');
   await cmd('noteInfo');check(await js("document.querySelector('dialog[open] [data-tags]').value==='work, supplies'"),'details dialog exposes the persisted tags and pin');await js("document.querySelector('dialog[open]').close()");
-  await js("activateTab(tabs[1]);switchMode(false);source.value='# Linked draft\\n\\nDestination';source.dispatchEvent(new Event('input'));window.NoteMindNotes.flush()");const linked=await js('doc.id');await js(`activateTab(tabs[0]);switchMode(false);source.value+='\n\n[Linked draft](notemind:${linked})';source.dispatchEvent(new Event('input'));switchMode(true)` .replace(/\n/g,'\\n'));
+  await js('activateTab(tabs[1])');
+  await edit('# Linked draft\n\nDestination');
+  await js('window.NoteMindNotes.flush()');
+  const linked=await js('doc.id');
+  await js('activateTab(tabs[0]);switchMode(false)');
+  await edit(await js('source.value')+'\n\n[Linked draft](notemind:'+linked+')');
+  await js('switchMode(true)');
+  const linkedHref=await js("rich.querySelector('a[href^=\"notemind:\"]')?.getAttribute('href')");
+  check(linkedHref==='notemind:'+linked,'the rendered Notepad links to the draft identifier');
   await js("rich.querySelector('a[href^=\"notemind:\"]').click();void 0");await pause(200);check(await js(`doc.id===${JSON.stringify(linked)}`),'Notepad links navigate by stable identity to a recovered draft');await js('activateTab(tabs[0])');
   const fixture=fs.readFileSync('test/fixtures/ocr-english.png').toString('base64'),hand=fs.readFileSync('test/fixtures/ocr-handwriting.png').toString('base64');await js(`insertAsset('assets/printed.png',${JSON.stringify(fixture)});insertAsset('assets/hand.png',${JSON.stringify(hand)});void 0`);await js('window.NoteMindNotes.indexCurrent()');
   check((await js("window.notemind.notes.list({query:'plumber'})")).some(r=>r.id===first),'offline image text is searchable in the library');

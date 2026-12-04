@@ -44,7 +44,7 @@ app.on('browser-window-created', (_, w) => {
       await pause(500);
 
       const labels = await js(`window.NoteMindMenus.insertItems().map(item=>item==='-'?'-':item.label)`);
-      check(labels[labels.indexOf('Timeline…') - 1] === 'Date', 'Insert → Timeline… follows Date: ' + JSON.stringify(labels));
+      check(labels[labels.indexOf('Timeline…') - 1] === 'Date Format', 'Insert → Timeline… follows the date actions: ' + JSON.stringify(labels));
 
       // The popup on its own: Escape, invalid dates, a Save with and without changes.
       await js(`window.__edit=window.NoteMindGraphicBlocks.timelineEditor('- 2026: B\\n- 2025: A # first\\n',{editing:true});undefined`);

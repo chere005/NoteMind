@@ -133,13 +133,63 @@ app.on('browser-window-created', (_, w) => {
         'an unused line goes away when the cursor leaves: ' + JSON.stringify(await blocks()));
       check(await text() === [pic, '# COVID-19', 'After'].join('\n\n'), 'and the note is unchanged');
 
-      // A Body paragraph next to the picture keeps the press: no line is opened.
-      await open([pic, 'Body text', '# COVID-19'].join('\n\n'));
+      // Both sides of a picture lead into the neighboring Body text at the correct end.
+      await open(['Before', pic, 'After'].join('\n\n'));
       spot = await boundary(0, 1);
       await click(spot.x, spot.y);
-      check(JSON.stringify(await blocks()) === JSON.stringify(['picture', 'p:Body text', 'h1:COVID-19']),
-        'a picture next to a Body paragraph opens no line: ' + JSON.stringify(await blocks()));
-      report.bodyCaretBlock = await caretBlock();
+      check(await caretBlock() === 0, 'the boundary above a picture puts the cursor in the preceding Body paragraph');
+      await type(' above');
+      spot = await boundary(1, 2);
+      await click(spot.x, spot.y);
+      check(await caretBlock() === 2, 'the boundary below a picture puts the cursor in the following Body paragraph');
+      await type('Below ');
+      check(await text() === ['Before above', pic, 'Below After'].join('\n\n'), 'typing at both boundaries keeps the original paragraphs');
+
+      const picturePoint = (x, y) => js(`(()=>{const r=rich.querySelector('img[data-asset]').getBoundingClientRect();
+        return {x:Math.round(r.left+r.width*${x}),y:Math.round(r.top+r.height*${y})}})()`);
+      await open(pic);
+      spot = await picturePoint(.5, .02);
+      await click(spot.x, spot.y);
+      check(await caretBlock() === 0 && (await blocks())[0] === 'gap', 'clicking the top edge of the first picture opens a line before it');
+      await type('Above');
+      spot = await picturePoint(.5, .98);
+      await click(spot.x, spot.y);
+      check(await caretBlock() === 2, 'clicking the bottom edge of the last picture puts the cursor after it');
+      await type('Below');
+      check(await text() === ['Above', pic, 'Below'].join('\n\n'), 'typing on either side of a lone picture saves both lines');
+      for (const theme of ['light', 'dark']) {
+        nativeTheme.themeSource = theme;
+        await pause(350);
+        const file = path.join(root, 'picture-both-sides-' + theme + '.png');
+        fs.writeFileSync(file, (await w.webContents.capturePage()).toPNG());
+        report.pictures.push(file);
+      }
+      nativeTheme.themeSource = 'system';
+
+      for (const [move, index, expected] of [
+        ['Left', 0, ['Typed', pic]], ['Up', 0, ['Typed', pic]],
+        ['Right', 1, [pic, 'Typed']], ['Down', 1, [pic, 'Typed']],
+      ]) {
+        await open(pic);
+        spot = await picturePoint(.5, .5);
+        await click(spot.x, spot.y);
+        check(await js(`NoteMindPicture.selected()?.dataset.asset`) === 'assets/pic.png', 'the center selects the picture before ' + move);
+        await key(move);
+        check(await caretBlock() === index && !await js(`NoteMindPicture.selected()`), move + ' places a text cursor beside the selected picture');
+        await type('Typed');
+        check(await text() === expected.join('\n\n'), move + ' then typing saves text on the expected side');
+      }
+
+      await open('Before ' + pic + ' after');
+      spot = await picturePoint(.01, .5);
+      await click(spot.x, spot.y);
+      await type('left ');
+      spot = await picturePoint(.99, .5);
+      await click(spot.x, spot.y);
+      await type(' right');
+      const inline = await text();
+      check(inline.replaceAll('\u00a0', ' ') === 'Before left ' + pic + ' right after',
+        'left and right edges of an inline picture keep the text in one paragraph: ' + JSON.stringify(inline));
 
       // ArrowDown from the text above the picture stops between the picture and the heading.
       await open(['Intro', pic, '# COVID-19'].join('\n\n'));

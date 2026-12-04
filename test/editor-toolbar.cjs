@@ -15,6 +15,16 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   check(visualButtons.every(button=>Math.abs(button.centerY-button.barCenterY)<=1),'toolbar controls share one centered hit area row');
   check(visualButtons.every(button=>button.radius==='7px'),'toolbar hover targets use the same rounded shape');
   check(visualButtons.every(button=>button.icon),'toolbar controls use aligned vector icons');
+  const order=visualButtons.map(button=>button.id);
+  check(order.indexOf('drawingButton')===order.indexOf('insertMenu')-1,'Draw is immediately left of Insert');
+  check(await js(`(()=>{
+   const labels=items=>items.filter(item=>item!=='-').map(item=>item.label);
+   const menus=window.NoteMindMenus,lists=labels(menus.listItems()),format=labels(menus.formatItems()),insert=labels(menus.insertItems()),styles=labels(window.NoteMindStyles.items());
+   return lists.join()===['Bulleted List','Numbered List','Checklist'].join()&&
+    lists.every(label=>!styles.includes(label))&&!format.includes('Lists')&&!format.includes('Paragraph')&&
+    !['Bold','Italic','Underline'].some(label=>format.includes(label))&&
+    !['Drawing','Highlight Selection','Quote','Code Block'].some(label=>insert.includes(label));
+  })()`),'the writing toolbar has one home for each formatting action');
   const hoverPoint=await js("(()=>{const r=document.getElementById('listMenu').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()");
   w.webContents.sendInputEvent({type:'mouseMove',...hoverPoint});await pause(150);
   check(await js("document.getElementById('listMenu').matches(':hover')"),'the hover highlight follows the centered list button hit area');
@@ -40,6 +50,32 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   check(await eyeMatchesView(),'switching tabs restores the eye state for that tab');
   for(const mode of ['visual','markdown','visual','markdown']){w.webContents.send('menu:command',mode);await pause(120);check(await barVisible()&&w.isMenuBarVisible(),'native View '+mode+' keeps both bars visible');check(await eyeMatchesView(),'native View '+mode+' keeps the eye state and tooltip in sync');}
   await js("document.querySelector('[data-command=italic]').click()");check(await js("document.getElementById('source').value.includes('*')"),'formatting control remains usable after repeated mode switches');
+  const menuClick=async label=>{await js(`document.querySelector('.float-menu [data-menu-label="${label}"]').click()`);await pause(70);};
+  const openInsert=async()=>{await js("document.getElementById('insertMenu').click()");await pause(70);};
+  const datePreview=()=>js(`document.querySelector('.float-menu [data-menu-label="Date"] .hint')?.textContent`);
+  await js(`source.value='Before after';source.focus();source.setSelectionRange(7,7);source.dispatchEvent(new Event('input'))`);
+  await openInsert();
+  const fullDate=await datePreview();
+  check(fullDate===await js(`new Intl.DateTimeFormat(undefined,{dateStyle:'full'}).format(new Date())`),'Date previews the default full date');
+  await menuClick('Date');
+  check(await js(`source.value`)===`Before ${fullDate}after`&&await js(`document.activeElement===source&&!document.querySelector('.float-menu')`),'Date inserts its exact preview in one click in Markdown and returns focus');
+  await js(`source.value='Before after';source.setSelectionRange(7,7);source.dispatchEvent(new Event('input'))`);
+  await openInsert();await menuClick('Date Format');
+  const isoDate=await js(`document.querySelector('.float-menu.sub [data-menu-label="ISO Date"] .hint')?.textContent`);
+  check(/^\d{4}-\d{2}-\d{2}$/.test(isoDate),'Date Format shows a preview for the ISO option');
+  await menuClick('ISO Date');
+  check(await js(`source.value`)===`Before ${isoDate}after`&&await js(`localStorage.getItem('notemind.insertDateFormat')`)==='iso','choosing a date format inserts its preview and remembers the format');
+  await toggle();
+  await js(`(()=>{const rich=document.getElementById('rich'),range=document.createRange(),text=rich.querySelector('p').firstChild;rich.focus();range.setStart(text,7);range.collapse(true);getSelection().removeAllRanges();getSelection().addRange(range);})()`);
+  await pause(50);await openInsert();
+  check(await datePreview()===isoDate,'Date previews the previously chosen format in the rendered editor');
+  for(const theme of ['light','dark']){nativeTheme.themeSource=theme;await pause(150);fs.writeFileSync(path.join(root,'date-menu-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());}
+  nativeTheme.themeSource='system';
+  await menuClick('Date');
+  const renderedDate=await js(`(()=>({text:rich.querySelector('p')?.textContent,focus:document.activeElement.id}))()`);
+  check(renderedDate.text===`Before ${isoDate}${isoDate}after`&&renderedDate.focus==='rich','Date inserts the remembered format at the rendered caret: '+JSON.stringify(renderedDate));
+  w.setContentSize(1100,800);await pause(160);
+  check(await js(`(()=>{const bounds=$('toolbar').getBoundingClientRect();return ['drawingButton','insertMenu','writingTools'].every(id=>{const rect=$(id).getBoundingClientRect();return rect.width>=28&&rect.right<=bounds.right+1;});})()`),'Draw, Insert and Format fit beside the sidebar and capture pane at a narrow width');
   check(Menu.getApplicationMenu().items.some(item=>item.label==='Notepad'),'Notepad application menu remains installed');
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;}

@@ -32,6 +32,22 @@ test('footnotes render numbered endnotes and round-trip as inline Markdown',()=>
  assert.doesNotMatch(saved,/Footnotes|doc-endnote/);
 });
 
+test('legacy standalone footnotes rejoin the sentence they split',()=>{
+ const {root}=view('The seedlings\n\n^[Planted last April.]\n\n\u00a0need *plenty* of sunlight.\n\nA separate paragraph.');
+ const paragraphs=root.querySelectorAll('p');
+ assert.equal(paragraphs.length,2);
+ assert.equal(paragraphs[0].querySelector('sup').previousSibling.textContent,'The seedlings');
+ assert.equal(paragraphs[0].textContent,'The seedlings1 need plenty of sunlight.');
+ assert.equal(NoteMindDocument.toMarkdown(root.innerHTML),'The seedlings^[Planted last April.] need *plenty* of sunlight.\n\nA separate paragraph.');
+});
+
+test('handwritten standalone references preserve their paragraphs',()=>{
+ const source='A lowercase poem\n\n^[A note.]\n\ncontinues in a new stanza';
+ const {root}=view(source);
+ assert.equal(root.querySelectorAll('p').length,3);
+ assert.equal(NoteMindDocument.toMarkdown(root.innerHTML),source);
+});
+
 test('a citation inserted directly after a footnote round-trips as a sibling span',()=>{
  const source='^[First note][(Nguyen, 2026)](<https://example.org/source>) ^[Nguyen, P. (2026). Source.]';
  const {root}=view(source);
@@ -62,7 +78,7 @@ test('reference actions insert citations, inline footnotes, anchored annotations
  const inserted=[];
  const window={NoteMindNotes:{
   captureInsertion:()=>target,
-  insertMarkdownFor:(where,text)=>{inserted.push({where,text});return true;},
+  insertMarkdownFor:(where,text,options)=>{inserted.push({where,text,options});return true;},
   dialog:(title,body,buttons)=>{dialog={title,body,buttons,closed:false,close(){this.closed=true;}};return dialog;}
  }};
  const source={value:'**blue**',selectionStart:0,selectionEnd:8};
@@ -76,18 +92,22 @@ test('reference actions insert citations, inline footnotes, anchored annotations
  dialog.body.querySelector('input').value='https://doi.org/10.1000/example';
  dialog.buttons[0].run();
  assert.match(inserted.at(-1).text,/\[\(Smith, 2026\)\]\(<https:\/\/doi\.org\/10\.1000\/example>\) \^\[Smith, J\. \(2026\)\. Source\.\]/);
+ assert.equal(inserted.at(-1).options.inline,true);
  refs.footnote();
  dialog.body.querySelector('textarea').value='An inline note.';
  dialog.buttons[0].run();
  assert.equal(inserted.at(-1).text,'^[An inline note.]');
+ assert.equal(inserted.at(-1).options.inline,true);
  assert.equal(inserted.at(-1).where.start,8);
  assert.equal(inserted.at(-1).where.end,8);
  refs.annotate();
  dialog.body.querySelector('textarea').value='Context for the passage.';
  dialog.buttons[0].run();
  assert.equal(inserted.at(-1).text,'==**blue**== ^[Annotation: Context for the passage.]');
+ assert.equal(inserted.at(-1).options.inline,true);
  refs.callout('WARNING');
  assert.equal(inserted.at(-1).text,'\n\n> [!WARNING]\n> **blue**\n\n');
+ assert.equal(inserted.at(-1).options.inline,false);
 });
 
 test('annotations reuse an existing inline highlight instead of nesting its delimiters',()=>{
@@ -136,13 +156,18 @@ test('new inline notes immediately rebuild and renumber the endnote list',()=>{
 
 test('rendered reference insertion commits its Markdown before switching modes',()=>{
  const document=createWindow('<div id="rich"></div>').document,rich=document.getElementById('rich');modernizeDom(document);
- const initial='Existing passage';rich.innerHTML=NoteMindDocument.render(initial);
+ const initial='Existing passage continues here.';rich.innerHTML=NoteMindDocument.render(initial);
  const tab={},doc={text:initial};let dialog=null;
  const target={tab,text:initial,start:null,end:null,range:null};
- const window={NoteMindNotes:{captureInsertion:()=>target,insertMarkdownFor:(_target,text)=>{rich.innerHTML=NoteMindDocument.render(initial+' '+text);return true;},dialog:(_title,body,buttons)=>{dialog={body,buttons,close(){}};return dialog;}}};
+ const window={NoteMindNotes:{captureInsertion:()=>target,insertMarkdownFor:(_target,text,{inline})=>{
+  assert.equal(inline,true);
+  rich.querySelector('p').innerHTML='Existing passage'+NoteMindDocument.md.renderInline(text,{notemindFootnotes:[]})+' continues here.';
+  return true;
+ },dialog:(_title,body,buttons)=>{dialog={body,buttons,close(){}};return dialog;}}};
  const context={window,document,rich,source:{},visual:true,activeTab:tab,doc,richChanged:false,NoteMindDocument,NoteMindWriting:{decorate(){}},markDirty(){},URL,encodeURIComponent,decodeURIComponent};
  vm.runInNewContext(fs.readFileSync('src/notes-references.js','utf8'),context);
  window.NoteMindReferences.footnote();dialog.body.querySelector('textarea').value='Round-trip note';dialog.buttons[0].run();
- assert.match(doc.text,/Existing passage \^\[Round-trip note\]/);
+ assert.equal(doc.text,'Existing passage^[Round-trip note] continues here.');
+ assert.equal(rich.querySelectorAll('p').length,1);
  assert.equal(context.richChanged,true);
 });

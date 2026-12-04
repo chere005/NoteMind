@@ -30,6 +30,6 @@ main{container-type:inline-size;container-name:editor}
  #toolbar [data-command=insertUnorderedList],#toolbar #insertImage,#toolbar [data-writing],#toolbar .tool-separator{display:none}
 }
 @container editor (max-width:440px){
- #toolbar [data-format],#toolbar #insertTable{display:none}
+ #toolbar #insertTable{display:none}
  #toolbar #heading{min-width:88px}
 }

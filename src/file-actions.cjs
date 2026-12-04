@@ -7,10 +7,33 @@ module.exports=function fileActions(backupRoot,trash){
  const restore=async(saved,target)=>{await absent(target);await require('./markdown-files.cjs').restore(saved,target);return {restored:target};};
  const record=step=>{past.push(step);future.length=0;};
  const serial=fn=>{const next=pending.catch(()=>{}).then(fn);pending=next;return next;};
+ const duplicate=async(source,target,label,project)=>{
+  await absent(target);
+  await require('./markdown-files.cjs').copy(source,target,{duplicate:true});
+  let saved;
+  record({label,undo:async()=>{saved=await snapshot(target);await trash(target);return {project};},redo:async()=>({...await restore(saved,target),project:project&&{...project,files:[...project.files,target]}})});
+  return target;
+ };
  return {
   rename:(source,target)=>serial(async()=>{await move(source,target);record({label:'Move / Rename',undo:()=>move(target,source),redo:()=>move(source,target)});return target;}),
-  create:target=>serial(async()=>{await fs.mkdir(target);record({label:'New Section',undo:()=>fs.rmdir(target),redo:()=>fs.mkdir(target)});return target;}),
-  duplicate:(source,target)=>serial(async()=>{await absent(target);await require('./markdown-files.cjs').copy(source,target,{duplicate:true});let saved;record({label:'Duplicate',undo:async()=>{saved=await snapshot(target);await trash(target);},redo:()=>restore(saved,target)});return target;}),
+  create:(target,project)=>serial(async()=>{
+   await fs.mkdir(target);
+   record({label:'New Section',undo:async()=>{await fs.rmdir(target);return {project};},redo:async()=>{await fs.mkdir(target);return {project:project&&{...project,folders:[...project.folders,target]}};}});
+   return target;
+  }),
+  duplicate:(source,target)=>serial(()=>duplicate(source,target,'Duplicate')),
+  copyNotepad:(source,folder,project)=>serial(async()=>{
+   const extension=path.extname(source);
+   if(extension.toLowerCase()!=='.nm'||!(await fs.stat(source)).isFile())throw Error('Choose a NoteMind file to copy.');
+   if(!(await fs.stat(folder)).isDirectory())throw Error('Choose a destination folder.');
+   const stem=path.basename(source,extension);
+   for(let i=1;i<10000;i++){
+    const target=path.join(folder,i===1?stem+extension:`${stem} (${i})${extension}`);
+    try{return await duplicate(source,target,'Copy Notepad',project);}
+    catch(error){if(error.code!=='EEXIST')throw error;}
+   }
+   throw Error('Could not find an available name.');
+  }),
   trash:source=>serial(async()=>{let saved=await snapshot(source);await trash(source);record({label:'Move to Trash',undo:()=>restore(saved,source),redo:async()=>{saved=await snapshot(source);await trash(source);}});}),
   // A change to a project's files or folders joins the same history; undoing it hands the snapshot back to the window.
   project:(label,before,after)=>serial(async()=>{record({label,undo:async()=>({project:before}),redo:async()=>({project:after})});}),

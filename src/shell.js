@@ -78,6 +78,7 @@
   const folderKey = 'notemind.openFolders', expanded = new Set(), contents = new Map();
 
   let roots = [], activePath = null, search = '', generation = 0, searchResults = [], menu = null, dragging = null;
+  const notepadDragType='application/x-notemind-notepad';
 
   let deletedPaths=[];let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
   let registryReady=false;
@@ -90,7 +91,8 @@
     {label:'Save As…',run:()=>window.NoteMindNotes.saveDraft(record)},
     {label:'Rename…',run:()=>window.NoteMindNotes.renameDraft(record)},
     {label:'Duplicate',run:()=>window.NoteMindNotes.duplicateDraft(record)},
-    {label:'Tags and Pin…',run:()=>window.NoteMindLibrary.info(record)},'-',
+    {label:'Tags',submenu:window.NoteMindLibrary?.tagItems(record)||[]},
+    {label:'Notepad Details…',run:()=>window.NoteMindLibrary.info(record)},'-',
     {label:'Delete Draft…',danger:true,run:()=>window.NoteMindNotes.trash(record),quickRun:()=>window.NoteMindNotes.trash(record,false)}
   ];}
   function rowControls(button,name,actions){
@@ -98,7 +100,7 @@
     const run=entry=>Promise.resolve().then(entry).catch(error=>byId('status').textContent=error.message);
     button.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();showMenu(actions(),event.clientX,event.clientY,{label:'Options for '+name});});
     button.addEventListener('keydown',event=>{if(event.target!==button)return;const list=actions(),remove=list.find(entry=>entry?.danger);if(event.key==='Delete'||event.key==='Backspace'&&(event.metaKey||event.ctrlKey)){if(remove){event.preventDefault();event.stopPropagation();disarmTrash();run(remove.run);}}else if(event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey){event.preventDefault();const r=button.getBoundingClientRect();showMenu(list,r.left+24,r.bottom-4,{trigger:button,label:'Options for '+name});}});
-    const list=actions(),remove=list.find(entry=>entry?.danger);
+    const list=editing?actions():[],remove=list.find(entry=>entry?.danger);
     if(editing&&remove){
       const controls=document.createElement('span');controls.className='row-buttons';
       const copy=list.find(entry=>entry?.label==='Duplicate');
@@ -192,19 +194,80 @@
 
   }
 
-  function addWorkspaceFile(file){if(!file||roots.some(folder=>descendant(file,folder)))return;const current=workspaces.find(w=>w.id===workspaceId);trackProject('Add File to Project',()=>{current.files ||= [];if(!current.files.some(f=>samePath(f,file)))current.files.push(file);saveWorkspaces();});render();}
+  function addWorkspaceFile(file,{recordHistory=true}={}){
+    if(!file||roots.some(folder=>descendant(file,folder)))return;
+    const current=currentProject();
+    const link=()=>{current.files ||= [];if(!current.files.some(f=>samePath(f,file)))current.files.push(file);saveWorkspaces();};
+    if(recordHistory)trackProject('Add File to Project',link);
+    else link();
+    render();
+  }
 
   window.addEventListener('notemind-keep-file',e=>addWorkspaceFile(e.detail));
-  const sectionFolder=()=>roots.find(folder=>activePath&&descendant(activePath,folder))?(activePath?parentOf(activePath):roots[0]):roots[0];
+  const sectionFolder=()=>activePath&&roots.some(folder=>descendant(activePath,folder))&&!(currentProject().excluded||[]).some(folder=>descendant(activePath,folder))?parentOf(activePath):roots[0];
   function newNotepad(){const folder=sectionFolder();if(folder)window.dispatchEvent(new CustomEvent('notemind-new-in-folder',{detail:{folder}}));else byId('new').click();}
-  async function newSection(){const folder=sectionFolder();if(!folder)return;const name=await askText('New section name');if(!name)return;await window.notemind.createFolder(folder,name);expanded.add(folder);await refresh();}
-  window.NoteMindSidebar={keepGuide:file=>{if(workspaceId==='default')addWorkspaceFile(file);},entryActions,draftActions,focusedDelete:()=>rowActionProviders.get(document.activeElement?.closest('#sidebarTree .tree-row'))?.().find(item=>item?.danger)?.run,newNotepad,newMenu:()=>[{label:'New Notepad',run:newNotepad},{label:'New Section…',disabled:!sectionFolder(),run:newSection}],menuItems:organizationMenu};
+  async function newSection(folder=sectionFolder()){
+    if(!folder&&currentProject().readOnly)return;
+    const name=await askText('New section name');
+    if(!name)return;
+    if(folder){
+      await window.notemind.createFolder(folder,name);
+      expanded.add(folder);
+    }else{
+      const section=await window.notemind.createProjectSection(workspaceId,name);
+      roots.push(section);
+      expanded.add(section);
+      saveWorkspaces();
+    }
+    if(search)searchClear.click();
+    libraryFilterRun++;libraryFilter=null;
+    await refresh();
+  }
+  const newSectionItem=folder=>({label:'New Section…',disabled:!folder&&!sectionFolder()&&currentProject().readOnly,run:()=>newSection(folder)});
+  window.NoteMindSidebar={keepGuide:file=>{if(workspaceId==='default')addWorkspaceFile(file);},entryActions,draftActions,focusedDelete:()=>rowActionProviders.get(document.activeElement?.closest('#sidebarTree .tree-row'))?.().find(item=>item?.danger)?.run,newNotepad,newMenu:()=>[{label:'New Notepad',run:newNotepad},newSectionItem()],menuItems:organizationMenu};
 
   const parentOf = path => { const index = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')); if (index < 0) return ''; if (index === 2 && /^[a-z]:/i.test(path)) return path.slice(0, 3); return path.slice(0, index) || path.slice(0, 1); };
 
   const basename = path => path.split(/[\\/]/).filter(Boolean).pop() || path;
 
   const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+
+  function clearDropTargets(){
+    sidebar.classList.remove('drop-target');
+    for(const el of tree.querySelectorAll('.drop-target,.drop-before,.drop-after'))el.classList.remove('drop-target','drop-before','drop-after');
+  }
+  function projectCopyTarget(event){
+    if(dragging||search||libraryFilter||!event.dataTransfer?.types.includes(notepadDragType))return null;
+    const row=event.target.closest('.tree-row[data-path]'),rowFolder=row?.classList.contains('section-row')?row.dataset.path:null;
+    const fileFolder=row?.dataset.path&&parentOf(row.dataset.path);
+    const folder=rowFolder||(fileFolder&&roots.some(root=>descendant(fileFolder,root))?fileFolder:null)||roots[0];
+    if(!folder&&currentProject().readOnly)return null;
+    return {folder,highlight:rowFolder?row:sidebar};
+  }
+  sidebar.addEventListener('dragover',event=>{
+    const target=projectCopyTarget(event);
+    if(!target)return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect='copy';
+    clearDropTargets();
+    target.highlight.classList.add('drop-target');
+  });
+  sidebar.addEventListener('dragleave',event=>{if(!sidebar.contains(event.relatedTarget))clearDropTargets();});
+  sidebar.addEventListener('drop',async event=>{
+    const target=projectCopyTarget(event);
+    if(!target)return;
+    event.preventDefault();
+    clearDropTargets();
+    try{
+      const {file,projectId}=JSON.parse(event.dataTransfer.getData(notepadDragType));
+      if(projectId===workspaceId)return;
+      const copied=await window.notemind.copyProjectNotepad(file,projectId,workspaceId,target.folder);
+      if(target.folder)expanded.add(target.folder);
+      else addWorkspaceFile(copied,{recordHistory:false});
+      await refresh();
+      byId('status').textContent='Copied '+basename(copied);
+    }catch(error){byId('status').textContent=error.message;}
+  });
 
   function row(item, depth, isRoot = false) {
 
@@ -230,15 +293,26 @@
 
     else button.onclick = () => window.dispatchEvent(new CustomEvent('notemind-open-path', { detail: item.path }));
 
-    if (!search && !item.attached && !item.library) { button.draggable = true; button.addEventListener('dragstart', event => { dragging = { ...item, isRoot }; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', item.name); }); button.addEventListener('dragend', () => { dragging = null; for (const el of tree.querySelectorAll('.drop-target,.drop-before,.drop-after')) el.classList.remove('drop-target','drop-before','drop-after'); }); }
+    const canMove=!search&&!item.attached&&!item.library;
+    const canCopy=!directory&&/\.nm$/i.test(item.path)&&(roots.some(folder=>descendant(item.path,folder))||(currentProject().files||[]).some(file=>samePath(file,item.path)));
+    if(canMove||canCopy){
+      button.draggable=true;
+      button.addEventListener('dragstart',event=>{
+        dragging={...item,isRoot,canMove};
+        event.dataTransfer.effectAllowed=canCopy?(canMove?'copyMove':'copy'):'move';
+        event.dataTransfer.setData('text/plain',item.name);
+        if(canCopy)event.dataTransfer.setData(notepadDragType,JSON.stringify({file:item.path,projectId:workspaceId}));
+      });
+      button.addEventListener('dragend',()=>{dragging=null;clearDropTargets();});
+    }
 
-    const intent = event => { if (!dragging || samePath(dragging.path,item.path) || search) return null; const rect = button.getBoundingClientRect(), fraction = (event.clientY - rect.top) / Math.max(1, rect.height); const siblings = (isRoot && dragging.isRoot) || (!isRoot && !dragging.isRoot && samePath(parentOf(item.path),parentOf(dragging.path))); if (siblings && (item.type !== 'directory' || dragging.isRoot || fraction < .25 || fraction > .75)) return fraction < .5 ? 'before' : 'after'; if (!dragging.isRoot && item.type === 'directory' && !descendant(item.path, dragging.path)) return 'inside'; return null; };
+    const intent = event => { if (!dragging?.canMove || item.attached || item.library || samePath(dragging.path,item.path) || search) return null; const rect = button.getBoundingClientRect(), fraction = (event.clientY - rect.top) / Math.max(1, rect.height); const siblings = (isRoot && dragging.isRoot) || (!isRoot && !dragging.isRoot && samePath(parentOf(item.path),parentOf(dragging.path))); if (siblings && (item.type !== 'directory' || dragging.isRoot || fraction < .25 || fraction > .75)) return fraction < .5 ? 'before' : 'after'; if (!dragging.isRoot && item.type === 'directory' && !descendant(item.path, dragging.path)) return 'inside'; return null; };
 
     button.addEventListener('dragover', event => { const operation = intent(event); if (!operation) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; button.classList.remove('drop-target','drop-before','drop-after'); button.classList.add(operation === 'inside' ? 'drop-target' : operation === 'before' ? 'drop-before' : 'drop-after'); });
 
     button.addEventListener('dragleave', () => button.classList.remove('drop-target','drop-before','drop-after'));
 
-    button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; event.preventDefault(); button.classList.remove('drop-target','drop-before','drop-after'); dragging = null; if (!operation || !moving) return; try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } const to = await window.notemind.moveEntry(moving.path, item.path); if (!to || samePath(to, moving.path)) return; for (const workspace of workspaces) { workspace.folders = workspace.folders.map(path => movePath(path, moving.path, to)); workspace.order = window.sidebarOrder.remap(workspace.order || {}, moving.path, to); } roots = workspaces.find(w => w.id === workspaceId).folders; const nextExpanded = [...expanded].map(path => movePath(path, moving.path, to)); expanded.clear(); nextExpanded.forEach(path => expanded.add(path)); expanded.add(item.path); contents.clear(); saveWorkspaces(); window.dispatchEvent(new CustomEvent('notemind-path-renamed', { detail: { from: moving.path, to } })); await refresh(); } catch (error) { byId('status').textContent = error.message; } });
+    button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); clearDropTargets(); dragging = null; try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } const to = await window.notemind.moveEntry(moving.path, item.path); if (!to || samePath(to, moving.path)) return; for (const workspace of workspaces) { workspace.folders = workspace.folders.map(path => movePath(path, moving.path, to)); workspace.order = window.sidebarOrder.remap(workspace.order || {}, moving.path, to); } roots = workspaces.find(w => w.id === workspaceId).folders; const nextExpanded = [...expanded].map(path => movePath(path, moving.path, to)); expanded.clear(); nextExpanded.forEach(path => expanded.add(path)); expanded.add(item.path); contents.clear(); saveWorkspaces(); window.dispatchEvent(new CustomEvent('notemind-path-renamed', { detail: { from: moving.path, to } })); await refresh(); } catch (error) { byId('status').textContent = error.message; } });
 
     if(!directory)paintSync(button);
     rowControls(button,item.name,()=>entryActions(item,isRoot));
@@ -264,7 +338,7 @@
 
       { label: 'New Notepad Here', run: () => window.dispatchEvent(new CustomEvent('notemind-new-in-folder', { detail: { folder: item.path } })) },
 
-      { label: 'New Section…', run: async () => { const name = await askText('New section name'); if (!name) return; await window.notemind.createFolder(item.path, name); expanded.add(item.path); await read(item.path); render(); } },
+      newSectionItem(item.path),
 
     ] : [
 
@@ -274,7 +348,10 @@
 
     ];
 
-    if(!directory&&/\.(nm|wm|md|txt|py)$/i.test(item.path))items.push({label:'Tags and Pin…',run:()=>window.NoteMindLibrary.info({path:item.path})});
+    if(!directory&&/\.(nm|wm|md|txt|py)$/i.test(item.path))items.push(
+      {label:'Tags',submenu:window.NoteMindLibrary?.tagItems(item)||[]},
+      {label:'Notepad Details…',run:()=>window.NoteMindLibrary.info({path:item.path})}
+    );
 
     items.push({ label: 'Rename…', run: async () => { await window.NoteMindNotes.flush();const extension = directory ? '' : (item.name.match(/\.[^.]+$/) || [''])[0]; const stem = extension ? item.name.slice(0, -extension.length) : item.name; const input = await askText('Rename', stem); if (!input) return; const name = extension && !input.toLowerCase().endsWith(extension.toLowerCase()) ? input + extension : input; if (name === item.name) return; const to = await window.notemind.renameEntry(item.path, name); if (!to) return; roots = roots.map(path => movePath(path, item.path, to)); for (const workspace of workspaces) { if (workspace.id !== workspaceId) workspace.folders = workspace.folders.map(path => movePath(path, item.path, to)); workspace.order = window.sidebarOrder.remap(workspace.order || {}, item.path, to); } const nextExpanded = [...expanded].map(path => movePath(path, item.path, to)); expanded.clear(); nextExpanded.forEach(path => expanded.add(path)); contents.clear(); saveWorkspaces(); window.dispatchEvent(new CustomEvent('notemind-path-renamed', { detail: { from: item.path, to } })); await refresh(); } });
 
@@ -347,7 +424,7 @@
   byId('sidebarRefresh').onclick = refresh;
   window.addEventListener('notemind-command',e=>{if(e.detail==='newSection')newSection().catch(error=>byId('status').textContent=error.message);});
 
-  tree.addEventListener('contextmenu', event => { if (event.defaultPrevented) return; event.preventDefault(); const folder = roots.find(root => activePath && descendant(activePath, root)) || roots[0]; const items = [{ label: 'New Notepad', run: () => folder ? window.dispatchEvent(new CustomEvent('notemind-new-in-folder', { detail: { folder } })) : byId('new').click() }, { label: 'New Section…', disabled: !folder, run: async () => { const name = await askText('New section name'); if (!name) return; await window.notemind.createFolder(folder, name); expanded.add(folder); await read(folder); render(); } }, '-', { label: 'Add Folder…', run: addFolder }, { label: 'Show Folder in File Manager', disabled: !folder, run: () => window.notemind.revealPath(folder) }]; showMenu(items, event.clientX, event.clientY); });
+  tree.addEventListener('contextmenu', event => { if (event.defaultPrevented) return; event.preventDefault(); const folder = sectionFolder(); const items = [{ label: 'New Notepad', run: newNotepad }, newSectionItem(folder), '-', { label: 'Add Folder…', run: addFolder }, { label: 'Show Folder in File Manager', disabled: !folder, run: () => window.notemind.revealPath(folder) }]; showMenu(items, event.clientX, event.clientY); });
 
   let searchTimer;
 

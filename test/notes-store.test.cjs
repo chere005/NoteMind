@@ -14,6 +14,18 @@ test('iCloud draft listings do not inherit an expired raw archive lease',async t
  }finally{codec.parseJson=parse;}
 });
 test('library title fallback resolves exceptional prefixes cooperatively and keeps escaped text literal',async t=>{const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-store-title-')),store=new NotesStore(root);t.after(()=>fs.rm(root,{recursive:true,force:true}));const doc=await store.register({text:' '.repeat(70000)+'\\[Exact\\] \\<br\\>',assets:{},meta:{}});assert.equal(doc.title,'[Exact] <br>');assert.equal((await store.record(doc.id)).title,'[Exact] <br>');assert.equal(await require('../src/notes-store.cjs').resolveTitleOf(' '.repeat(70000)+'File name'),'File name');});
+test('the editable tag list starts with Priority and keeps existing note tags',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-tag-catalog-')),store=new NotesStore(root);
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const note=await store.register({text:'A note',assets:{},meta:{tags:['Priority','Earlier tag']}});
+ assert.deepEqual((await store.settings()).tagCatalog,['Priority']);
+ assert.deepEqual((await store.settings({tag:{name:' #Ideas '}})).tagCatalog,['Priority','Ideas']);
+ await assert.rejects(store.settings({tag:{name:'ideas'}}),/already in the list/);
+ assert.deepEqual((await store.settings({tag:{previous:'Priority',name:'Urgent'}})).tagCatalog,['Urgent','Ideas']);
+ await assert.rejects(store.settings({tag:{previous:'Priority',name:'Stale rename'}}),/already changed/);
+ assert.deepEqual((await new NotesStore(root).settings()).tagCatalog,['Urgent','Ideas']);
+ assert.deepEqual((await store.record(note.id)).meta.tags,['Priority','Earlier tag']);
+});
 test('draft recovery, metadata, smart filters, and versions survive a fresh store',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-store-')),store=new NotesStore(root);
  const doc=await store.draft({text:'# Weekend\n\n- [ ] Buy groceries',assets:{'assets/test.svg':Buffer.from('<svg/>').toString('base64')},meta:{tags:['home','home'],pinned:true,collapsed:['0:Weekend']},dirty:true,visual:false});

@@ -7,7 +7,7 @@
   underline:'<path d="M5 3.5v3.75a3 3 0 0 0 6 0V3.5M3.5 13h9"/>',
   plus:'<path d="M8 3.25v9.5M3.25 8h9.5"/>',
   list:'<circle cx="3" cy="4" r=".75" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r=".75" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r=".75" fill="currentColor" stroke="none"/><path d="M6 4h7M6 8h7M6 12h7"/>',
-  more:'<circle cx="3" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="13" cy="8" r="1" fill="currentColor" stroke="none"/>',
+  format:'<path d="m2 12 3.3-8 3.2 8M3.2 9h4.2M13.5 7.5V12m0-3.7c-.3-.5-.8-.8-1.5-.8-1.1 0-1.9.9-1.9 2.3S10.9 12 12 12c.7 0 1.2-.3 1.5-.8"/>',
   indent:'<path d="M8 4h5.5M8 8h5.5M8 12h5.5M3 3v10"/><path d="m4.5 6 2 2-2 2"/>',
   outdent:'<path d="M8 4h5.5M8 8h5.5M8 12h5.5M3 3v10"/><path d="m5.5 6-2 2 2 2"/>',
   pen:'<path d="m3 13 .65-2.7L10.2 3.75l2.05 2.05-6.55 6.55L3 13Z"/><path d="m8.85 5.1 2.05 2.05M3.8 10.2l2 2"/>',
@@ -18,15 +18,47 @@
  const command=detail=>window.dispatchEvent(new CustomEvent('notemind-command',{detail}));
  const menu=(button,items,label)=>{const r=button.getBoundingClientRect();window.notemindMenu(items,r.left,r.bottom+3,{trigger:button,label});};
  const make=(id,label,image,items)=>{const button=document.createElement('button');button.id=id;button.className='bar-btn toolbar-menu';button.title=label;button.setAttribute('aria-label',label);button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','false');button.innerHTML=svg(image)+'<span class="bar-label-text">'+label+'</span><span class="menu-chevron" aria-hidden="true">'+svg('chevron')+'</span>';button.onclick=()=>menu(button,items(),label);return button;};
- const listItems=()=>[{label:'Bulleted List',icon:'list',run:()=>window.NoteMindStyles.apply('ul')},{label:'Numbered List',icon:'listnum',run:()=>window.NoteMindStyles.apply('ol')},{label:'Checklist',icon:'listcheck',run:()=>window.NoteMindStyles.apply('task')},'-',{label:'Indent',run:()=>window.NoteMindWriting.format('indent')},{label:'Outdent',run:()=>window.NoteMindWriting.format('outdent')}];
- // Date choices show the exact text they insert, in the system's own date order.
- const dateItems=(now=new Date())=>{const f=o=>new Intl.DateTimeFormat(undefined,o).format(now),pad=n=>String(n).padStart(2,'0');return [f({dateStyle:'full'}),f({dateStyle:'long'}),f({dateStyle:'short'}),now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate()),f({dateStyle:'long',timeStyle:'short'}),f({timeStyle:'short'})].filter((text,i,all)=>all.indexOf(text)===i).map(text=>({label:text,run:()=>window.NoteMindWriting.insertText(text)}));};
- const insertItems=()=>[{label:'Citation…',run:()=>window.NoteMindReferences?.citation()},{label:'Footnote…',run:()=>window.NoteMindReferences?.footnote()},{label:'Annotate Selection…',disabled:!window.NoteMindReferences?.hasTextSelection?.(),run:()=>window.NoteMindReferences?.annotate()},{label:'Highlight Selection',run:()=>window.NoteMindWriting.format('highlight')},{label:'Quote',run:()=>window.NoteMindStyles.apply('blockquote')},{label:'Callout',submenu:['NOTE','TIP','IMPORTANT','WARNING','CAUTION'].map(kind=>({label:kind[0]+kind.slice(1).toLowerCase(),run:()=>window.NoteMindReferences?.callout(kind)}))},'-',{label:'Image…',icon:'image',run:()=>$('insertImage').click()},{label:'Table…',icon:'table',run:()=>$('insertTable').click()},{label:'Page Break',run:()=>window.NoteMindWriting.insertMarkdown('\n\n\\newpage\n\n')},{label:'Attachment…',run:()=>command('attachFiles')},{label:'Scan Pages…',icon:'camera',run:()=>command('scanPages')},'-',{label:'Date',submenu:dateItems()},{label:'Timeline…',run:()=>window.NoteMindGraphicBlocks.create('timeline')},{label:'Drawing',icon:'pen',run:()=>command('newDrawing')},{label:'Link to Notepad…',icon:'link',run:()=>command('insertNoteLink')},{label:'Code Block',icon:'code',run:()=>window.NoteMindStyles.apply('pre')}];
+ const listItems=()=>[{label:'Bulleted List',icon:'list',run:()=>window.NoteMindStyles.apply('ul')},{label:'Numbered List',icon:'listnum',run:()=>window.NoteMindStyles.apply('ol')},{label:'Checklist',icon:'listcheck',run:()=>window.NoteMindStyles.apply('task')}];
+ const datePreference='notemind.insertDateFormat';
+ function dateItems(now=new Date(),insertion=null){
+  const format=options=>new Intl.DateTimeFormat(undefined,options).format(now);
+  const pad=n=>String(n).padStart(2,'0');
+  const choices=[
+   ['full','Full Date',format({dateStyle:'full'})],
+   ['long','Long Date',format({dateStyle:'long'})],
+   ['short','Short Date',format({dateStyle:'short'})],
+   ['iso','ISO Date',`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`],
+   ['date-time','Date and Time',format({dateStyle:'long',timeStyle:'short'})],
+   ['time','Time',format({timeStyle:'short'})]
+  ];
+  let saved;
+  try{saved=localStorage.getItem(datePreference);}catch{}
+  const selected=choices.some(([id])=>id===saved)?saved:'full';
+  return choices.map(([id,label,text])=>({
+   label,hint:text,checked:id===selected,run:()=>{
+    const notes=window.NoteMindNotes;
+    notes.insertTextFor(insertion||notes.captureInsertion(),text);
+    try{localStorage.setItem(datePreference,id);}catch{}
+   }
+  }));
+ }
+ function insertItems(insertion=null){
+  const dates=dateItems(new Date(),insertion),date=dates.find(item=>item.checked);
+  return [
+   {label:'Citation…',run:()=>window.NoteMindReferences?.citation()},{label:'Footnote…',run:()=>window.NoteMindReferences?.footnote()},
+   {label:'Annotate Selection…',disabled:!window.NoteMindReferences?.hasTextSelection?.(),run:()=>window.NoteMindReferences?.annotate()},
+   {label:'Callout',submenu:['NOTE','TIP','IMPORTANT','WARNING','CAUTION'].map(kind=>({label:kind[0]+kind.slice(1).toLowerCase(),run:()=>window.NoteMindReferences?.callout(kind)}))},'-',
+   {label:'Image…',icon:'image',run:()=>$('insertImage').click()},{label:'Table…',icon:'table',run:()=>$('insertTable').click()},
+   {label:'Page Break',run:()=>window.NoteMindWriting.insertMarkdown('\n\n\\newpage\n\n')},{label:'Attachment…',run:()=>command('attachFiles')},{label:'Scan Pages…',icon:'camera',run:()=>command('scanPages')},'-',
+   {label:'Date',hint:date.hint,title:`Insert ${date.hint}`,run:date.run},{label:'Date Format',submenu:dates},
+   {label:'Timeline…',run:()=>window.NoteMindGraphicBlocks.create('timeline')},{label:'Link to Notepad…',icon:'link',run:()=>command('insertNoteLink')}
+  ];
+ }
  const formatItems=()=>[
-  ...[['Bold','bold','fmtBold'],['Italic','italic','fmtItalic'],['Underline','underline','fmtUnderline'],['Strikethrough','strikeThrough','fmtStrike']].map(([label,key,id])=>({label,checked:visual&&rich.contains(getSelection()?.anchorNode)&&document.queryCommandState(key),run:()=>window.NoteMindFormat.commands[id]()})),
-  {label:'Inline Code',run:()=>window.NoteMindFormat.commands.fmtCode()},{label:'Highlight',run:()=>window.NoteMindWriting.format('highlight')},'-',
-  {label:'Lists',submenu:listItems()},{label:'Paragraph',submenu:window.NoteMindStyles.items()},
-  ...(getSelection()?.anchorNode?.parentElement?.closest('td,th')?[{label:'Table',submenu:window.NoteMindWriting.items().find(item=>item.label==='Table')?.submenu||[]}]:[]),'-',
+  {label:'Strikethrough',checked:visual&&rich.contains(getSelection()?.anchorNode)&&document.queryCommandState('strikeThrough'),run:()=>window.NoteMindFormat.commands.fmtStrike()},
+  {label:'Inline Code',run:()=>window.NoteMindFormat.commands.fmtCode()},{label:'Highlight',run:()=>window.NoteMindWriting.format('highlight')},
+  ...(!$('indentButton').getClientRects().length?['-',...['Indent','Outdent'].map(label=>({label,disabled:!window.NoteMindWriting.indentKind(),run:()=>window.NoteMindFormat.commands['fmt'+label]()}))]:[]),
+  ...(getSelection()?.anchorNode?.parentElement?.closest('td,th')?['-',{label:'Table',submenu:window.NoteMindWriting.items().find(item=>item.label==='Table')?.submenu||[]}]:[]),'-',
   {label:'Collapse Headings',run:()=>window.NoteMindWriting.collapseAll(true)},{label:'Expand Headings',run:()=>window.NoteMindWriting.collapseAll(false)}
  ];
  const legacy=document.createElement('span');legacy.hidden=true;legacy.id='legacy-tools';
@@ -36,13 +68,13 @@
  const textTools=[$('heading'),toolbar.querySelector('[data-command=bold]'),toolbar.querySelector('[data-command=italic]'),toolbar.querySelector('[data-format=fmtUnderline]')];
  for(const button of textTools){button.classList.add('bar-btn','toolbar-control');textGroup.append(button);}
  for(const [button,name]of [[textTools[1],'bold'],[textTools[2],'italic'],[textTools[3],'underline']]){button.classList.add('toolbar-glyph');button.innerHTML=svg(name);}
- const list=make('listMenu','Lists','list',listItems),insert=make('insertMenu','Insert','plus',insertItems),grow=toolbar.querySelector('.grow');
- more.className='bar-btn toolbar-menu format-menu';more.title='Formatting options';more.setAttribute('aria-label','Formatting options');more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-expanded','false');more.innerHTML=svg('more')+'<span class="bar-label-text">Format</span><span class="menu-chevron" aria-hidden="true">'+svg('chevron')+'</span>';more.onclick=()=>menu(more,formatItems(),'Formatting options');
+ const list=make('listMenu','Lists','list',listItems),insert=make('insertMenu','Insert','plus',()=>insertItems(window.NoteMindNotes.captureInsertion())),grow=toolbar.querySelector('.grow');
+ more.className='bar-btn toolbar-menu format-menu';more.title='Formatting options';more.setAttribute('aria-label','Formatting options');more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-expanded','false');more.innerHTML=svg('format')+'<span class="bar-label-text">Format</span><span class="menu-chevron" aria-hidden="true">'+svg('chevron')+'</span>';more.onclick=()=>menu(more,formatItems(),'Formatting options');
  const tool=(id,label,image,run)=>{const button=document.createElement('button');button.id=id;button.className='bar-btn toolbar-icon';button.title=label;button.setAttribute('aria-label',label);button.innerHTML=svg(image);button.onmousedown=e=>e.preventDefault();button.onclick=run;return button;};
  const indentGroup=document.createElement('span');indentGroup.className='toolbar-group indent-tools';indentGroup.setAttribute('role','group');indentGroup.setAttribute('aria-label','Indent');
  indentGroup.append(tool('outdentButton','Outdent ('+mod+'+[)','outdent',()=>window.NoteMindFormat.commands.fmtOutdent()),tool('indentButton','Indent ('+mod+'+])','indent',()=>window.NoteMindFormat.commands.fmtIndent()));
  const drawing=tool('drawingButton','New drawing','pen',()=>command('newDrawing'));
- toolbar.prepend(textGroup,list,indentGroup,insert,drawing,more);toolbar.append(grow);
+ toolbar.prepend(textGroup,list,indentGroup,drawing,insert,more);toolbar.append(grow);
  for(const [selector,label,key]of [['[data-command=bold]','Bold','B'],['[data-command=italic]','Italic','I'],['[data-format=fmtUnderline]','Underline','U']]){const button=toolbar.querySelector(selector);button.title=label+' ('+mod+'+'+key+')';button.setAttribute('aria-label',label);}
  for(const button of toolbar.querySelectorAll('button'))if(!button.hasAttribute('aria-label'))button.setAttribute('aria-label',button.title||button.textContent.trim());
  function updateState(){const kind=window.NoteMindWriting?.indentKind?.();for(const id of ['indentButton','outdentButton'])$(id).disabled=!kind;for(const [selector,key]of [['[data-command=bold]','bold'],['[data-command=italic]','italic'],['[data-format=fmtUnderline]','underline']])toolbar.querySelector(selector)?.setAttribute('aria-pressed',String(!!(visual&&rich.contains(getSelection()?.anchorNode)&&document.queryCommandState(key))));}

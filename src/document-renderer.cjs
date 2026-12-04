@@ -66,9 +66,27 @@ td.addRule('tables',{filter:'table',replacement:(_,node)=>{const rows=Array.from
 const linkOpen=md.renderer.rules.link_open || ((tokens,i,opts,env,self)=>self.renderToken(tokens,i,opts));
 md.renderer.rules.link_open=(tokens,i,opts,env,self)=>{const t=tokens[i],given=t.attrGet('href'),href=resolveAssetName(given,env.assets,env.metadataAttachments?env.meta?.attachments:null)||given;if((Object.hasOwn(env.assets||{},href)&&env.assets[href]||env.metadataAttachments&&Object.hasOwn(env.meta?.attachments||{},href)&&env.meta.attachments[href])&&!mime(href)){const info=env.meta?.attachments?.[href]||{},title=info.title || tokens[i+1]?.content || href.split('/').pop();t.attrSet('data-attachment',href);t.attrSet('data-title',title);t.attrSet('contenteditable','false');t.attrSet('class','attachment-card');const thumbName=resolveAssetName(info.thumbnail,env.assets),thumb=thumbName!==null&&env.assets[thumbName],thumbUrl=thumb&&(env.imageUrl?env.imageUrl(thumbName,thumb,'image/png'):'data:image/png;base64,'+thumb),size=thumb&&env.imageSize?.(thumbName,thumb,'image/png'),dimensions=size?' width="'+size.width+'" height="'+size.height+'"':'';return linkOpen(tokens,i,opts,env,self)+(thumb?'<img alt="PDF preview" data-asset="'+md.utils.escapeHtml(thumbName)+'" src="'+md.utils.escapeHtml(thumbUrl)+'"'+dimensions+(env.imageUrl?' loading="lazy" decoding="async"':'')+'>':'')+'<span class="attachment-label">'+(info.pages?md.utils.escapeHtml(String(info.pages))+' pages · ':'');}return linkOpen(tokens,i,opts,env,self);};
 md.renderer.rules.link_close=(tokens,i,opts,env,self)=>{let depth=1,open;for(let j=i-1;j>=0;j--){if(tokens[j].type==='link_close')depth++;if(tokens[j].type==='link_open'&&!--depth){open=tokens[j];break;}}return (open?.attrGet('data-attachment')?'</span>':'')+'</a>';};
-const markdownRender=md.render.bind(md);
+// An older rich editor left a marker-only paragraph and a leading nonbreaking space when it split prose.
+function restoreFootnoteFlow(tokens){
+ const flow=[];
+ const plainText=token=>['text','code_inline'].includes(token.type)&&token.content.trim();
+ for(let i=0;i<tokens.length;i++){
+  const open=tokens[i],body=tokens[i+1],previous=flow.at(-2),close=flow.at(-1);
+  const marker=open.type==='paragraph_open'&&body.children.length===1&&body.children[0];
+  if(marker?.type!=='notemind_footnote_ref'||close?.type!=='paragraph_close'||previous.level!==body.level){flow.push(open);continue;}
+  const next=tokens[i+3]?.type==='paragraph_open'?tokens[i+4]:null;
+  const before=previous.children.findLast(plainText)?.content.trimEnd();
+  const continuation=next?.children[0];
+  if(!before||!next?.content.startsWith('\u00a0')||next.level!==body.level||continuation?.type!=='text'||
+    !/^\u00a0\p{Ll}/u.test(continuation.content)||/[.!?…][)\]"'”’]*$/u.test(before)){flow.push(open);continue;}
+  continuation.content=' '+continuation.content.slice(1);
+  previous.children=previous.children.concat(marker,next.children);
+  i+=5;
+ }
+ return flow;
+}
 function renderFootnotes(notes,env){if(!notes.length)return '';const items=notes.map((content,index)=>'<li id="notemind-footnote-'+(index+1)+'" data-notemind-footnote-index="'+(index+1)+'" role="doc-endnote">'+md.renderInline(content,{...env,notemindFootnoteDepth:true,notemindFootnotes:[]})+' <a class="notemind-footnote-backref" href="#notemind-footnote-ref-'+(index+1)+'" role="doc-backlink" aria-label="Back to footnote reference">↩</a></li>').join('');return '\n<section class="notemind-footnotes" role="doc-endnotes" aria-label="Footnotes" contenteditable="false"><h2>Footnotes</h2><ol>'+items+'</ol></section>\n';}
-md.render=function(text,env={}){const notes=[],scope={...env,notemindFootnotes:notes},html=markdownRender(text,scope);return scope.omitInlineFootnotes?html:html+renderFootnotes(notes,scope);};
+md.render=function(text,env={}){const notes=[],scope={...env,notemindFootnotes:notes},tokens=md.parse(text,scope),html=md.renderer.render(notes.length?restoreFootnoteFlow(tokens):tokens,md.options,scope);return scope.omitInlineFootnotes?html:html+renderFootnotes(notes,scope);};
 function render(text,assets={},meta={},imageUrl,imageSize,{metadataAttachments=false,graphicTheme,graphicMaxWidth,omitInlineFootnotes=false}={}){return md.render(text,{assets,meta,imageUrl,imageSize,metadataAttachments,graphicTheme,graphicMaxWidth,omitInlineFootnotes});}
 function toMarkdown(html){return td.turndown(html);}
 // `metadata` is the Markdown metadata codec (FORMAT.md): the editor's source view and the MindSuite web reader use it.

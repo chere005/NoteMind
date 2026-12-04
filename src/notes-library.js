@@ -1,8 +1,62 @@
 (() => {
- const N=window.NoteMindNotes,api=N.api;let records=[],settings={smartFolders:[],sort:'manual'},refreshTimer;
+ const N=window.NoteMindNotes,api=N.api;let records=[],settings={smartFolders:[],sort:'manual',tagCatalog:['Priority']},refreshTimer;
  const escape=s=>escapeHtml(String(s));
  async function refresh(){records=await api.list({});settings=await api.settings();window.dispatchEvent(new CustomEvent('notes-library',{detail:{records,settings}}));return records;}
- api.onChanged(()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refresh().catch(e=>$('status').textContent=e.message),300);});window.addEventListener('notes-ready',()=>void refresh());
+ const showError=error=>{$('status').textContent=error.message;};
+ api.onChanged(()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refresh().catch(showError),300);});window.addEventListener('notes-ready',()=>void refresh());
+ window.addEventListener('focus',()=>{void api.settings().then(latest=>{settings=latest;}).catch(showError);});
+ const matchesNote=(note,target)=>target.path?note.path&&notePathKey(note.path)===notePathKey(target.path):note.id===target.id;
+ const liveTab=target=>tabs.find(tab=>!tab.placeholder&&matchesNote(tab.doc,target));
+ const tagKey=tag=>tag.toLowerCase();
+ async function changeTag(target,tag,assign){
+  const sync=window.NoteMindDocumentSync;
+  let tab=liveTab(target),loaded,saved;
+  try{
+   if(!tab){
+    if(target.path){const opened=await window.notemind.openPath(target.path);loaded=sync?await sync.hydrate(opened):opened;}
+    else loaded=await api.openDraft(target.id);
+    tab=liveTab(target);
+   }
+   const note=tab?.doc||loaded;
+   if(!note?.id)throw Error('The Notepad could not be found.');
+   const assigned=note.meta?.tags||[],key=tagKey(tag),remaining=assigned.filter(name=>tagKey(name)!==key);
+   const alreadyAssigned=remaining.length!==assigned.length;
+   if(assign===alreadyAssigned)return;
+   if(assign&&assigned.length>=100)throw Error('A Notepad can hold up to 100 tags.');
+   const meta={...note.meta,tags:assign?[...assigned,tag]:remaining};
+   if(/\.(txt|py)$/i.test(note.path||'')){
+    await api.meta(note.id,{tags:meta.tags});
+    if(tab?.doc===note)note.meta=meta;
+   }else if(tab){
+    note.meta=meta;
+    tab.dirty=true;
+    if(tab===activeTab)dirty=true;
+    N.changed(tab,{scheduleSave:false});
+    await N.flushTarget({tab},{requireDurable:true});
+    if(tab.saveError&&tab!==activeTab)$('status').textContent=tab.saveError;
+   }else saved=note.path?await api.autosave({...note,meta}):await api.draft({...note,meta});
+   await refresh();
+  }finally{if(saved)sync?.releaseDocument(saved);if(loaded)sync?.releaseDocument(loaded);}
+ }
+ async function editCatalogTag(previous){
+  const name=await window.notemindPrompt(previous===undefined?'Add Tag to List':'Rename Tag in List',previous);
+  if(!name)return;
+  settings=await api.settings({tag:{name,previous}});
+  await refresh();
+ }
+ function tagItems(target){
+  const note=liveTab(target)?.doc||records.find(record=>matchesNote(record,target))||target;
+  const assigned=new Set((note.meta?.tags||[]).map(tagKey));
+  const catalog=settings.tagCatalog||[];
+  const choices=new Map(catalog.map(tag=>[tagKey(tag),tag]));
+  for(const tag of note.meta?.tags||[])if(!choices.has(tagKey(tag)))choices.set(tagKey(tag),tag);
+  return [
+   ...Array.from(choices,([key,label])=>({label,checked:assigned.has(key),run:()=>changeTag(target,label,!assigned.has(key))})),
+   ...(choices.size?['-']:[]),
+   {label:'Add Tag…',run:()=>editCatalogTag()},
+   ...(catalog.length?[{label:'Rename Tag in List',submenu:catalog.map(tag=>({label:tag,run:()=>editCatalogTag(tag)}))}]:[])
+  ];
+ }
  async function info(target=activeTab.doc){await N.flush();let record=records.find(r=>r.id===target.id||target.path&&r.path&&notePathKey(r.path)===notePathKey(target.path));if(!record&&target.path){const opened=await window.notemind.openPath(target.path);record={...opened};}record ||= target;const meta=record.meta||{};
   const d=N.dialog('Notepad Details','<p class="notes-muted">'+escape(record.title||record.path||'Untitled')+'</p><label><input data-pin type="checkbox"'+(meta.pinned?' checked':'')+'> Pin Notepad</label><label>Tags, separated by commas<input data-tags value="'+escape((meta.tags||[]).join(', '))+'" placeholder="work, ideas"></label>',[{label:'Apply',run:async()=>{const patch={pinned:d.querySelector('[data-pin]').checked,tags:d.querySelector('[data-tags]').value.split(',').map(t=>t.trim()).filter(Boolean)};await api.meta(record.id,patch);const tab=tabs.find(t=>t.doc.id===record.id);if(tab){tab.doc.meta={...tab.doc.meta,...patch};if(tab===activeTab)markDirty();else{tab.dirty=true;N.changed(tab);}await N.flush();}else if(record.path){const opened=await window.notemind.openPath(record.path);await api.autosave({...opened,meta:{...opened.meta,...patch}});}else{const draft=await api.openDraft(record.id);await api.draft({...draft,meta:{...draft.meta,...patch}});}d.close();await refresh();}}]);
  }
@@ -46,5 +100,5 @@
  rich.addEventListener('click',e=>{const a=e.target.closest('a[href^="notemind:"]');if(!a)return;e.preventDefault();action(()=>N.openRecord({id:a.getAttribute('href').slice(9)}));});
  window.addEventListener('notemind-command',e=>{const tasks={noteInfo:info,library,smartFolders,versions,recentlyDeleted:deleted,insertNoteLink:()=>library({link:true})};if(tasks[e.detail])action(tasks[e.detail]);});
  window.addEventListener('notes-details',e=>action(()=>info(e.detail)));
- window.NoteMindLibrary={refresh,info,library,smartFolder,smartFolders,versions,deleted,get records(){return records;},get settings(){return settings;}};
+ window.NoteMindLibrary={refresh,info,tagItems,library,smartFolder,smartFolders,versions,deleted,get records(){return records;},get settings(){return settings;}};
 })();
