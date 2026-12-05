@@ -133,6 +133,9 @@ app.on('will-quit',event=>{
 let cameraWrite = Promise.resolve();
 // A cleanup step that fails during Quit used to leave NoteMind running with no window and nothing to retry from.
 // Once no window is on screen, ask: Try Again runs Quit again, Quit Anyway ends now (files already saved are kept).
+// A cleanup step that never settles would hold Quit forever: after a minute it is reported like a failure.
+let quitSlowTimer=null;
+app.on('will-quit',()=>{if(coreQuitReady||quitSlowTimer)return;quitSlowTimer=setTimeout(()=>{quitSlowTimer=null;if(!coreQuitReady)app.emit('notemind-quit-failed','Quit',Error('Saving and closing has taken more than a minute.'));},60000);});
 let quitFailurePrompt=false;
 app.on('notemind-quit-failed',(label,error)=>{
  const detail=`${label}: ${String(error?.message||error).slice(0,2000)}`;
