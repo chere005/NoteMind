@@ -6,7 +6,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { app, nativeImage } = require('electron');
 
-const scenarios = ['open-window', 'welcome-reloading', 'unsaved-stroke', 'stale-saved-note', 'open-pdf', 'restored-images', 'workspace-family'];
+const scenarios = ['open-window', 'welcome-reloading', 'renderer-crashed', 'hidden-renderer-crashed', 'renderer-recovered', 'unsaved-stroke', 'stale-saved-note', 'open-pdf', 'restored-images', 'workspace-family'];
 const scenario = process.env.NOTEMIND_QUIT_SCENARIO;
 const simulatedPad = process.env.NOTEMIND_QUIT_TEST_PAD === '1';
 const requestMarker = 'Quit test requested shutdown';
@@ -198,8 +198,24 @@ function startWorkspace() {
         fs.writeSync(1, requestMarker + '\n');
         app.quit();
       };
+      // A renderer that has died cannot answer the close flush; Quit must still end NoteMind.
+      const crashThenQuit = () => {
+        contents.once('render-process-gone', () => setTimeout(requestQuit, 100));
+        contents.forcefullyCrashRenderer();
+      };
       if (scenario === 'welcome-reloading') {
         contents.once('did-start-loading', requestQuit);
+        window.close();
+      } else if (scenario === 'renderer-crashed') crashThenQuit();
+      else if (scenario === 'renderer-recovered') {
+        // The crashed editor reloads by itself and its next Quit flushes as usual.
+        contents.once('render-process-gone', () => contents.once('did-finish-load', async () => {
+          await js(`(async () => { while (!window.NoteMindNotes?.ready) await new Promise(resolve => setTimeout(resolve, 25)); })()`);
+          requestQuit();
+        }));
+        contents.forcefullyCrashRenderer();
+      } else if (scenario === 'hidden-renderer-crashed') {
+        contents.once('did-finish-load', () => setTimeout(crashThenQuit, 200));
         window.close();
       } else requestQuit();
     });
@@ -255,9 +271,11 @@ async function runScenario(root, name, {home, peer, trigger, onReady} = {}) {
     assert.equal(signal, null, output);
     assert.equal(code, 0, output);
     assert.ok(stdout.includes(requestMarker) && stdout.includes('Workspace window closed'), output);
-    assert.ok(stdout.includes('Recovery session exists at quit'), output);
+    const crashed = name === 'renderer-crashed' || name === 'hidden-renderer-crashed';
+    // A crashed renderer cannot write a new recovery session; the point is that Quit still ends the process.
+    if (!crashed) assert.ok(stdout.includes('Recovery session exists at quit'), output);
     if (name === 'open-pdf') assert.ok(stdout.includes('PDF worker remains open during workspace flush'), output);
-    const recovered = JSON.parse(fs.readFileSync(sessionPath(profile)));
+    const recovered = crashed ? {tabs: []} : JSON.parse(fs.readFileSync(sessionPath(profile)));
     assert.ok(Array.isArray(recovered.tabs));
     if (name === 'restored-images') assert.equal(recovered.tabs.length, 2);
     if (name === 'stale-saved-note') {

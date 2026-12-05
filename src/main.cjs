@@ -124,19 +124,37 @@ app.on('will-quit',event=>{
   coreQuitRetry=null;coreQuitReady=true;app.quit();
  }).catch(error=>{
   const retryRequested=coreQuitRequestedAgain;coreQuitRequestedAgain=false;
-  coreQuitWaiting=null;coreQuitRetry=null;console.error('Core cleanup could not finish:',error);
+  coreQuitWaiting=null;coreQuitRetry=null;console.error('Core cleanup could not finish:',error);app.emit('notemind-quit-failed','Core cleanup',error);
   if(retryRequested)app.quit();
  });
 });
 
+
 let cameraWrite = Promise.resolve();
+// A cleanup step that fails during Quit used to leave NoteMind running with no window and nothing to retry from.
+// Once no window is on screen, ask: Try Again runs Quit again, Quit Anyway ends now (files already saved are kept).
+let quitFailurePrompt=false;
+app.on('notemind-quit-failed',(label,error)=>{
+ const detail=`${label}: ${String(error?.message||error).slice(0,2000)}`;
+ void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),`${new Date().toISOString()} quit cleanup failed: ${detail}\n`).catch(()=>{});
+ if(quitFailurePrompt||BrowserWindow.getAllWindows().some(window=>!window.isDestroyed()&&window.isVisible()))return;
+ quitFailurePrompt=true;
+ setImmediate(()=>{
+  const choice=dialog.showMessageBoxSync({type:'warning',buttons:['Try Again','Quit Anyway'],defaultId:0,cancelId:0,message:'NoteMind could not finish closing.',detail:`${detail}\nQuit Anyway ends NoteMind now. Files that were already saved are kept.`});
+  quitFailurePrompt=false;
+  if(choice===1)app.exit(0);else app.quit();
+ });
+});
 
 const closeFlush=new(require('./close-flush-watchdog.cjs').CloseFlushWatchdog)({onTimeout:()=>sheetSaveFailed('The save request timed out.'),onCancel:({owner,requestId})=>{if(!owner.isDestroyed())owner.send('sheets:flush-cancel',{requestId});}});
 app.on('will-quit',()=>closeFlush.dispose());
 app.on('quit',()=>quitNotice?.stop());
 // Command-Q asks Electron to close every window, including document workers.
 // Start with the workspace so its save can still use those workers.
-let quitting=false,hiddenWorkspaceIsDurable=false,hiddenQuitScheduled=false;
+let quitting=false,hiddenWorkspaceIsDurable=false,hiddenQuitScheduled=false,lastRendererReload=0;
+// A renderer reloading after a crash has not restored anything yet, so it has nothing to flush either.
+let rendererRecovering=false;
+const rendererAlive=contents=>!!contents&&!contents.isDestroyed()&&!contents.isCrashed()&&!rendererRecovering;
 app.on('before-quit',event=>{
  quitting=true;
  if(!win||win.isDestroyed()||win.confirmedClose)return;
@@ -157,7 +175,7 @@ app.on('before-quit',event=>{
  if(!closeFlush.pending)win.close();
 });
 
-function sheetSaveFailed(reason) { closeFlush.cancel(); const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving sheets'], defaultId: 0, cancelId: 0, message: 'The drawing sheets could not be saved.', detail: `${reason}\nClosing without saving can lose recent ink.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else quitting=false; }
+function sheetSaveFailed(reason) { closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving sheets'], defaultId: 0, cancelId: 0, message: 'The drawing sheets could not be saved.', detail: `${reason}\nClosing without saving can lose recent ink.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else quitting=false; }
 
 const instance = app.requestSingleInstanceLock();
 
@@ -351,11 +369,18 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   win.webContents.on('console-message', (...args) => log(`renderer: ${JSON.stringify(args.slice(1))}`));
 
-  win.webContents.on('render-process-gone', (_, details) => log(`renderer stopped: ${JSON.stringify(details)}`));
+  win.webContents.on('render-process-gone', (_, details) => {
+    log(`renderer stopped: ${JSON.stringify(details)}`);
+    if (closeFlush.pending || quitting) { closeFlush.cancel(); if (!win.isDestroyed()) { win.confirmedClose = true; win.close(); } return; }
+    if (details?.reason === 'clean-exit' || win.isDestroyed()) return;
+    const now = Date.now();
+    if (now - lastRendererReload < 15000) return; // a renderer that dies again at once is left for the user, never reloaded in a loop
+    lastRendererReload = now; rendererRecovering = true; win.webContents.reload();
+  });
 
   win.webContents.on('did-fail-load', (_, code, description) => log(`load failed: ${code} ${description}`));
 
-  win.webContents.on('did-finish-load', () => { if (pendingDocument) { win.show();win.focus();welcome.dispose();win.webContents.send('file:open-request', path.resolve(pendingDocument)); pendingDocument = null; } else if(guidePending){guidePending=false;win.show();win.focus();win.webContents.send('menu:command','welcomeNote');} else if(showWelcomeAtStart)welcome.show(); });
+  win.webContents.on('did-finish-load', () => { rendererRecovering = false; if (pendingDocument) { win.show();win.focus();welcome.dispose();win.webContents.send('file:open-request', path.resolve(pendingDocument)); pendingDocument = null; } else if(guidePending){guidePending=false;win.show();win.focus();win.webContents.send('menu:command','welcomeNote');} else if(showWelcomeAtStart)welcome.show(); });
 
   win.on('closed',()=>{padController?.dispose();padController=null;void Promise.resolve(documentIO.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('Document cleanup failed during close:',error);});void Promise.resolve(pdfReferences.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('PDF cleanup failed during close:',error);});welcome.dispose();app.quit();});
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -372,6 +397,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       if(!quitting&&!process.argv.includes('--workspace')){event.preventDefault();win.confirmedClose=false;hiddenWorkspaceIsDurable=true;win.hide();showWelcomeAtStart=true;win.webContents.reload();}
       return;}
 
+    // A renderer that has crashed or been killed holds no unsaved state and can never answer the flush.
+    if (!rendererAlive(win.webContents)) { win.confirmedClose = true; win.close(); event.preventDefault(); return; }
     event.preventDefault(); if (closeFlush.pending) return;
 
     // Every open draft is flushed before the window closes.

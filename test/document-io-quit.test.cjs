@@ -4,7 +4,7 @@ assert.equal(matches.length,1,'Exercise the actual final document-service quit c
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture({publicUsed=false,wordUsed=false,hostUsed=false}={}){
  let resolve,reject,disposals=0,quits=0,prevented=0;const pending=new Promise((yes,no)=>{resolve=yes;reject=no}),logged=[];
- const scope=vm.createContext({wordPreviews:{started:()=>wordUsed},hostRaster:hostUsed?{}:null,publicOCR:publicUsed?{}:null,quitReady:false,quitWaiting:null,dispose(){disposals++;return pending},app:{quit(){quits++}},console:{error(...values){logged.push(values)}}});
+ const scope=vm.createContext({wordPreviews:{started:()=>wordUsed},hostRaster:hostUsed?{}:null,publicOCR:publicUsed?{}:null,quitReady:false,quitWaiting:null,dispose(){disposals++;return pending},app:{quit(){quits++},emit(){}},console:{error(...values){logged.push(values)}}});
  const callback=vm.runInContext('('+matches[0][1]+')',scope),run=()=>callback({preventDefault(){prevented++}});
  return{run,resolve,reject,logged,get disposals(){return disposals},get quits(){return quits},get prevented(){return prevented},get ready(){return scope.quitReady}};
 }
