@@ -2,11 +2,14 @@ const {app,dialog,shell,Menu,nativeTheme}=require('electron'),fs=require('node:f
 const format=require('../src/notepad-format.cjs');
 const tagsOnly=process.argv.includes('--tags-only'),reportName=tagsOnly?'sidebar-tags':'sidebar-actions';
 const root=path.resolve('test-results',reportName+'-'+Date.now()),folder=path.join(root,'Notepads'),linked=path.join(root,'Linked.nm'),extra=path.join(root,'Extra.nm'),plain=path.join(root,'Plain.txt'),destination=path.join(root,'Moved');
+const inside=path.join(folder,'Inside project notes from the planning meeting and follow-up.nm'),longTag='Project background and preparation for the follow-up';
+const folderAlias=path.join(root,'Linked folder'),alias=path.join(folderAlias,path.basename(inside));
 const plainBytes=Buffer.from('Café\r\n','latin1');
 for(const dir of [folder,destination,path.join(root,'workspaces'),path.join(root,'Bin')])fs.mkdirSync(dir,{recursive:true});
-for(const file of [linked,extra,path.join(folder,'Inside.nm')])fs.writeFileSync(file,format.encode({text:'# '+path.basename(file),assets:{}}));
+for(const file of [linked,extra,inside])fs.writeFileSync(file,format.encode({text:'# '+path.basename(file),assets:{},meta:{tags:file===inside?['priority',longTag]:[]}}));
+fs.symlinkSync(folder,folderAlias,'junction');
 fs.writeFileSync(plain,plainBytes);
-fs.writeFileSync(path.join(root,'workspaces/index.json'),JSON.stringify([{id:'default',name:'Default Workspace',folders:[folder],files:[linked,plain]}]));
+fs.writeFileSync(path.join(root,'workspaces/index.json'),JSON.stringify([{id:'default',name:'Default Workspace',folders:[folder],files:[linked,plain,alias]}]));
 process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 let openPaths=[],saveTo=null,trashCount=0;const revealed=[];
 dialog.showOpenDialog=async()=>({canceled:!openPaths.length,filePaths:openPaths.splice(0)});
@@ -17,7 +20,7 @@ const report={root,checks:[]},pause=ms=>new Promise(resolve=>setTimeout(resolve,
 app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;w.webContents.setBackgroundThrottling(false);
  const js=async(fn,...args)=>{const result=await w.webContents.executeJavaScript('(async()=>{try{return {value:await ('+fn.toString()+')('+args.map(value=>JSON.stringify(value)).join(',')+')}}catch(error){return {error:error.stack}}})()');if(result.error)throw Error(result.error);return result.value;};
  const check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name);};
- const wait=async fn=>{for(let i=0;i<80;i++){if(await fn())return;await pause(50);}throw Error('Timed out waiting for sidebar action');};
+ const wait=async fn=>{const deadline=Date.now()+12000;while(Date.now()<deadline){if(await fn())return;await pause(50);}throw Error('Timed out waiting for sidebar action');};
  const click=async selector=>{await js(selector=>{const button=document.querySelector(selector);if(!button)throw Error('Missing '+selector);button.click();},selector);await pause(60);};
  const close=async()=>{await js(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));await pause(40);};
  const labels=()=>js(()=>[...document.querySelectorAll('.float-menu [data-menu-label]')].map(button=>button.dataset.menuLabel));
@@ -28,20 +31,78 @@ app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',asyn
  const command=async id=>{w.webContents.send('menu:command',id);await pause(100);};
  const options=()=>click('[data-bar=sidebar-menu]');
  const closeDialogs=()=>js(()=>document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close()));
+ const dotColors=target=>js(target=>{
+  const row=[...document.querySelectorAll('#sidebarTree .note-row')].find(row=>target.path?row.dataset.path===target.path:row.dataset.noteId===target.id);
+  return row?[...row.querySelectorAll('.note-tag-dot')].map(dot=>dot.style.getPropertyValue('--tag-color')):null;
+ },target);
+ const hasColors=async(target,...expected)=>JSON.stringify(await dotColors(target))===JSON.stringify(expected);
+ const colorDialog='dialog.tag-color-dialog[open]';
+ async function openTagColor(target){
+  if(target)await rowMenu(target);else await options();
+  await choose('Tags');await choose('Tag Color…');
+  await wait(()=>js(selector=>!!document.querySelector(selector),colorDialog));
+ }
+ const selectTag=name=>js((selector,name)=>{
+  const select=document.querySelector(selector+' [data-tag-color-name]');
+  select.value=name;
+  if(select.value!==name)throw Error('Missing tag choice '+name);
+  select.dispatchEvent(new Event('change'));
+ },colorDialog,name);
+ const colorValue=()=>js(selector=>document.querySelector(selector+' [data-tag-color-value]').value,colorDialog);
+ async function saveColor(value){
+  await js((selector,value)=>{document.querySelector(selector+' [data-tag-color-value]').value=value;},colorDialog,value);
+  await click(colorDialog+' button[title="Save"]');
+  await wait(()=>js(selector=>!document.querySelector(selector),colorDialog));
+ }
+ async function captureThemes(subject){
+  for(const theme of ['light','dark']){
+   nativeTheme.themeSource=theme;
+   await pause(200);
+   fs.writeFileSync(path.join(root,subject+'-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());
+  }
+  nativeTheme.themeSource='system';
+ }
  async function verifyFileTags(){
+  await wait(()=>js(file=>window.NoteMindLibrary.records.some(record=>record.path===file),linked));
   await js(file=>{const row=[...document.querySelectorAll('#sidebarTree [data-path]')].find(row=>row.dataset.path===file);row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:60,clientY:180}));},linked);await pause(70);
   await choose('Tags');
   const tagChecks=()=>js(()=>[...document.querySelectorAll('.float-menu[aria-label="Tags"] [role=menuitemcheckbox]')].map(button=>[button.dataset.menuLabel,button.getAttribute('aria-checked')==='true']));
   check(JSON.stringify(await tagChecks())===JSON.stringify([['Priority',false]]),'right-click Tags offers only Priority by default');
-  for(const theme of ['light','dark']){
-   nativeTheme.themeSource=theme;await pause(200);
-   fs.writeFileSync(path.join(root,'sidebar-tags-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());
-  }
-  nativeTheme.themeSource='system';
+  check(await hasColors({path:linked}),'untagged rows have no dot');
   await choose('Priority');await wait(()=>format.decode(fs.readFileSync(linked)).meta.tags?.includes('Priority'));
   check(await js(file=>!tabs.some(tab=>tab.doc.path===file),linked),'a tag persists on a closed note without opening a tab');
+  await wait(()=>hasColors({path:linked},''));
+  check(true,'tagged rows display a neutral dot before a color is chosen');
+  await openTagColor({path:linked});await saveColor('#d83a58');
+  await wait(()=>hasColors({path:linked},'#d83a58'));
+  await wait(()=>hasColors({path:inside},'#d83a58'));
+  check(true,'a color applies to saved rows for every case variant of the tag');
+  await js(async file=>{
+   [...document.querySelectorAll('#sidebarTree [data-path]')].find(row=>row.dataset.path===file).focus();
+   await window.NoteMindLibrary.refresh();
+  },linked);
+  check(await js(file=>document.activeElement.dataset.path===file,linked),'refreshing tags preserves focus on the sidebar row');
+  await openTagColor();await selectTag(longTag);
+  check(await js(selector=>document.querySelector(selector+' button[title="Clear Color"]').disabled,colorDialog),'an uncolored tag cannot have its color cleared');
+  await captureThemes('tag-color-dialog');
+  await saveColor('#2d7ccc');
+  await wait(()=>hasColors({path:inside},'#d83a58','#2d7ccc'));
+  await wait(()=>hasColors({path:alias},'#d83a58','#2d7ccc'));
+  check(true,'linked paths display the colors of the same physical note');
+  check(true,'project folder rows show distinct colors for multiple assigned tags');
+  await captureThemes('sidebar-tags');
+  await js(()=>{const input=document.querySelector('#sidebarSearch');input.value='Linked';input.dispatchEvent(new Event('input'));});
+  await wait(()=>js(file=>[...document.querySelectorAll('#sidebarTree .hit-row')].some(row=>row.dataset.path===file&&row.querySelector('.note-tag-dot')?.style.getPropertyValue('--tag-color')==='#d83a58'),linked));
+  await js(()=>{const input=document.querySelector('#sidebarSearch');input.value='';input.dispatchEvent(new Event('input'));});
+  check(true,'sidebar search results show the same tag colors');
+  await openTagColor({path:linked});
+  check(await colorValue()==='#d83a58','reopening the color picker shows the stored color');
+  await click(colorDialog+' button[title="Clear Color"]');
+  await wait(()=>hasColors({path:linked},''));
+  check(true,'clearing the color restores the neutral dot');
   await rowMenu({path:linked});await choose('Tags');await choose('Add Tag…');await prompt('Ideas');
   await wait(()=>js(()=>window.NoteMindLibrary.settings.tagCatalog.includes('Ideas')));
+  await openTagColor();await selectTag('Ideas');await saveColor('#9a48cd');
   await rowMenu({path:linked});await choose('Tags');
   check(JSON.stringify(await tagChecks())===JSON.stringify([['Priority',true],['Ideas',false]]),'a new tag is available alongside the assigned tag');
   await choose('Rename Tag in List');
@@ -50,14 +111,19 @@ app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',asyn
   await rowMenu({path:linked});await choose('Tags');
   check(JSON.stringify(await tagChecks())===JSON.stringify([['Urgent',false],['Ideas',false],['Priority',true]]),'renaming in the list preserves removable tags on existing notes');
   await choose('Priority');await wait(()=>!format.decode(fs.readFileSync(linked)).meta.tags?.includes('Priority'));
+  await wait(()=>hasColors({path:linked}));
+  check(true,'removing the last tag removes the dot');
   await rowMenu({path:plain});await choose('Tags');await choose('Ideas');
   await wait(()=>js(file=>window.notemind.notes.list({tags:['Ideas']}).then(records=>records.some(record=>record.path===file)),plain));
+  await wait(()=>hasColors({path:plain},'#9a48cd'));
   check(fs.readFileSync(plain).equals(plainBytes),'tagging plain text preserves its original encoding and line endings');
  }
  async function verifyDraftTags(id){
   await rowMenu({id});await choose('Tags');await choose('Ideas');
   await wait(()=>format.decode(fs.readFileSync(path.join(root,'note-recovery',id+'.wm'))).meta.tags.includes('Ideas'));
   check(await js(id=>doc.id===id&&doc.meta.tags.includes('Ideas')&&doc.meta.tags.includes('work'),id),'assigning a tag to an open draft preserves its existing tags and active tab');
+  await wait(()=>hasColors({id},'#9a48cd'));
+  check(true,'open draft rows display tag colors');
  }
  async function run(){
   await wait(()=>hasRow(linked));await js(()=>{window.confirm=()=>true;window.sidebarTestAlerts=[];window.alert=message=>window.sidebarTestAlerts.push(message);});await js(()=>window.NoteMindNotes.flush());
@@ -84,7 +150,7 @@ app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',asyn
   const draft=await js(()=>{addTab({path:null,text:'# Draft writing',assets:{'assets/ink.svg':btoa('<svg>ink</svg>')}});return doc.id;});await js(()=>window.NoteMindNotes.flush());
   await rowMenu({id:draft});await choose('Rename…');await prompt('Named draft');await wait(()=>js(()=>doc.title==='Named draft'));await js(()=>{switchMode(false);source.value+='\nLatest edit';source.dispatchEvent(new Event('input'));return window.NoteMindNotes.flush();});check(await js(()=>doc.title==='Named draft'),'renaming a draft survives subsequent writing');
   await rowMenu({id:draft});await choose('Duplicate');await wait(()=>js(id=>doc.id!==id&&doc.title==='Named draft copy',draft));const duplicated=await js(()=>doc.id);check(await js(()=>!!doc.assets['assets/ink.svg']&&currentText().includes('Latest edit')),'draft Duplicate preserves the latest writing and binary assets under a new identity');
-  await rowMenu({id:duplicated});await choose('Notepad Details…');await js(()=>{const dialog=document.querySelector('dialog[open]');dialog.querySelector('[data-tags]').value='work';dialog.querySelector('[data-pin]').checked=true;[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Apply').click();});await wait(()=>js(()=>window.NoteMindLibrary.records.some(record=>record.meta.pinned&&record.meta.tags.includes('work'))));check(true,'Notepad Details updates the selected draft');
+  await rowMenu({id:duplicated});await choose('Notepad Details…');await wait(()=>js(()=>!!document.querySelector('dialog[open] [data-pin]')));await js(()=>{const dialog=document.querySelector('dialog[open]');dialog.querySelector('[data-tags]').value='work';dialog.querySelector('[data-pin]').checked=true;[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Apply').click();});await wait(()=>js(()=>window.NoteMindLibrary.records.some(record=>record.meta.pinned&&record.meta.tags.includes('work'))));check(true,'Notepad Details updates the selected draft');
   await verifyDraftTags(duplicated);
   await options();await choose('Pinned Notepads');await wait(()=>js(()=>!!document.querySelector('.library-filter-back')&&document.querySelectorAll('#sidebarTree [data-note-id]').length===1));check(true,'Pinned Notepads filters the sidebar');await click('.library-filter-back');
   await options();await choose('Tags');await choose('#work');await wait(()=>js(()=>!!document.querySelector('.library-filter-back')));check(true,'Tags opens a working saved filter');await click('.library-filter-back');
@@ -108,4 +174,4 @@ app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',asyn
  catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({status:$('status').textContent,alerts:window.sidebarTestAlerts,menus:[...document.querySelectorAll('.float-menu')].map(menu=>menu.innerText),dialogs:[...document.querySelectorAll('dialog[open]')].map(dialog=>dialog.innerText),rows:$('sidebarTree').innerText})).catch(()=>null);fs.writeFileSync(path.join(root,'failed.png'),(await w.webContents.capturePage()).toPNG());}
  fs.writeFileSync(path.resolve('test-results',reportName+'.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 }));
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),90000).unref();

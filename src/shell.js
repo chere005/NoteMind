@@ -42,6 +42,15 @@
     if(!local)return {state:'waiting',message:'Waiting for an iCloud Drive copy'};
     return {state:'copied',message:'Copied to iCloud Drive.'};
   }
+  function titleLine(row) {
+    const title=row.querySelector('.title');
+    if(title.parentNode.classList.contains('note-title-line'))return title.parentNode;
+    const line=document.createElement('div');
+    line.className='note-title-line';
+    title.replaceWith(line);
+    line.append(title);
+    return line;
+  }
   function paintSync(row) {
     const state=syncState(row);
     let badge=row.querySelector('.note-sync');
@@ -50,14 +59,7 @@
       badge=document.createElement('span');
       badge.className='note-sync';
       badge.setAttribute('role','img');
-      const title=row.querySelector('.title');
-      if(!title.parentNode.classList.contains('note-title-line')){
-        const line=document.createElement('div');
-        line.className='note-title-line';
-        title.replaceWith(line);
-        line.append(title);
-      }
-      title.after(badge);
+      titleLine(row).append(badge);
     }
     if(badge.dataset.state!==state.state)badge.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+syncSymbols[state.state]+'</svg>';
     badge.dataset.state=state.state;
@@ -83,7 +85,40 @@
   let deletedPaths=[];let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
   let registryReady=false;
   let libraryRecords=[],librarySettings={sort:'manual',smartFolders:[]},libraryFilter=null,libraryHits=[],scanTimer,libraryFilterRun=0;
-  window.addEventListener('notes-library',e=>{libraryRecords=e.detail.records;librarySettings=e.detail.settings;if(search){byId('sidebarSearch').dispatchEvent(new Event('input'));return;}if(libraryFilter)void applyLibraryFilter(libraryFilter);else render();});
+  let noteAliases=new Map(),scanRun=0;
+  const recordsById=new Map(),recordsByPath=new Map();
+  const physicalNotePath=file=>noteAliases.get(file)||file;
+  window.addEventListener('notes-library',e=>{
+    libraryRecords=e.detail.records;
+    librarySettings=e.detail.settings;
+    recordsById.clear();
+    recordsByPath.clear();
+    for(const record of libraryRecords){
+      if(record.path)recordsByPath.set(notePathKey(record.path),record);
+      else recordsById.set(record.id,record);
+    }
+    if(search)byId('sidebarSearch').dispatchEvent(new Event('input'));
+    else if(libraryFilter)void applyLibraryFilter(libraryFilter);
+    else render();
+  });
+  function paintTagDots(row,tags) {
+    if(!tags?.length)return;
+    const names=[...new Map(tags.map(tag=>[tag.toLowerCase(),tag])).values()];
+    const tagColors=librarySettings.tagColors||{};
+    const colors=[...new Set(names.map(tag=>tagColors[tag.toLowerCase()]).filter(color=>typeof color==='string'&&/^#[a-f0-9]{6}$/i.test(color)))].slice(0,3);
+    const dots=document.createElement('span');
+    dots.className='note-tag-dots';
+    dots.title='Tags: '+names.join(', ');
+    dots.setAttribute('role','img');
+    dots.setAttribute('aria-label',dots.title);
+    for(const color of colors.length?colors:[null]){
+      const dot=document.createElement('span');
+      dot.className='note-tag-dot';
+      if(color)dot.style.setProperty('--tag-color',color);
+      dots.append(dot);
+    }
+    titleLine(row).append(dots);
+  }
   window.addEventListener('notes-files-changed',()=>void refresh());
   async function applyLibraryFilter(filter){const current=++libraryFilterRun;libraryFilter=filter;const hits=await window.notemind.notes.list(filter);if(current!==libraryFilterRun||libraryFilter!==filter)return;libraryHits=hits;render();}
   function draftActions(record){return [
@@ -112,11 +147,19 @@
     }
   }
   function libraryRow(record){
-    if(record.path){row({name:record.title,path:record.path,type:'file',library:true,excerpt:record.excerpt},0);return;}
-    const item=document.createElement('div');item.className='tree-row note-row'+(search?' hit-row':'')+(record.id===activeNoteId?' open':'');item.tabIndex=0;item.dataset.noteId=record.id;item.setAttribute('role','treeitem');if(search)item.id='sidebar-hit-'+searchResults.indexOf(record);item.innerHTML=iconMarkup('doc',15,'row-icon')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';item.querySelector('.title').textContent=record.title;item.querySelector('.snippet').textContent=record.excerpt||'Unsaved Notepad';item.onclick=()=>window.NoteMindNotes.openRecord(record).catch(error=>byId('status').textContent=error.message);item.onkeydown=event=>{if(event.target===item&&(event.key==='Enter'||event.key===' ')){event.preventDefault();item.click();}};rowControls(item,record.title,()=>draftActions(record));paintSync(item);tree.append(item);
+    if(record.path){row({name:record.title,path:record.path,type:'file',library:true,excerpt:record.excerpt,meta:record.meta},0);return;}
+    const item=document.createElement('div');item.className='tree-row note-row'+(search?' hit-row':'')+(record.id===activeNoteId?' open':'');item.tabIndex=0;item.dataset.noteId=record.id;item.setAttribute('role','treeitem');if(search)item.id='sidebar-hit-'+searchResults.indexOf(record);item.innerHTML=iconMarkup('doc',15,'row-icon')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';item.querySelector('.title').textContent=record.title;item.querySelector('.snippet').textContent=record.excerpt||'Unsaved Notepad';item.onclick=()=>window.NoteMindNotes.openRecord(record).catch(error=>byId('status').textContent=error.message);item.onkeydown=event=>{if(event.target===item&&(event.key==='Enter'||event.key===' ')){event.preventDefault();item.click();}};
+    paintTagDots(item,(record.meta||recordsById.get(record.id)?.meta)?.tags);
+    rowControls(item,record.title,()=>draftActions(record));paintSync(item);tree.append(item);
   }
   function orderItems(items){if(librarySettings.sort==='manual')return items;const record=item=>libraryRecords.find(r=>r.path&&samePath(r.path,item.path));return [...items].sort((a,b)=>a.type!==b.type?a.type==='directory'?-1:1:librarySettings.sort==='title'?a.name.localeCompare(b.name):(record(b)?.[librarySettings.sort==='created'?'created':'modified']||'').localeCompare(record(a)?.[librarySettings.sort==='created'?'created':'modified']||''));}
-  function organizationMenu(){const tags=[...new Set(libraryRecords.flatMap(r=>r.meta?.tags||[]))].sort().map(tag=>({label:'#'+tag,run:()=>applyLibraryFilter({tags:[tag]})}));return [{label:'All Notepads…',run:()=>window.NoteMindLibrary.library()},{label:'Pinned Notepads',run:()=>applyLibraryFilter({pinned:true})},{label:'Smart Folders…',run:()=>window.NoteMindLibrary.smartFolders()},{label:'Tags',submenu:tags.length?tags:[{label:'No tags yet',disabled:true}]},{label:'Sort Notepads',submenu:[['manual','Manual'],['title','Title'],['modified','Recently Edited'],['created','Recently Created']].map(([sort,label])=>({label,checked:librarySettings.sort===sort,run:async()=>{await window.notemind.notes.settings({sort});librarySettings.sort=sort;render();}}))},{label:'Recently Deleted…',run:()=>window.NoteMindLibrary.deleted()}];}
+  function organizationMenu(){
+    const names=[...new Set(libraryRecords.flatMap(r=>r.meta?.tags||[]))].sort();
+    const tags=names.length?names.map(tag=>({label:'#'+tag,run:()=>applyLibraryFilter({tags:[tag]})})):[{label:'No tags yet',disabled:true}];
+    const colorItem=window.NoteMindLibrary?.tagColorItem(names);
+    if(colorItem)tags.push('-',colorItem);
+    return [{label:'All Notepads…',run:()=>window.NoteMindLibrary.library()},{label:'Pinned Notepads',run:()=>applyLibraryFilter({pinned:true})},{label:'Smart Folders…',run:()=>window.NoteMindLibrary.smartFolders()},{label:'Tags',submenu:tags},{label:'Sort Notepads',submenu:[['manual','Manual'],['title','Title'],['modified','Recently Edited'],['created','Recently Created']].map(([sort,label])=>({label,checked:librarySettings.sort===sort,run:async()=>{await window.notemind.notes.settings({sort});librarySettings.sort=sort;render();}}))},{label:'Recently Deleted…',run:()=>window.NoteMindLibrary.deleted()}];
+  }
 
   window.addEventListener('notemind-path-renamed',e=>{const {from,to}=e.detail;for(const w of workspaces){w.files=(w.files||[]).map(p=>movePath(p,from,to));w.excluded=(w.excluded||[]).map(p=>movePath(p,from,to));w.folders=w.folders.map(p=>movePath(p,from,to));w.order=window.sidebarOrder.remap(w.order||{},from,to);}roots=workspaces.find(w=>w.id===workspaceId).folders;const next=[...expanded].map(p=>movePath(p,from,to));expanded.clear();next.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();void refresh();});
 
@@ -350,7 +393,10 @@
 
     button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); clearDropTargets(); dragging = null; try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } const to = await window.notemind.moveEntry(moving.path, item.path); if (!to || samePath(to, moving.path)) return; for (const workspace of workspaces) { workspace.folders = workspace.folders.map(path => movePath(path, moving.path, to)); workspace.order = window.sidebarOrder.remap(workspace.order || {}, moving.path, to); } roots = workspaces.find(w => w.id === workspaceId).folders; const nextExpanded = [...expanded].map(path => movePath(path, moving.path, to)); expanded.clear(); nextExpanded.forEach(path => expanded.add(path)); expanded.add(item.path); contents.clear(); saveWorkspaces(); window.dispatchEvent(new CustomEvent('notemind-path-renamed', { detail: { from: moving.path, to } })); await refresh(); } catch (error) { byId('status').textContent = error.message; } });
 
-    if(!directory)paintSync(button);
+    if(!directory){
+      paintTagDots(button,(item.meta||recordsByPath.get(notePathKey(physicalNotePath(item.path)))?.meta)?.tags);
+      paintSync(button);
+    }
     rowControls(button,item.name,()=>entryActions(item,isRoot));
     tree.append(button);
 
@@ -385,7 +431,7 @@
     ];
 
     if(!directory&&/\.(nm|wm|md|txt|py)$/i.test(item.path))items.push(
-      {label:'Tags',submenu:window.NoteMindLibrary?.tagItems(item)||[]},
+      {label:'Tags',submenu:window.NoteMindLibrary?.tagItems({...item,path:physicalNotePath(item.path)})||[]},
       {label:'Notepad Details…',run:()=>window.NoteMindLibrary.info({path:item.path})}
     );
 
@@ -409,7 +455,15 @@
   function addRow(depth,folder){const create=document.createElement('button');create.className='add-row';create.title='Create a Notepad'+(folder?' in this folder':'');create.style.paddingLeft=(8+depth*16)+'px';create.innerHTML=iconMarkup('plus',14)+'New Notepad';create.onclick=()=>folder?window.dispatchEvent(new CustomEvent('notemind-new-in-folder',{detail:{folder}})):byId('new').click();tree.append(create);}
 
   function render() {
+    const focused=document.activeElement;
+    const entry=focused?.matches('#sidebarTree .tree-row')?focused.dataset:null;
+    renderRows();
+    if(!entry||!(entry.path||entry.noteId))return;
+    const next=Array.from(tree.children).find(row=>entry.path?row.dataset.path===entry.path:row.dataset.noteId===entry.noteId);
+    next?.focus({preventScroll:true});
+  }
 
+  function renderRows() {
     tree.replaceChildren();const count=drafts.length+new Set([...contents.values()].flat().filter(e=>e.type==='file').map(e=>e.path).concat(workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!deletedPaths.some(path=>descendant(file,path)))).size;byId('note-count').textContent=String(count);byId('note-count').title=count+(count===1?' Notepad':' Notepads');byId('note-count').setAttribute('aria-label',byId('note-count').title);
 
     const attached=(workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!deletedPaths.some(path=>descendant(file,path))&&!roots.some(folder=>descendant(file,folder)));
@@ -450,7 +504,20 @@
 
   }
 
-  async function refresh() { const current = ++generation;deletedPaths=await window.notemind.notes.deletedPaths();await Promise.all([...expanded].map(read)); if (current === generation) render();clearTimeout(scanTimer);scanTimer=setTimeout(()=>window.notemind.notes.scan([...roots,...(workspaces.find(w=>w.id===workspaceId).files||[])]).catch(e=>byId('status').textContent=e.message),500); }
+  async function refresh() {
+    const current=++generation,scan=++scanRun;
+    deletedPaths=await window.notemind.notes.deletedPaths();
+    await Promise.all([...expanded].map(read));
+    if(current===generation)render();
+    if(scan!==scanRun)return;
+    clearTimeout(scanTimer);
+    scanTimer=setTimeout(async()=>{
+      try{
+        const result=await window.notemind.notes.scan([...roots,...(currentProject().files||[])],{includeAliases:true});
+        if(scan===scanRun)noteAliases=new Map(result.aliases);
+      }catch(error){byId('status').textContent=error.message;}
+    },500);
+  }
 
   byId('chooseFolder').onclick = byId('chooseFolderFooter').onclick = addFolder;
 

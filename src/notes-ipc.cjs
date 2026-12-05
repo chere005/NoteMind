@@ -1,5 +1,6 @@
 const {app,ipcMain:mainIPC,dialog,BrowserWindow} = require('electron');
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
+const {keyPath}=require('./path-key.cjs');
 const {digest,atomic}=require('./notes-store.cjs');
 const {mime}=require('./document-renderer.cjs');
 const {scanAssetPdf,legacyScanPdf}=require('./scan-asset-pdf.cjs');
@@ -40,7 +41,39 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  ipcMain.handle('notes-clear-deleted',async(_,id)=>{try{return (await clearDeleted(id)).length;}finally{send();}});
  ipcMain.handle('notes-restore-deleted',async(_,id,choose)=>{let alternate;if(choose){const item=(await store.deleted()).find(x=>x.id===id);if(!item)throw Error('Deleted item unavailable.');const result=await dialog.showSaveDialog(getWin(),{title:'Restore to…',defaultPath:item.path});if(result.canceled)return null;alternate=result.filePath;try{await fs.access(alternate);throw Error('Choose a new name. Restoring never overwrites an existing item.');}catch(e){if(e.code!=='ENOENT')throw e;}}const restored=await store.restoreDeleted(id,alternate);send();return restored;});
  let scanning=null;
- ipcMain.handle('notes-scan',async(_,roots)=>{if(scanning)await scanning;scanning=(async()=>{let seen=0;const pending=[...new Set(roots)],result=[];while(pending.length && seen<5000){const p=pending.pop();let stat;try{stat=await fs.lstat(p)}catch{continue;}if(stat.isSymbolicLink())continue;if(stat.isDirectory()){for(const e of await fs.readdir(p,{withFileTypes:true}))if(!e.name.startsWith('.'))pending.push(path.join(p,e.name));continue;}if(!/\.(nm|wm|md|txt|py)$/i.test(p)||stat.size>200*1024*1024)continue;seen++;try{const existing=(await store.list({paths:[p]})).find(r=>r.path&&path.resolve(r.path).toLowerCase()===path.resolve(p).toLowerCase());if(existing?.fileMtime===stat.mtimeMs)continue;const doc=await openPath(p,false);if(doc.id){await store.transaction(index=>{index.records[doc.id].fileMtime=stat.mtimeMs;index.records[doc.id].modified=stat.mtime.toISOString();});result.push(doc.id);if(Object.keys(doc.assets||{}).some(name=>mime(name)))void indexDocument(null,doc).catch(()=>{});}}catch{}}return result;})();try{return await scanning}finally{scanning=null;send();}});
+ ipcMain.handle('notes-scan',async(_,roots,{includeAliases=false}={})=>{
+  while(scanning)await scanning.catch(()=>{});
+  scanning=(async()=>{
+   let seen=0;
+   const pending=[...new Set(roots)],result=[],aliases=[];
+   while(pending.length&&seen<5000){
+    const p=pending.pop();
+    let stat;
+    try{stat=await fs.lstat(p);}catch{continue;}
+    if(stat.isSymbolicLink())continue;
+    if(stat.isDirectory()){
+     for(const entry of await fs.readdir(p,{withFileTypes:true}))if(!entry.name.startsWith('.'))pending.push(path.join(p,entry.name));
+     continue;
+    }
+    if(!/\.(nm|wm|md|txt|py)$/i.test(p)||stat.size>200*1024*1024)continue;
+    seen++;
+    try{
+     const actual=await fs.realpath(p),key=keyPath(actual);
+     if(includeAliases&&actual!==p)aliases.push([p,actual]);
+     const existing=(await store.list({paths:[actual]})).find(record=>record.path&&keyPath(record.path)===key);
+     if(existing?.fileMtime===stat.mtimeMs)continue;
+     const doc=await openPath(actual,false);
+     if(doc.id){
+      await store.transaction(index=>{index.records[doc.id].fileMtime=stat.mtimeMs;index.records[doc.id].modified=stat.mtime.toISOString();});
+      result.push(doc.id);
+      if(Object.keys(doc.assets||{}).some(name=>mime(name)))void indexDocument(null,doc).catch(()=>{});
+     }
+    }catch{}
+   }
+   return includeAliases?{ids:result,aliases}:result;
+  })();
+  try{return await scanning;}finally{scanning=null;send();}
+ });
  let referenceFiles,references;const getReferences=()=>{if(references)return references;const root=path.join(process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind'),'PDF Markup'),files={call:(...args)=>(referenceFiles ||= new(require('./pdf-reference-jobs.cjs').PDFReferenceJobs)(root)).call(...args)};return references=new(require('./pdf-reference-document.cjs').PDFDocumentReferences)({files,storage:codec,root});};
  const indexDocument=require('./index-images.cjs').createIndexer({store,documentIO,send,tempRoot:()=>path.join(process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind'),'Image Search Work')});
  assets.withForeground=run=>indexDocument.foreground(run);

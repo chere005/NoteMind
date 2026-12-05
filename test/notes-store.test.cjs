@@ -26,6 +26,48 @@ test('the editable tag list starts with Priority and keeps existing note tags',a
  assert.deepEqual((await new NotesStore(root).settings()).tagCatalog,['Urgent','Ideas']);
  assert.deepEqual((await store.record(note.id)).meta.tags,['Priority','Earlier tag']);
 });
+test('tag colors survive reopening and follow catalog renames by tag name',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-tag-colors-')),store=new NotesStore(root);
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ assert.deepEqual((await store.settings()).tagColors,{});
+ const note=await store.register({text:'Earlier note',assets:{},meta:{tags:['Priority','Earlier tag']}});
+ const other=new NotesStore(root);
+ await Promise.all([
+  store.settings({tagColor:{name:'PRIORITY',color:'#AB1234'}}),
+  other.settings({tagColor:{name:'Earlier tag',color:'#2468ac'}}),
+ ]);
+ assert.deepEqual((await other.settings()).tagColors,{priority:'#ab1234','earlier tag':'#2468ac'});
+ assert.deepEqual((await store.settings({tag:{previous:'Priority',name:'priority'}})).tagColors,{priority:'#ab1234','earlier tag':'#2468ac'});
+ assert.deepEqual((await store.settings({tag:{previous:'priority',name:'Urgent'}})).tagColors,{priority:'#ab1234',urgent:'#ab1234','earlier tag':'#2468ac'});
+ assert.deepEqual((await other.record(note.id)).meta.tags,['Priority','Earlier tag']);
+ await other.settings({tagColor:{name:'uRGENT',color:null}});
+ assert.deepEqual((await new NotesStore(root).settings()).tagColors,{priority:'#ab1234','earlier tag':'#2468ac'});
+});
+test('catalog renames preserve colors for recoverable notes and move unused colors',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-tag-color-rename-')),store=new NotesStore(root);
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const draft=await store.draft({text:'Recoverable note',assets:{},meta:{tags:['PRIORITY']}});
+ const deleted=await store.deleteDraft(draft.id);
+ await store.settings({tagColor:{name:'Priority',color:'#aa2233'}});
+ await store.settings({tagColor:{name:'Later',color:'#2468ac'}});
+ const renamed=await store.settings({tag:{previous:'Priority',name:'Later'}});
+ assert.deepEqual(renamed.tagColors,{priority:'#aa2233',later:'#2468ac'});
+ await store.restoreDeleted(deleted);
+ assert.deepEqual((await store.record(draft.id)).meta.tags,['PRIORITY']);
+ const moved=await store.settings({tag:{previous:'Later',name:'Someday'}});
+ assert.deepEqual(moved.tagColors,{priority:'#aa2233',someday:'#2468ac'});
+});
+test('tag color settings validate hex values and support tag names used as object keys',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-tag-color-validation-')),store=new NotesStore(root);
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ await store.settings({tagColor:{name:'__proto__',color:'#aa2233'}});
+ for(const color of ['red','#abc','#ff000000','var(--accent)',123456,undefined]){
+  await assert.rejects(store.settings({tagColor:{name:'__proto__',color}}),/valid tag color/);
+ }
+ await assert.rejects(store.settings({tagColor:{name:'',color:'#445566'}}),/tag name/);
+ assert.deepEqual((await store.settings()).tagColors,{['__proto__']:'#aa2233'});
+ assert.deepEqual((await store.settings({tagColor:{name:'__proto__',color:null}})).tagColors,{});
+});
 test('draft recovery, metadata, smart filters, and versions survive a fresh store',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-store-')),store=new NotesStore(root);
  const doc=await store.draft({text:'# Weekend\n\n- [ ] Buy groceries',assets:{'assets/test.svg':Buffer.from('<svg/>').toString('base64')},meta:{tags:['home','home'],pinned:true,collapsed:['0:Weekend']},dirty:true,visual:false});

@@ -15,15 +15,46 @@ const titleOf = text => String(text || '').split(/\r?\n/).map(s => s.replace(/^\
 const resolveTitleOf=async text=>(await require('./notes-title.js').resolveAutomaticTitleInfo(text)).title;
 const metadata = value => ({tags: require('./markdown-metadata.cjs').normalizeTags(value?.tags), pinned: !!value?.pinned, collapsed: Array.isArray(value?.collapsed) ? value.collapsed.filter(x => typeof x === 'string').slice(0, 1000) : [], attachments: value?.attachments && typeof value.attachments==='object' ? value.attachments : {}, graphicsPanes: Object.fromEntries(Object.entries(value?.graphicsPanes||{}).filter(([,pane])=>pane?.version===1).map(([name])=>[name,{version:1}]))});
 const tagCatalogOf=index=>Array.isArray(index.tagCatalog)?index.tagCatalog:['Priority'];
-const librarySettings=index=>({sort:index.sort,smartFolders:index.smartFolders,tagCatalog:tagCatalogOf(index)});
-function editTagCatalog(catalog,{name,previous}) {
+const validTagColor=color=>typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color);
+function tagColorsOf(index) {
+ const colors=index.tagColors;
+ if(!colors||typeof colors!=='object'||Array.isArray(colors))return {};
+ return Object.fromEntries(Object.entries(colors).filter(([,color])=>validTagColor(color)));
+}
+const librarySettings=index=>({sort:index.sort,smartFolders:index.smartFolders,tagCatalog:tagCatalogOf(index),tagColors:tagColorsOf(index)});
+function editTagCatalog(index,{name,previous}) {
+ const catalog=tagCatalogOf(index);
  const label=typeof name==='string'?name.trim().replace(/^#/,'').trim():'';
  if(!label||/[\r\n]/.test(label)||label.length>60)throw Error('Enter a tag name of 1 to 60 characters.');
  const at=previous===undefined?catalog.length:catalog.indexOf(previous);
  if(at<0)throw Error('That tag has already changed. Open the tag menu again.');
- if(catalog.some((tag,index)=>index!==at&&tag.toLowerCase()===label.toLowerCase()))throw Error('That tag is already in the list.');
+ const key=label.toLowerCase();
+ if(catalog.some((tag,index)=>index!==at&&tag.toLowerCase()===key))throw Error('That tag is already in the list.');
  if(at===catalog.length&&catalog.length>=100)throw Error('The tag list can hold up to 100 tags.');
- const updated=catalog.slice();updated[at]=label;return updated;
+ const updated=catalog.slice();
+ updated[at]=label;
+ index.tagCatalog=updated;
+ const previousKey=previous?.toLowerCase();
+ if(previousKey!==undefined&&previousKey!==key){
+  const colors=tagColorsOf(index);
+  if(Object.hasOwn(colors,previousKey)){
+   const color=colors[previousKey];
+   const assigned=Object.values(index.records).some(record=>record?.deleted!==PERMANENT
+    &&Array.isArray(record?.meta?.tags)
+    &&record.meta.tags.some(tag=>typeof tag==='string'&&tag.toLowerCase()===previousKey));
+   if(!assigned)delete colors[previousKey];
+   index.tagColors=Object.hasOwn(colors,key)?colors:{...colors,[key]:color};
+  }
+ }
+}
+function editTagColor(index,{name,color}) {
+ if(typeof name!=='string'||!name.trim()||name.length>60)throw Error('Enter a tag name of 1 to 60 characters.');
+ if(color!==null&&!validTagColor(color))throw Error('Choose a valid tag color.');
+ const colors=tagColorsOf(index),key=name.toLowerCase();
+ if(color===null){
+  delete colors[key];
+  index.tagColors=colors;
+ }else index.tagColors={...colors,[key]:color.toLowerCase()};
 }
 async function atomic(file, data, {valid}={}) {
  const directory=path.dirname(file),created=await fs.mkdir(directory, {recursive:true}),temp=file+'.'+randomUUID()+'.tmp';let handle,published=false;
@@ -111,7 +142,8 @@ class NotesStore {
  async settings(patch) {
   if(!patch)return librarySettings(await this.readIndex());
   return this.transaction(index=>{if(patch.sort && ['manual','title','modified','created'].includes(patch.sort)) index.sort=patch.sort; if(patch.folder){const f=patch.folder;if(typeof f.name!=='string'||!f.name.trim()) throw Error('Give the smart folder a name.'); const entry={id:f.id || randomUUID(),name:f.name.trim().slice(0,80),tags:metadata({tags:f.tags}).tags,query:String(f.query || '').slice(0,200),pinned:!!f.pinned,attachments:!!f.attachments,checklists:!!f.checklists,days:[0,1,7,30,90].includes(+f.days)?+f.days:0};index.smartFolders=index.smartFolders.filter(x=>x.id!==entry.id).concat(entry);} if(patch.remove) index.smartFolders=index.smartFolders.filter(f=>f.id!==patch.remove);
-   if(patch.tag)index.tagCatalog=editTagCatalog(tagCatalogOf(index),patch.tag);
+   if(patch.tag)editTagCatalog(index,patch.tag);
+   if(patch.tagColor)editTagColor(index,patch.tagColor);
    return librarySettings(index);
  }); }
  async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...meta});return r;}); }
