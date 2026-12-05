@@ -14,9 +14,9 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const accelerators=Object.fromEntries(submenu('Format').filter(i=>i.accelerator).map(i=>[i.label,i.accelerator]));
   check(accelerators.Bold==='CmdOrCtrl+B'&&accelerators.Italic==='CmdOrCtrl+I'&&accelerators.Underline==='CmdOrCtrl+U'&&accelerators.Strikethrough==='CmdOrCtrl+Shift+X','Format menu carries Bold, Italic, Underline and Strikethrough shortcuts');
   check([1,2,3,4,5,6].every(n=>accelerators['Heading '+n]==='CmdOrCtrl+'+n)&&accelerators.Body==='CmdOrCtrl+7'&&accelerators['Code Block']==='CmdOrCtrl+8','Ctrl+1 to 6 are headings, Ctrl+7 body, Ctrl+8 code block');
-  const every=Menu.getApplicationMenu().items.flatMap(top=>top.submenu?.items||[]).filter(i=>i.accelerator).map(i=>i.accelerator);
+  const every=require('../src/shortcuts.cjs').fromMenu(Menu.getApplicationMenu()).map(item=>item.keys);
   check(new Set(every).size===every.length,'No two menu items share a shortcut');
-  check(submenu('Tools').find(i=>i.label==='Run Python').accelerator==='F5','Run Python moved to F5 so Ctrl+B is Bold');
+  check(submenu('File').find(i=>i.label==='Python')?.submenu.items.find(i=>i.label==='Run Python')?.accelerator==='F5','File → Python keeps F5 for Run Python');
 
   await set('hello world today',true);
   await selectWord('world');await chooseFormat('Bold');

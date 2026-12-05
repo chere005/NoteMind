@@ -284,6 +284,12 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {type:'separator'},
       {label:'Import',submenu:[{label:'Markdown as Notepad…',click:command('importMarkdown')},{label:'Word or PDF…',click:command('importDocument')},{label:'Read Text from Image…',click:command('readImage')}]},
       {label:'Export',submenu:[{label:'Export as PDF…',accelerator:'CmdOrCtrl+Shift+E',click:command('exportPDF')},{label:'Word…',click:command('exportWord')},{label:'Drawing…',click:command('exportDrawing')}]},
+      {label:'Read Images for Search',click:command('indexImages')},
+      {label:'Python',submenu:[
+        {label:'Run Python',accelerator:'F5',click:command('run')},
+        {label:'Stop Python',click:()=>stopPython()},
+        {label:'Python Interpreter…',click:command('pythonSetup')},
+      ]},
       {id:'icloud-sync',label:'Sync with iCloud…',click:()=>icloudSync.show()},
       {id:'icloud-copy',label:icloudSync.isOn()&&icloudCopy.isEnabled()?'Sync Notepads with iCloud Drive (paused while Sync with iCloud is on)':'Sync Notepads with iCloud Drive',type:'checkbox',checked:icloudCopy.isEnabled(),enabled:!icloudSync.isOn(),visible:icloudCopy.isAvailable(),click:item=>{void icloudCopy.setEnabled(item.checked);}},
       {type:'separator'},
@@ -296,42 +302,31 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
     { label: 'Edit', submenu: [{label:'Undo',accelerator:'CmdOrCtrl+Z',click:command('undoText')}, {label:'Redo',accelerator:process.platform==='darwin'?'CmdOrCtrl+Shift+Z':'Ctrl+Y',click:command('redoText')},{label:'Undo File Action',click:command('undoFile')},{label:'Redo File Action',click:command('redoFile')}, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: paste }, { label:'Select All',accelerator:'CmdOrCtrl+A',click:selectAll },{type:'separator'},{label:'Find in Notepad',accelerator:'CmdOrCtrl+F',click:command('findNote')},{label:'Find and Replace…',accelerator:process.platform==='darwin'?'Alt+Cmd+F':'Ctrl+H',click:command('findReplace')},{label:'Find Next',accelerator:'F3',click:command('findNext')},{label:'Find Previous',accelerator:'Shift+F3',click:command('findPrevious')},{label:'Use Selection for Find',accelerator:'CmdOrCtrl+E',click:command('findSelection')},{label:'Search Notepads',accelerator:'CmdOrCtrl+Shift+F',click:command('searchNotepads')}] },
 
     { label: 'Format', submenu: formatMenu },
-    { label: 'View', submenu: [{ label: 'Toggle Notepads Sidebar', click: command('sidebarToggle') }, { label: 'Rendered Page', click: command('visual') }, { label: 'Markdown Source', click: command('markdown') }, { label: 'Toggle Capture Pane', accelerator:'CmdOrCtrl+Shift+Y',click: command('paneToggle') }, { type: 'separator' }, { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: command('zoomReset') }, { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: command('zoomIn') }, { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: command('zoomOut') }, { label:'Toggle Editor Pane',click:command('toggleEditor') }] },
+    {label:'View',submenu:[
+      {label:'Toggle Notepads Sidebar',click:command('sidebarToggle')},
+      {label:'Rendered Page',click:command('visual')},
+      {label:'Markdown Source',click:command('markdown')},
+      {label:'Toggle Capture Pane',accelerator:'CmdOrCtrl+Shift+Y',click:command('paneToggle')},
+      {label:'Capture',submenu:[
+        {label:'Turn Input Off',click:command('inputOff')},
+        {label:'Refresh Cameras',accelerator:'CmdOrCtrl+Alt+R',click:command('cameraRefresh')},
+        {label:'Camera Aspect Ratio',submenu:commands([['free','Free'],['1.3333333333333333','4:3'],['1.7777777777777777','16:9'],['1','Square']],'cameraAspect:')},
+      ]},
+      {type:'separator'},
+      {label:'Actual Size',accelerator:'CmdOrCtrl+0',click:command('zoomReset')},
+      {label:'Zoom In',accelerator:'CmdOrCtrl+=',click:command('zoomIn')},
+      {label:'Zoom Out',accelerator:'CmdOrCtrl+-',click:command('zoomOut')},
+      {label:'Toggle Editor Pane',click:command('toggleEditor')},
+    ]},
 
     {label:'Drawing',submenu:[
       ...commands([['undo','Undo Drawing'],['redo','Redo Drawing']],'pen:'),
       {type:'separator'},
-      {label:'Tools',submenu:[
-        ...commands([['toggleErase','Erase Tool'],['toggleSelect','Select Tool'],['togglePenDraws','Pen Always Draws']],'pen:'),
-        {type:'separator'},
-        ...commands([['nextColour','Next Colour'],['prevColour','Previous Colour'],['wider','Wider Line'],['thinner','Thinner Line']],'pen:'),
-        {type:'separator'},
-        ...commands([['deleteSelection','Delete Selection'],['clearSelection','Clear Selection']],'pen:'),
-      ]},
-      {label:'Sheets',submenu:[
-        ...commands([['nextSheet','Next Sheet'],['prevSheet','Previous Sheet']],'pen:'),
-        {type:'separator'},
-        {label:'Clear Page',click:command('pen:clearSheet')},
-      ]},
+      {label:'Sheets',submenu:commands([['nextSheet','Next Sheet'],['prevSheet','Previous Sheet']],'pen:')},
       {label:'Insert',submenu:commands([['sendWriting','Writing'],['sendPage','Picture']],'pen:')},
       {type:'separator'},
       {label:'Tablet Settings…',click:command('penSettings')},
     ]},
-
-    {label:'Capture',submenu:[
-      ...commands([['source:tablet','Drawing'],['source:camera','Camera'],['inputOff','Turn Input Off']]),
-      {type:'separator'},
-      {label:'Refresh Cameras',accelerator:'CmdOrCtrl+Alt+R',click:command('cameraRefresh')},
-      {label:'Camera Aspect Ratio',submenu:commands([['free','Free'],['1.3333333333333333','4:3'],['1.7777777777777777','16:9'],['1','Square']],'cameraAspect:')},
-    ]},
-
-    {label:'Notepad',submenu:[
-      ...commands([['noteInfo','Tags and Pin…'],['attachments','Attachments…'],['attachFiles','Attach Files…'],['scanPages','Multipage Scan…'],['insertNoteLink','Link to Notepad…'],['indexImages','Read Images for Search'],['versions','Version History…']]),
-      {type:'separator'},
-      {label:'Library',submenu:commands([['library','All Notepads…'],['smartFolders','Smart Folders…'],['recentlyDeleted','Recently Deleted…']])},
-    ]},
-
-    { label: 'Tools', submenu: [{ label: 'Run Python', accelerator: 'F5', click: command('run') },{label:'Stop Python',click:()=>stopPython()},{label:'Python Interpreter…',click:command('pythonSetup')},{type:'separator'},{label:'Clean Up Unused Images…',click:command('cleanAssets')}] },
 
     {label:'Help',submenu:[{label:'Welcome to NoteMind',click:command('welcomeNote')},{label:'Welcome Screen',click:command('welcome')},{label:'Quick Reference',click:command('quickReference')},{label:'Keyboard Shortcuts',accelerator:'F1',click:command('shortcuts')},{type:'separator'},{label:'Check for Updates…',click:()=>{void updater.check({manual:true});}},{label:'Check for Updates Automatically',type:'checkbox',checked:updater.isAutomatic(),click:item=>updater.setAutomatic(item.checked)},{type:'separator'},{label:'About NoteMind',click:()=>dialog.showMessageBox(win,{message:'NoteMind',detail:'A private Markdown and drawing workspace. Version '+app.getVersion()})}]},
 

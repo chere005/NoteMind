@@ -237,7 +237,8 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
 
   w.setContentSize(1100,800);await pause(160);
   check(await js(`(()=>{const bounds=$('toolbar').getBoundingClientRect();return ['drawingButton','insertMenu','writingTools'].every(id=>{const rect=$(id).getBoundingClientRect();return rect.width>=28&&rect.right<=bounds.right+1;});})()`),'Draw, Insert and Format fit beside the sidebar and capture pane at a narrow width');
-  check(Menu.getApplicationMenu().items.some(item=>item.label==='Notepad'),'Notepad application menu remains installed');
+  const fileMenu=Menu.getApplicationMenu().items.find(item=>item.label==='File');
+  check(fileMenu?.submenu.items.some(item=>item.label==='Read Images for Search')&&await js(`!!document.querySelector('[data-bar=notepad-menu]')`),'the native File menu retains image indexing and the editor retains its Notepad menu');
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;}
  fs.writeFileSync('test-results/editor-toolbar.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
