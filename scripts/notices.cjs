@@ -1,16 +1,130 @@
-const fs=require('node:fs'),path=require('node:path'),moduleApi=require('node:module');
-let text='Third-party software included in NoteMind\n\nElectron and Chromium license files are included beside the application.\n';const seen=new Set();
-function add(name,from=process.cwd(),{dependencies=true}={}){
- if(name.startsWith('@types/')||moduleApi.isBuiltin(name))return;
- const {root,pkg}=require('./package-root.cjs')(name,from);if(seen.has(pkg.name))return;seen.add(pkg.name);
- const licenses=fs.readdirSync(root).filter(f=>/^(licen[sc]e|copying|notice)(\.|$|-)/i.test(f)&&fs.statSync(path.join(root,f)).isFile());
- text+='\n'+pkg.name+' '+pkg.version+' ('+(pkg.license||'see package')+')\n';
- for(const file of licenses)text+='\n'+fs.readFileSync(path.join(root,file),'utf8')+'\n';
- if(!licenses.length)text+='Package license: '+pkg.license+'\n';
- if(dependencies)for(const dep of Object.keys(pkg.dependencies||{}))add(dep,root);
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { isBuiltin } = require('node:module');
+const packageRoot = require('./package-root.cjs');
+
+const root = path.resolve(__dirname, '..');
+const noticesFile = path.join(root, 'THIRD-PARTY-NOTICES.txt');
+const copiedPackages = ['docx', 'mammoth', 'markdown-it', 'turndown', 'turndown-plugin-gfm',
+  'image-size', 'highlight.js', 'utif', 'stream-json', 'pdf-lib', 'koffi'];
+const onnxVersion = '1.30.0';
+const licenseFile = /^(licen[sc]e|copying|notice)([._-]|$)/i;
+const tidy = text => text.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim();
+
+function read(file) {
+  return tidy(fs.readFileSync(path.join(root, file), 'utf8'));
 }
-for(const name of ['react','react-dom','scheduler','koffi','docx','mammoth','markdown-it','image-size','highlight.js','turndown','turndown-plugin-gfm','onnxruntime-web','pdfjs-dist','utif','stream-json','pdf-lib'])add(name);
-// onnxruntime-node ships only its runtime (dist, one platform's binaries) and onnxruntime-common; its other dependencies serve its install script.
-add('onnxruntime-node',process.cwd(),{dependencies:false});add('onnxruntime-common');
-text+='\nPaddleOCR PP-OCRv5 text models, converted by RapidOCR, release 3.9.2\nhttps://github.com/PaddlePaddle/PaddleOCR\nhttps://github.com/RapidAI/RapidOCR\n'+fs.readFileSync('src/helpers/text-ocr/LICENSE','utf8');
-fs.writeFileSync('THIRD-PARTY-NOTICES.txt',text.replace(/\r\n?/g,'\n'));
+
+function packageNotices(folder) {
+  return fs.readdirSync(folder, { withFileTypes: true })
+    .filter(file => file.isFile() && licenseFile.test(file.name))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en'))
+    .map(file => tidy(fs.readFileSync(path.join(folder, file.name), 'utf8')));
+}
+
+function generateNotices() {
+  const parts = [
+    'NoteMind license and third-party notices',
+    'NoteMind (BSD-3-Clause)',
+    read('LICENSE'),
+  ];
+  const seen = new Set();
+
+  function add(name, from = root, { dependencies = true, note } = {}) {
+    if (name.startsWith('@types/') || isBuiltin(name)) return;
+    const { root: folder, pkg } = packageRoot(name, from);
+    const id = pkg.name + '@' + pkg.version;
+    if (seen.has(id)) return;
+    seen.add(id);
+
+    let texts = packageNotices(folder);
+    if (!texts.length && id === 'isarray@1.0.0') {
+      texts = [read('scripts/licenses/isarray-1.0.0-LICENSE.txt')];
+      note = 'License from the upstream README for isarray 1.0.0.';
+    }
+    if (!texts.length && id === 'lazy-val@1.0.5') {
+      texts = [read('scripts/licenses/lazy-val-1.0.5-LICENSE.txt')];
+      note = 'MIT license text using the author and license declared by the published package.';
+    }
+    if (!texts.length) throw new Error('Missing license text for ' + id);
+    parts.push(pkg.name + ' ' + pkg.version + ' (' + (pkg.license ?? 'see license text') + ')');
+    if (note) parts.push(note);
+    parts.push(...texts);
+
+    if (dependencies) {
+      for (const child of Object.keys(pkg.dependencies ?? {})) add(child, folder);
+    }
+  }
+
+  parts.push(
+    'Chromium and its components',
+    'The complete Chromium notices are in LICENSES.chromium.html, accessible from Help > Chromium Licenses. '
+      + 'The file is in Contents/Resources on macOS and next to the application executable on Windows and Linux.',
+  );
+  add('electron', root, { dependencies: false });
+  for (const name of ['react', 'react-dom', ...copiedPackages]) add(name);
+  const { root: koffi } = packageRoot('koffi', root);
+  for (const [name, file] of [
+    ['node-addon-api (included in Koffi, MIT)', 'vendor/node-addon-api/LICENSE.md'],
+    ['node-api-headers (included in Koffi, MIT)', 'vendor/node-api-headers/LICENSE'],
+  ]) {
+    parts.push(name, tidy(fs.readFileSync(path.join(koffi, file), 'utf8')));
+  }
+  add('electron-updater', root, { note: 'Used for automatic updates on Windows.' });
+  parts.push(
+    'NSIS (Windows installer)',
+    'Source: https://nsis.sourceforge.io/License',
+    read('scripts/licenses/nsis-3.0.4.1-COPYING.txt'),
+  );
+
+  // The worker bundles onnxruntime-web and onnxruntime-common. macOS arm64 also
+  // packages onnxruntime-node without its installation-only dependencies.
+  const onnxPackages = ['onnxruntime-web', 'onnxruntime-common', 'onnxruntime-node'];
+  for (const name of onnxPackages) {
+    const pkg = packageRoot(name, root).pkg;
+    if (pkg.version !== onnxVersion || pkg.license !== 'MIT') {
+      throw new Error('Refresh the ONNX Runtime notices for ' + pkg.name + '@' + pkg.version);
+    }
+  }
+  parts.push(
+    'ONNX Runtime ' + onnxVersion + ' (MIT)',
+    'onnxruntime-web and onnxruntime-common ship in the OCR worker. The onnxruntime-node binary ships on macOS arm64.',
+    'Source: https://github.com/microsoft/onnxruntime/tree/v' + onnxVersion,
+    read('scripts/licenses/onnxruntime-' + onnxVersion + '-LICENSE.txt'),
+    'ONNX Runtime bundled third-party components',
+    read('scripts/licenses/onnxruntime-' + onnxVersion + '-ThirdPartyNotices.txt'),
+  );
+
+  add('pdfjs-dist', root, { note: 'Copyright Mozilla Foundation. NoteMind modifies PDF.js to propagate rendering failures.' });
+  const pdfjs = 'src/vendor/pdfjs';
+  const pdfData = [
+    ['Adobe CMap resources (BSD-3-Clause)', ['cmaps/LICENSE']],
+    ['Foxit standard fonts (BSD-3-Clause)', ['standard_fonts/LICENSE_FOXIT']],
+    ['Liberation Sans 1.07.4 (GPL-2.0 with the Liberation font exception)', ['standard_fonts/LICENSE_LIBERATION']],
+    ['OpenJPEG decoder (BSD-2-Clause and Apache-2.0)', ['wasm/LICENSE_OPENJPEG', 'wasm/LICENSE_PDFJS_OPENJPEG']],
+    ['PDFium JBIG2 decoder (BSD-3-Clause and Apache-2.0)', ['wasm/LICENSE_JBIG2', 'wasm/LICENSE_PDFJS_JBIG2']],
+    ['qcms color management (MIT)', ['wasm/LICENSE_QCMS', 'wasm/LICENSE_PDFJS_QCMS']],
+  ];
+  for (const [name, files] of pdfData) {
+    parts.push(name, ...files.map(file => read(path.join(pdfjs, file))));
+  }
+  parts.push(
+    'Liberation Fonts source: https://github.com/liberationfonts/liberation-1.7-fonts',
+    'PaddleOCR PP-OCRv5 text models, converted by RapidOCR, release 3.9.2 (Apache-2.0)',
+    'https://github.com/PaddlePaddle/PaddleOCR\nhttps://github.com/RapidAI/RapidOCR',
+    read('src/helpers/text-ocr/LICENSE'),
+  );
+  return parts.join('\n\n') + '\n';
+}
+
+if (require.main === module) {
+  const output = generateNotices();
+  if (process.argv.includes('--check')) {
+    if (fs.readFileSync(noticesFile, 'utf8') !== output) throw new Error('THIRD-PARTY-NOTICES.txt is stale. Run node scripts/notices.cjs.');
+  } else {
+    fs.writeFileSync(noticesFile, output);
+  }
+}
+
+module.exports = { copiedPackages, generateNotices, noticesFile };

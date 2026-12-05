@@ -268,6 +268,13 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   const recentFiles=[],recentProjects=[];
   const recentMenu=(list,open)=>list.length?[...list.map(file=>({label:path.basename(file),sublabel:path.dirname(file),click:()=>open(file)})),{type:'separator'},{label:'Clear Menu',click:()=>projectService.recents.clear()}]:[{label:'No Recent Items',enabled:false}];
   const commands=(items,prefix='')=>items.map(([id,label])=>({label,click:command(prefix+id)}));
+  async function openLicense(file) {
+    const error = await shell.openPath(file);
+    if (error) await dialog.showMessageBox(win, { type: 'error', message: 'Could not open the license file', detail: error });
+  }
+  const licenseRoot = app.isPackaged
+    ? (process.platform === 'darwin' ? process.resourcesPath : path.dirname(process.execPath))
+    : path.join(app.getAppPath(), 'node_modules', 'electron', 'dist');
   const buildMenu=()=>Menu.setApplicationMenu(Menu.buildFromTemplate([
 
     ...(process.platform === 'darwin' ? [{role:'appMenu',submenu:[{role:'about'},{type:'separator'},{role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{id:'quit-notemind',label:'Quit NoteMind',accelerator:'Command+Q',click:requestWorkspaceQuit}]}] : []),
@@ -333,7 +340,10 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
     { label: 'Tools', submenu: [{ label: 'Run Python', accelerator: 'F5', click: command('run') },{label:'Stop Python',click:()=>stopPython()},{label:'Python Interpreter…',click:command('pythonSetup')},{type:'separator'},{label:'Clean Up Unused Images…',click:command('cleanAssets')}] },
 
-    {label:'Help',submenu:[{label:'Welcome to NoteMind',click:command('welcomeNote')},{label:'Welcome Screen',click:command('welcome')},{label:'Quick Reference',click:command('quickReference')},{label:'Keyboard Shortcuts',accelerator:'F1',click:command('shortcuts')},{type:'separator'},{label:'Check for Updates…',click:()=>{void updater.check({manual:true});}},{label:'Check for Updates Automatically',type:'checkbox',checked:updater.isAutomatic(),click:item=>updater.setAutomatic(item.checked)},{type:'separator'},{label:'About NoteMind',click:()=>dialog.showMessageBox(win,{message:'NoteMind',detail:'A private Markdown and drawing workspace. Version '+app.getVersion()})}]},
+    {label:'Help',submenu:[{label:'Welcome to NoteMind',click:command('welcomeNote')},{label:'Welcome Screen',click:command('welcome')},{label:'Quick Reference',click:command('quickReference')},{label:'Keyboard Shortcuts',accelerator:'F1',click:command('shortcuts')},{type:'separator'},{label:'Check for Updates…',click:()=>{void updater.check({manual:true});}},{label:'Check for Updates Automatically',type:'checkbox',checked:updater.isAutomatic(),click:item=>updater.setAutomatic(item.checked)},{type:'separator'},{label:'About NoteMind',click:()=>dialog.showMessageBox(win,{message:'NoteMind',detail:'A private Markdown and drawing workspace. Version '+app.getVersion()})},
+      {label:'Licenses…',click:()=>{void openLicense(path.join(app.getAppPath(), 'THIRD-PARTY-NOTICES.txt'));}},
+      {label:'Chromium Licenses…',click:()=>{void openLicense(path.join(licenseRoot, 'LICENSES.chromium.html'));}},
+    ]},
 
     {label:'Window',submenu:[{label:'Minimize',click:()=>win.minimize()},{label:'Zoom Window',click:()=>win.isMaximized()?win.unmaximize():win.maximize()},{type:'separator'},{label:'Move Tab Left',click:command('moveTabLeft')},{label:'Move Tab Right',click:command('moveTabRight')}]},
 

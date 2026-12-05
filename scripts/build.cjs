@@ -2,12 +2,13 @@ const fs = require('node:fs');
 const cp = require('node:child_process');
 const {refreshPortableRuntime,refreshLinuxEntry,refreshWindowsEntry}=require('./portable-runtime.cjs');
 const { validateMacTarget } = require('./mac-target.cjs');
+const { copiedPackages, generateNotices, noticesFile } = require('./notices.cjs');
 if (process.platform === 'darwin') {
   const executable = 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron';
   const arch = fs.existsSync(executable) ? cp.execFileSync('lipo', ['-archs', executable], { encoding: 'utf8' }) : null;
   validateMacTarget(process.platform, process.arch, arch);
 }
-require('./notices.cjs');
+fs.writeFileSync(noticesFile, generateNotices());
 cp.execFileSync(process.execPath, ['--check', 'src/paper-cleanup.js'], { stdio: 'inherit' });
 if (process.platform === 'darwin') {
   fs.mkdirSync('src/helpers', { recursive: true });
@@ -28,7 +29,12 @@ fs.cpSync('src', 'dist', { recursive: true });
 const runtime = 'node_modules/electron/dist';
 if (fs.existsSync(runtime)) {
   const runtimeEntry = process.platform === 'darwin' ? 'dist/NoteMind/NoteMind.app' : process.platform === 'win32' ? 'dist/NoteMind/electron.exe' : 'dist/NoteMind/electron';
-  if(process.platform==='darwin'){fs.rmSync(runtimeEntry,{recursive:true,force:true});fs.cpSync(runtime, 'dist/NoteMind', {recursive:true,verbatimSymlinks:true});fs.renameSync('dist/NoteMind/Electron.app',runtimeEntry);}
+  if (process.platform === 'darwin') {
+    fs.rmSync(runtimeEntry, { recursive: true, force: true });
+    fs.cpSync(runtime, 'dist/NoteMind', { recursive: true, verbatimSymlinks: true });
+    fs.renameSync('dist/NoteMind/Electron.app', runtimeEntry);
+    fs.copyFileSync(runtime + '/LICENSES.chromium.html', runtimeEntry + '/Contents/Resources/LICENSES.chromium.html');
+  }
   else refreshPortableRuntime(runtime, 'dist/NoteMind');
   const appDir = process.platform === 'darwin' ? 'dist/NoteMind/NoteMind.app/Contents/Resources/app' : 'dist/NoteMind/resources/app';
   fs.mkdirSync(appDir, { recursive: true });
@@ -36,9 +42,12 @@ if (fs.existsSync(runtime)) {
   fs.copyFileSync('package.json', `${appDir}/package.json`);
   fs.copyFileSync('LICENSE', `${appDir}/LICENSE`);
   fs.copyFileSync('THIRD-PARTY-NOTICES.txt', `${appDir}/THIRD-PARTY-NOTICES.txt`);
-  for (const name of ['koffi', '@koromix']) if (fs.existsSync(`node_modules/${name}`) && !fs.existsSync(`${appDir}/node_modules/${name}`)) fs.cpSync(`node_modules/${name}`, `${appDir}/node_modules/${name}`, { recursive: true });
+  const koffiBinaries = 'node_modules/@koromix';
+  if (fs.existsSync(koffiBinaries) && !fs.existsSync(appDir + '/' + koffiBinaries)) {
+    fs.cpSync(koffiBinaries, appDir + '/' + koffiBinaries, { recursive: true });
+  }
   const dependencies=new Set();function copyDependency(name,from=process.cwd()){if(name.startsWith("@types/")||require("node:module").isBuiltin(name))return;const {root:folder,pkg}=require('./package-root.cjs')(name,from);if(dependencies.has(pkg.name))return;dependencies.add(pkg.name);fs.cpSync(folder,`${appDir}/node_modules/${pkg.name}`,{recursive:true});for(const child of Object.keys(pkg.dependencies||{}))copyDependency(child,folder);}
-  for(const name of ['docx','mammoth','markdown-it','turndown','turndown-plugin-gfm','image-size','highlight.js','utif','stream-json','pdf-lib'])copyDependency(name);
+  for (const name of copiedPackages) copyDependency(name);
   require('./ocr-runtime.cjs').copyOcrRuntime(`${appDir}/node_modules`);
   // Only the Windows installer updates through electron-updater; the Mac app updates through Squirrel.Mac and does not carry it.
   if(process.platform==='win32')copyDependency('electron-updater');
