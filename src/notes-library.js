@@ -1,10 +1,15 @@
 (() => {
- const N=window.NoteMindNotes,api=N.api;let records=[],settings={smartFolders:[],sort:'manual',tagCatalog:['Priority']},refreshTimer;
+ const N=window.NoteMindNotes,api=N.api;let records=[],settings={smartFolders:[],sort:'manual',tagCatalog:['Priority'],tagColors:{}},refreshTimer;
  const escape=s=>escapeHtml(String(s));
- async function refresh(){records=await api.list({});settings=await api.settings();window.dispatchEvent(new CustomEvent('notes-library',{detail:{records,settings}}));return records;}
+ function publishLibrary(){window.dispatchEvent(new CustomEvent('notes-library',{detail:{records,settings}}));}
+ async function refresh(){records=await api.list({});settings=await api.settings();publishLibrary();return records;}
  const showError=error=>{$('status').textContent=error.message;};
  api.onChanged(()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refresh().catch(showError),300);});window.addEventListener('notes-ready',()=>void refresh());
- window.addEventListener('focus',()=>{void api.settings().then(latest=>{settings=latest;}).catch(showError);});
+ window.addEventListener('focus',()=>{void api.settings().then(latest=>{
+  const colorsChanged=JSON.stringify(settings.tagColors||{})!==JSON.stringify(latest.tagColors||{});
+  settings=latest;
+  if(colorsChanged)publishLibrary();
+ }).catch(showError);});
  const matchesNote=(note,target)=>target.path?note.path&&notePathKey(note.path)===notePathKey(target.path):note.id===target.id;
  const liveTab=target=>tabs.find(tab=>!tab.placeholder&&matchesNote(tab.doc,target));
  const tagKey=tag=>tag.toLowerCase();
@@ -44,16 +49,57 @@
   settings=await api.settings({tag:{name,previous}});
   await refresh();
  }
+ function tagChoices(tags,catalog=settings.tagCatalog||[]){
+  const choices=new Map(catalog.map(tag=>[tagKey(tag),tag]));
+  for(const tag of tags)if(!choices.has(tagKey(tag)))choices.set(tagKey(tag),tag);
+  return choices;
+ }
+ function editTagColor(choices,preferredTag){
+  let saving=false;
+  async function save(color){
+   if(saving)return;
+   saving=true;
+   try{
+    settings=await api.settings({tagColor:{name:tagSelect.value,color}});
+    publishLibrary();
+    dialog.close();
+   }finally{saving=false;}
+  }
+  const dialog=N.dialog('Tag Color',
+   '<label>Tag<select data-tag-color-name autofocus></select></label><label>Color<input type="color" data-tag-color-value></label>',
+   [{label:'Save',run:()=>save(colorInput.value)},{label:'Clear Color',run:()=>save(null)}]);
+  dialog.classList.add('tag-color-dialog');
+  const tagSelect=dialog.querySelector('[data-tag-color-name]');
+  const colorInput=dialog.querySelector('[data-tag-color-value]');
+  const clearButton=dialog.querySelector('button[title="Clear Color"]');
+  for(const name of choices.values())tagSelect.add(new Option(name,name));
+  tagSelect.value=choices.get(tagKey(preferredTag||''))||tagSelect.options[0].value;
+  function showColor(){
+   const colors=settings.tagColors||{},name=tagSelect.value,key=tagKey(name);
+   const color=Object.hasOwn(colors,key)?colors[key]:null;
+   tagSelect.title=name;
+   colorInput.value=color||'#3478d4';
+   clearButton.disabled=!color;
+  }
+  tagSelect.addEventListener('change',showColor);
+  showColor();
+  return dialog;
+ }
+ function tagColorItem(tags=[],preferredTag){
+  const choices=tagChoices(tags);
+  return {label:'Tag Color…',disabled:!choices.size,run:()=>editTagColor(choices,preferredTag)};
+ }
  function tagItems(target){
   const note=liveTab(target)?.doc||records.find(record=>matchesNote(record,target))||target;
-  const assigned=new Set((note.meta?.tags||[]).map(tagKey));
+  const tags=note.meta?.tags||[];
+  const assigned=new Set(tags.map(tagKey));
   const catalog=settings.tagCatalog||[];
-  const choices=new Map(catalog.map(tag=>[tagKey(tag),tag]));
-  for(const tag of note.meta?.tags||[])if(!choices.has(tagKey(tag)))choices.set(tagKey(tag),tag);
+  const choices=tagChoices(tags,catalog);
   return [
    ...Array.from(choices,([key,label])=>({label,checked:assigned.has(key),run:()=>changeTag(target,label,!assigned.has(key))})),
    ...(choices.size?['-']:[]),
    {label:'Add Tag…',run:()=>editCatalogTag()},
+   tagColorItem(tags,tags[0]),
    ...(catalog.length?[{label:'Rename Tag in List',submenu:catalog.map(tag=>({label:tag,run:()=>editCatalogTag(tag)}))}]:[])
   ];
  }
@@ -213,5 +259,5 @@
  rich.addEventListener('click',e=>{const a=e.target.closest('a[href^="notemind:"]');if(!a)return;e.preventDefault();action(()=>N.openRecord({id:a.getAttribute('href').slice(9)}));});
  window.addEventListener('notemind-command',e=>{const tasks={noteInfo:info,library,smartFolders,versions,recentlyDeleted:deleted,insertNoteLink:()=>library({link:true})};if(tasks[e.detail])action(tasks[e.detail]);});
  window.addEventListener('notes-details',e=>action(()=>info(e.detail)));
- window.NoteMindLibrary={refresh,info,tagItems,library,smartFolder,smartFolders,versions,deleted,get records(){return records;},get settings(){return settings;}};
+ window.NoteMindLibrary={refresh,info,tagItems,tagColorItem,library,smartFolder,smartFolders,versions,deleted,get records(){return records;},get settings(){return settings;}};
 })();
