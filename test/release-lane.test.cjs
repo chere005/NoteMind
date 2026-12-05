@@ -122,11 +122,14 @@ test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows
   assert.ok(order.every(index => index >= 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps happen in order');
   const create = h.calls[at(h.calls, 'gh', 'release', 'create')];
+  const download = h.calls[at(h.calls, 'gh', 'release', 'download')];
   assert.ok(create.includes('--draft') && create.includes('--verify-tag'));
   assert.ok(create.some(value => value.endsWith('mac-arm64.zip')) && create.some(value => value.endsWith('mac-arm64.dmg')) && create.some(value => value.endsWith('SHA256SUMS.txt')));
   assert.ok(h.calls[at(h.calls, 'gh', 'release', 'edit')].includes('--latest'));
   assert.ok(fs.existsSync(path.join(h.installDestination, 'Contents')) && !fs.existsSync(path.join(h.installDestination, 'old')), 'the verified app replaced the old one');
   assert.ok(!fs.existsSync(h.installDestination + '.previous'));
+  assert.ok(!fs.existsSync(path.dirname(create[create.indexOf('--notes-file') + 1])));
+  assert.ok(!fs.existsSync(path.dirname(download[download.indexOf('--dir') + 1])));
 });
 
 test('nothing is built when the tree, branch, version or tag is not releasable', async () => {
@@ -189,6 +192,8 @@ test('a file that differs from what was notarized is caught on the draft: nothin
     const h = lane(options);
     await assert.rejects(h.run(), pattern);
     assert.ok(!h.calls.some(call => call[0] === 'gh' && call[1] === 'release' && call[2] === 'edit'), 'a bad draft is never published: ' + JSON.stringify(Object.keys(options)));
+    const download = h.calls[at(h.calls, 'gh', 'release', 'download')];
+    assert.ok(!fs.existsSync(path.dirname(download[download.indexOf('--dir') + 1])));
     assert.ok(h.state.draft.draft, 'still a draft');
     assert.ok(!h.calls.some(call => call[0] === 'node' && call.includes('record')), JSON.stringify(Object.keys(options)));
     assert.ok(fs.existsSync(path.join(h.installDestination, 'old')), 'the installed app is untouched');

@@ -2,6 +2,7 @@
 
 import { Icon, type IconName } from "./icons"
 import { MenuButton } from "./MenuButton"
+import type { MenuItem } from "./FloatingMenu"
 import { PaperMenu, usePaperItems } from "./PaperMenu"
 import { useOrientationItems } from "./OrientationSelect"
 import { BringInMenu } from "./BringInMenu"
@@ -68,6 +69,18 @@ export function CameraHeader(p:CameraProps) {
  if(width)p={...p,fit:headerFit({width,zoomed:p.zoomed,backToNotes:!p.showEditor})}
  if(p.empty)return <div ref={setElement} className="bar-row camera-bar camera-head empty" role="toolbar" aria-label="Camera" data-camera-head="camera">{!p.showEditor&&<EditorButton onClick={p.onToggleEditor}/>}<span className="camera-empty-label">Choose a camera from the source menu</span></div>
  const current=TAKES.find(item=>item.mode===p.mode)||TAKES[0]
+ const options: MenuItem[]=[]
+ if(!p.fit.turns)options.push(
+  {label:'Rotate Left',disabled:!p.pictured,onClick:()=>p.turn(-90)},
+  {label:'Rotate Right',disabled:!p.pictured,onClick:()=>p.turn(90)},
+ )
+ if(!p.fit.undo){
+  if(options.length)options.push('-')
+  options.push(
+   {label:'Undo Ink',disabled:!p.canUndoInk,onClick:p.onUndoInk},
+   {label:'Clear Ink',disabled:!p.canClearInk,onClick:p.onClearInk,danger:true},
+  )
+ }
  return <div ref={setElement} className="bar-row camera-bar camera-head" role="toolbar" aria-label="Camera" data-camera-head="camera">
   {!p.showEditor&&<EditorButton onClick={p.onToggleEditor}/>}
   {p.fit.turns&&<>
@@ -87,10 +100,7 @@ export function CameraHeader(p:CameraProps) {
   <span className="grow"/>
   <MenuButton icon={current.icon} label={p.fit.words?'Insert '+current.label:undefined} name={'Insert '+current.label} primary disabled={!p.pictured||p.busy} title={'Insert '+current.label.toLowerCase()+' into the open Notepad'} data={{capture:p.mode}} caretData={{camera:'insert-menu'}} onMain={()=>p.onTake(p.mode)}
     items={[{header:'Insert into Notepad'},...TAKES.map(item=>({label:item.mode==='raw'?'Raw Image':item.label,checked:p.mode===item.mode,disabled:!p.pictured||p.busy,dataBar:'camera-insert-'+item.mode,onClick:()=>p.onTake(item.mode)}))]}/>
-  <MenuButton icon="more" name="Camera options" title="Rotation and ink actions" dataBar="camera-more" items={[
-   {label:'Rotate Left',disabled:!p.pictured,onClick:()=>p.turn(-90)},{label:'Rotate Right',disabled:!p.pictured,onClick:()=>p.turn(90)},'-',
-   {label:'Undo Ink',disabled:!p.canUndoInk,onClick:p.onUndoInk},{label:'Clear Ink',disabled:!p.canClearInk,onClick:p.onClearInk,danger:true},
-  ]}/>
+  {options.length>0&&<MenuButton icon="more" name="Camera options" title="Rotation and ink actions" dataBar="camera-more" live items={options}/>}
  </div>
 }
 

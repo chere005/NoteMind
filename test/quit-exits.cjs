@@ -6,11 +6,15 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { app, nativeImage } = require('electron');
 
-const scenarios = ['open-window', 'closed-window', 'unsaved-stroke', 'open-pdf', 'restored-images'];
+const scenarios = ['open-window', 'welcome-reloading', 'unsaved-stroke', 'stale-saved-note', 'open-pdf', 'restored-images', 'workspace-family'];
 const scenario = process.env.NOTEMIND_QUIT_SCENARIO;
 const simulatedPad = process.env.NOTEMIND_QUIT_TEST_PAD === '1';
 const requestMarker = 'Quit test requested shutdown';
+const readyMarker = 'Project ready for explicit Quit';
 const sessionPath = profile => path.join(profile, 'note-recovery', 'session.json');
+const editedFile = profile => path.join(profile, 'Conflicted observations.nm');
+const localEdit = 'The latest local observations must survive quitting.';
+const externalEdit = 'The edited version from another process remains on disk.';
 
 function seedImageNotes(profile) {
   const { encode } = require('../src/notepad-format.cjs');
@@ -77,13 +81,17 @@ function simulatePenDisplay() {
 }
 
 function startWorkspace() {
-  assert.ok(scenarios.includes(scenario));
+  assert.ok(scenarios.includes(scenario) || scenario === 'workspace-peer');
   const profile = process.env.NOTEMIND_DATA;
   assert.ok(profile && fs.existsSync(profile));
   app.setPath('documents', profile);
   app.disableHardwareAcceleration();
   if (simulatedPad) simulatePenDisplay();
   if (scenario === 'restored-images') seedImageNotes(profile);
+  const peer = process.env.NOTEMIND_QUIT_PEER;
+  if (peer === 'named-project') fs.writeFileSync(path.join(profile, 'workspace.json'), JSON.stringify({
+    id: 'quit-project', name: 'Field notebook project', folders: [], files: [], excluded: [],
+  }));
   app.on('before-quit', () => console.log('before-quit'));
   app.on('will-quit', () => console.log('will-quit'));
   app.on('quit', (_, code) => {
@@ -109,6 +117,8 @@ function startWorkspace() {
         while (!document.querySelector('[data-tablet=surface]')) await new Promise(resolve => setTimeout(resolve, 25));
       })()`);
       if (scenario === 'restored-images') {
+        const {active} = JSON.parse(fs.readFileSync(sessionPath(profile)));
+        await js(`(async () => { const tab = tabs.find(entry => entry.doc.id === ${JSON.stringify(active)}); if (tab) await activateTab(tab); })()`);
         const count = await js(`document.querySelectorAll('#rich img[data-asset]').length`);
         assert.equal(count, 24, 'The restored note contains all 24 image references at Quit');
       }
@@ -124,6 +134,19 @@ function startWorkspace() {
           }
         })()`);
       }
+      if (scenario === 'stale-saved-note') {
+        const file = editedFile(profile);
+        const {encode} = require('../src/notepad-format.cjs');
+        fs.writeFileSync(file, encode({id: 'quit-conflict', text: 'Original observations', assets: {}}));
+        await js(`(async () => { await addTab(await window.notemind.openPath(${JSON.stringify(file)})); })()`);
+        fs.writeFileSync(file, encode({id: 'quit-conflict', text: externalEdit, assets: {}}));
+        await js(`(() => {
+          rich.focus();
+          document.execCommand('selectAll');
+          document.execCommand('insertText', false, ${JSON.stringify(localEdit)});
+        })()`);
+        assert.ok(await js(`activeTab.dirty && currentText().includes(${JSON.stringify(localEdit)})`));
+      }
       if (scenario === 'open-pdf') {
         const workers = [];
         app.on('browser-window-created', (_, child) => workers.push(child));
@@ -132,15 +155,12 @@ function startWorkspace() {
         pdf.addPage();
         const file = path.join(profile, 'quit-reference.pdf');
         fs.writeFileSync(file, await pdf.save());
-        await js(`window.dispatchEvent(new CustomEvent('notemind-preview', {
-          detail: { path: ${JSON.stringify(file)}, name: 'Quit reference.pdf' },
-        }))`);
-        const renderer = simulatedPad ? drawingContents : contents;
-        await renderer.executeJavaScript(`(async () => {
-          while (!document.querySelector('.document-workspace:not([hidden]) canvas')) {
-            await new Promise(resolve => setTimeout(resolve, 25));
-          }
+        const opened = await js(`(async () => {
+          try { return await window.notemind.reference.open({file: ${JSON.stringify(file)}}); }
+          catch (error) { return {failure: error.message}; }
         })()`);
+        assert.equal(opened.failure, undefined, opened.failure);
+        assert.equal(opened.pageCount, 1, 'The editor owns an open PDF reference');
         const worker = workers.find(child => !child.isDestroyed() &&
           child.webContents.getURL().endsWith('/pdf-reference-worker.html'));
         assert.ok(worker, 'The real PDF worker is open at Quit');
@@ -153,30 +173,60 @@ function startWorkspace() {
       window.once('closed', () => {
         console.log('Workspace window closed');
       });
-      fs.writeSync(1, requestMarker + '\n');
-      if (scenario === 'closed-window') window.close();
-      else app.quit();
+      if (scenario === 'workspace-peer') {
+        const text = `Latest unsaved writing in ${peer}`;
+        await js(`addTab({id: ${JSON.stringify(peer)}, title: 'Observations', text: ${JSON.stringify(text)}, assets: {}, dirty: true})`);
+        assert.equal(await js('currentText()'), text);
+        app.once('before-quit', () => fs.writeSync(1, requestMarker + '\n'));
+        console.log(readyMarker);
+        if (peer === 'named-project') {
+          const trigger = process.env.NOTEMIND_QUIT_TRIGGER;
+          const command = () => {
+            if (!fs.existsSync(trigger)) return;
+            fs.unwatchFile(trigger, command);
+            const {Menu} = require('electron');
+            const quit = Menu.getApplicationMenu().getMenuItemById('quit-notemind');
+            if (quit) quit.click();
+            else app.quit(); // Allows the same fixture to demonstrate the old process-local behavior.
+          };
+          fs.watchFile(trigger, {interval: 25}, command);
+          command();
+        }
+        return;
+      }
+      const requestQuit = () => {
+        fs.writeSync(1, requestMarker + '\n');
+        app.quit();
+      };
+      if (scenario === 'welcome-reloading') {
+        contents.once('did-start-loading', requestQuit);
+        window.close();
+      } else requestQuit();
     });
   });
-  require('../src/main.cjs');
+  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
 }
 
-async function runScenario(root, name) {
+async function runScenario(root, name, {home, peer, trigger, onReady} = {}) {
   const profile = fs.mkdtempSync(path.join(root, name + '-'));
+  const shared = home || profile;
   const child = spawn(process.execPath, [require.resolve('./hidden-runner.cjs'), 'quit-exits'], {
     env: {
       ...process.env,
       NOTEMIND_QUIT_SCENARIO: name,
       NOTEMIND_DATA: profile,
-      NOTEMIND_HOME: profile,
-      NOTEMIND_WORKSPACES: path.join(profile, 'workspaces'),
+      NOTEMIND_HOME: shared,
+      NOTEMIND_WORKSPACES: path.join(shared, 'workspaces'),
       NOTEMIND_PAD_OWNER: path.join(profile, 'pad-owner.json'),
+      NOTEMIND_QUIT_PEER: peer || '',
+      NOTEMIND_QUIT_TRIGGER: trigger || '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
   let stderr = '';
   let timedOut = '';
+  let announced = false;
   let quitDeadline;
   const deadline = (reason, ms) => setTimeout(() => {
     timedOut = reason;
@@ -185,6 +235,10 @@ async function runScenario(root, name) {
   const startupDeadline = deadline('The workspace did not start', 15000);
   child.stdout.setEncoding('utf8').on('data', text => {
     stdout += text;
+    if (!announced && stdout.includes(readyMarker)) {
+      announced = true;
+      onReady?.();
+    }
     if (!quitDeadline && stdout.includes(requestMarker)) {
       clearTimeout(startupDeadline);
       quitDeadline = deadline('The process did not exit within five seconds', 5000);
@@ -206,6 +260,18 @@ async function runScenario(root, name) {
     const recovered = JSON.parse(fs.readFileSync(sessionPath(profile)));
     assert.ok(Array.isArray(recovered.tabs));
     if (name === 'restored-images') assert.equal(recovered.tabs.length, 2);
+    if (name === 'stale-saved-note') {
+      const {decode} = require('../src/notepad-format.cjs');
+      assert.equal(decode(fs.readFileSync(editedFile(profile))).text, externalEdit);
+      assert.deepEqual(recovered.tabs.map(tab => tab.id), ['quit-conflict']);
+      assert.match(decode(fs.readFileSync(path.join(profile, 'note-recovery', 'quit-conflict.wm'))).text, /latest local observations/);
+    }
+    if (peer) {
+      const {decode} = require('../src/notepad-format.cjs');
+      assert.ok(recovered.tabs.some(tab => tab.id === peer), 'The workspace retains the fixture’s draft');
+      assert.equal(decode(fs.readFileSync(path.join(profile, 'note-recovery', peer + '.wm'))).text,
+        `Latest unsaved writing in ${peer}`);
+    }
     if (name === 'unsaved-stroke') {
       assert.ok(fs.existsSync(path.join(profile, 'sheets-v2.json')), 'The unsaved sheet reached disk');
       const { SheetPersistence } = require('../src/sheet-persistence.cjs');
@@ -218,20 +284,34 @@ async function runScenario(root, name) {
         await sheets.dispose();
       }
     }
-    console.log(`${name} passed`);
+    console.log(`${peer || name} passed`);
   } finally {
     clearTimeout(startupDeadline);
     clearTimeout(quitDeadline);
   }
 }
 
+async function runWorkspaceFamily(root) {
+  const home = fs.mkdtempSync(path.join(root, 'family-'));
+  const trigger = path.join(home, 'quit-test-trigger');
+  let ready = 0;
+  const onReady = () => { if (++ready === 2) fs.writeFileSync(trigger, 'Quit'); };
+  const results = await Promise.allSettled(['default-workspace', 'named-project'].map(peer =>
+    runScenario(root, 'workspace-peer', {home, peer, trigger, onReady})));
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+}
+
 async function run() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-quit-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-quit-')));
   app.setPath('userData', root);
   let failed = false;
-  for (const name of scenarios) {
+  const requested = process.env.NOTEMIND_QUIT_SCENARIOS?.split(',') || scenarios;
+  assert.ok(requested.every(name => scenarios.includes(name)), 'Select a known Quit scenario');
+  for (const name of requested) {
     try {
-      await runScenario(root, name);
+      if (name === 'workspace-family') {
+        if (process.platform === 'darwin') await runWorkspaceFamily(root);
+      } else await runScenario(root, name);
     } catch (error) {
       console.error(error.message);
       failed = true;

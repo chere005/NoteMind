@@ -130,7 +130,31 @@
 
   roots = workspaces.find(x => x.id === workspaceId).folders;
 
-  function saveWorkspaces() { window.notemind.watchFolders(roots).catch(()=>{}); workspaces.find(x => x.id === workspaceId).folders = roots; localStorage.setItem('notemind.workspaces', JSON.stringify({ active: workspaceId, items: workspaces })); if(registryReady)window.notemind.workspacePut(workspaces.find(x=>x.id===workspaceId)).catch(error=>byId('status').textContent=error.message); byId('projectMenu').replaceChildren();const icon=iconElement('folder',15);const label=document.createElement('span');label.className='project-name';label.textContent=workspaces.find(x=>x.id===workspaceId).name;byId('projectMenu').className='bar-btn menu label folder-button';byId('projectMenu').append(icon,label); }
+  const projectConflicts=new Set(),projectWrites=new Map(),projectEdits=new Map();
+  const conflictStatus='Project changed on disk. In Project options, reload from disk or use Save Project As to keep your edits.';
+  function projectError(error,project=currentProject()){
+    const message=String(error?.message||error);
+    if(/project changed outside/i.test(message)){
+      projectConflicts.add(project.id);
+      byId('status').textContent=project.id===workspaceId?conflictStatus:`${project.name} changed on disk. Open that project to review the saved version.`;
+    }else byId('status').textContent=message;
+  }
+  const rememberWorkspaces=()=>localStorage.setItem('notemind.workspaces',JSON.stringify({active:workspaceId,items:workspaces}));
+  function showWorkspace(){window.notemind.watchFolders(roots).catch(()=>{});rememberWorkspaces();byId('projectMenu').replaceChildren();const icon=iconElement('folder',15);const label=document.createElement('span');label.className='project-name';label.textContent=currentProject().name;byId('projectMenu').className='bar-btn menu label folder-button';byId('projectMenu').append(icon,label);}
+  function persistProject(project){
+    if(!registryReady||project.readOnly)return;
+    const file=project.file;
+    projectEdits.set(project.id,(projectEdits.get(project.id)||0)+1);
+    const write=window.notemind.workspacePut(project).then(items=>{
+      if(projectWrites.get(project.id)!==write)return;
+      const saved=items.find(item=>item.id===project.id);
+      if(saved?.fileRevision&&workspaces.includes(project)&&project.file===file){project.fileRevision=saved.fileRevision;rememberWorkspaces();}
+      if(projectConflicts.delete(project.id)&&project.id===workspaceId&&byId('status').textContent===conflictStatus)byId('status').textContent='Project saved.';
+    },error=>{if(projectWrites.get(project.id)===write)projectError(error,project);}).finally(()=>{if(projectWrites.get(project.id)===write)projectWrites.delete(project.id);});
+    projectWrites.set(project.id,write);
+    return write;
+  }
+  function saveWorkspaces(){const project=currentProject();project.folders=roots;showWorkspace();return persistProject(project);}
 
   function dismissMenu() { if (menu) menu.remove(); menu = null; }
 
@@ -143,7 +167,7 @@
 
   const askText=(title,value='')=>window.notemindPrompt(title,value);
 
-  function switchWorkspace(id) { if (id === workspaceId) return; saveWorkspaces(); workspaceId = id; roots = workspaces.find(x => x.id === id).folders; expanded.clear(); contents.clear(); roots.forEach(path => expanded.add(path)); saveWorkspaces(); render(); void refresh(); }
+  function switchWorkspace(id) { if (id === workspaceId) return; currentProject().folders=roots; workspaceId=id; roots=currentProject().folders; expanded.clear(); contents.clear(); roots.forEach(path => expanded.add(path)); showWorkspace(); render(); void refresh(); }
 
   const currentProject=()=>workspaces.find(w=>w.id===workspaceId);
   const projectSnapshot=()=>{const w=currentProject();return {folders:[...roots],files:[...(w.files||[])],excluded:[...(w.excluded||[])]};};
@@ -151,7 +175,18 @@
   function trackProject(label,change){const before=projectSnapshot();change();const after=projectSnapshot();if(JSON.stringify(before)!==JSON.stringify(after))window.notemind.projectHistory?.(label,before,after).catch(()=>{});}
   function adoptProject(snapshot){const w=currentProject();w.folders=[...snapshot.folders];roots=w.folders;w.files=[...snapshot.files];w.excluded=[...snapshot.excluded];expanded.clear();roots.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();render();void refresh();}
   async function projectSaveAs(){const saved=await window.notemind.workspaceSave(currentProject());if(saved)await window.notemind.workspaceWindow(saved);}
-  async function projectRename(){const current=currentProject();if(workspaceId==='default'||!current.file||current.readOnly)return;const name=await askText('Project name',current.name);if(!name||name===current.name)return;const next=await window.notemind.workspaceRename(current,name);current.name=next.name;current.file=next.file;saveWorkspaces();}
+  async function projectRename(){const current=currentProject();if(workspaceId==='default'||!current.file||current.readOnly)return;const name=await askText('Project name',current.name);if(!name||name===current.name)return;const next=await window.notemind.workspaceRename(current,name);current.name=next.name;current.file=next.file;current.fileRevision=next.fileRevision;showWorkspace();}
+  async function projectReload(){
+    const current=currentProject(),edit=projectEdits.get(current.id),file=current.file;
+    if(!confirm('Reload the saved project and discard unsaved project changes? Use Save Project As to keep your edits.'))return;
+    await projectWrites.get(current.id);
+    const loaded=await window.notemind.workspaceReload(current);
+    if(loaded.id!==current.id||current!==currentProject()||current.file!==file||projectEdits.get(current.id)!==edit){byId('status').textContent='The project changed while reloading. Try again.';return;}
+    workspaces[workspaces.indexOf(current)]=loaded;roots=loaded.folders;
+    expanded.clear();contents.clear();roots.forEach(folder=>expanded.add(folder));
+    projectConflicts.delete(current.id);showWorkspace();await refresh();
+    byId('status').textContent='Project reloaded from disk.';
+  }
   async function projectAddFiles(){for(const file of await window.notemind.chooseFiles())addWorkspaceFile(file);}
   async function workspaceMenu() {
 
@@ -170,7 +205,7 @@
 
       {label:'Save Project As…',run:projectSaveAs},
 
-      {label:'Rename Project…',disabled:workspaceId==='default'||!current.file||current.readOnly,run:projectRename},
+      {label:'Rename Project…',disabled:workspaceId==='default'||!current.file||current.readOnly,run:()=>projectRename().catch(error=>projectError(error,current))},
 
       {label:'Close Project Window',run:()=>window.notemind.closeWindow()},
 
@@ -182,8 +217,9 @@
 
       {label:'Hidden Sections…',disabled:!current.excluded?.length,run:()=>showMenu(current.excluded.map(folder=>({label:'Show '+basename(folder),run:()=>{trackProject('Show Hidden Section',()=>{current.excluded=current.excluded.filter(p=>p!==folder);saveWorkspaces();});render();}})),rect.left,rect.top-180)});
 
+    if(projectConflicts.has(current.id))items.splice(items.findIndex(item=>item?.label==='Save Project As…'),0,{label:'Reload Project from Disk',run:()=>projectReload().catch(error=>projectError(error,current))});
     const others=workspaces.filter(w=>w.id!==workspaceId);
-    const addTo=async id=>{const w=workspaces.find(w=>w.id===id);if(!w||!activePath)return;w.files||=[];if(!w.files.some(p=>samePath(p,activePath)))w.files.push(activePath);await window.notemind.workspacePut(w);};
+    const addTo=async id=>{const w=workspaces.find(w=>w.id===id);if(!w||!activePath||w.readOnly)return;w.files||=[];if(!w.files.some(p=>samePath(p,activePath))){w.files.push(activePath);await persistProject(w);}};
     const recents=recent.filter(r=>!current.file||!samePath(r.path,current.file));
     items.splice(items.findIndex(i=>i?.label==='Save Project As…'),0,{label:'Open Recent',submenu:recents.length?recents.map(r=>({label:r.name+(r.exists?'':' (not found)'),disabled:!r.exists,run:()=>openProject(r.path)})):[{label:'No Recent Projects',disabled:true}]});
     items.push({label:'Add to Project',disabled:!activePath,submenu:others.length?others.map(w=>({label:w.name,run:()=>addTo(w.id)})):[{label:'No Other Projects',disabled:true}]});
@@ -419,7 +455,7 @@
   byId('chooseFolder').onclick = byId('chooseFolderFooter').onclick = addFolder;
 
   byId('projectMenu').onclick = workspaceMenu;
-  window.addEventListener('notemind-command',async e=>{const id=e.detail;try{if(id==='projectNew'){const item=await window.notemind.workspaceNew();if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectOpen'){const item=await window.notemind.workspaceOpen();if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectDefault'){const item=workspaces.find(w=>w.id==='default');if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectSaveAs')await projectSaveAs();else if(id==='projectRename')await projectRename();else if(id==='projectAddFiles')await projectAddFiles();}catch(error){byId('status').textContent=error.message;}});
+  window.addEventListener('notemind-command',async e=>{const id=e.detail;try{if(id==='projectNew'){const item=await window.notemind.workspaceNew();if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectOpen'){const item=await window.notemind.workspaceOpen();if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectDefault'){const item=workspaces.find(w=>w.id==='default');if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectSaveAs')await projectSaveAs();else if(id==='projectRename')await projectRename();else if(id==='projectAddFiles')await projectAddFiles();}catch(error){projectError(error);}});
 
   byId('sidebarRefresh').onclick = refresh;
   window.addEventListener('notemind-command',e=>{if(e.detail==='newSection')newSection().catch(error=>byId('status').textContent=error.message);});
@@ -462,7 +498,7 @@
 
   for (const root of roots) expanded.add(root);
 
-  window.addEventListener('notemind-command',e=>{if(e.detail==='workspaceWindow')window.notemind.workspaceWindow(workspaces.find(w=>w.id===workspaceId));if(e.detail==='toggleEditor'){const main=document.querySelector('main');main.hidden=!main.hidden;applySidebar();if(main.hidden){pane.hidden=false;window.dispatchEvent(new CustomEvent('tablet-visibility',{detail:true}));}window.dispatchEvent(new Event('resize'));}});
+  window.addEventListener('notemind-command',e=>{if(e.detail==='workspaceWindow')window.notemind.workspaceWindow(currentProject()).catch(error=>projectError(error));if(e.detail==='toggleEditor'){const main=document.querySelector('main');main.hidden=!main.hidden;applySidebar();if(main.hidden){pane.hidden=false;window.dispatchEvent(new CustomEvent('tablet-visibility',{detail:true}));}window.dispatchEvent(new Event('resize'));}});
 
   window.addEventListener('notemind-command',async e=>{if(!['undoFile','redoFile'].includes(e.detail))return;try{const result=await window.notemind.fileHistory(e.detail==='undoFile'?'undo':'redo');if(result?.change)window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:result.change}));if(result?.project)adoptProject(result.project);await refresh();byId('status').textContent=result?result.label:'No file action to undo or redo.';}catch(error){byId('status').textContent=error.message;}});
   let keptLayout;try{keptLayout=JSON.parse(localStorage.getItem('notemind.layout')||'null')}catch{}if(Number.isFinite(keptLayout?.sidebar))document.querySelector('.workspace').style.setProperty('--sidebar-w',Math.max(180,Math.min(360,keptLayout.sidebar))+'px');
@@ -470,10 +506,10 @@
   function keepLayout(){try{localStorage.setItem('notemind.layout',JSON.stringify({sidebar:sidebar.getBoundingClientRect().width||parseFloat(getComputedStyle(sidebar).width)||240,pane:pane.getBoundingClientRect().width||460}));}catch{}}
   window.addEventListener('pointerup',keepLayout);byId('sidebarResize').addEventListener('keyup',keepLayout);
 
-  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){if(!workspaces.some(w=>w.id===seed.id))workspaces.push(seed);workspaceId=seed.id;}if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=workspaces.find(w=>w.id===workspaceId).folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;saveWorkspaces();await refresh();}catch(error){byId('status').textContent='Could not load workspaces: '+error.message;}})();
+  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent='Could not load workspaces: '+error.message;}})();
 
   window.notemind.onFoldersChanged(()=>{if(search)byId('sidebarSearch').dispatchEvent(new Event('input'));else void refresh();});
-  saveWorkspaces(); render(); void refresh();
+  showWorkspace(); render(); void refresh();
 
 })();
 

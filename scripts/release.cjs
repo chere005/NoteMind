@@ -191,9 +191,14 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
       const files = [made.zip, made.dmg, made.sums];
       if (!found) {
         step('Creating the draft release');
-        const notes = path.join(fileSystem.mkdtempSync(path.join(os.tmpdir(), 'notemind-notes-')), 'notes.md');
-        fileSystem.writeFileSync(notes, releaseNotes(version, tag, subject));
-        gh('release', 'create', tag, '--repo', REPO, '--draft', '--verify-tag', '--title', `NoteMind ${version}`, '--notes-file', notes, ...files);
+        const directory = fileSystem.mkdtempSync(path.join(os.tmpdir(), 'notemind-notes-'));
+        try {
+          const notes = path.join(directory, 'notes.md');
+          fileSystem.writeFileSync(notes, releaseNotes(version, tag, subject));
+          gh('release', 'create', tag, '--repo', REPO, '--draft', '--verify-tag', '--title', `NoteMind ${version}`, '--notes-file', notes, ...files);
+        } finally {
+          fileSystem.rmSync(directory, { recursive: true, force: true });
+        }
       } else {
         const missing = files.filter(file => !found.assets.includes(path.basename(file)));
         if (missing.length) {
@@ -242,33 +247,37 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     // Everything is judged on the draft, before a user or an updater can fetch any of it.
     step(published ? `Downloading the published files and verifying them (${tag} is already published)` : 'Downloading the draft\'s files and verifying them before publishing');
     const scratch = fileSystem.mkdtempSync(path.join(os.tmpdir(), 'notemind-verify-'));
-    const downloaded = verifyAssets({ sh, root, repo: REPO, tag, version, scratch, localHashes: made.hashes, macOnly: !!options.macOnly, spawn, fileSystem });
-    log(`verified ${downloaded.checked.join(', ')}`);
-
-    const afterPublish = 'The release is published. Finish it (check the feed, record in MindSuite, install) with: npm run release -- --resume';
-    if (!published) {
-      step('Publishing');
-      gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest');
-    }
     try {
-      step('Checking GitHub\'s latest-release feed');
-      await verifyLatestFeed({ sh, root, repo: REPO, tag, version, previous, sleep, attempts: options.feedAttempts ?? 8 });
-      downloaded.checked.push('updater feed');
+      const downloaded = verifyAssets({ sh, root, repo: REPO, tag, version, scratch, localHashes: made.hashes, macOnly: !!options.macOnly, spawn, fileSystem });
+      log(`verified ${downloaded.checked.join(', ')}`);
 
-      step('Recording the release in MindSuite');
-      const recorder = tool('NOTEMIND_MINDSUITE_RELEASE', 'tools/mindsuite-release.mjs');
-      if (!recorder) throw new ReleaseError('MindSuite tools/mindsuite-release.mjs was not found; the release is published but not recorded.', 3);
-      sh('node', [recorder, 'record', 'NoteMind', tag, '--app-repo', root], { cwd: root });
-
-      if (!options.noInstall) {
-        step('Installing into /Applications');
-        installApp({ sh, app: downloaded.app, version, spawn, fileSystem, log, team, destination: installDestination });
+      const afterPublish = 'The release is published. Finish it (check the feed, record in MindSuite, install) with: npm run release -- --resume';
+      if (!published) {
+        step('Publishing');
+        gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest');
       }
-    } catch (error) {
-      if (published) throw error;
-      throw new ReleaseError(`${error.message}\n${afterPublish}`, error.code || 3);
+      try {
+        step('Checking GitHub\'s latest-release feed');
+        await verifyLatestFeed({ sh, root, repo: REPO, tag, version, previous, sleep, attempts: options.feedAttempts ?? 8 });
+        downloaded.checked.push('updater feed');
+
+        step('Recording the release in MindSuite');
+        const recorder = tool('NOTEMIND_MINDSUITE_RELEASE', 'tools/mindsuite-release.mjs');
+        if (!recorder) throw new ReleaseError('MindSuite tools/mindsuite-release.mjs was not found; the release is published but not recorded.', 3);
+        sh('node', [recorder, 'record', 'NoteMind', tag, '--app-repo', root], { cwd: root });
+
+        if (!options.noInstall) {
+          step('Installing into /Applications');
+          installApp({ sh, app: downloaded.app, version, spawn, fileSystem, log, team, destination: installDestination });
+        }
+      } catch (error) {
+        if (published) throw error;
+        throw new ReleaseError(`${error.message}\n${afterPublish}`, error.code || 3);
+      }
+      return { tag, version, assets: downloaded.checked };
+    } finally {
+      fileSystem.rmSync(scratch, { recursive: true, force: true });
     }
-    return { tag, version, assets: downloaded.checked };
   };
 
   /**

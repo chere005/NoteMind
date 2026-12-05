@@ -227,7 +227,6 @@
   dialog.setAttribute('aria-labelledby','paper-cleanup-title');
   dialog.innerHTML=`
    <h2 id="paper-cleanup-title">Adjust Paper Cleanup</h2>
-   ${batch?'<label class="cleanup-page-picker">Preview page <select data-cleanup-page></select></label>':''}
    <div class="cleanup-previews">
     ${batch?'<div class="cleanup-thumbnails" data-cleanup-thumbnails role="group" aria-label="Cleaned page previews"></div>':''}
     <div class="picture-preview"><img data-cleanup-preview alt="Cleaned picture preview" hidden></div>
@@ -252,20 +251,20 @@
     <button type="submit" data-cleanup-apply disabled>${batch?'Apply to '+pictures.length+' Pages':'Apply to Picture'}</button>
    </div>`;
   const preview=dialog.querySelector('[data-cleanup-preview]'),message=dialog.querySelector('[role=status]');
-  const apply=dialog.querySelector('[data-cleanup-apply]'),page=dialog.querySelector('[data-cleanup-page]');
+  const apply=dialog.querySelector('[data-cleanup-apply]');
   const grid=dialog.querySelector('[data-cleanup-thumbnails]'),visible=new Set(),tiles=[];
+  let selectedPage=0;
   const fields=[...dialog.querySelectorAll('input[type=range]')];
   for(const field of fields)field.value=cleanupDefaults[field.name];
   if(batch){
    const labels=pictures.map(({img},index)=>'Page '+(index+1)+(img.alt?.trim()?' — '+img.alt.trim():''));
-   page.append(...labels.map((label,index)=>new Option(label,String(index))));
    for(const [index,picture] of pictures.entries()){
     const button=document.createElement('button'),image=document.createElement('img'),number=document.createElement('span');
     button.type='button';button.dataset.cleanupThumbnail=String(index);button.title=labels[index];
-    button.setAttribute('aria-label',labels[index]);button.setAttribute('aria-pressed',String(index===0));
+    button.setAttribute('aria-label',labels[index]);button.setAttribute('aria-pressed',String(index===0));button.tabIndex=index===0?0:-1;
     image.alt='';image.hidden=true;number.textContent=String(index+1);
     button.append(image,number);grid.append(button);
-    button.onclick=()=>{if(page.selectedIndex!==index){page.selectedIndex=index;changePage(false);}};
+    button.onclick=()=>changePage(index);
     tiles.push({picture,button,image,url:null,done:false});
    }
   }
@@ -350,17 +349,31 @@
    if(settingsChanged)resetThumbnails();
    apply.disabled=true;
    if(applying||signal.aborted)return;
-   const picture=pictures[page?.selectedIndex]||pictures[0];
+   const picture=pictures[selectedPage];
    message.textContent=original?'Updating preview…':'Preparing preview…';
    timer=setTimeout(()=>{currentSettings=options();queuePreview(picture);},150);
   }
-  function changePage(reveal){
-   for(const [index,tile] of tiles.entries())tile.button.setAttribute('aria-pressed',String(page.selectedIndex===index));
-   if(reveal)tiles[page.selectedIndex]?.button.scrollIntoView({block:'nearest',inline:'nearest'});
-   preview.hidden=true;schedulePreview(false);
+  function changePage(index){
+   if(index===selectedPage)return;
+   const old=tiles[selectedPage].button,next=tiles[index].button;
+   old.setAttribute('aria-pressed','false');old.tabIndex=-1;
+   next.setAttribute('aria-pressed','true');next.tabIndex=0;
+   selectedPage=index;preview.hidden=true;schedulePreview(false);
   }
+  grid?.addEventListener('keydown',event=>{
+   if(event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||applying||!event.target.matches('[data-cleanup-thumbnail]'))return;
+   const layout=getComputedStyle(grid);
+   const columns=layout.display==='grid'?layout.gridTemplateColumns.split(' ').length:1;
+   const offsets={ArrowLeft:-1,ArrowRight:1,ArrowUp:-columns,ArrowDown:columns};
+   if(!Object.hasOwn(offsets,event.key)&&event.key!=='Home'&&event.key!=='End')return;
+   event.preventDefault();
+   const index=event.key==='Home'?0:event.key==='End'?tiles.length-1:
+    Math.max(0,Math.min(tiles.length-1,Number(event.target.dataset.cleanupThumbnail)+offsets[event.key]));
+   changePage(index);
+   tiles[index].button.focus({preventScroll:true});
+   tiles[index].button.scrollIntoView({block:'nearest',inline:'nearest'});
+  });
   for(const field of fields)field.oninput=()=>schedulePreview(true);
-  if(page)page.onchange=()=>changePage(true);
   dialog.querySelector('[data-cleanup-cancel]').onclick=()=>controller.abort();
   dialog.oncancel=event=>{event.preventDefault();controller.abort();};
   apply.onclick=async()=>{
@@ -368,7 +381,6 @@
    const selectedPreview=previewResult,processed=new Map(),edits=[];
    applying=true;apply.disabled=true;
    for(const field of fields)field.disabled=true;
-   if(page)page.disabled=true;
    for(const tile of tiles)tile.button.disabled=true;
    previewJob?.abort();
    let bytes=0,index=0;
@@ -400,7 +412,6 @@
     if(!signal.aborted){
      apply.disabled=false;
      for(const field of fields)field.disabled=false;
-     if(page)page.disabled=false;
      for(const tile of tiles)tile.button.disabled=false;
      if(currentSettings&&!previewJob&&[...visible].some(tile=>!tile.done))queuePreview();
     }

@@ -164,8 +164,6 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
  .paper-cleanup-dialog .cleanup-thumbnails button{flex:0 0 66px}
  .paper-cleanup-dialog[data-cleanup-batch] .picture-preview{height:min(36vh,320px)}
 }
-.cleanup-page-picker{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:13px}
-.cleanup-page-picker select{flex:1;min-width:0;padding:5px 7px;border:1px solid var(--wm-rule);border-radius:5px;background:var(--wm-chrome);color:var(--wm-text);font:inherit}
 .cleanup-sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:10px 18px;margin-top:16px}
 .cleanup-sliders label{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 8px;font-size:13px;font-weight:600}
 .cleanup-sliders output,.cleanup-scale{font-size:11px;font-weight:400;color:var(--wm-muted)}

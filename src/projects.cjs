@@ -21,28 +21,40 @@ module.exports=function projects(home,root,migrationDir){
  async function open(file){
   file=await fs.realpath(file);
   let project;
-  if(isProjectFile(file))project=await workspaces.readProject(file,await registry.byFile(file));
-  else{const bytes=await fs.readFile(file);project=await workspaces.convertLegacy(file,bytes);}
-  await registry.put(project);
+  if(isProjectFile(file))project=await registry.open(file);
+  else{const converted=await workspaces.convertLegacy(file,await fs.readFile(file));project=await registry.open(converted.file,converted);}
   await recents.remember(project.file,'project');
   return project;
+ }
+ async function windowState(workspace){
+  const id=workspace?.id||'default',known=(await registry.list()).find(item=>item.id===id);
+  if(id==='default'){
+   try{return await registry.open(defaultFile,{id});}catch(error){if(error.code!=='ENOENT')throw error;}
+  }else if(known?.file||workspace?.file)return registry.open(known?.file||workspace.file,known||workspace);
+  return known||workspace||null;
+ }
+ async function reload(workspace){
+  const known=(await registry.list()).find(item=>item.id===workspace.id);
+  const file=workspace.id==='default'?defaultFile:known?.file||workspace.file;
+  if(!file)throw Error('This project has no saved file to reload.');
+  return registry.open(file,known||workspace);
  }
  // An empty project file, written at once; the name is the file's.
  async function create(file){
   file=path.resolve(file.toLowerCase().endsWith('.wmpr')?file:file+'.wmpr');
   try{await fs.access(file);throw Error('A project named '+path.basename(file)+' already exists there.');}catch(e){if(e.code!=='ENOENT')throw e;}
   const project={id:workspaces.idFor(file),name:path.basename(file,'.wmpr'),folders:[],files:[],excluded:[],file};
-  await workspaces.save(file,project);
+  await workspaces.save(file,project,{expectedRevision:null});
   await registry.put(project);
   await recents.remember(file,'project');
   return project;
  }
  // The project's file takes a new name (the name is the file's), and the registry and recents follow it.
- async function rename(project,name){
+ async function rename(project,name,{owner}={}){
   name=String(name||'').trim();
   if(!name||/[\\/:*?"<>|]/.test(name)||name==='.'||name==='..')throw Error('Choose a name without slashes or other special characters.');
   if(!project.file||project.id==='default')throw Error('This project cannot be renamed.');
-  const source=await registry.prepareRename(project),target=path.join(path.dirname(source.file),name+'.wmpr');let renamed=false;
+  const source=await registry.prepareRename(project,{owner}),target=path.join(path.dirname(source.file),name+'.wmpr');let renamed=false;
   if(!workspaces.sameFile(target,source.file)){
    try{await fs.lstat(target);throw Error('A project named '+name+' already exists.');}catch(error){if(error.code!=='ENOENT')throw error;}
    await source.check();let prepared=false,owned=source.stat;
@@ -58,9 +70,9 @@ module.exports=function projects(home,root,migrationDir){
    }catch(error){if(prepared)try{const named=await fs.lstat(target,{bigint:true});if(sameOwner(named))await fs.unlink(target);}catch(cleanup){if(cleanup.code!=='ENOENT')error.renameCleanupError=cleanup.message;}throw error;}
   }
   const next={...project,...source.project,name,file:target,fileRevision:{path:require('./path-key.cjs').keyPath(target),hash:source.revision.hash}},warnings=[];
-  try{await registry.put(next);}catch(error){if(!renamed)throw error;warnings.push('Project registry: '+error.message);}
+  try{await registry.put(next,false,{owner});}catch(error){if(!renamed)throw error;warnings.push('Project registry: '+error.message);}
   try{await recents.moved(project.file,target);}catch(error){if(!renamed)throw error;warnings.push('Recent projects: '+error.message);}
   return renamed?{...next,renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})}:next;
  }
- return {home,root,registry,recents,defaultFile,open,create,rename,isProject};
+ return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,isProject};
 };

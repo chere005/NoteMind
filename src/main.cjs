@@ -23,6 +23,10 @@ const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'
 const fileOperationRequests=new(require('./file-operation-requests.cjs').FileOperationRequests)();
 let win, padController;
 const projectHome=process.env.NOTEMIND_HOME||app.getPath('userData'),projectService=require('./projects.cjs')(projectHome,process.env.NOTEMIND_WORKSPACES||path.join(projectHome,'workspaces'),path.join(process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_HOME?projectHome:app.getPath('documents'),'NoteMind Projects'));
+const quitNotice=process.platform==='darwin'?require('./workspace-quit.cjs').workspaceQuit({root:projectService.root,home:projectHome,launchedAt:process.env.NOTEMIND_WORKSPACE_STARTED,onQuit:()=>app.quit(),onError:()=>console.error('Could not check for a project quit request.')}):null;
+function requestWorkspaceQuit(){
+ void (quitNotice?.publish()||Promise.resolve()).catch(()=>console.error('Could not send Quit to other project windows.')).then(()=>app.quit());
+}
 const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>features.openProjectWindow(file),project=>features.openWorkspaceWindow(project));
 const pdfReferences=require('./pdf-reference-service.cjs').register();
 const documentIO=require('./document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();})));
@@ -129,17 +133,31 @@ let cameraWrite = Promise.resolve();
 
 const closeFlush=new(require('./close-flush-watchdog.cjs').CloseFlushWatchdog)({onTimeout:()=>sheetSaveFailed('The save request timed out.'),onCancel:({owner,requestId})=>{if(!owner.isDestroyed())owner.send('sheets:flush-cancel',{requestId});}});
 app.on('will-quit',()=>closeFlush.dispose());
+app.on('quit',()=>quitNotice?.stop());
 // Command-Q asks Electron to close every window, including document workers.
 // Start with the workspace so its save can still use those workers.
-let quitting=false;
+let quitting=false,hiddenWorkspaceIsDurable=false,hiddenQuitScheduled=false;
 app.on('before-quit',event=>{
  quitting=true;
  if(!win||win.isDestroyed()||win.confirmedClose)return;
  event.preventDefault();
+ // Close Window already flushed this workspace before hiding and reloading it for Welcome.
+ // Close outside Chromium's navigation callback, without asking the hidden renderer to save again.
+ if(hiddenWorkspaceIsDurable&&!win.isVisible()){
+  if(!hiddenQuitScheduled){
+   hiddenQuitScheduled=true;
+   setImmediate(()=>{
+    hiddenQuitScheduled=false;
+    if(win&&!win.isDestroyed()&&hiddenWorkspaceIsDurable&&!win.isVisible())win.confirmedClose=true;
+    app.quit();
+   });
+  }
+  return;
+ }
  if(!closeFlush.pending)win.close();
 });
 
-function sheetSaveFailed(reason) { closeFlush.cancel(); const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving sheets'], defaultId: 0, cancelId: 0, message: 'The drawing sheets could not be saved.', detail: `${reason}\nClosing without saving can lose recent ink.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } }
+function sheetSaveFailed(reason) { closeFlush.cancel(); const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving sheets'], defaultId: 0, cancelId: 0, message: 'The drawing sheets could not be saved.', detail: `${reason}\nClosing without saving can lose recent ink.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else quitting=false; }
 
 const instance = app.requestSingleInstanceLock();
 
@@ -190,6 +208,8 @@ app.on('second-instance',(_,args,directory)=>{
 });
 
 if (instance&&!closeOnly) app.whenReady().then(async () => {
+  if(quitNotice)await quitNotice.start().catch(()=>console.error('Could not listen for project quit requests.'));
+  if(quitting)return;
   // Finder may supply the project after argv. Keep receiving launch requests
   // while recognizing a legacy archive or handing an earlier project to its owner.
   let projectRequested=false;
@@ -203,6 +223,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
     if(await openProjectRequest(file).catch(projectOpenError)===null)pendingDocument=file;
   }
   startingUp=false;
+  if(quitting)return;
   if(projectRequested&&!pendingDocument){app.quit();return;}
   showWelcomeAtStart=!process.env.NOTEMIND_DATA&&!process.argv.includes('--workspace')&&!pendingDocument&&!guidePending;
 
@@ -214,6 +235,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   if(padEnabled&&require('./pad-display.cjs').findPenDisplay(screen.getAllDisplays(),screen.getPrimaryDisplay().id))showWelcomeAtStart=false;
 
   win = new BrowserWindow({ ...bounds, show:!showWelcomeAtStart, minWidth: 800, minHeight: 550, autoHideMenuBar: false, title: 'NoteMind', icon:path.join(__dirname,'icon.png'), backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e20' : '#f4f3ef', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  hiddenWorkspaceIsDurable=showWelcomeAtStart;
+  win.on('show',()=>{hiddenWorkspaceIsDurable=false;});
 
   win.setAutoHideMenuBar(false);
   win.setMenuBarVisibility(true);
@@ -243,7 +266,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   const commands=(items,prefix='')=>items.map(([id,label])=>({label,click:command(prefix+id)}));
   const buildMenu=()=>Menu.setApplicationMenu(Menu.buildFromTemplate([
 
-    ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+    ...(process.platform === 'darwin' ? [{role:'appMenu',submenu:[{role:'about'},{type:'separator'},{role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{id:'quit-notemind',label:'Quit NoteMind',accelerator:'Command+Q',click:requestWorkspaceQuit}]}] : []),
 
     {label:'File',submenu:[
       {label:'New Notepad',accelerator:'CmdOrCtrl+N',click:command('new')},
@@ -337,7 +360,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
     if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify(win.getNormalBounds()));}catch{}stopPython();
       // Closing the last window goes back to the Welcome screen (to switch project); only Quit ends NoteMind.
       // A separate project window (--workspace) is one of several, so it still closes for good.
-      if(!quitting&&!process.argv.includes('--workspace')){event.preventDefault();win.confirmedClose=false;win.hide();showWelcomeAtStart=true;win.webContents.reload();}
+      if(!quitting&&!process.argv.includes('--workspace')){event.preventDefault();win.confirmedClose=false;hiddenWorkspaceIsDurable=true;win.hide();showWelcomeAtStart=true;win.webContents.reload();}
       return;}
 
     event.preventDefault(); if (closeFlush.pending) return;

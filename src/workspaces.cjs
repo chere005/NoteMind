@@ -26,11 +26,14 @@ function store(root,defaultFile,migrationDir){
  const lock=async()=>{for(let i=0;i<100;i++){try{return await fs.open(registry+'.lock','wx');}catch(e){if(e.code!=='EEXIST')throw e;try{const stat=await fs.stat(registry+'.lock');if(Date.now()-stat.mtimeMs>30000)await fs.unlink(registry+'.lock');}catch{}await new Promise(r=>setTimeout(r,30));}}throw Error('Workspace is busy; try again.');};
 
  const list=async()=>{try{return JSON.parse(await fs.readFile(registry,'utf8')).filter(valid);}catch(e){if(e.code==='ENOENT')return [];throw e;}};
-
- const put=(workspace,remove=false)=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));const task=pending.catch(()=>{}).then(async()=>{
+ const publish=async items=>{const temp=registry+'.'+crypto.randomUUID()+'.tmp';try{await fs.writeFile(temp,JSON.stringify(items),{flag:'wx'});await fs.rename(temp,registry);}finally{await fs.unlink(temp).catch(()=>{});}};
+ const modify=run=>{const task=pending.catch(()=>{}).then(async()=>{
   await fs.mkdir(root,{recursive:true});const guard=await lock();
-  try{
-   const previous=await list(),known=previous.find(x=>x.id===workspace.id);if(!workspace.file&&known?.file&&known.migratedRegistry)workspace={...workspace,file:known.file,migratedRegistry:true};
+  try{return await run(await list());}finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}
+ });pending=task;return task;};
+
+ const put=(workspace,remove=false,{owner}={})=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));return modify(async previous=>{
+   const known=previous.find(x=>x.id===workspace.id);if(!workspace.file&&known?.file&&known.migratedRegistry)workspace={...workspace,file:known.file,migratedRegistry:true};
    const items=previous.filter(x=>x.id!==workspace.id);
    if(!remove){
     items.push(workspace);const target=workspace.id==='default'?defaultFile:workspace.file;
@@ -38,7 +41,8 @@ function store(root,defaultFile,migrationDir){
      const key=keyPath(target),given=workspace.fileRevision?.path===key?workspace.fileRevision.hash:null,own=revisions.get(key);let expectedRevision;
      // A renderer can send another edit before receiving the prior save's new revision. Only this store's own
      // successful saves form that lineage; changes from another window or an external editor still conflict.
-     if(!freshProjects.has(workspace)&&own?.accepted.has(given))expectedRevision=own.current;
+     const sameLineage=!freshProjects.has(workspace)&&own?.owner===owner&&own?.accepted.has(given);
+     if(sameLineage)expectedRevision=own.current;
      else if(given)expectedRevision=given;
      else if(known){
       if(known.fileRevision?.path===key)expectedRevision=known.fileRevision.hash;
@@ -48,13 +52,25 @@ function store(root,defaultFile,migrationDir){
       }
      }
      const writing=workspace.id==='default'?{...workspace,file:null}:workspace;
-     await save(target,writing,{target,expectedRevision});workspace.fileRevision=writing.fileRevision;
-     const accepted=new Set(own?.accepted||[]);accepted.add(given);accepted.add(workspace.fileRevision.hash);revisions.set(key,{current:workspace.fileRevision.hash,accepted});freshProjects.delete(workspace);
+     const changed=await save(target,writing,{target,expectedRevision});workspace.fileRevision=writing.fileRevision;
+     if(changed||sameLineage||own?.current!==workspace.fileRevision.hash){
+      const accepted=new Set(sameLineage?own.accepted:[]);if(changed)accepted.add(given);accepted.add(workspace.fileRevision.hash);
+      revisions.set(key,{current:workspace.fileRevision.hash,accepted,owner});
+     }
+     freshProjects.delete(workspace);
     }
    }
-   const temp=registry+'.'+crypto.randomUUID()+'.tmp';try{await fs.writeFile(temp,JSON.stringify(items),{flag:'wx'});await fs.rename(temp,registry);}finally{await fs.unlink(temp).catch(()=>{});}return items;
-  }finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}
- });pending=task;return task;};
+   await publish(items);return items;
+ });};
+
+ // Opening refreshes the shared index from disk without issuing a project save.
+ const open=(file,fallback)=>modify(async items=>{
+  const known=items.find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
+  const project=await readProject(file,known||fallback);
+  if(known?.migratedRegistry)project.migratedRegistry=true;
+  if(JSON.stringify(project)!==JSON.stringify(known))await publish([...items.filter(item=>item.id!==project.id),project]);
+  return project;
+ });
 
  // Migrate registry-only projects while holding the same lock used for ordinary saves.
  const migrate=()=>{const task=pending.catch(()=>{}).then(async()=>{
@@ -73,19 +89,19 @@ function store(root,defaultFile,migrationDir){
      catch(e){if(e.code!=='EEXIST')throw e;if(await fs.readFile(file,'utf8')===data){project.file=file;project.migratedRegistry=true;changed=true;break;}}
     }
    }
-   if(changed){const temp=registry+'.'+crypto.randomUUID()+'.tmp';try{await fs.writeFile(temp,JSON.stringify(items),{flag:'wx'});await fs.rename(temp,registry);}finally{await fs.unlink(temp).catch(()=>{});}}
+   if(changed)await publish(items);
    return items;
   }finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}
  });pending=task;return task;};
 
  // Rename admission shares this window's accepted save lineage without writing
  // anything; the returned source check is repeated immediately before mutation.
- const prepareRename=workspace=>{if(!valid(workspace)||!workspace.file||workspace.id==='default')return Promise.reject(Error('This project cannot be renamed.'));const task=pending.catch(()=>{}).then(async()=>{
+ const prepareRename=(workspace,{owner}={})=>{if(!valid(workspace)||!workspace.file||workspace.id==='default')return Promise.reject(Error('This project cannot be renamed.'));const task=pending.catch(()=>{}).then(async()=>{
   await fs.mkdir(root,{recursive:true});const guard=await lock();
   try{
    const known=(await list()).find(item=>item.id===workspace.id),file=await physicalPath(workspace.file),key=keyPath(file),given=workspace.fileRevision?.path===key?workspace.fileRevision.hash:null,own=revisions.get(key),current=await readProject(file,known);
    if(workspace.readOnly||current.readOnly)throw Error('This project uses a newer format and cannot be renamed.');
-   const expected=!freshProjects.has(workspace)&&own?.accepted.has(given)?own.current:given||(known?.fileRevision?.path===key?known.fileRevision.hash:null);
+   const expected=!freshProjects.has(workspace)&&own?.owner===owner&&own?.accepted.has(given)?own.current:given||(known?.fileRevision?.path===key?known.fileRevision.hash:null);
    if(expected?current.fileRevision.hash!==expected:projects.write(current)!==projects.write({...(known||workspace),file}))throw conflict();
    const stat=await fs.lstat(file,{bigint:true}),revision=current.fileRevision;
    const check=async()=>{const actual=await require('./source-file-revision.cjs').sourceFileRevision(file),named=await fs.lstat(file,{bigint:true});if(!actual||actual.sha256!==revision.hash||!named.isFile()||named.isSymbolicLink()||['dev','ino','size','mtimeNs'].some(key=>named[key]!==stat[key]))throw conflict();};
@@ -94,7 +110,7 @@ function store(root,defaultFile,migrationDir){
  });pending=task;return task;};
  const byFile=async file=>(await list()).find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
 
- return {list,put,byFile,migrate,prepareRename};
+ return {list,put,open,byFile,migrate,prepareRename};
 
 }
 
@@ -111,12 +127,15 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  const data=extension==='.wmpr'?projects.write(writing):encode(workspace);
  let previous;try{previous=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}
  const before=previous?revisionOf(previous):null;
+ const revision=revisionOf(data);
+ if(before===revision&&expectedRevision!==null){workspace.fileRevision={path:keyPath(target),hash:revision};if(workspace.file)workspace.file=file;return false;}
  if(expectedRevision===undefined&&workspace.fileRevision?.path===keyPath(target))expectedRevision=workspace.fileRevision.hash;
  if(expectedRevision!==undefined&&before!==expectedRevision)throw conflict();
  const temp=target+'.'+crypto.randomUUID()+'.tmp';
  try{await fs.writeFile(temp,data,{flag:'wx'});let current;try{current=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}if((current?revisionOf(current):null)!==before)throw conflict();await fs.rename(temp,target);}finally{await fs.unlink(temp).catch(()=>{});}
- workspace.fileRevision={path:keyPath(target),hash:revisionOf(data)};
+ workspace.fileRevision={path:keyPath(target),hash:revision};
  if(workspace.file)workspace.file=file;
+ return true;
 }
 
 // The project in a `.wmpr`; `known` is the registry entry for the same file, which keeps its id and the hand-kept sidebar order.

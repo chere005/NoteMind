@@ -178,7 +178,13 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await submitLink('Add Link');
   const added=await currentLink();
   check(added?.address===address&&added.label===linkLabel&&await js('currentText()')===linkedText(address),'Format links only the selected text in the rendered editor');
-  await openLinkContext();await menuClick('Edit Link…');
+  await openLinkContext();
+  check(await js(`(()=>{
+   const labels=[...document.querySelectorAll('.float-menu [data-menu-label]')].map(row=>row.dataset.menuLabel);
+   return ['Cut','Copy','Paste','Select All','Edit Link…','Remove Link'].every(label=>labels.includes(label))&&
+    !['Text Style','Bold','Highlight Selection','Checklist','Insert Image…','Insert Table'].some(label=>labels.includes(label));
+  })()`),'the editor context menu keeps clipboard and clicked-link actions without duplicating the writing toolbar');
+  await menuClick('Edit Link…');
   check(await js(`document.querySelector('dialog[open] [data-link-url]').value`)===address,'right-click Edit Link opens the clicked address');
   await enterLinkAddress(updatedAddress);await submitLink('Save Link');
   check((await currentLink())?.address===updatedAddress&&await js('currentText()')===linkedText(updatedAddress),'editing the address preserves the original linked label');

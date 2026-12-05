@@ -28,29 +28,35 @@ module.exports = function installFeatures(window, projectService) {
  }));
  app.whenReady().then(async()=>{await fs.mkdir(path.join(home,'preferences'),{recursive:true});const watcher=require('node:fs').watch(path.join(home,'preferences'),(_,file)=>{const key=String(file).replace(/\.json$/,'');if(!preferenceKeys.includes(key))return;readPreference(key).then(value=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('preference-changed',{key,value});}).catch(()=>{});});app.on('will-quit',()=>watcher.close());});
  ipcMain.handle('workspace-list',()=>outputWrite(()=>registry.migrate()));
- ipcMain.handle('workspace-put',(_,workspace,remove)=>outputWrite(()=>registry.put(workspace,remove)));
+ ipcMain.handle('workspace-put',(event,workspace,remove)=>outputWrite(()=>registry.put(workspace,remove,{owner:event?.sender?.id})));
  ipcMain.handle('workspace-save',(_,workspace)=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:(workspace.id==='default'?'Project':workspace.name)+'.wmpr',filters:[{name:'Project',extensions:['wmpr']}]});if(result.canceled)return null;const file=result.filePath.toLowerCase().endsWith('.wmpr')?result.filePath:result.filePath+'.wmpr';const saved={...workspace,id:require('./workspaces.cjs').idFor(file),name:path.basename(file,'.wmpr'),file,readOnly:false};await registry.put(saved);await recents.remember(file,'project');return saved;}));
  ipcMain.handle('workspace-new',()=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:'Project.wmpr',filters:[{name:'Project',extensions:['wmpr']}]});return result.canceled?null:projectService.create(result.filePath);}));
- ipcMain.handle('workspace-rename',(_,workspace,name)=>outputWrite(()=>projectService.rename(workspace,name)));
+ ipcMain.handle('workspace-rename',(event,workspace,name)=>outputWrite(()=>projectService.rename(workspace,name,{owner:event?.sender?.id})));
  ipcMain.handle('workspace-open-path',(_,file)=>outputWrite(()=>projectService.open(file)));
+ ipcMain.handle('workspace-reload',(_,workspace)=>outputWrite(()=>projectService.reload(workspace)));
  ipcMain.handle('workspace-recent',async()=>{const all=await recents.read();return Promise.all(all.projects.map(async x=>({path:x.path,name:path.basename(x.path,path.extname(x.path)),exists:await fs.access(x.path).then(()=>true,()=>false)})));});
  ipcMain.handle('workspace-open',()=>outputWrite(async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile'],filters:[{name:'Project',extensions:['wmpr','wm']}]});return result.canceled?null:projectService.open(result.filePaths[0]);}));
  ipcMain.handle('choose-files',async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile','multiSelections'],filters:[{name:'Notepads and text files',extensions:['nm','wm','md','txt','py']}]});return result.canceled?[]:result.filePaths;});
- ipcMain.handle('workspace-seed', async () => { try { return JSON.parse(await fs.readFile(path.join(app.getPath('userData'),'workspace.json'),'utf8')); } catch { return null; } });
+ ipcMain.handle('workspace-seed', () => outputWrite(async()=>{
+  const profile=app.getPath('userData');let seed;
+  try{seed=JSON.parse(await fs.readFile(path.join(profile,'workspace.json'),'utf8'));}catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error;}
+  return seed||keyPath(profile)===keyPath(home)?projectService.windowState(seed):null;
+ }));
  async function launchWorkspace(workspace, registered=false){
   if (!workspace || !/^[a-zA-Z0-9-]+$/.test(workspace.id) || !Array.isArray(workspace.folders)) throw Error('Invalid workspace');
+  if(!registered)workspace=await projectService.windowState(workspace);
   const profile=workspace.id==='default'?home:path.join(root,workspace.id),current=win();
   if(current&&!current.isDestroyed()&&keyPath(profile)===keyPath(app.getPath('userData'))){
    if(current.isMinimized())current.restore();
    current.show();current.focus();
    return process.pid;
   }
-  if(!registered){await registry.put(workspace);if(workspace.file)await recents.remember(workspace.file,'project');}
+  if(!registered&&workspace.file)await recents.remember(workspace.file,'project');
   await fs.mkdir(profile,{recursive:true});
   const seed=path.join(profile,'workspace.json'),temp=seed+'.'+require('node:crypto').randomUUID()+'.tmp';
   try{await fs.writeFile(temp,JSON.stringify(workspace),{flag:'wx'});await fs.rename(temp,seed);}finally{await fs.unlink(temp).catch(()=>{});}
   const args = app.isPackaged ? [] : [app.getAppPath()];
-  const child = spawn(process.execPath,args,{detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,NOTEMIND_DATA:profile,NOTEMIND_HOME:home,NOTEMIND_WORKSPACES:root}});
+  const child = spawn(process.execPath,args,{detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,NOTEMIND_DATA:profile,NOTEMIND_HOME:home,NOTEMIND_WORKSPACE_STARTED:String(process.hrtime.bigint()),NOTEMIND_WORKSPACES:root}});
   await new Promise((resolve,reject)=>{child.on('error',reject);child.once('spawn',()=>{if(!Number.isSafeInteger(child.pid)||child.pid<=0)reject(Error('The project window could not start.'));else resolve();});});
   child.unref();
   return child.pid;

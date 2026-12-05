@@ -103,20 +103,15 @@ app.once('browser-window-created', (_, window) => {
     const menuItem = '.float-menu [data-menu-label="Adjust Paper Cleanup…"]';
     const dialog = 'dialog[data-paper-cleanup][open]';
     const preview = dialog + ' [data-cleanup-preview]';
-    const pager = dialog + ' select[data-cleanup-page]';
     const thumbnails = dialog + ' [data-cleanup-thumbnails]';
     const tile = index => thumbnails + ' [data-cleanup-thumbnail="'+index+'"]';
     const open = () => js(selector => !!document.querySelector(selector), dialog);
-    const choosePage = index => js((selector, index) => {
-      const select = document.querySelector(selector);
-      select.value = String(index);
-      select.dispatchEvent(new Event('change', {bubbles: true}));
-    }, pager, index);
     const click = selector => js(selector => {
       const control = document.querySelector(selector);
       if (!control || control.disabled) throw Error('Missing enabled control: ' + selector);
       control.click();
     }, selector);
+    const choosePage = index => click(tile(index));
     const pointAt = target => js(selector => {
       const image = document.querySelector(selector);
       image.scrollIntoView({block: 'center'});
@@ -154,7 +149,7 @@ app.once('browser-window-created', (_, window) => {
       }, target, x, y);
       await until('the batch cleanup menu', () => js(selector => !!document.querySelector(selector), menuItem));
       await clickAt(menuItem);
-      await until('the two-page cleanup dialog', () => js(selector => document.querySelector(selector)?.options.length === 2, pager));
+      await until('the two-page cleanup dialog', () => js(selector => document.querySelectorAll(selector + ' [data-cleanup-thumbnail]').length === 2, thumbnails));
     };
     const state = () => js(() => [...rich.querySelectorAll('img[data-asset]')].map(image => {
       let block = image;
@@ -218,13 +213,15 @@ app.once('browser-window-created', (_, window) => {
       await until('light appearance', () => js(() => !matchMedia('(prefers-color-scheme: dark)').matches));
       await selectBatch();
       await adjustBatch();
-      assert.deepEqual(await js(selector => [...document.querySelector(selector).options].map(option => [option.value, option.text]), pager),
+      assert.deepEqual(await js(selector => [...document.querySelector(selector).querySelectorAll('button')].map(button =>
+        [button.dataset.cleanupThumbnail, button.getAttribute('aria-label')]), thumbnails),
         pages.map((page, index) => [String(index), `Page ${index + 1} — ${page.alt}`]));
-      check(await js(selector => document.querySelector(selector).textContent === 'Apply to 2 Pages', dialog + ' [data-cleanup-apply]'),
-        'the batch dialog lists only the two working scans in document order');
+      check(await js(selector => {
+        const modal = document.querySelector(selector);
+        return !modal.querySelector('select') && modal.querySelector('[data-cleanup-apply]').textContent === 'Apply to 2 Pages';
+      }, dialog), 'only the thumbnails select the two working pages in order');
       check(matches(await selected(), pages.map(page => page.alt)),
         'opening the batch dialog by mouse keeps its two pages selected');
-      await choosePage(0);
       const darkRed = await inspectPreview(0, sample => !white(sample.pencil), 'the red marks and pencil in the initial preview');
       const thumbMatches = (rgba, index) => rgba.every((value, channel) => Math.abs(value - markers[index][channel]) < 12);
       await inspectThumbnails(thumbMatches, 'both cleaned color thumbnails at once');
@@ -238,10 +235,20 @@ app.once('browser-window-created', (_, window) => {
         return input.value === '50' && input.closest('label').textContent.includes('Highlight pickup') && input.getAttribute('aria-valuetext') === '50%';
       }, dialog), 'Highlight pickup is labeled and starts at its shared midpoint');
       await screenshot('paper-batch-light');
-      await click(tile(1));
-      await until('selecting the second thumbnail', () => js(selector => document.querySelector(selector)?.value === '1', pager));
+      await choosePage(1);
       check(await js(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', tile(1)),
         'clicking a thumbnail selects its corresponding full preview');
+      await js(selector => {
+        const button = document.querySelector(selector);
+        button.focus();
+        button.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+      }, tile(1));
+      check(await js(selector => {
+        const button = document.querySelector(selector);
+        return document.activeElement === button && button.tabIndex === 0 && button.getAttribute('aria-pressed') === 'true';
+      }, tile(0)), 'the thumbnail picker moves focus and selection together with the arrow keys');
+      await inspectPreview(0, sample => !white(sample.pencil), 'the first full preview after arrow navigation');
+      await choosePage(1);
       const darkBlue = await inspectPreview(1, sample => !white(sample.pencil), 'the blue marks and pencil in the second preview');
       await slider('highlightPickup', 0);
       await inspectThumbnails(gray, 'both previews remove color pickup at zero');

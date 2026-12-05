@@ -1,12 +1,17 @@
-const {app,Menu}=require('electron'),fs=require('node:fs'),path=require('node:path');
+const {app,Menu,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/menu-audit-'+Date.now()),folder=path.join(root,'Notepads');fs.mkdirSync(folder,{recursive:true});fs.mkdirSync(path.join(root,'workspaces'));
 fs.writeFileSync(path.join(root,'workspaces/index.json'),JSON.stringify([{id:'default',name:'Default Workspace',folders:[folder],files:[]}]));
 process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['use-fake-device-for-media-stream','use-fake-ui-for-media-stream','disable-renderer-backgrounding','disable-background-timer-throttling'])app.commandLine.appendSwitch(flag);
+const cameraOnly=process.env.NOTEMIND_MENU_AUDIT==='camera';
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),report={root,checks:[],views:[]};let tested=false;
 app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{
  const js=(fn,...args)=>w.webContents.executeJavaScript('('+fn.toString()+')('+args.map(arg=>JSON.stringify(arg)).join(',')+')');
  const check=(ok,label)=>{if(!ok)throw Error(label);report.checks.push(label);};
- const click=async selector=>{await js(selector=>{const button=document.querySelector(selector);if(!button||button.disabled)throw Error('Unavailable control '+selector);button.click();},selector);await pause(50);};
+ const click=async selector=>{
+  const clicked=await js(selector=>{const button=document.querySelector(selector);if(!button||button.disabled)return false;button.click();return true;},selector);
+  if(!clicked)throw Error('Unavailable control '+selector);
+  await pause(50);
+ };
  const press=async(selector,hold=20)=>{const point=await js(selector=>{const button=document.querySelector(selector),r=button?.getBoundingClientRect();if(!r?.width||!r.height)throw Error('Invisible control '+selector);return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};},selector);w.webContents.sendInputEvent({type:'mouseMove',...point});await pause(150);w.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});await pause(hold);w.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});await pause(80);};
  const key=async key=>{await js(key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})),key);await pause(40);};
  const wait=async condition=>{for(let i=0;i<100;i++){if(await js(condition))return;await pause(100)}throw Error('Timed out waiting for the pane');};
@@ -14,8 +19,8 @@ app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webConten
  const choose=async label=>{await js(label=>{const item=[...document.querySelectorAll('.float-menu button')].find(item=>item.getAttribute('data-menu-label')===label);if(!item||item.disabled)throw Error('Unavailable menu item '+label);item.click();},label);await pause(50);};
  const selected=()=>js(()=>document.activeElement.getAttribute('data-menu-label'));
  const close=async()=>{await js(()=>document.querySelectorAll('.float-menu').length&&document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));await pause(40);};
- try{
-  await pause(1200);w.setContentSize(1440,900);await pause(150);
+ const auditEditor=async()=>{
+  w.setContentSize(1440,900);await pause(150);
   check(await js(()=>{const search=$('sidebarSearch').getBoundingClientRect(),header=document.querySelector('.sidebar-titlebar').getBoundingClientRect();return search.top>=header.bottom&&search.width>header.width*.7;}),'sidebar search has its own full-width row below its actions');
   const fileMenu=Menu.getApplicationMenu().items.find(item=>item.label==='File').submenu.items;
   check(fileMenu.some(item=>item.label==='Import'&&item.submenu.items.length===3)&&fileMenu.some(item=>item.label==='Export'&&item.submenu.items.some(child=>child.label==='Export as PDF…')),'native File groups import and export without losing PDF shortcuts');
@@ -50,7 +55,13 @@ app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webConten
   await click('[data-tablet=paper]');await choose('Lines');
   check(await js(()=>document.querySelector('[data-bar=paper-lines]')?.getAttribute('aria-checked')==='true'&&document.querySelector('[data-bar=paper-dots]')?.getAttribute('aria-checked')==='false'),'paper settings stay open and immediately update their selected state');
   await click('button[data-paper-colour=cream]');check(await js(()=>document.querySelector('button[data-paper-colour=cream]').getAttribute('aria-checked')==='true'),'custom menu controls keep their live selected state');
-  await click('[data-tablet=orientation-menu]');check(await js(()=>document.querySelectorAll('.float-menu').length===1&&document.querySelector('.float-menu').getAttribute('aria-label')==='Tablet orientation'),'opening another pane menu replaces the previous popup');await close();
+  await click('[data-tablet=pane-menu]');
+  check(await js(()=>document.querySelectorAll('.float-menu').length===1&&document.querySelector('.float-menu').getAttribute('aria-label')==='Drawing options'),
+   'opening Drawing options replaces the Paper popup');
+  await choose('Tablet Orientation');
+  check(await js(()=>!!document.querySelector('.float-menu.sub[aria-label="Tablet Orientation"] [data-bar=orientation-0]')),
+   'Tablet Orientation remains available in Drawing options');
+  await close();await close();
   await click('[data-bar=notepad-menu]');await js(()=>{const field=$('sidebarSearch');field.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));field.focus();});await pause(150);
   check(await js(()=>!document.querySelector('.float-menu')&&document.activeElement===$('sidebarSearch')),'click-away never steals focus back from a search field');
   await click('[data-bar=notepad-menu]');await command('searchNotepads');check(await js(()=>!document.querySelector('.float-menu')&&document.activeElement===$('sidebarSearch')),'search shortcuts dismiss menus and retain their new focus');
@@ -62,18 +73,71 @@ app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webConten
   await click('[aria-label="Rendered view"]');check(await js(()=>document.activeElement===source),'switching to Markdown keeps the keyboard in its editor');await click('[aria-label="Rendered view"]');check(await js(()=>document.activeElement===rich),'switching back restores writing focus');
   await js(()=>{addTab({path:null,text:'Another tab',assets:{}});document.querySelector('#documentTabs .selected [role=tab]').focus();});await key('ArrowLeft');
   check(await js(()=>document.activeElement.getAttribute('role')==='tab'&&document.activeElement.getAttribute('aria-selected')==='true'&&currentText().includes('sample')),'tab arrows select adjacent notes and retain keyboard focus');
-  for(const [name,width,height]of [['wide',1440,900],['medium',1080,760],['minimum',800,600]]){w.setContentSize(width,height);await pause(180);const metrics=await js(()=>['.sidebar-titlebar','.sidebar-bar','#toolbar','#pen-control','[data-camera-head=tablet]'].map(selector=>{const el=document.querySelector(selector),r=el.getBoundingClientRect();return {selector,width:r.width,scrollWidth:el.scrollWidth,visible:!!r.width};}));check(metrics.every(item=>!item.visible||item.scrollWidth<=item.width+1),name+' pane bars fit without horizontal overflow');report.views.push({name,metrics});fs.writeFileSync(path.join(root,name+'.png'),(await w.webContents.capturePage()).toPNG());}
-  await js(()=>document.querySelector('.workspace').style.setProperty('--video-w','280px'));await command('source:camera');await wait(()=>!!document.querySelector('.camera-workspace:not([hidden]) [data-camera=hold]:not(:disabled)'));await pause(150);
+  for(const [name,width,height]of [['wide',1440,900],['medium',1080,760],['minimum',800,600]]){
+   w.setContentSize(width,height);await pause(180);
+   const metrics=await js(()=>['.sidebar-titlebar','.sidebar-bar','#toolbar','#pen-control','[data-camera-head=tablet]'].map(selector=>{
+    const bar=document.querySelector(selector),bounds=bar.getBoundingClientRect(),overflowX=getComputedStyle(bar).overflowX;
+    const controls=[...bar.querySelectorAll('button,select')].filter(control=>control.getClientRects().length);
+    const clipped=controls.filter(control=>{const rect=control.getBoundingClientRect();return rect.left<bounds.left-1||rect.right>bounds.right+1;})
+     .map(control=>control.getAttribute('aria-label')||control.title||control.textContent);
+    let scrollable=false;
+    if(['auto','scroll'].includes(overflowX)&&bar.scrollWidth>bar.clientWidth){
+     const left=bar.scrollLeft;bar.scrollLeft=bar.scrollWidth;scrollable=bar.scrollLeft!==left;bar.scrollLeft=left;
+    }
+    return {selector,width:bounds.width,scrollWidth:bar.scrollWidth,visible:!!bounds.width,clipped,scrollable};
+   }));
+   report.views.push({name,metrics});fs.writeFileSync(path.join(root,name+'.png'),(await w.webContents.capturePage()).toPNG());
+   check(metrics.every(item=>!item.visible||!item.clipped.length||item.scrollable),name+' pane bars keep all their controls reachable');
+  }
+ };
+ try{
+  await pause(1200);
+  if(!cameraOnly)await auditEditor();
+
+  const resizeCamera=async(width,windowWidth=1440)=>{
+   w.setContentSize(windowWidth,windowWidth===800?600:900);
+   await js(width=>document.querySelector('.workspace').style.setProperty('--video-w',width+'px'),width);
+  };
+  const cameraMenuLabels=()=>js(()=>[...document.querySelectorAll('.float-menu button')].map(button=>button.getAttribute('data-menu-label')));
+  const captureCamera=async name=>{
+   for(const theme of ['light','dark']){
+    nativeTheme.themeSource=theme;await pause(90);
+    fs.writeFileSync(path.join(root,name+'-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());
+   }
+   nativeTheme.themeSource='system';
+  };
+  await resizeCamera(280,800);await command('source:camera');await wait(()=>!!document.querySelector('.camera-workspace:not([hidden]) [data-camera=hold]:not(:disabled)'));
   check(await js(()=>{const bar=document.querySelector('[data-camera-head=camera]');return bar.scrollWidth<=bar.clientWidth+1;}),'the live camera toolbar fits the minimum capture width');
-  await click('[data-bar=camera-more]');check(await js(()=>['Rotate Left','Rotate Right','Undo Ink','Clear Ink'].every(label=>[...document.querySelectorAll('.float-menu button')].some(button=>button.getAttribute('data-menu-label')===label))),'camera actions hidden for space stay available in Camera options');await close();
-  await click('[data-camera=insert-menu]');check(await js(()=>['Writing','Image','Raw Image'].every(label=>[...document.querySelectorAll('.float-menu button')].some(button=>button.getAttribute('data-menu-label')===label))),'camera insertion exposes each capture format explicitly');await close();
+  await click('[data-camera=insert-menu]');
+  const cameraInsertLabels=await cameraMenuLabels();
+  check(['Writing','Image','Raw Image'].every(label=>cameraInsertLabels.includes(label)),'camera insertion exposes each capture format explicitly');await close();
   check(await js(()=>document.querySelector('[data-camera-head=camera] [data-capture]')?.getAttribute('aria-pressed')===null),'inserting a capture is announced as an action rather than a toggle');
-  await js(file=>window.dispatchEvent(new CustomEvent('notemind-preview',{detail:{path:file,name:'Reference.png'}})),path.resolve('test/fixtures/ocr-english.png'));await wait(()=>!!document.querySelector('.document-workspace:not([hidden]) [data-doc-view=menu]'));await pause(100);
-  check(await js(()=>{const bar=document.querySelector('.document-workspace:not([hidden]) .camera-head');return bar.scrollWidth<=bar.clientWidth+1&&!!bar.querySelector('[aria-label="Zoom in"]')&&!!bar.querySelector('[aria-label="Zoom out"]');}),'document controls fit the minimum width and name their zoom actions');
-  await command('source:tablet');await click('[data-bar=video-menu]');await choose('Open Documents');await choose('Reference.png');
-  check(await js(()=>!!document.querySelector('.document-workspace:not([hidden])')),'switching capture sources keeps open documents reachable');await command('toggleEditor');await pause(120);
-  check(await js(()=>[...document.querySelectorAll('[data-camera-head]')].filter(el=>el.getClientRects().length).every(el=>el.scrollWidth<=el.clientWidth+1)),'capture-only mode retains a compact way back to the editor');await command('toggleEditor');
-  fs.writeFileSync(path.join(root,'document.png'),(await w.webContents.capturePage()).toPNG());report.ok=true;
+  await click('[data-bar=camera-more]');
+  const narrow=await cameraMenuLabels();
+  check(narrow.join()===['Rotate Left','Rotate Right','Undo Ink','Clear Ink'].join(),'all four hidden camera actions are available in the narrow Camera options menu');
+  if(cameraOnly)await captureCamera('camera-narrow');
+  await close();
+  await resizeCamera(420);
+  await wait(()=>!!document.querySelector('[data-camera-head=camera] [data-camera=undo]'));
+  await click('[data-bar=camera-more]');
+  check((await cameraMenuLabels()).join()===['Rotate Left','Rotate Right'].join(),'Camera options only contains rotations once ink actions fit the toolbar');
+  await close();
+  await resizeCamera(620);
+  await wait(()=>!!document.querySelector('[data-camera-head=camera] [data-camera-turn=left]'));
+  check(await js(()=>{const bar=document.querySelector('[data-camera-head=camera]');return !!bar.querySelector('[data-camera=undo]')&&!bar.querySelector('[data-bar=camera-more]')&&!document.querySelector('.float-menu');}),
+   'the wide camera toolbar has no overflow menu when rotation and ink actions are already visible');
+  if(cameraOnly)await captureCamera('camera-wide');
+
+  if(!cameraOnly){
+   await resizeCamera(280,800);
+   await js(file=>window.dispatchEvent(new CustomEvent('notemind-preview',{detail:{path:file,name:'Reference.png'}})),path.resolve('test/fixtures/ocr-english.png'));await wait(()=>!!document.querySelector('.document-workspace:not([hidden]) [data-doc-view=menu]'));await pause(100);
+   check(await js(()=>{const bar=document.querySelector('.document-workspace:not([hidden]) .camera-head');return bar.scrollWidth<=bar.clientWidth+1&&!!bar.querySelector('[aria-label="Zoom in"]')&&!!bar.querySelector('[aria-label="Zoom out"]');}),'document controls fit the minimum width and name their zoom actions');
+   await command('source:tablet');await click('[data-bar=video-menu]');await choose('Open Documents');await choose('Reference.png');
+   check(await js(()=>!!document.querySelector('.document-workspace:not([hidden])')),'switching capture sources keeps open documents reachable');await command('toggleEditor');await pause(120);
+   check(await js(()=>[...document.querySelectorAll('[data-camera-head]')].filter(el=>el.getClientRects().length).every(el=>el.scrollWidth<=el.clientWidth+1)),'capture-only mode retains a compact way back to the editor');await command('toggleEditor');
+   fs.writeFileSync(path.join(root,'document.png'),(await w.webContents.capturePage()).toPNG());
+  }
+  report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({focus:document.activeElement?.outerHTML?.slice(0,250),menus:[...document.querySelectorAll('.float-menu')].map(menu=>menu.innerText),paper:localStorage.getItem('notemind.sheetPaper'),colours:[...document.querySelectorAll('[data-paper-colour]')].map(el=>[el.dataset.paperColour,el.getAttribute('aria-checked')]),status:$('status').textContent})).catch(()=>null);fs.writeFileSync(path.join(root,'failed.png'),(await w.webContents.capturePage()).toPNG());}
  fs.writeFileSync('test-results/menu-audit.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});

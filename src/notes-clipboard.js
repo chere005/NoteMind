@@ -66,10 +66,16 @@
  }
  rich.addEventListener('dragstart',()=>{internal=true;});document.addEventListener('dragend',()=>{internal=false;});
  source.addEventListener('paste',event=>{if(paste(event))event.preventDefault();});
- // The Markdown pane had no context menu of its own.
- source.addEventListener('contextmenu',event=>{
-  event.preventDefault();const skip=new Set(['Insert Table','Table','Collapse Headings','Expand Headings']);
-  window.notemindMenu([...items(event),...window.NoteMindFormat.linkItems(event),'-',...window.NoteMindWriting.items().filter(item=>item==='-'||!skip.has(item.label))],event.clientX,event.clientY);
- });
+ function editorMenu(event){
+  if(event.target.closest('img[data-asset]'))return;
+  event.preventDefault();
+  const cell=event.target.closest('td,th'),footnote=event.target.closest('sup[data-notemind-footnote]');
+  const entries=[...items(event),...window.NoteMindFormat.linkItems(event)];
+  if(footnote)entries.push('-',{label:'Edit Footnote…',run:()=>window.NoteMindReferences?.editFootnote(footnote)});
+  if(cell)entries.push('-',...window.NoteMindTables.items(cell));
+  window.notemindMenu(entries,event.clientX,event.clientY);
+ }
+ rich.addEventListener('contextmenu',editorMenu);
+ source.addEventListener('contextmenu',editorMenu);
  window.NoteMindClipboard={paste,drop,items,markdownFromHtml};
 })();

@@ -58,7 +58,7 @@
   {label:'Inline Code',run:()=>window.NoteMindFormat.commands.fmtCode()},{label:'Highlight',run:()=>window.NoteMindWriting.format('highlight')},
   ...window.NoteMindFormat.linkItems(),
   ...(!$('indentButton').getClientRects().length?['-',...['Indent','Outdent'].map(label=>({label,disabled:!window.NoteMindWriting.indentKind(),run:()=>window.NoteMindFormat.commands['fmt'+label]()}))]:[]),
-  ...(getSelection()?.anchorNode?.parentElement?.closest('td,th')?['-',{label:'Table',submenu:window.NoteMindWriting.items().find(item=>item.label==='Table')?.submenu||[]}]:[]),'-',
+  ...(getSelection()?.anchorNode?.parentElement?.closest('td,th')?['-',{label:'Table',submenu:window.NoteMindTables.items()}]:[]),'-',
   {label:'Collapse Headings',run:()=>window.NoteMindWriting.collapseAll(true)},{label:'Expand Headings',run:()=>window.NoteMindWriting.collapseAll(false)}
  ];
  const legacy=document.createElement('span');legacy.hidden=true;legacy.id='legacy-tools';
