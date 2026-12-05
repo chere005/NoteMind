@@ -78,6 +78,11 @@ function scanProblems({ status, output, baseline }) {
   if (status !== 0 && !/RESULT:/.test(output)) return [`the public scan failed without a result (exit ${status})`];
   if (status === 0) return [];
   if (!baseline) return ['docs/public-scan-baseline.json is missing; record the accepted tree, literals and personal counts after reviewing a scan'];
+  // License attributions identify their copyright holders. Accept reviewed scanner
+  // rules only for the exact published blobs instead of raising the personal-data limit.
+  for (const [, blob, rule] of output.matchAll(/^[ \t]+FAIL blob ([0-9a-f]{12}):\d+ - ([^\r\n]+)$/gm)) {
+    if (baseline.reviewedPersonalBlobs?.[blob]?.includes(rule) && counts.personal > 0) counts.personal--;
+  }
   return SCAN_BASELINE_CLASSES.filter(name => (counts[name] || 0) > (baseline[name] ?? 0)).map(name => `${name}: ${counts[name]} hits, baseline ${baseline[name] ?? 0}`);
 }
 
@@ -161,7 +166,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     const scan = tool('NOTEMIND_PUBLIC_SCAN', 'tools/publish/public-scan.sh');
     if (!scan) { git('tag', '-d', tag); throw new ReleaseError('MindSuite tools/publish/public-scan.sh was not found; nothing is pushed without the public scan.'); }
     const identity = git('log', '-1', '--format=%an <%ae>').stdout.trim();
-    const scanned = sh('sh', [scan, '--from', root, '--expect-ref', 'refs/heads/main', '--expect-ref', 'refs/tags/*', '--allow-identity', `^${identity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`], { cwd: root, allowFail: true });
+    const scanned = sh('sh', [scan, '--list', '--from', root, '--expect-ref', 'refs/heads/main', '--expect-ref', 'refs/tags/*', '--allow-identity', `^${identity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`], { cwd: root, allowFail: true });
     const baselineFile = path.join(root, 'docs', 'public-scan-baseline.json');
     const problems = scanProblems({ status: scanned.status, output: `${scanned.stdout}\n${scanned.stderr}`, baseline: fileSystem.existsSync(baselineFile) ? JSON.parse(fileSystem.readFileSync(baselineFile, 'utf8')) : null });
     if (problems.length) { git('tag', '-d', tag); throw new ReleaseError(`The public scan blocks the push (nothing pushed, tag removed):\n  ${problems.join('\n  ')}`.slice(0, 4000)); }

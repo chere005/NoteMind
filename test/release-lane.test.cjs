@@ -336,6 +336,11 @@ test('the public scan gate compares the tree classes with the accepted baseline,
   assert.match(scanProblems({status: 1, output, baseline: null})[0], /public-scan-baseline\.json is missing/);
   assert.match(scanProblems({status: 2, output: '', baseline})[0], /could not run/);
   assert.match(scanProblems({status: 1, output: 'no result line', baseline})[0], /without a result/);
+  const reviewed = {...baseline, reviewedPersonalBlobs: {'b67a9f0d2c11': ['gmail address']}};
+  const findings = '  FAIL blob b67a9f0d2c11:3 - gmail address\npublic-scan: RESULT: hits in 1 class(es): personal=2';
+  assert.deepEqual(scanProblems({status: 1, output: findings, baseline: reviewed}), []);
+  assert.match(scanProblems({status: 1, output: findings.replace('b67a9f0d2c11', '000000000000'), baseline: reviewed})[0], /personal: 2 hits/);
+  assert.match(scanProblems({status: 1, output: findings.replace('gmail address', 'machine value'), baseline: reviewed})[0], /personal: 2 hits/);
   const ok = lane({scan: 1, scanOutput: output});
   await ok.run();
   assert.ok(ok.calls.some(call => call[0] === 'git' && call[1] === 'push' && call[3] === 'main'));

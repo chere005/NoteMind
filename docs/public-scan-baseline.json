@@ -1,5 +1,10 @@
 {
   "tree": 50,
   "literals": 125,
-  "personal": 1
+  "personal": 1,
+  "reviewedPersonalBlobs": {
+    "1a85229e600e": ["a scrubbed value (hash list)", "gmail address"],
+    "651125b7a832": ["a scrubbed value (hash list)", "gmail address"],
+    "75af6ad7e3db": ["gmail address"]
+  }
 }
