@@ -623,6 +623,9 @@ app.on('browser-window-created', (_, w) => {
 });
 const appSource = process.env.NOTEMIND_TEST_APP || path.resolve('src');
 // Keep background OCR out of this caret fixture, including its native telemetry shutdown.
-require(path.join(appSource, 'index-images.cjs')).createIndexer = () => async () => ({count: 0, errors: []});
+require(path.join(appSource, 'index-images.cjs')).createIndexer = () => Object.assign(
+  async () => ({count: 0, errors: []}),
+  {activity() {}, foreground: async run => run(), dispose: async () => {}},
+);
 require(path.join(appSource, 'main.cjs'));
 setTimeout(() => app.exit(1), 90000).unref();
