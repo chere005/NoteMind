@@ -4,6 +4,11 @@ const {randomUUID, createHash} = require('node:crypto');
 const archiveCodec = require('./archive-codec.cjs');
 const {keyPath}=require('./path-key.cjs');
 const PERMANENT='permanently-deleted';
+const validId=id=>typeof id==='string'&&/^[\w-]{1,80}$/.test(id);
+const notePurge=(record,...roots)=>({
+ roots:[...new Set([...roots,record?.recoveryRoot].filter(Boolean))],
+ versions:(record?.versions||[]).map(({id,storage})=>({id,storage})),
+});
 const deletedNoteMessage=action=>`This Notepad is in Recently Deleted. Restore it before ${action}.`;
 const digest = data => createHash('sha256').update(data).digest('hex');
 const titleOf = text => String(text || '').split(/\r?\n/).map(s => s.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/<br\s*\/?>/gi, ' ').replace(/[*_`=]/g, '').trim()).find(Boolean)?.slice(0, 100) || 'Untitled';
@@ -62,7 +67,15 @@ class NotesStore {
   const result = this.pending.catch(()=>{}).then(run); this.pending=result; return result;
  }
  async registerInIndex(index, doc, options={}) {
-   const existing = doc.path && Object.values(index.records).find(r=>r.path && keyPath(r.path)===keyPath(doc.path));
+   const adopted=options.adoptDraft===true&&doc.id&&index.records[doc.id];
+   if(adopted?.deleted)throw Error(adopted.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('editing'));
+   const key=doc.path&&keyPath(doc.path);
+   let existing;
+   if(key)for(const record of Object.values(index.records)){
+    if(!record.path||record.replaced||keyPath(record.path)!==key)continue;
+    if(!record.deleted){existing=record;break;}
+    existing??=record;
+   }
    let id=existing?.id || doc.id || randomUUID();
    if(!/^[\w-]{1,80}$/.test(id)) id=randomUUID();
    const other=index.records[id];
@@ -149,25 +162,27 @@ class NotesStore {
  async recover() { const session=await this.session();if(!session)return null; const index=await this.readIndex(),tabs=[];for(const t of session.tabs){if(index.records[t.id]?.deleted)continue;try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
  async deleteDraft(id) {return this.transaction(async index=>{const record=index.records[id];if(!record||record.deleted)throw Error('This draft is no longer available.');if(record.path)throw Error('Use Move to Trash for a saved Notepad.');const item={id:randomUUID(),kind:'draft',noteId:id,path:null,name:record.title,deletedAt:new Date().toISOString(),recoveryRoot:record.recoveryRoot||this.recoveryRoot};item.saved=path.join(this.root,'deleted',item.id);await fs.mkdir(item.saved,{recursive:true});for(const ext of ['.wm','.json'])await fs.copyFile(path.join(item.recoveryRoot,id+ext),path.join(item.saved,id+ext));index.deleted.push(item);record.deleted=item.id;return item.id;});}
  async purgeDraft(id) {
-  if(typeof id!=='string'||!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');
+  if(!validId(id))throw Error('Invalid Notepad identity.');
   // Commit a content-free tombstone before removing files so a late autosave cannot resurrect the draft.
   const cleanup=await this.transaction(index=>{
    const record=index.records[id];
    if(record?.path)throw Error('Use Move to Trash for a saved Notepad.');
    if(record?.deleted&&record.deleted!==PERMANENT)throw Error('This draft is no longer available.');
-   const roots=record?.purge?.roots||[...new Set([this.recoveryRoot,record?.recoveryRoot].filter(Boolean))];
-   const versions=record?.purge?.versions||(record?.versions||[]).map(({id,storage})=>({id,storage}));
-   index.records[id]={id,path:null,deleted:PERMANENT,purge:{roots,versions}};
+   index.records[id]={id,path:null,deleted:PERMANENT,purge:record?.purge||notePurge(record,this.recoveryRoot)};
    return index.records[id].purge;
   });
-  for(const root of cleanup.roots)for(const ext of ['.wm','.json'])await fs.rm(path.join(root,id+ext),{force:true});
-  for(const version of cleanup.versions){
-   if(!/^[\w-]{1,80}$/.test(version.id))continue;
+  await this.purgeNoteFiles(id,cleanup);
+  await this.transaction(index=>{const record=index.records[id];if(record?.deleted===PERMANENT)delete record.purge;});
+  return true;
+ }
+ async purgeNoteFiles(id,{roots,versions}) {
+  if(!validId(id))throw Error('Invalid Notepad identity.');
+  for(const root of roots)for(const ext of ['.wm','.json'])await fs.rm(path.join(root,id+ext),{force:true});
+  for(const version of versions){
+   if(!validId(version.id))continue;
    const ext=version.storage==='snapshot-v1'?'.snapshot.json':'.wm';
    await fs.rm(path.join(this.root,'versions',version.id+ext),{force:true});
   }
-  await this.transaction(index=>{const record=index.records[id];if(record?.deleted===PERMANENT)delete record.purge;});
-  return true;
  }
  async version(doc, label='Saved') {
   if(!doc.id)return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
@@ -210,10 +225,87 @@ class NotesStore {
  async indexText(id, values, {valid}={}) { return this.transaction(index=>{const r=index.records[id];if(!r||r.deleted)return false;r.imageText=Object.values(values).map(x=>x.text || '').join('\n');r.ocr=values;return true;},{valid}); }
  async ocrCache(id) { return (await this.readIndex()).records[id]?.ocr || {}; }
  async captureDeleted(source) { const id=randomUUID(),saved=path.join(this.root,'deleted',id);await fs.mkdir(path.dirname(saved),{recursive:true});await require('./markdown-files.cjs').capture(source,saved);return {id,path:source,name:path.basename(source),deletedAt:new Date().toISOString(),saved}; }
- async finishDeleted(item) {return this.transaction(index=>{index.deleted.push(item);for(const r of Object.values(index.records))if(r.path && (keyPath(r.path)===keyPath(item.path)||keyPath(r.path).startsWith(keyPath(item.path)+path.sep)))r.deleted=item.id;});}
+ async finishDeleted(item) {return this.transaction(index=>{index.deleted.push(item);for(const r of Object.values(index.records))if(!r.deleted&&r.path&&(keyPath(r.path)===keyPath(item.path)||keyPath(r.path).startsWith(keyPath(item.path)+path.sep)))r.deleted=item.id;});}
  async deleted() {return (await this.readIndex()).deleted.map(({saved,...r})=>r);}
+ async deletedForSync() {
+  const index=await this.readIndex();
+  return [...index.deleted,...(index.clearedDeletions||[])].filter(item=>item.path).map(({path,deletedAt})=>({path,deletedAt}));
+ }
+ async deletedPaths() {
+  const paths=[...new Set((await this.deletedForSync()).map(item=>item.path))];
+  // Copies can reuse a deleted name while its ancestor still has a recovery or sync marker.
+  const missing=await Promise.all(paths.map(file=>fs.lstat(file).then(()=>false,error=>error.code==='ENOENT'||error.code==='ENOTDIR')));
+  return paths.filter((_,index)=>missing[index]);
+ }
+ async clearDeleted(id,onRetired) {
+  if(id!==undefined&&!validId(id))throw Error('Invalid deleted item identity.');
+  return this.retireDeleted(item=>id===undefined||item.id===id,{onRetired});
+ }
+ async replaceDeletedAtPath(file,onRetired) {
+  const replacement=keyPath(file);
+  return this.retireDeleted(item=>item.path&&keyPath(item.path)===replacement,{replacement,onRetired});
+ }
+ async retireDeleted(select,{replacement,onRetired}) {
+  // Withdraw recoveries and suppress old note IDs before touching their files.
+  const {ids,purges}=await this.transaction(index=>{
+   const items=index.deleted.filter(select);
+   if(items.some(item=>!validId(item.id)))throw Error('Invalid deleted item identity.');
+   const retired=new Map(items.map(item=>[item.id,{id:item.id,notes:[]}]));
+   const byId=new Map(items.map(item=>[item.id,item]));
+   for(const [id,record] of Object.entries(index.records)){
+    const item=byId.get(record.deleted);
+    if(item){
+     if(!validId(id))throw Error('Invalid Notepad identity.');
+     retired.get(item.id).notes.push({id,...notePurge(record,this.recoveryRoot,item.recoveryRoot)});
+     index.records[id]={id,path:null,deleted:PERMANENT};
+    }else if(replacement&&record.deleted&&record.path&&keyPath(record.path)===replacement){
+     // A different copy can occupy one path while a whole deleted folder still has its recovery.
+     record.replaced=true;
+    }
+   }
+   for(const item of items)if(item.kind==='draft'&&!index.records[item.noteId]){
+    if(!validId(item.noteId))throw Error('Invalid Notepad identity.');
+    retired.get(item.id).notes.push({id:item.noteId,...notePurge(null,this.recoveryRoot,item.recoveryRoot)});
+    index.records[item.noteId]={id:item.noteId,path:null,deleted:PERMANENT};
+   }
+   const markers=new Map((index.clearedDeletions||[]).map(item=>[keyPath(item.path),item]));
+   if(replacement)markers.delete(replacement);
+   else for(const {path:file,deletedAt} of items)if(file){
+    const key=keyPath(file),previous=markers.get(key);
+    if(!previous||previous.deletedAt<deletedAt)markers.set(key,{path:file,deletedAt});
+   }
+   if(markers.size)index.clearedDeletions=[...markers.values()];else delete index.clearedDeletions;
+   index.deleted=index.deleted.filter(item=>!retired.has(item.id));
+   const purges=[...(index.deletedPurges||[]),...retired.values()];
+   if(purges.length)index.deletedPurges=purges;
+   return {ids:[...retired.keys()],purges};
+  });
+  const results=await Promise.allSettled([Promise.resolve().then(()=>onRetired?.(ids)),this.finishDeletedPurges(purges)]);
+  const errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);
+  if(errors.length){
+   const error=errors.length===1?errors[0]:new AggregateError(errors,'Deleted Notepad cleanup could not finish.');
+   error.notemindRecoveryRetired=true;
+   throw error;
+  }
+  return ids;
+ }
+ async finishDeletedPurges(purges) {
+  if(!purges.length)return;
+  for(const {id,notes} of purges){
+   if(!validId(id))throw Error('Invalid deleted item identity.');
+   const saved=path.join(this.root,'deleted',id);
+   await fs.rm(saved,{recursive:true,force:true});
+   await fs.rm(saved+'.notemind',{recursive:true,force:true});
+   for(const note of notes)await this.purgeNoteFiles(note.id,note);
+  }
+  const completed=new Set(purges.map(item=>item.id));
+  await this.transaction(index=>{
+   const pending=(index.deletedPurges||[]).filter(item=>!completed.has(item.id));
+   if(pending.length)index.deletedPurges=pending;else delete index.deletedPurges;
+  });
+ }
  async restoreDeleted(id, alternate) {return this.transaction(async index=>{
-  const item=index.deleted.find(x=>x.id===id);if(!item)throw Error('This deleted item is unavailable.');
+  const item=index.deleted.find(x=>x.id===id);if(!item)throw Object.assign(Error('This deleted item is unavailable.'),{code:'NOTEMIND_DELETED_UNAVAILABLE'});
   if(item.kind==='draft'){
    if(alternate)throw Error('Restore this draft, then use Save As to choose a file.');
    await fs.mkdir(item.recoveryRoot,{recursive:true});
@@ -223,13 +315,13 @@ class NotesStore {
   const target=alternate || item.path;try{await fs.lstat(target);throw Error('An item already exists at '+target);}catch(e){if(e.code!=='ENOENT')throw e;}
   await fs.mkdir(path.dirname(target),{recursive:true});await require('./markdown-files.cjs').restore(item.saved,target);index.deleted=index.deleted.filter(x=>x.id!==id);
   for(const r of Object.values(index.records))if(r.deleted===id){
-   delete r.deleted;if(alternate)r.path=target+r.path.slice(item.path.length);let revision;
+   delete r.deleted;delete r.replaced;if(alternate)r.path=target+r.path.slice(item.path.length);let revision;
    for(const folder of new Set([this.recoveryRoot,r.recoveryRoot].filter(Boolean))){
     const file=path.join(folder,r.id+'.json');let state;try{state=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT'||error instanceof SyntaxError)continue;throw error;}
     revision??=digest(await fs.readFile(r.path));await atomic(file,JSON.stringify({...state,path:r.path,revision}));
    }
   }return target;
  });}
- async reconcileDeleted(restored) {return this.transaction(async index=>{for(const item of [...index.deleted])if(item.path&&restored&&keyPath(item.path)===keyPath(restored)){index.deleted=index.deleted.filter(x=>x.id!==item.id);for(const r of Object.values(index.records))if(r.deleted===item.id)delete r.deleted;}});}
+ async reconcileDeleted(restored) {return this.transaction(async index=>{for(const item of [...index.deleted])if(item.path&&restored&&keyPath(item.path)===keyPath(restored)){index.deleted=index.deleted.filter(x=>x.id!==item.id);for(const r of Object.values(index.records))if(r.deleted===item.id){delete r.deleted;delete r.replaced;}}});}
 }
 module.exports={NotesStore,titleOf,resolveTitleOf,metadata,atomic,digest};

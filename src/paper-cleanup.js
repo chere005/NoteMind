@@ -3,7 +3,7 @@
   let nextId = 0
   const validLevel = level => level === undefined || Number.isFinite(level) && level >= 0 && level <= 100
 
-  function clean(bitmap, paperColour, { signal, timeout = 60000, backgroundCleanup, textLightness, flattenPaper } = {}) {
+  function clean(bitmap, paperColour, { signal, timeout = 60000, backgroundCleanup, textLightness, highlightPickup, flattenPaper } = {}) {
     if (!bitmap || !Number.isSafeInteger(bitmap.width) || !Number.isSafeInteger(bitmap.height) || bitmap.width < 1 || bitmap.height < 1 || bitmap.width * bitmap.height > MAX_PIXELS) {
       bitmap?.close?.()
       return Promise.reject(Error("This picture is too large to clean up safely."))
@@ -12,7 +12,7 @@
       bitmap.close?.()
       return Promise.reject(Error("Choose one of the available paper colours."))
     }
-    if (!validLevel(backgroundCleanup) || !validLevel(textLightness) || flattenPaper !== undefined && typeof flattenPaper !== 'boolean') {
+    if (!validLevel(backgroundCleanup) || !validLevel(textLightness) || !validLevel(highlightPickup) || flattenPaper !== undefined && typeof flattenPaper !== 'boolean') {
       bitmap.close?.()
       return Promise.reject(Error("Invalid paper cleanup settings."))
     }
@@ -43,7 +43,7 @@
         worker.onmessageerror = () => finish(Error("Paper cleanup returned unreadable data."))
         signal?.addEventListener('abort', abort, { once: true })
         timer = setTimeout(() => finish(Error("Paper cleanup took too long.")), timeout)
-        worker.postMessage({ id, bitmap, paperColour, backgroundCleanup, textLightness, flattenPaper }, [bitmap])
+        worker.postMessage({ id, bitmap, paperColour, backgroundCleanup, textLightness, highlightPickup, flattenPaper }, [bitmap])
       } catch (error) {
         bitmap.close?.()
         finish(error)

@@ -14,8 +14,12 @@ if (process.env.NOTEMIND_DATA) app.setPath('userData', path.resolve(process.env.
 const {NotesStore,digest,resolveTitleOf}=require('./notes-store.cjs');
 const notesStore=new NotesStore(path.join(process.env.NOTEMIND_HOME||app.getPath('userData'),'notes-library'),path.join(app.getPath('userData'),'note-recovery'));
 /** Delete a Notepad the way NoteMind does: kept in Recently Deleted, moved to the Recycle Bin / Trash. */
-const trashNotepad=async file=>{const item=await notesStore.captureDeleted(file);await shell.trashItem(file);await notesStore.finishDeleted(item);icloudCopy.deleted(file);icloudSync.changed();};
-const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'),'file-history'),trashNotepad);
+const trashNotepad=async file=>{const item=await notesStore.captureDeleted(file);await shell.trashItem(file);await notesStore.finishDeleted(item);icloudCopy.deleted(file);icloudSync.changed();return item.id;};
+const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'),'file-history'),trashNotepad,{
+ replaceDeletedAtPath:(target,onRetired)=>notesStore.replaceDeletedAtPath(target,onRetired),
+ clearDeleted:(id,onRetired)=>notesStore.clearDeleted(id,onRetired),
+ restoreDeleted:id=>notesStore.restoreDeleted(id)
+});
 const fileOperationRequests=new(require('./file-operation-requests.cjs').FileOperationRequests)();
 let win, padController;
 const projectHome=process.env.NOTEMIND_HOME||app.getPath('userData'),projectService=require('./projects.cjs')(projectHome,process.env.NOTEMIND_WORKSPACES||path.join(projectHome,'workspaces'),path.join(process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_HOME?projectHome:app.getPath('documents'),'NoteMind Projects'));
@@ -23,7 +27,7 @@ const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>fea
 const pdfReferences=require('./pdf-reference-service.cjs').register();
 const documentIO=require('./document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();})));
 const notepadFormat=require('./notepad-format.cjs');
-const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,saveDocument:(...args)=>saveDocument(...args).then(icloudCopy.afterSave).then(syncAfterSave),documentIO,pdfReferences,onLibraryChange:()=>{icloudCopy.libraryChanged();icloudSync.changed();}});
+const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,saveDocument:(...args)=>saveDocument(...args).then(icloudCopy.afterSave).then(syncAfterSave),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences,onLibraryChange:()=>{icloudCopy.libraryChanged();icloudSync.changed();}});
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 const features=require('./features.cjs')(() => win, projectService);
@@ -70,7 +74,7 @@ app.on('will-quit',()=>icloudCopy.dispose());
 const icloudSync=require('./icloud-sync-service.cjs').createSyncService({
  notesFolder,dataDirectory:app.getPath('userData'),config:require('./icloud-web.cjs').CLOUD,icon:path.join(__dirname,'icon.png'),log:syncLog,
  host:{
-  lock:syncLock,openState:openFileState,trash:syncTrash,onPulled:syncPulled,deletedItems:()=>notesStore.deleted(),
+  lock:syncLock,openState:openFileState,trash:syncTrash,onPulled:syncPulled,deletedItems:()=>notesStore.deletedForSync(),
   readFacts:async file=>{const ext=path.extname(file).toLowerCase();if(ext==='.nm'||ext==='.wm'){const doc=(await require('./archive-codec.cjs').inspectFile(file,{files:'metadata'})).doc||{};return {text:doc.text,meta:{...(doc.meta||{}),id:doc.id,kind:doc.kind}};}const text=(await require('./read-limited.cjs').readLimited(file,4*1024*1024,'This file is too large.')).toString('utf8');if(ext==='.md'){const parsed=require('./markdown-metadata.cjs').parse(text);return {text:parsed.text,meta:{...parsed.meta,id:parsed.id,kind:'md'}};}return {text,meta:{kind:ext.slice(1)}};},
  },
  openReader:()=>{void shell.openExternal('https://seancheren.com/MindSuite/#notemind').catch(()=>{});},
@@ -559,12 +563,23 @@ ipcMain.handle('copy-project-notepad',(_,source,fromId,toId,folder)=>fileOperati
  if(folder&&(typeof folder!=='string'||!path.isAbsolute(folder)||!contains(to,folder)))throw Error('The destination folder no longer belongs to this project.');
  const destination=folder||await projectContentFolder(to);
  await settleDocumentWrites(source);
- return fileActions.copyNotepad(source,destination,folder?null:projectFilesAndFolders(to));
+ const target=await fileActions.copyNotepad(source,destination,folder?null:projectFilesAndFolders(to));
+ notesIPC.send();
+ return target;
 }));
 
 ipcMain.handle('rename-entry', (_, source, name) => fileOperationRequests.run(async()=>{ if (!validName(name)) throw Error('Choose a valid name.'); const target = path.join(path.dirname(source), name); if (source === target) return target; try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; } await settleDocumentWrites(source);await fileActions.rename(source,target);await notesStore.rename(source,target);notesIPC.send();return target; }));
 
-ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async()=>{ const ext = path.extname(source), stem = path.basename(source, ext); for (let i = 1; i < 10000; i++) { const target = path.join(path.dirname(source), `${stem} copy${i === 1 ? '' : ` ${i}`}${ext}`); try { return await fileActions.duplicate(source,target); } catch (error) { if (error.code !== 'EEXIST') throw error; } } throw Error('Could not find an available name.'); }));
+ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async()=>{
+ await settleDocumentWrites(source);
+ const ext=path.extname(source),stem=path.basename(source,ext);
+ for(let i=1;i<10000;i++){
+  const target=path.join(path.dirname(source),`${stem} copy${i===1?'':` ${i}`}${ext}`);
+  try{const copied=await fileActions.duplicate(source,target);notesIPC.send();return copied;}
+  catch(error){if(error.code!=='EEXIST')throw error;}
+ }
+ throw Error('Could not find an available name.');
+}));
 
 ipcMain.handle('move-entry', (_, source, folder) => fileOperationRequests.run(async()=>{ const src = path.resolve(source), dir = path.resolve(folder), target = path.join(dir, path.basename(src)); const key = p => process.platform === 'win32' ? p.toLowerCase() : p; if (key(src) === key(target)) return src; const stat = await fs.lstat(src); if (stat.isDirectory() && (key(dir) === key(src) || key(dir).startsWith(key(src) + path.sep))) throw Error('A folder cannot be moved inside itself.'); try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; } await settleDocumentWrites(src);await fileActions.rename(src,target);await notesStore.rename(src,target);notesIPC.send();return target; }));
 
@@ -585,7 +600,7 @@ ipcMain.handle('spell-add',(_,word)=>{if(typeof word!=='string'||!word.trim()||w
 ipcMain.handle('recent-remember',(_,file)=>fileOperationRequests.run(async()=>{if(typeof file!=='string'||!file)throw Error('Invalid file');return projectService.recents.remember(path.resolve(file),'file');}));
 ipcMain.handle('shortcuts-list',()=>require('./shortcuts.cjs').list(Menu.getApplicationMenu()));
 ipcMain.handle('welcome-note',(_,options)=>fileOperationRequests.run(async()=>{
-  const file=await require('./welcome-note.cjs').ensure({directory:path.join(app.getPath('documents'),'NoteMind'),stateFile:path.join(projectHome,'preferences','welcome-note.json'),version:app.getVersion(),preserve:options?.preserve===true,blocked:(await notesStore.deleted()).map(item=>item.path).filter(Boolean)});
+  const file=await require('./welcome-note.cjs').ensure({directory:path.join(app.getPath('documents'),'NoteMind'),stateFile:path.join(projectHome,'preferences','welcome-note.json'),version:app.getVersion(),preserve:options?.preserve===true,blocked:(await notesStore.deletedForSync()).map(item=>item.path)});
   const current=(await projectService.registry.list()).find(w=>w.id==='default')||{id:'default',name:'Default Workspace',folders:[],files:[]};
   const {sameFile}=require('./workspaces.cjs'),covered=current.folders.some(folder=>{const rel=path.relative(folder,file);return !rel||!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel);});
   if(!covered&&!(current.files||[]).some(p=>sameFile(p,file)))await projectService.registry.put({...current,files:[...(current.files||[]),file]});

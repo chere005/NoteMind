@@ -2,7 +2,7 @@ import { localMean, localMeanRadius, WritingMaskWorkspace, writingMaskFromInk } 
 
 export const PAPER_WRITING_MAX_PIXELS = 16 * 1024 * 1024
 
-type PaperWritingOptions = { backgroundCleanup?: number; textLightness?: number }
+type PaperWritingOptions = { backgroundCleanup?: number; textLightness?: number; highlightPickup?: number }
 const validLevel = (level: number | undefined) => level === undefined || Number.isFinite(level) && level >= 0 && level <= 100
 
 function contrastCutoff(level: number) {
@@ -31,7 +31,7 @@ function paperTints(pixels: Uint8ClampedArray, grey: Uint8Array, mean: Uint8Arra
       for (let y = top; y < bottom; y += yStep) {
         for (let x = left; x < right; x += xStep) {
           const at = y * width + x, pixel = at * 4
-          if (pixels[pixel + 3]! < 128 || grey[at]! < 96 || grey[at]! + 24 < mean[at]!) continue
+          if (pixels[pixel + 3]! < 128 || grey[at]! < 48 || grey[at]! + 24 < mean[at]!) continue
           const r = pixels[pixel]!, g = pixels[pixel + 1]!, b = pixels[pixel + 2]!
           const scale = 255 / Math.max(r, g, b)
           redGreen.push((r - g) * scale)
@@ -47,15 +47,32 @@ function paperTints(pixels: Uint8ClampedArray, grey: Uint8Array, mean: Uint8Arra
   return regions
 }
 
-function highlights(r: number, g: number, b: number, grey: number, mean: number, tint: PaperTint) {
+function regionPositions(size: number, regions: number) {
+  return Array.from({ length: size }, (_, pixel) => {
+    const position = Math.min(regions - 1, Math.max(0, (pixel + 0.5) * regions / size - 0.5))
+    const first = Math.floor(position)
+    return { first, second: Math.min(first + 1, regions - 1), fraction: position - first }
+  })
+}
+
+const interpolate = (a: number, b: number, fraction: number) => a + (b - a) * fraction
+function highlightAlpha(r: number, g: number, b: number, grey: number, mean: number,
+  paperRedGreen: number, paperGreenBlue: number, pickup: number) {
   const lightest = Math.max(r, g, b)
-  // Color alone would also match dark blue or red handwriting. A highlighter
-  // still reflects at least one bright channel through its pigment.
-  if (lightest - Math.min(r, g, b) < 18 || lightest + 24 < mean || grey < Math.max(100, mean * 0.68)) return false
+  if (lightest - Math.min(r, g, b) < 15 - pickup * 5 || grey < 85 - pickup * 50) return 0
   const scale = 255 / lightest
-  const redGreen = (r - g) * scale - tint.redGreen
-  const greenBlue = (g - b) * scale - tint.greenBlue
-  return Math.max(Math.abs(redGreen), Math.abs(greenBlue), Math.abs(redGreen + greenBlue)) >= 16
+  const redGreen = (r - g) * scale - paperRedGreen
+  const greenBlue = (g - b) * scale - paperGreenBlue
+  const difference = Math.max(Math.abs(redGreen), Math.abs(greenBlue), Math.abs(redGreen + greenBlue))
+  // Higher pickup admits darker saturated pen marks and pigments in a shadow.
+  // Near-neutral strokes still take the configured text shade.
+  const strongPigment = Math.max(0, pickup - 0.5) * Math.min(0.76, difference / 110)
+  const separation = difference - (26 - 20 * pickup)
+  if (separation < 0 || lightest < mean * (0.97 - 0.23 * pickup - strongPigment)
+    || grey < mean * (0.88 - 0.39 * pickup - strongPigment)) return 0
+  // Soften uncertain chroma in shadows, where JPEG artifacts and faint bleed-through are strongest.
+  const fade = Math.min(1, Math.max(0, 190 - mean) / 35)
+  return Math.max(2, Math.round(255 * (1 - fade * Math.max(0, 1 - separation / 18))))
 }
 
 /**
@@ -63,10 +80,10 @@ function highlights(r: number, g: number, b: number, grey: number, mean: number,
  * separates handwriting from uneven light, and a change in color identifies
  * a mark even when it is nearly as bright as the paper.
  */
-export function paperWriting(pixels: Uint8ClampedArray, width: number, height: number, colour: string, { backgroundCleanup = 50, textLightness }: PaperWritingOptions = {}) {
+export function paperWriting(pixels: Uint8ClampedArray, width: number, height: number, colour: string, { backgroundCleanup = 50, textLightness, highlightPickup = 50 }: PaperWritingOptions = {}) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > PAPER_WRITING_MAX_PIXELS
     || pixels.length !== width * height * 4 || !/^#[\da-f]{6}$/i.test(colour)) throw Error("Invalid paper cleanup image.")
-  if (!validLevel(backgroundCleanup) || !validLevel(textLightness)) throw Error("Paper cleanup settings must be between 0 and 100.")
+  if (!validLevel(backgroundCleanup) || !validLevel(textLightness) || !validLevel(highlightPickup)) throw Error("Paper cleanup settings must be between 0 and 100.")
 
   const count = width * height, grey = new Uint8Array(count)
   for (let at = 0; at < count; at++) {
@@ -76,16 +93,31 @@ export function paperWriting(pixels: Uint8ClampedArray, width: number, height: n
 
   const mean = localMean(grey, width, height, localMeanRadius(width, height))
   const raw = new Uint8Array(count), cutoff = contrastCutoff(backgroundCleanup)
+  const pickup = highlightPickup / 100
   const columns = Math.min(TINT_REGIONS, width), rows = Math.min(TINT_REGIONS, height)
-  const tints = paperTints(pixels, grey, mean, width, height, columns, rows)
+  const tints = pickup ? paperTints(pixels, grey, mean, width, height, columns, rows) : []
+  const horizontal = pickup ? regionPositions(width, columns) : [], vertical = pickup ? regionPositions(height, rows) : []
   for (let y = 0; y < height; y++) {
-    const row = Math.floor(y * rows / height) * columns
+    const row = vertical[y]
+    const rowTints = row && Array.from({ length: columns }, (_, column) => {
+      const { first, second, fraction } = row
+      const a = tints[first * columns + column]!, b = tints[second * columns + column]!
+      return { redGreen: interpolate(a.redGreen, b.redGreen, fraction), greenBlue: interpolate(a.greenBlue, b.greenBlue, fraction) }
+    })
     for (let x = 0; x < width; x++) {
       const at = y * width + x, pixel = at * 4
       if (!pixels[pixel + 3]) continue
-      const tint = tints[row + Math.floor(x * columns / width)]!
-      if (highlights(pixels[pixel]!, pixels[pixel + 1]!, pixels[pixel + 2]!, grey[at]!, mean[at]!, tint)) raw[at] = 2
-      else if (mean[at]! - grey[at]! >= cutoff) raw[at] = 1
+      if (rowTints) {
+        const { first: left, second: right, fraction } = horizontal[x]!
+        const a = rowTints[left]!, b = rowTints[right]!
+        const alpha = highlightAlpha(pixels[pixel]!, pixels[pixel + 1]!, pixels[pixel + 2]!, grey[at]!, mean[at]!,
+          interpolate(a.redGreen, b.redGreen, fraction), interpolate(a.greenBlue, b.greenBlue, fraction), pickup)
+        if (alpha) {
+          raw[at] = alpha
+          continue
+        }
+      }
+      if (mean[at]! - grey[at]! >= cutoff) raw[at] = 1
     }
   }
 
@@ -97,11 +129,14 @@ export function paperWriting(pixels: Uint8ClampedArray, width: number, height: n
   for (let at = 0; at < count; at++) {
     if (!mask[at]) continue
     const pixel = at * 4
-    if (raw[at] === 2) {
-      output[pixel] = pixels[pixel]!
-      output[pixel + 1] = pixels[pixel + 1]!
-      output[pixel + 2] = pixels[pixel + 2]!
-      output[pixel + 3] = pixels[pixel + 3]!
+    if (raw[at]! > 1) {
+      // A marker on dim paper should look like a marker on the cleaned white page.
+      const r = pixels[pixel]!, g = pixels[pixel + 1]!, b = pixels[pixel + 2]!
+      const lift = Math.min(255 / Math.max(r, g, b), 1 + 1.55 * Math.max(0, 190 - mean[at]!) / Math.max(95, mean[at]!))
+      output[pixel] = r * lift
+      output[pixel + 1] = g * lift
+      output[pixel + 2] = b * lift
+      output[pixel + 3] = Math.round(raw[at]! * pixels[pixel + 3]! / 255)
       continue
     }
     const contrast = mean[at]! - grey[at]!

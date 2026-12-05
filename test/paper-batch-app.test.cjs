@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');
 
-test('batch paper cleanup keeps ink hue, uses one shared preview adjustment and undoes both pages together', {
+test('batch paper cleanup previews shared settings and highlight pickup across pages, and undoes them together', {
   skip: process.platform !== 'darwin' && 'the hidden app check needs the Mac app',
   timeout: 70000,
 }, () => {

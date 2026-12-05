@@ -133,3 +133,41 @@ test('a highlight without handwriting is content, even at the highest background
  assert.equal(result.writingPixels,97*7);
  assert.deepEqual([...result.pixels.slice((40*width+64)*4,(40*width+64)*4+4)],yellow);
 });
+
+test('highlight pickup recovers shaded teal, lifts its color, and can keep dark purple pen',()=>{
+ const width=240,height=160,pixels=new Uint8ClampedArray(width*height*4);
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const base=x<120?[111,121,116,255]:[229,221,206,255];
+  pixels.set(base,(y*width+x)*4);
+ }
+ const paint=(x,y,w,h,rgba)=>{
+  for(let row=y;row<y+h;row++)for(let col=x;col<x+w;col++)pixels.set(rgba,(row*width+col)*4);
+ };
+ const shadedTeal=[68,103,95,255],darkPurple=[106,54,120,255];
+ paint(22,50,78,11,shadedTeal);
+ paint(149,32,9,73,darkPurple);
+ paint(49,44,4,29,[33,36,34,255]);
+ const run=highlightPickup=>paperWriting(pixels,width,height,'#1c1c1e',{backgroundCleanup:48,textLightness:12,highlightPickup});
+ const pixel=(result,x,y)=>[...result.pixels.slice((y*width+x)*4,(y*width+x)*4+4)];
+ const off=run(0),normal=run(50),high=run(85);
+ assert.equal(pixel(off,72,55)[3],0);
+ const [r,g,b,alpha]=pixel(normal,72,55);
+ assert.ok(g>170&&b>r+30&&g>b&&alpha>200,'shade is lifted while the teal hue survives');
+ const ink=pixel(high,50,55);
+ assert.deepEqual(ink.slice(0,3),[31,31,31],'neutral ink on the highlight stays dark');
+ assert.ok(ink[3]>240);
+ assert.deepEqual(pixel(normal,153,60),[31,31,31,255]);
+ const [purpleRed,purpleGreen,purpleBlue,purpleAlpha]=pixel(high,153,60);
+ assert.ok(purpleBlue>purpleRed&&purpleRed>purpleGreen+40&&purpleAlpha===255,'strong pickup keeps the purple hue');
+ assert.equal(pixel(high,77,100)[3],0,'the surrounding cool shadow clears');
+ assert.throws(()=>run(-1),/between 0 and 100/);
+});
+
+test('shadow brightening retains blue when it reaches the brightest output shade',()=>{
+ const width=128,height=80,pixels=new Uint8ClampedArray(width*height*4);
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++)
+  pixels.set(x>=16&&x<107&&y>=37&&y<40?[128,155,195,255]:[104,104,104,255],(y*width+x)*4);
+ const {pixels:cleaned}=paperWriting(pixels,width,height,'#1c1c1e',{highlightPickup:50});
+ const at=(38*width+60)*4;
+ assert.deepEqual([...cleaned.slice(at,at+4)],[167,203,255,255]);
+});

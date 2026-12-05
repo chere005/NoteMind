@@ -414,7 +414,7 @@
 
   }
 
-  async function refresh() { const current = ++generation;deletedPaths=(await window.notemind.notes.deleted()).filter(item=>item.path).map(item=>item.path);await Promise.all([...expanded].map(read)); if (current === generation) render();clearTimeout(scanTimer);scanTimer=setTimeout(()=>window.notemind.notes.scan([...roots,...(workspaces.find(w=>w.id===workspaceId).files||[])]).catch(e=>byId('status').textContent=e.message),500); }
+  async function refresh() { const current = ++generation;deletedPaths=await window.notemind.notes.deletedPaths();await Promise.all([...expanded].map(read)); if (current === generation) render();clearTimeout(scanTimer);scanTimer=setTimeout(()=>window.notemind.notes.scan([...roots,...(workspaces.find(w=>w.id===workspaceId).files||[])]).catch(e=>byId('status').textContent=e.message),500); }
 
   byId('chooseFolder').onclick = byId('chooseFolderFooter').onclick = addFolder;
 

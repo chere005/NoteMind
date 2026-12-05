@@ -33,3 +33,59 @@ test('copying a Notepad to a project retains assets, skips occupied names and ha
  assert.deepEqual((await actions.step('redo')).project,{...before,files:[existing,target]});
  assert.equal(format.decode(await fs.readFile(target)).id,duplicate.id);
 });
+
+async function libraryHistory(t){
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-copy-recovery-')));
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const {NotesStore}=require('../src/notes-store.cjs'),format=require('../src/notepad-format.cjs');
+ const store=new NotesStore(path.join(root,'library'));
+ const actions=require('../src/file-actions.cjs')(path.join(root,'history'),async file=>{
+  const item=await store.captureDeleted(file);
+  await fs.unlink(file);
+  await store.finishDeleted(item);
+  return item.id;
+ },{
+  replaceDeletedAtPath:(target,retired)=>store.replaceDeletedAtPath(target,retired),
+  clearDeleted:(id,retired)=>store.clearDeleted(id,retired),
+  restoreDeleted:id=>store.restoreDeleted(id)
+ });
+ const read=async file=>({...format.decode(await fs.readFile(file)),path:file});
+ return {root,store,actions,format,read};
+}
+
+test('duplicating again replaces the old recovery, opens with a fresh identity, and has working Undo and Redo',async t=>{
+ const {root,store,actions,format,read}=await libraryHistory(t);
+ const source=path.join(root,'Original.nm'),target=path.join(root,'Original copy.nm');
+ const original={id:'source-note',text:'Original body',assets:{}};
+ await fs.writeFile(source,format.encode(original));
+ await actions.duplicate(source,target);
+ const first=await store.register(await read(target));
+ await actions.trash(target);
+ const deleted=(await store.deleted())[0];
+ await fs.writeFile(source,format.encode({...original,text:'Updated body'}));
+ await actions.duplicate(source,target);
+ const second=await store.register(await read(target));
+ assert.notEqual(second.id,first.id);
+ assert.equal(second.text,'Updated body');
+ assert.deepEqual(await store.deleted(),[]);
+ await assert.rejects(store.restoreDeleted(deleted.id),{code:'NOTEMIND_DELETED_UNAVAILABLE'});
+ await assert.rejects(store.draft(first),/permanently deleted/);
+ assert.equal((await actions.step('undo')).label,'Duplicate');
+ assert.equal(actions.status().undo,null);
+ assert.equal((await actions.step('redo')).restored,target);
+ assert.equal((await read(target)).id,second.id);
+});
+
+test('file history cannot restore a recovery cleared through another library instance',async t=>{
+ const {root,store,actions,format}=await libraryHistory(t);
+ const file=path.join(root,'Removed.nm');
+ await fs.writeFile(file,format.encode({id:'removed-note',text:'Deleted body',assets:{}}));
+ await actions.trash(file);
+ const [item]=await store.deleted();
+ const other=new (require('../src/notes-store.cjs').NotesStore)(store.root);
+ await other.clearDeleted(item.id);
+ assert.equal(await actions.step('undo'),null);
+ assert.equal(actions.status().undo,null);
+ await assert.rejects(fs.stat(file),{code:'ENOENT'});
+ await assert.rejects(fs.stat(path.join(root,'history')),{code:'ENOENT'});
+});

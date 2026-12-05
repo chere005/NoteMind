@@ -76,8 +76,8 @@ function sampleScan(image) {
   canvas.height = image.naturalHeight;
   const context = canvas.getContext('2d');
   context.drawImage(image, 0, 0);
-  const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data];
-  return {paper: pixel(15, 15), marker: pixel(49, 150), ink: pixel(67, 150), pencil: pixel(90, 150)};
+  const pixel = (x, y) => [...context.getImageData(Math.floor((x + .5) * canvas.width / 480), Math.floor((y + .5) * canvas.height / 290), 1, 1).data];
+  return {paper: pixel(15, 15), marker: pixel(51, 150), ink: pixel(67, 150), pencil: pixel(90, 150)};
 }
 
 app.once('browser-window-created', (_, window) => {
@@ -104,6 +104,8 @@ app.once('browser-window-created', (_, window) => {
     const dialog = 'dialog[data-paper-cleanup][open]';
     const preview = dialog + ' [data-cleanup-preview]';
     const pager = dialog + ' select[data-cleanup-page]';
+    const thumbnails = dialog + ' [data-cleanup-thumbnails]';
+    const tile = index => thumbnails + ' [data-cleanup-thumbnail="'+index+'"]';
     const open = () => js(selector => !!document.querySelector(selector), dialog);
     const choosePage = index => js((selector, index) => {
       const select = document.querySelector(selector);
@@ -173,11 +175,22 @@ app.once('browser-window-created', (_, window) => {
     const setAdjustments = async () => {
       await slider('backgroundCleanup', 100);
       await slider('textLightness', 60);
+      await slider('highlightPickup', 100);
     };
     const readyPreview = () => js(selector => document.querySelector(selector)?.disabled === false, dialog + ' [data-cleanup-apply]');
     const white = rgba => rgba.every(channel => channel === 255);
     const markers = [[243, 142, 148, 255], [132, 184, 246, 255]];
     const brightness = rgba => (rgba[0] + rgba[1] + rgba[2]) / 3;
+    const gray = rgba => rgba[0] === rgba[1] && rgba[1] === rgba[2];
+    const inspectThumbnails = (condition, label) => until(label, async () => {
+      const samples = [];
+      for (let index = 0; index < pages.length; index++) {
+        const sample = await pixels(tile(index) + ' img');
+        if (!sample || !condition(sample.marker, index)) return false;
+        samples.push(sample);
+      }
+      return samples;
+    });
     const inspectPreview = (index, condition, label) => until(label, async () => {
       if (!await readyPreview()) return false;
       const sample = await pixels(preview);
@@ -213,17 +226,39 @@ app.once('browser-window-created', (_, window) => {
         'opening the batch dialog by mouse keeps its two pages selected');
       await choosePage(0);
       const darkRed = await inspectPreview(0, sample => !white(sample.pencil), 'the red marks and pencil in the initial preview');
+      const thumbMatches = (rgba, index) => rgba.every((value, channel) => Math.abs(value - markers[index][channel]) < 12);
+      await inspectThumbnails(thumbMatches, 'both cleaned color thumbnails at once');
+      check(await js(selector => {
+        const grid = document.querySelector(selector);
+        return [...grid.querySelectorAll('button')].length === 2 &&
+          [...grid.querySelectorAll('img')].every(image => image.naturalWidth > 0 && image.naturalWidth < 480 && image.getBoundingClientRect().width > 0);
+      }, thumbnails), 'both cleaned pages appear at once in a reduced-size grid');
+      check(await js(selector => {
+        const input = document.querySelector(selector + ' input[name=highlightPickup]');
+        return input.value === '50' && input.closest('label').textContent.includes('Highlight pickup') && input.getAttribute('aria-valuetext') === '50%';
+      }, dialog), 'Highlight pickup is labeled and starts at its shared midpoint');
       await screenshot('paper-batch-light');
-      await choosePage(1);
+      await click(tile(1));
+      await until('selecting the second thumbnail', () => js(selector => document.querySelector(selector)?.value === '1', pager));
+      check(await js(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', tile(1)),
+        'clicking a thumbnail selects its corresponding full preview');
       const darkBlue = await inspectPreview(1, sample => !white(sample.pencil), 'the blue marks and pencil in the second preview');
+      await slider('highlightPickup', 0);
+      await inspectThumbnails(gray, 'both previews remove color pickup at zero');
+      await until('the full preview also removes color pickup at zero', async () => {
+        const sample = await pixels(preview);
+        return await readyPreview() && sample && gray(sample.marker);
+      });
+      report.checks.push('the pickup slider applies simultaneously to both thumbnails and the large preview');
       await setAdjustments();
       const adjustedBlue = await inspectPreview(1, sample => white(sample.pencil) && brightness(sample.ink) - brightness(darkBlue.ink) > 30,
         'the shared settings to brighten dark ink and remove faint marks on the blue-marked page');
       await choosePage(0);
       const adjustedRed = await inspectPreview(0, sample => white(sample.pencil) && brightness(sample.ink) - brightness(darkRed.ink) > 30,
         'the same settings to brighten dark ink and remove faint marks on the red-marked page');
-      check(await js(selector => [...document.querySelector(selector).querySelectorAll('input[type=range]')].map(input => input.value).join(',') === '100,60', dialog),
-        'changing pages keeps both settings and each page retains its original ink hue');
+      check(await js(selector => [...document.querySelector(selector).querySelectorAll('input[type=range]')].map(input => input.value).join(',') === '100,60,100', dialog),
+        'changing pages keeps all three settings and each page retains its original highlight hue');
+      await inspectThumbnails(thumbMatches, 'both cleaned thumbnails reflect restored pickup');
       nativeTheme.themeSource = 'dark';
       await until('dark appearance', () => js(() => matchMedia('(prefers-color-scheme: dark)').matches));
       await choosePage(1);

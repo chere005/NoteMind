@@ -121,7 +121,94 @@
   if(!list.length)preview.textContent='Versions appear after this Notepad has been saved.';else d.querySelector('.version-list button').click();return d;
  }
 
- async function deleted(){const d=N.dialog('Recently Deleted','<p class="notes-muted">Items moved to Trash in NoteMind can be restored here, including after a restart.</p><div class="notes-records"></div>');const list=await api.deleted();for(const item of list.slice().reverse()){const row=document.createElement('div');row.className='notes-record';const label=document.createElement('div');label.innerHTML='<strong>'+escape(item.name)+'</strong><small>'+escape(item.path||'Unsaved Notepad')+' · '+new Date(item.deletedAt).toLocaleString()+'</small>';row.append(label);for(const choose of item.kind==='draft'?[false]:[false,true]){const b=document.createElement('button');b.textContent=choose?'Restore To…':'Restore';b.onclick=async()=>{try{const file=await api.restoreDeleted(item.id,choose);if(file){row.remove();if(file.draft)await N.openRecord({id:file.draft});else if(file!==item.path)window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from:item.path,to:file}}));window.dispatchEvent(new Event('notes-files-changed'));await refresh();$('status').textContent=file.draft?'Draft restored':'Restored '+file;}}catch(error){d.querySelector('.notes-message').textContent=error.message+' Use Restore To to choose a new name.';}};row.append(b);}d.querySelector('.notes-records').append(row);}if(!list.length)d.querySelector('.notes-records').textContent='No deleted items.';return d;}
+ async function deleted(){
+  const d=N.dialog('Recently Deleted','<p class="notes-muted">Items moved to Trash in NoteMind can be restored here, including after a restart.</p><div class="notes-records"></div>');
+  d.classList.add('recently-deleted');
+  const list=d.querySelector('.notes-records'),status=d.querySelector('.notes-message'),footer=d.querySelector('.dialog-actions');
+  const close=footer.querySelector('button'),bulk=document.createElement('button');
+  bulk.type='button';bulk.textContent='Clear Recently Deleted';bulk.dataset.clearDeletedAll='';bulk.disabled=true;
+  footer.prepend(bulk);
+  let entries=[],busy=false;
+
+  function updateButtons(){
+   bulk.disabled=busy||!entries.length;
+   for(const button of Array.from(list.querySelectorAll('button')))button.disabled=busy;
+  }
+  function draw(){
+   list.replaceChildren();
+   for(const item of entries){
+    const row=document.createElement('div'),label=document.createElement('div'),actions=document.createElement('div');
+    row.className='notes-record';actions.className='deleted-row-actions';
+    const title=document.createElement('strong'),detail=document.createElement('small');
+    title.textContent=item.name;
+    detail.textContent=(item.path||'Unsaved Notepad')+' · '+new Date(item.deletedAt).toLocaleString();
+    label.append(title,detail);row.append(label,actions);
+    for(const choose of item.kind==='draft'?[false]:[false,true]){
+     const button=document.createElement('button');
+     button.type='button';button.textContent=choose?'Restore To…':'Restore';
+     button.onclick=()=>perform(button,()=>restore(item,choose),item.path&&!choose?' Use Restore To to choose a new name.':'');
+     actions.append(button);
+    }
+    const clear=document.createElement('button');
+    clear.type='button';clear.textContent='Clear';clear.dataset.clearDeleted='';
+    clear.setAttribute('aria-label',`Clear ${item.name} from Recently Deleted`);
+    clear.onclick=()=>clearItems(clear,item);
+    actions.append(clear);list.append(row);
+   }
+   if(!entries.length)list.textContent='No deleted items.';
+   updateButtons();
+  }
+  function remove(item){
+   entries=item?entries.filter(entry=>entry.id!==item.id):[];
+   if(d.open)draw();
+  }
+  async function restore(item,choose){
+   const file=await api.restoreDeleted(item.id,choose);
+   if(!file)return;
+   remove(item);
+   if(file.draft)await N.openRecord({id:file.draft});
+   else if(file!==item.path)window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from:item.path,to:file}}));
+   window.dispatchEvent(new Event('notes-files-changed'));
+   await refresh();
+   $('status').textContent=file.draft?'Draft restored':'Restored '+file;
+  }
+  async function perform(button,run,hint=''){
+   if(busy||!d.open)return;
+   const focus=document.activeElement===button;
+   busy=true;updateButtons();status.textContent='';
+   try{await run();}
+   catch(error){
+    status.textContent=error.message+hint;
+    try{await reload();}catch{}
+   }finally{
+    busy=false;updateButtons();
+    if(focus&&d.open&&(document.activeElement===document.body||document.activeElement===d)){
+     (button.isConnected&&!button.disabled?button:close).focus({preventScroll:true});
+    }
+   }
+  }
+  function clearItems(button,item){
+   if(busy||!d.open||!entries.length)return;
+   const question=item?`Clear “${item.name}” from Recently Deleted?`:'Clear Recently Deleted?';
+   const effect=item?'This permanently removes its recovery copy from NoteMind.':'This permanently removes all recovery copies in Recently Deleted from NoteMind.';
+   const systemTrash=(item?item.path:entries.some(entry=>entry.path))?' Saved files may still be recoverable from your system Trash.':'';
+   if(!window.confirm(question+'\n\n'+effect+systemTrash))return;
+   return perform(button,async()=>{
+    const count=item?await api.clearDeleted(item.id):await api.clearDeleted();
+    remove(item);
+    status.textContent=count===0?(item?'This item is already gone.':'No deleted items to clear.'):`Cleared ${count} ${count===1?'item':'items'}.`;
+   });
+  }
+  async function reload(){
+   const data=await api.deleted();
+   if(d.open){entries=data.slice().reverse();draw();}
+  }
+  bulk.onclick=()=>clearItems(bulk);
+  status.textContent='Loading deleted items…';
+  try{await reload();status.textContent='';}
+  catch(error){status.textContent='Could not load Recently Deleted. '+error.message;}
+  return d;
+ }
  rich.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(!a)return;const href=a.getAttribute('href');if(/^https?:|^mailto:/i.test(href)){e.preventDefault();action(()=>window.notemind.openExternal(href));}else if(doc.assets[href]&&!a.dataset.attachment){e.preventDefault();action(()=>window.NoteMindAttachments.preview(href));}});
  rich.addEventListener('click',e=>{const a=e.target.closest('a[href^="notemind:"]');if(!a)return;e.preventDefault();action(()=>N.openRecord({id:a.getAttribute('href').slice(9)}));});
  window.addEventListener('notemind-command',e=>{const tasks={noteInfo:info,library,smartFolders,versions,recentlyDeleted:deleted,insertNoteLink:()=>library({link:true})};if(tasks[e.detail])action(tasks[e.detail]);});

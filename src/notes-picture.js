@@ -93,7 +93,7 @@
   });
  }
 
- const cleanupDefaults=Object.freeze({backgroundCleanup:50,textLightness:11,flattenPaper:true});
+ const cleanupDefaults=Object.freeze({backgroundCleanup:50,textLightness:11,highlightPickup:50,flattenPaper:true});
  let cleanupRequest=null;
  function canCleanInPlace(img){
   const name=img.dataset.asset;
@@ -167,9 +167,17 @@
   document.getElementById('status').textContent=edits.length===1?'Paper cleaned.':edits.length+' pages cleaned.';
  }
 
- async function cleanPicture(picture,paperColour,options,signal){
-  const bitmap=await loadPaperBitmap(picture,signal);
+ async function cleanPicture(picture,paperColour,options,signal,maxEdge){
+  const full=await loadPaperBitmap(picture,signal);
+  let bitmap=full;
   try{
+   if(maxEdge&&Math.max(full.width,full.height)>maxEdge){
+    const scale=maxEdge/Math.max(full.width,full.height);
+    bitmap=await createImageBitmap(full,{
+     resizeWidth:Math.max(1,Math.round(full.width*scale)),resizeHeight:Math.max(1,Math.round(full.height*scale)),resizeQuality:'high'
+    });
+    full.close();
+   }
    signal.throwIfAborted();
    return await NoteMindPaperCleanup.clean(bitmap,paperColour,{...options,signal});
   }finally{bitmap.close();}
@@ -215,11 +223,15 @@
   const dialog=document.createElement('dialog');
   dialog.className='shell-dialog picture-editor paper-cleanup-dialog';
   dialog.dataset.paperCleanup='';
+  if(batch)dialog.dataset.cleanupBatch='';
   dialog.setAttribute('aria-labelledby','paper-cleanup-title');
   dialog.innerHTML=`
    <h2 id="paper-cleanup-title">Adjust Paper Cleanup</h2>
    ${batch?'<label class="cleanup-page-picker">Preview page <select data-cleanup-page></select></label>':''}
-   <div class="picture-preview"><img data-cleanup-preview alt="Cleaned picture preview" hidden></div>
+   <div class="cleanup-previews">
+    ${batch?'<div class="cleanup-thumbnails" data-cleanup-thumbnails role="group" aria-label="Cleaned page previews"></div>':''}
+    <div class="picture-preview"><img data-cleanup-preview alt="Cleaned picture preview" hidden></div>
+   </div>
    <div class="cleanup-sliders">
     <label>Background cleanup <output for="paper-cleanup-strength"></output>
      <input type="range" id="paper-cleanup-strength" name="backgroundCleanup" min="0" max="100" autofocus>
@@ -229,6 +241,10 @@
      <input type="range" id="paper-cleanup-text" name="textLightness" min="0" max="100">
      <span class="cleanup-scale"><span>Dark</span><span>Light</span></span>
     </label>
+    <label>Highlight pickup <output for="paper-cleanup-highlight"></output>
+     <input type="range" id="paper-cleanup-highlight" name="highlightPickup" min="0" max="100">
+     <span class="cleanup-scale"><span>Less</span><span>More</span></span>
+    </label>
    </div>
    <p class="picture-message" role="status"></p>
    <div class="dialog-buttons">
@@ -237,16 +253,23 @@
    </div>`;
   const preview=dialog.querySelector('[data-cleanup-preview]'),message=dialog.querySelector('[role=status]');
   const apply=dialog.querySelector('[data-cleanup-apply]'),page=dialog.querySelector('[data-cleanup-page]');
+  const grid=dialog.querySelector('[data-cleanup-thumbnails]'),visible=new Set(),tiles=[];
   const fields=[...dialog.querySelectorAll('input[type=range]')];
   for(const field of fields)field.value=cleanupDefaults[field.name];
-  if(page){
-   const choices=pictures.map(({img},index)=>{
-    const label=img.alt?.trim();
-    return new Option('Page '+(index+1)+(label?' — '+label:''),String(index));
-   });
-   page.append(...choices);
+  if(batch){
+   const labels=pictures.map(({img},index)=>'Page '+(index+1)+(img.alt?.trim()?' — '+img.alt.trim():''));
+   page.append(...labels.map((label,index)=>new Option(label,String(index))));
+   for(const [index,picture] of pictures.entries()){
+    const button=document.createElement('button'),image=document.createElement('img'),number=document.createElement('span');
+    button.type='button';button.dataset.cleanupThumbnail=String(index);button.title=labels[index];
+    button.setAttribute('aria-label',labels[index]);button.setAttribute('aria-pressed',String(index===0));
+    image.alt='';image.hidden=true;number.textContent=String(index+1);
+    button.append(image,number);grid.append(button);
+    button.onclick=()=>{if(page.selectedIndex!==index){page.selectedIndex=index;changePage(false);}};
+    tiles.push({picture,button,image,url:null,done:false});
+   }
   }
-  let original,previewJob,timer,url,previewResult,applying=false;
+  let original,previewJob,timer,url,previewResult,currentSettings,applying=false,previewTail=Promise.resolve();
   function updateValues(){
    for(const field of fields){
     const value=field.value+'%';
@@ -255,19 +278,23 @@
    }
   }
   const options=()=>({...cleanupDefaults,...Object.fromEntries(fields.map(field=>[field.name,field.valueAsNumber]))});
-  async function runPreview(picture){
-   const job=new AbortController(),settings=options();
-   previewJob=job;
+  function resetThumbnails(){
+   for(const tile of tiles){
+    if(tile.url)URL.revokeObjectURL(tile.url);
+    tile.url=null;tile.done=false;tile.image.hidden=true;
+    tile.image.removeAttribute('src');delete tile.button.dataset.cleanupThumbnailState;
+   }
+  }
+  async function largePreview(picture,settings,job){
    try{
     confirmPaperPicture(picture,true);
-    if(original?.name!==picture.name){
-     const bitmap=await loadPaperBitmap(picture,job.signal);
-     if(job.signal.aborted||signal.aborted){bitmap.close();return;}
-     original?.bitmap.close();
-     original={name:picture.name,bitmap};
+    let result;
+    if(batch)result=await cleanPicture(picture,'white',settings,job.signal);
+    else{
+     if(!original)original=await loadPaperBitmap(picture,job.signal);
+     const bitmap=await createImageBitmap(original);
+     result=await NoteMindPaperCleanup.clean(bitmap,'white',{...settings,signal:job.signal});
     }
-    const bitmap=await createImageBitmap(original.bitmap);
-    const result=await NoteMindPaperCleanup.clean(bitmap,'white',{...settings,signal:job.signal});
     if(job.signal.aborted||signal.aborted)return;
     confirmPaperPicture(picture,true);
     const next=URL.createObjectURL(result.blob);
@@ -276,21 +303,64 @@
     previewResult={name:picture.name,result,settings};message.textContent='';apply.disabled=false;
    }catch(error){
     if(!job.signal.aborted&&!signal.aborted){preview.hidden=true;message.textContent=error.message;}
-   }finally{if(previewJob===job)previewJob=null;}
+   }
   }
-  function schedulePreview(){
+  async function runPreview(picture,settings,job){
+   try{
+    if(job.signal.aborted)return;
+    if(picture)await largePreview(picture,settings,job);
+    while(!job.signal.aborted&&!signal.aborted){
+     const tile=[...visible].find(item=>!item.done);
+     if(!tile)return;
+     try{
+      confirmPaperPicture(tile.picture,true);
+      const result=await cleanPicture(tile.picture,'white',settings,job.signal,260);
+      if(job.signal.aborted||signal.aborted)return;
+      confirmPaperPicture(tile.picture,true);
+      tile.url=URL.createObjectURL(result.blob);tile.image.src=tile.url;tile.image.hidden=false;
+      tile.button.dataset.cleanupThumbnailState='ready';
+     }catch{
+      if(job.signal.aborted||signal.aborted)return;
+      tile.button.dataset.cleanupThumbnailState='unavailable';
+     }
+     tile.done=true;
+    }
+   }finally{
+    if(previewJob===job)previewJob=null;
+   }
+  }
+  function queuePreview(picture){
+   const job=new AbortController(),settings=currentSettings;
+   previewJob=job;
+   // Wait for any non-cancellable bitmap decode before starting the next worker.
+   previewTail=previewTail.then(()=>runPreview(picture,settings,job));
+  }
+  const observer=batch?new IntersectionObserver(entries=>{
+   for(const entry of entries){
+    const tile=tiles[Number(entry.target.dataset.cleanupThumbnail)];
+    if(entry.isIntersecting)visible.add(tile);else visible.delete(tile);
+   }
+   if(currentSettings&&!previewJob&&!applying&&!signal.aborted&&[...visible].some(tile=>!tile.done))queuePreview();
+  },{root:grid}):null;
+  function schedulePreview(settingsChanged){
    updateValues();
    clearTimeout(timer);
    previewJob?.abort();
-   previewResult=null;
+   previewResult=null;currentSettings=null;
+   if(settingsChanged)resetThumbnails();
    apply.disabled=true;
    if(applying||signal.aborted)return;
    const picture=pictures[page?.selectedIndex]||pictures[0];
-   message.textContent=original?.name===picture.name?'Updating preview…':'Loading picture…';
-   timer=setTimeout(()=>runPreview(picture),150);
+   message.textContent=original?'Updating preview…':'Preparing preview…';
+   timer=setTimeout(()=>{currentSettings=options();queuePreview(picture);},150);
   }
-  for(const field of fields)field.oninput=schedulePreview;
-  if(page)page.onchange=()=>{preview.hidden=true;schedulePreview();};
+  function changePage(reveal){
+   for(const [index,tile] of tiles.entries())tile.button.setAttribute('aria-pressed',String(page.selectedIndex===index));
+   if(reveal)tiles[page.selectedIndex]?.button.scrollIntoView({block:'nearest',inline:'nearest'});
+   preview.hidden=true;schedulePreview(false);
+  }
+  for(const field of fields)field.oninput=()=>schedulePreview(true);
+  if(page)page.onchange=()=>changePage(true);
   dialog.querySelector('[data-cleanup-cancel]').onclick=()=>controller.abort();
   dialog.oncancel=event=>{event.preventDefault();controller.abort();};
   apply.onclick=async()=>{
@@ -299,9 +369,13 @@
    applying=true;apply.disabled=true;
    for(const field of fields)field.disabled=true;
    if(page)page.disabled=true;
+   for(const tile of tiles)tile.button.disabled=true;
+   previewJob?.abort();
    let bytes=0,index=0;
    const limits=window.NoteMindAssetAdmission?.limits;
    try{
+    await previewTail;
+    signal.throwIfAborted();
     for(const picture of pictures)confirmPaperPicture(picture,true);
     for(const picture of pictures){
      confirmPaperPicture(picture,true);
@@ -327,12 +401,15 @@
      apply.disabled=false;
      for(const field of fields)field.disabled=false;
      if(page)page.disabled=false;
+     for(const tile of tiles)tile.button.disabled=false;
+     if(currentSettings&&!previewJob&&[...visible].some(tile=>!tile.done))queuePreview();
     }
    }
   };
   signal.addEventListener('abort',()=>{
    if(dialog.open)dialog.close();
-   clearTimeout(timer);previewJob?.abort();original?.bitmap.close();
+   clearTimeout(timer);previewJob?.abort();original?.close();
+   observer?.disconnect();resetThumbnails();
    if(url)URL.revokeObjectURL(url);
    dialog.remove();
    if(cleanupRequest===controller)cleanupRequest=null;
@@ -343,7 +420,8 @@
   };
   document.body.append(dialog);
   dialog.showModal();
-  schedulePreview();
+  for(const tile of tiles)observer?.observe(tile.button);
+  schedulePreview(false);
  }
  function displayWidth(img,width){
   if(width){img.setAttribute('data-image-width','');img.style.width=width+'px';}
