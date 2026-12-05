@@ -187,6 +187,11 @@ app.once('browser-window-created', (_, window) => {
       input.value = String(value);
       input.dispatchEvent(new Event('input', {bubbles: true}));
     }, dialog, name, value);
+    const choosePaper = value => js((dialog, value) => {
+      const select = document.querySelector(`${dialog} select[name=paperColour]`);
+      select.value = value;
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    }, dialog, value);
     const setAdjustments = async () => {
       await slider('backgroundCleanup', 100);
       await slider('textLightness', 60);
@@ -194,6 +199,7 @@ app.once('browser-window-created', (_, window) => {
     };
     const readyPreview = () => js(selector => document.querySelector(selector)?.disabled === false, dialog + ' [data-cleanup-apply]');
     const white = rgba => rgba.every(channel => channel === 255);
+    const cream = [247, 240, 220, 255];
     const markers = [[243, 142, 148, 255], [132, 184, 246, 255]];
     const brightness = rgba => (rgba[0] + rgba[1] + rgba[2]) / 3;
     const gray = rgba => rgba[0] === rgba[1] && rgba[1] === rgba[2];
@@ -201,15 +207,15 @@ app.once('browser-window-created', (_, window) => {
       const samples = [];
       for (let index = 0; index < pages.length; index++) {
         const sample = await pixels(tile(index) + ' img');
-        if (!sample || !condition(sample.marker, index)) return false;
+        if (!sample || !condition(sample.marker, index, sample)) return false;
         samples.push(sample);
       }
       return samples;
     });
-    const inspectPreview = (index, condition, label) => until(label, async () => {
+    const inspectPreview = (index, condition, label, hasPaper = white) => until(label, async () => {
       if (!await readyPreview()) return false;
       const sample = await pixels(preview);
-      return sample && white(sample.paper) && matches(sample.marker, markers[index]) && condition(sample) && sample;
+      return sample && hasPaper(sample.paper) && matches(sample.marker, markers[index]) && condition(sample) && sample;
     });
     const save = () => js(() => window.NoteMindNotes.saveActive());
     const archive = () => format.decode(fs.readFileSync(file));
@@ -268,7 +274,7 @@ app.once('browser-window-created', (_, window) => {
         pages.map((page, index) => [String(index), `Page ${index + 1} — ${page.alt}`]));
       check(await js(selector => {
         const modal = document.querySelector(selector);
-        return !modal.querySelector('select') && modal.querySelector('[data-cleanup-apply]').textContent === 'Apply to 2 Pages';
+        return !modal.querySelector('[data-cleanup-thumbnails] select') && modal.querySelector('[data-cleanup-apply]').textContent === 'Apply to 2 Pages';
       }, dialog), 'only the thumbnails select the two working pages in order');
       check(matches(await selected(), pages.map(page => page.alt)),
         'opening the batch dialog by mouse keeps its two pages selected');
@@ -283,10 +289,12 @@ app.once('browser-window-created', (_, window) => {
       check(await js(selector => {
         const controls = document.querySelector(selector);
         const input = controls.querySelector('input[name=highlightPickup]');
+        const paper = controls.querySelector('select[name=paperColour]');
         return controls.querySelector('input[name=backgroundCleanup]').value === '38' &&
           controls.querySelector('input[name=textLightness]').value === '12' && input.value === '66' &&
-          input.closest('label').textContent.includes('Highlight pickup') && input.getAttribute('aria-valuetext') === '66%';
-      }, dialog), 'batch cleanup starts at the Myst settings with labeled highlight pickup');
+          input.closest('label').textContent.includes('Highlight pickup') && input.getAttribute('aria-valuetext') === '66%' &&
+          paper.value === 'white' && [...paper.options].map(option => option.value).join(',') === 'white,cream,dark';
+      }, dialog), 'batch cleanup starts at the Myst settings and offers the tablet paper palette');
       await screenshot('paper-batch-light');
       await choosePage(1);
       check(await js(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', tile(1)),
@@ -359,9 +367,14 @@ app.once('browser-window-created', (_, window) => {
 
       await selectBatch();
       await adjustBatch();
-      await choosePage(0);
+      await choosePaper('cream');
       await setAdjustments();
-      await inspectPreview(0, sample => matches(sample, adjustedRed), 'the reopened red preview using the shared adjustments');
+      const hasCream = rgba => matches(rgba, cream);
+      const creamRed = await inspectPreview(0, sample => hasCream(sample.pencil) && matches(sample.ink, adjustedRed.ink), 'the red preview with Cream paper', hasCream);
+      await choosePage(1);
+      const creamBlue = await inspectPreview(1, sample => hasCream(sample.pencil) && matches(sample.ink, adjustedBlue.ink), 'the blue preview with Cream paper', hasCream);
+      await inspectThumbnails((marker, index, sample) => hasCream(sample.paper) && thumbMatches(marker, index), 'both thumbnails to show Cream paper and their original highlights');
+      await screenshot('paper-batch-cream-paper');
       await click(dialog + ' [data-cleanup-apply]');
       const after = await until('Apply to close and replace both scans', async () => {
         const scans = await state();
@@ -378,7 +391,7 @@ app.once('browser-window-created', (_, window) => {
         next.every((asset, index) => saved.assets[asset] && saved.meta.imageWidths[asset] === pages[index].width && saved.meta.graphicsPanes[asset]?.docked),
         'the saved archive preserves both widths and docked metadata plus the exact bytes of the shared original');
 
-      for (const [index, expected] of [adjustedRed, adjustedBlue].entries()) {
+      for (const [index, expected] of [creamRed, creamBlue].entries()) {
         const png = saved.assets[next[index]];
         const archived = await window.webContents.executeJavaScript(`(async () => {
           const image = new Image();
@@ -388,7 +401,7 @@ app.once('browser-window-created', (_, window) => {
         })()`);
         assert.deepEqual(archived, expected, 'Saved page ' + (index + 1) + ' differs from its preview');
       }
-      report.checks.push('both archived cleanup images match their selected previews');
+      report.checks.push('both archived Cream cleanup images match their selected previews');
       await js(() => {
         rich.focus();
         window.dispatchEvent(new CustomEvent('notemind-command', {detail: 'undoText'}));

@@ -22,9 +22,11 @@ app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webConten
  const auditEditor=async()=>{
   w.setContentSize(1440,900);await pause(150);
   check(await js(()=>{const search=$('sidebarSearch').getBoundingClientRect(),header=document.querySelector('.sidebar-titlebar').getBoundingClientRect();return search.top>=header.bottom&&search.width>header.width*.7;}),'sidebar search has its own full-width row below its actions');
-  const fileMenu=Menu.getApplicationMenu().items.find(item=>item.label==='File').submenu.items;
+  const nativeMenus=Menu.getApplicationMenu().items.filter(item=>!/^appmenu$/i.test(item.role||''));
+  const fileMenu=nativeMenus.find(item=>item.label==='File').submenu.items;
   check(fileMenu.some(item=>item.label==='Import'&&item.submenu.items.length===3)&&fileMenu.some(item=>item.label==='Export'&&item.submenu.items.some(child=>child.label==='Export as PDF…')),'native File groups import and export without losing PDF shortcuts');
-  check(Menu.getApplicationMenu().items.some(item=>item.label==='Capture')&&Menu.getApplicationMenu().items.some(item=>item.label==='Drawing'),'native menu names match the capture and drawing controls');
+  check(nativeMenus.map(item=>item.label).join(',')==='File,Projects,Edit,Format,View,Drawing,Help,Window','the native menu bar keeps eight top-level menus alongside the app menu');
+  check(!fileMenu.some(item=>item.label==='Notepad')&&fileMenu.some(item=>item.label==='Read Images for Search'),'File retains image indexing and omits the duplicate Notepad menu');
   await js(()=>document.querySelector('[data-bar=notepad-menu]').focus());await key('ArrowDown');
   check(await selected()==='Save','Down opens a menu on its first enabled action');
   check(await js(()=>{const button=document.querySelector('[data-bar=notepad-menu]');return button.getAttribute('aria-expanded')==='true'&&!!document.getElementById(button.getAttribute('aria-controls'));}),'menu buttons expose the expanded popup to accessibility');
