@@ -93,7 +93,7 @@
   });
  }
 
- const cleanupDefaults=Object.freeze({backgroundCleanup:38,textLightness:12,highlightPickup:66,flattenPaper:true});
+ const cleanupDefaults=Object.freeze({paperColour:'white',backgroundCleanup:38,textLightness:12,highlightPickup:66,flattenPaper:true});
  let cleanupRequest=null;
  function canCleanInPlace(img){
   const name=img.dataset.asset;
@@ -226,7 +226,10 @@
   if(batch)dialog.dataset.cleanupBatch='';
   dialog.setAttribute('aria-labelledby','paper-cleanup-title');
   dialog.innerHTML=`
-   <h2 id="paper-cleanup-title">Adjust Paper Cleanup</h2>
+   <header class="cleanup-heading">
+    <h2 id="paper-cleanup-title">Adjust Paper Cleanup</h2>
+    <label>Paper color <select name="paperColour"></select></label>
+   </header>
    <div class="cleanup-previews">
     ${batch?'<div class="cleanup-thumbnails" data-cleanup-thumbnails role="group" aria-label="Cleaned page previews"></div>':''}
     <div class="picture-preview"><img data-cleanup-preview alt="Cleaned picture preview" hidden></div>
@@ -252,9 +255,14 @@
    </div>`;
   const preview=dialog.querySelector('[data-cleanup-preview]'),message=dialog.querySelector('[role=status]');
   const apply=dialog.querySelector('[data-cleanup-apply]');
+  const paper=dialog.querySelector('select[name=paperColour]');
+  for(const {value,label} of window.NoteMindTabletPaper.colours)paper.add(new Option(label,value));
+  paper.value=cleanupDefaults.paperColour;
+  let darkPaper=paper.value==='dark';
   const grid=dialog.querySelector('[data-cleanup-thumbnails]'),visible=new Set(),tiles=[];
   let selectedPage=0;
   const fields=[...dialog.querySelectorAll('input[type=range]')];
+  const textLightness=dialog.querySelector('[name=textLightness]');
   for(const field of fields)field.value=cleanupDefaults[field.name];
   if(batch){
    const labels=pictures.map(({img},index)=>'Page '+(index+1)+(img.alt?.trim()?' — '+img.alt.trim():''));
@@ -276,7 +284,7 @@
     field.setAttribute('aria-valuetext',value);
    }
   }
-  const options=()=>({...cleanupDefaults,...Object.fromEntries(fields.map(field=>[field.name,field.valueAsNumber]))});
+  const options=()=>({...cleanupDefaults,paperColour:paper.value,...Object.fromEntries(fields.map(field=>[field.name,field.valueAsNumber]))});
   function resetThumbnails(){
    for(const tile of tiles){
     if(tile.url)URL.revokeObjectURL(tile.url);
@@ -288,11 +296,11 @@
    try{
     confirmPaperPicture(picture,true);
     let result;
-    if(batch)result=await cleanPicture(picture,'white',settings,job.signal);
+    if(batch)result=await cleanPicture(picture,settings.paperColour,settings,job.signal);
     else{
      if(!original)original=await loadPaperBitmap(picture,job.signal);
      const bitmap=await createImageBitmap(original);
-     result=await NoteMindPaperCleanup.clean(bitmap,'white',{...settings,signal:job.signal});
+     result=await NoteMindPaperCleanup.clean(bitmap,settings.paperColour,{...settings,signal:job.signal});
     }
     if(job.signal.aborted||signal.aborted)return;
     confirmPaperPicture(picture,true);
@@ -313,7 +321,7 @@
      if(!tile)return;
      try{
       confirmPaperPicture(tile.picture,true);
-      const result=await cleanPicture(tile.picture,'white',settings,job.signal,260);
+      const result=await cleanPicture(tile.picture,settings.paperColour,settings,job.signal,260);
       if(job.signal.aborted||signal.aborted)return;
       confirmPaperPicture(tile.picture,true);
       tile.url=URL.createObjectURL(result.blob);tile.image.src=tile.url;tile.image.hidden=false;
@@ -374,12 +382,20 @@
    tiles[index].button.scrollIntoView({block:'nearest',inline:'nearest'});
   });
   for(const field of fields)field.oninput=()=>schedulePreview(true);
+  paper.onchange=()=>{
+   const dark=paper.value==='dark';
+   // Preserve the distance from the paper's lightness when switching between light and dark paper.
+   if(dark!==darkPaper)textLightness.valueAsNumber=100-textLightness.valueAsNumber;
+   darkPaper=dark;
+   schedulePreview(true);
+  };
   dialog.querySelector('[data-cleanup-cancel]').onclick=()=>controller.abort();
   dialog.oncancel=event=>{event.preventDefault();controller.abort();};
   apply.onclick=async()=>{
    if(!previewResult||applying||signal.aborted)return;
    const selectedPreview=previewResult,processed=new Map(),edits=[];
    applying=true;apply.disabled=true;
+   paper.disabled=true;
    for(const field of fields)field.disabled=true;
    for(const tile of tiles)tile.button.disabled=true;
    previewJob?.abort();
@@ -394,7 +410,8 @@
      let replacement=processed.get(picture.name);
      if(!replacement){
       message.textContent=batch?'Cleaning page '+(index+1)+' of '+pictures.length+'…':'Cleaning picture…';
-      const result=picture.name===selectedPreview.name?selectedPreview.result:await cleanPicture(picture,'white',selectedPreview.settings,signal);
+      const result=picture.name===selectedPreview.name?selectedPreview.result:
+       await cleanPicture(picture,selectedPreview.settings.paperColour,selectedPreview.settings,signal);
       bytes+=result.blob.size;
       if(limits&&(result.blob.size>limits.entry||bytes>limits.total))throw Error('The cleaned pictures exceed the Notepad asset limit.');
       replacement=await cleanedPicture(result,signal);
@@ -411,6 +428,7 @@
     applying=false;
     if(!signal.aborted){
      apply.disabled=false;
+     paper.disabled=false;
      for(const field of fields)field.disabled=false;
      for(const tile of tiles)tile.button.disabled=false;
      if(currentSettings&&!previewJob&&[...visible].some(tile=>!tile.done))queuePreview();
@@ -639,5 +657,5 @@
   // notes-image-gaps.js selects with the keyboard and deletes the selected picture.
   return {selected:()=>current()?selected:null,select,selectAll,clear,cleanupSelection};
  }
- window.NoteMindPicture={edit,editSize,canCleanInPlace,adjustCleanup,cleanInPlace:img=>cleanOnce(img,'white',true),cleanForTablet:(img,colour)=>cleanOnce(img,colour,false),...(typeof rich!=='undefined'&&document.body?installSelection():null)};
+ window.NoteMindPicture={edit,editSize,canCleanInPlace,adjustCleanup,cleanInPlace:img=>cleanOnce(img,cleanupDefaults.paperColour,true),cleanForTablet:(img,colour)=>cleanOnce(img,colour,false),...(typeof rich!=='undefined'&&document.body?installSelection():null)};
 })();

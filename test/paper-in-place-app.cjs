@@ -115,6 +115,13 @@ app.once('browser-window-created', (_, window) => {
       input.dispatchEvent(new Event('input', {bubbles: true}));
       input.dispatchEvent(new Event('change', {bubbles: true}));
     }, name, value);
+    const choosePaper = value => call(value => {
+      const select = document.querySelector('dialog[open] select[name=paperColour]');
+      select.value = value;
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    }, value);
+    const cream = [247, 240, 220, 255], dark = [30, 32, 37, 255];
+    const samePixels = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
     const paperWhite = rgba => rgba.every(channel => channel === 255);
     const defaultPixels = state => state && paperWhite(state.paper) && paperWhite(state.faint) && paperWhite(state.speck) &&
       state.ink.every((channel, index) => index === 3 ? channel === 255 : channel >= 25 && channel <= 32) && state.pencil[0] < 245;
@@ -152,6 +159,10 @@ app.once('browser-window-created', (_, window) => {
       check(await js(`document.querySelector('dialog[open] [name=backgroundCleanup]').value==='38'&&
         document.querySelector('dialog[open] [name=textLightness]').value==='12'&&
         document.querySelector('dialog[open] [name=highlightPickup]').value==='66'`), 'the sliders start at the Myst cleanup settings');
+      check(await call(() => {
+        const select = document.querySelector('dialog[open] select[name=paperColour]');
+        return select.value === 'white' && [...select.options].map(option => option.value).join(',') === 'white,cream,dark';
+      }), 'cleanup offers the tablet paper palette and initially selects White');
       const moderate = await until('the default preview pixels', async () => {
         const state = await pixels(preview);
         return defaultPixels(state) && state;
@@ -160,6 +171,16 @@ app.once('browser-window-created', (_, window) => {
       nativeTheme.themeSource = 'dark';
       await until('dark cleanup appearance', () => js(`matchMedia('(prefers-color-scheme: dark)').matches`));
       await screenshot('paper-settings-dark');
+      await choosePaper('dark');
+      await until('Dark paper with readable light ink', async () => {
+        const state = await pixels(preview);
+        return state && samePixels(state.paper, dark) && state.ink.every((channel, index) => index === 3 ? channel === 255 : channel >= 220 && channel <= 228);
+      });
+      check(await js(`document.querySelector('dialog[open] input[name=textLightness]').value==='88'`), 'Dark paper reflects the Myst default to 88% text lightness');
+      await screenshot('paper-settings-dark-paper');
+      await choosePaper('white');
+      await until('White paper and its original ink settings', async () => samePixels(await pixels(preview), moderate));
+      check(await js(`document.querySelector('dialog[open] input[name=textLightness]').value==='12'`), 'returning to White restores 12% text lightness');
       await slider('backgroundCleanup', 0);
       const lightPass = await until('the faint stroke to appear at lower cleanup', async () => {
         const state = await pixels(preview);
@@ -214,12 +235,16 @@ app.once('browser-window-created', (_, window) => {
 
       await choose('Adjust Paper Cleanup…');
       await until('adjustment dialog to reopen', openSettings);
+      nativeTheme.themeSource = 'light';
+      await until('light cleanup appearance', () => js(`!matchMedia('(prefers-color-scheme: dark)').matches`));
+      await choosePaper('cream');
       await slider('backgroundCleanup', 100);
       await slider('textLightness', 70);
-      const adjustedPixels = await until('the final adjustment preview', async () => {
+      const adjustedPixels = await until('the Cream adjustment preview', async () => {
         const state = await pixels(preview);
-        return state && state.ink[0] >= 175 && state.ink[0] <= 181 && paperWhite(state.paper) && paperWhite(state.pencil) && state;
+        return state && state.ink[0] >= 175 && state.ink[0] <= 181 && samePixels(state.paper, cream) && samePixels(state.pencil, cream) && state;
       });
+      await screenshot('paper-settings-cream-paper');
       await click('[data-cleanup-apply]');
       const adjusted = await until('Apply to replace the scan and close the dialog', async () => {
         const name = await assetName();
@@ -229,7 +254,7 @@ app.once('browser-window-created', (_, window) => {
         archive().assets[original] === originalPng && !!archive().assets[adjusted], 'Apply writes just the adjusted occurrence with its existing display size');
       check(await reload(), 'the adjusted note reopens from its saved archive');
       const reopenedPixels = await until('the reloaded adjusted image to decode', () => pixels(wanted));
-      check(samePlacement(await picState(), adjusted) && JSON.stringify(reopenedPixels) === JSON.stringify(adjustedPixels), 'the saved and reloaded adjusted image matches the preview');
+      check(samePlacement(await picState(), adjusted) && samePixels(reopenedPixels, adjustedPixels), 'the saved and reloaded Cream image matches the preview');
       check(JSON.stringify(await paneState()) === JSON.stringify(panes) && saveDialogs === 0, 'in-place cleanup leaves the drawing pane and sheets unchanged and uses the existing Notepad file');
       report.ok = true;
     } catch (error) {
