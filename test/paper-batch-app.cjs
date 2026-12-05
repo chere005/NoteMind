@@ -231,9 +231,12 @@ app.once('browser-window-created', (_, window) => {
           [...grid.querySelectorAll('img')].every(image => image.naturalWidth > 0 && image.naturalWidth < 480 && image.getBoundingClientRect().width > 0);
       }, thumbnails), 'both cleaned pages appear at once in a reduced-size grid');
       check(await js(selector => {
-        const input = document.querySelector(selector + ' input[name=highlightPickup]');
-        return input.value === '50' && input.closest('label').textContent.includes('Highlight pickup') && input.getAttribute('aria-valuetext') === '50%';
-      }, dialog), 'Highlight pickup is labeled and starts at its shared midpoint');
+        const controls = document.querySelector(selector);
+        const input = controls.querySelector('input[name=highlightPickup]');
+        return controls.querySelector('input[name=backgroundCleanup]').value === '38' &&
+          controls.querySelector('input[name=textLightness]').value === '12' && input.value === '66' &&
+          input.closest('label').textContent.includes('Highlight pickup') && input.getAttribute('aria-valuetext') === '66%';
+      }, dialog), 'batch cleanup starts at the Myst settings with labeled highlight pickup');
       await screenshot('paper-batch-light');
       await choosePage(1);
       check(await js(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', tile(1)),

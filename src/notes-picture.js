@@ -93,7 +93,7 @@
   });
  }
 
- const cleanupDefaults=Object.freeze({backgroundCleanup:50,textLightness:11,highlightPickup:50,flattenPaper:true});
+ const cleanupDefaults=Object.freeze({backgroundCleanup:38,textLightness:12,highlightPickup:66,flattenPaper:true});
  let cleanupRequest=null;
  function canCleanInPlace(img){
   const name=img.dataset.asset;

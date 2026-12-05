@@ -149,8 +149,9 @@ app.once('browser-window-created', (_, window) => {
       await screenshot('paper-menu-light');
       await click(menuItem('Adjust Paper Cleanup…'));
       await until('the cleanup controls', openSettings);
-      check(await js(`document.querySelector('dialog[open] [name=backgroundCleanup]').value==='50'&&
-        document.querySelector('dialog[open] [name=textLightness]').value==='11'`), 'the sliders start at moderate cleanup and 11% text lightness');
+      check(await js(`document.querySelector('dialog[open] [name=backgroundCleanup]').value==='38'&&
+        document.querySelector('dialog[open] [name=textLightness]').value==='12'&&
+        document.querySelector('dialog[open] [name=highlightPickup]').value==='66'`), 'the sliders start at the Myst cleanup settings');
       const moderate = await until('the default preview pixels', async () => {
         const state = await pixels(preview);
         return defaultPixels(state) && state;
@@ -192,7 +193,7 @@ app.once('browser-window-created', (_, window) => {
         const name = await assetName();
         return name && name !== original && name;
       });
-      await until('the default cleaned image pixels', async () => defaultPixels(await pixels(wanted)));
+      await until('one-click cleanup to match the default preview', async () => JSON.stringify(await pixels(wanted)) === JSON.stringify(moderate));
       check(!await openSettings() && samePlacement(await picState(), quick) && await js('currentText()') === expectedText(quick), 'quick cleanup replaces only the clicked occurrence in its existing position and size');
       check(await save() && archive().text === expectedText(quick) && archive().assets[original] === originalPng && !!archive().assets[quick], 'saving the quick cleanup retains the duplicate and stores the cleaned image');
       const firstCleanup = archive().assets[quick];
