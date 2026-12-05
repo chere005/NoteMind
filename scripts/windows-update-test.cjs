@@ -11,7 +11,7 @@
 // --expect  the version in --feed.
 //
 //   github   the installed app, unchanged, asks the real GitHub feed (Help > Check for Updates…): it is up to date when
-//            --from is the latest release, and otherwise it updates itself to --latest from GitHub;
+//            --from is at least the latest release, and otherwise it updates itself to --latest from GitHub;
 //   restart  pointed at a loopback server holding --feed, it downloads --expect in the background and, on "Restart and
 //            Install", installs it and starts again as --expect;
 //   later    the same, but "Later": the update installs when NoteMind quits, and the next start reports --expect.
@@ -24,6 +24,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { compareVersions } = require('../src/updater.cjs');
 
 const NAME = 'NoteMind';
 const MARK = 'NOTEMIND-UPDATE-TEST ';
@@ -265,12 +266,19 @@ async function expectUpdate(session, version, { later = false } = {}) {
   say(`    the app now reports ${reported}`);
 }
 
+function publishedUpdateAvailable(installed, latest) {
+  const order = compareVersions(latest, installed);
+  if (order === null) throw Error(`Cannot compare installed version ${installed} with published version ${latest}`);
+  return order > 0;
+}
+
 async function githubCheck(from, latest) {
   const installed = await freshInstall(from);
   say(`github: installed ${installed}; the latest release is ${latest}; asking GitHub through Help > Check for Updates…`);
   // An older starting version may itself be unable to save on close (1.2.0 on Windows could not): a person then has to choose
   // "Close without saving sheets" for the update to install, and the summary says so.
-  const session = await launch('github', { closeAnyway: installed !== latest });
+  const updateAvailable = publishedUpdateAvailable(installed, latest);
+  const session = await launch('github', { closeAnyway: updateAvailable });
   await session.app.evaluate(({ Menu }) => {
     const find = items => {
       for (const item of items) {
@@ -286,7 +294,7 @@ async function githubCheck(from, latest) {
     item.click();
   });
   const answer = await until('the update check to answer', async () => (await session.poll()).find(p => /up to date|could not|available|limiting/i.test(p.message)), 180_000);
-  if (installed === latest) {
+  if (!updateAvailable) {
     if (!/is up to date/i.test(answer.message)) throw Error(`GitHub check said "${answer.message}" ${answer.detail}`);
     await quit(session);
   } else {
@@ -331,4 +339,4 @@ async function main() {
 
 if (require.main === module) main().catch(error => { console.error(`windows-update-test: ${error.stack || error.message}`); process.exit(1); });
 
-module.exports = { options, serve };
+module.exports = { options, serve, publishedUpdateAvailable };
