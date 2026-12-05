@@ -39,6 +39,12 @@
   else if(html)insertHtml(html);
  }
  const native=action=>{(visual?rich:source).focus();return window.notemind.editNative(action).catch(error=>say(error.message));};
+ const selectAll=()=>visual&&rich.contentEditable==='true'?window.NoteMindPicture.selectAll():native('selectAll');
+ window.addEventListener('notemind-command',event=>{
+  if(event.detail!=='selectAll')return;
+  if(document.activeElement===rich&&rich.contentEditable==='true')selectAll();
+  else window.notemind.editNative('selectAll').catch(error=>say(error.message));
+ });
  const hasSelection=()=>visual?!getSelection().isCollapsed:source.selectionStart!==source.selectionEnd;
  // The word under the pointer, when the spell checker does not know it.
  function misspelled(event){
@@ -57,7 +63,7 @@
    if(!suggestions.length)list.push({label:'No suggestions',disabled:true});
    list.push({label:'Add to Dictionary',run:()=>window.notemind.addToDictionary(hit.word)},'-');
   }
-  list.push({label:'Cut',disabled:!hasSelection(),run:()=>native('cut')},{label:'Copy',disabled:!hasSelection(),run:()=>native('copy')},{label:'Paste',run:()=>native('paste')},{label:'Select All',run:()=>native('selectAll')},'-');
+  list.push({label:'Cut',disabled:!hasSelection(),run:()=>native('cut')},{label:'Copy',disabled:!hasSelection(),run:()=>native('copy')},{label:'Paste',run:()=>native('paste')},{label:'Select All',run:selectAll},'-');
   return list;
  }
  for(const element of [rich,source]){
@@ -71,6 +77,10 @@
   event.preventDefault();
   const cell=event.target.closest('td,th'),footnote=event.target.closest('sup[data-notemind-footnote]');
   const entries=[...items(event),...window.NoteMindFormat.linkItems(event)];
+  if(event.currentTarget===rich){
+   const picture=window.NoteMindPicture,selection=picture.cleanupSelection(event.target);
+   if(selection.length>1)entries.unshift({label:'Adjust Paper Cleanup…',run:()=>picture.adjustCleanup(selection)},'-');
+  }
   if(footnote)entries.push('-',{label:'Edit Footnote…',run:()=>window.NoteMindReferences?.editFootnote(footnote)});
   if(cell)entries.push('-',...window.NoteMindTables.items(cell));
   window.notemindMenu(entries,event.clientX,event.clientY);

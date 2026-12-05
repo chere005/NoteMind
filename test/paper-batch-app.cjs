@@ -1,4 +1,4 @@
-const {app, nativeTheme} = require('electron');
+const {app, Menu, nativeTheme} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -125,11 +125,11 @@ app.once('browser-window-created', (_, window) => {
       window.webContents.sendInputEvent({type: 'mouseDown', ...point, clickCount: 1, button: 'left', modifiers});
       window.webContents.sendInputEvent({type: 'mouseUp', ...point, clickCount: 1, button: 'left', modifiers});
     };
-    const clickAt = async target => {
+    const clickAt = async (target, button = 'left') => {
       const point = await pointAt(target);
       window.webContents.sendInputEvent({type: 'mouseMove', ...point});
-      window.webContents.sendInputEvent({type: 'mouseDown', ...point, clickCount: 1, button: 'left'});
-      window.webContents.sendInputEvent({type: 'mouseUp', ...point, clickCount: 1, button: 'left'});
+      window.webContents.sendInputEvent({type: 'mouseDown', ...point, clickCount: 1, button});
+      window.webContents.sendInputEvent({type: 'mouseUp', ...point, clickCount: 1, button});
     };
     const selected = () => js(() => [...document.querySelectorAll('#rich img[data-paper-selected]')].map(image => image.alt));
     const matches = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
@@ -150,6 +150,26 @@ app.once('browser-window-created', (_, window) => {
       await until('the batch cleanup menu', () => js(selector => !!document.querySelector(selector), menuItem));
       await clickAt(menuItem);
       await until('the two-page cleanup dialog', () => js(selector => document.querySelectorAll(selector + ' [data-cleanup-thumbnail]').length === 2, thumbnails));
+    };
+    const adjustAll = async target => {
+      await clickAt(target, 'right');
+      await until('the cleanup action for selected pages', () => js(selector => !!document.querySelector(selector), menuItem));
+      await clickAt(menuItem);
+      return until('the complete cleanup selection', () => js((selector, count) => {
+        const previews = [...document.querySelectorAll(selector + ' [data-cleanup-thumbnail]')];
+        return previews.length === count && previews.map(button => button.getAttribute('aria-label'));
+      }, thumbnails, pictures.length));
+    };
+    const cancelCleanup = async () => {
+      await click(dialog + ' [data-cleanup-cancel]');
+      await until('Cancel to close the batch dialog', async () => !await open());
+    };
+    const captureAllPages = async theme => {
+      await until('all Select All thumbnails to render', () => js((selector, count) => {
+        const previews = [...document.querySelectorAll(selector + ' [data-cleanup-thumbnail] img')];
+        return previews.length === count && previews.every(image => !image.hidden && image.complete && image.naturalWidth);
+      }, thumbnails, pictures.length));
+      await screenshot('paper-select-all-' + theme);
     };
     const state = () => js(() => [...rich.querySelectorAll('img[data-asset]')].map(image => {
       let block = image;
@@ -208,6 +228,36 @@ app.once('browser-window-created', (_, window) => {
       const before = await state();
       check(before.every((image, index) => image.asset === pictures[index].asset && image.width === pictures[index].width && image.docked),
         'the working scans and unselected shared reference start at their saved sizes');
+
+      nativeTheme.themeSource = 'light';
+      await until('light appearance', () => js(() => !matchMedia('(prefers-color-scheme: dark)').matches));
+
+      const heading = '#rich > h1';
+      const allThumbnails = pictures.map((picture, index) => `Page ${index + 1} — ${picture.alt}`);
+      await selectBatch();
+      await until('the Notepad editor to receive focus', () => js(() => document.activeElement === rich));
+      const selectAll = Menu.getApplicationMenu().items.find(item => item.label === 'Edit')?.submenu.items
+        .find(item => item.label === 'Select All');
+      assert.ok(selectAll, 'Select All is in the native Edit menu');
+      selectAll.click(selectAll, window);
+      await until('Select All to include the Notepad text', () => js(() => getSelection().toString().includes('Follow-up observations')));
+      check(matches(await adjustAll(selector(blue.alt)), allThumbnails),
+        'Edit > Select All and right-clicking a docked scan include every occurrence in document order');
+      await captureAllPages('light');
+      await cancelCleanup();
+
+      nativeTheme.themeSource = 'dark';
+      await until('dark appearance', () => js(() => matchMedia('(prefers-color-scheme: dark)').matches));
+      await clickAt(heading);
+      await clickAt(heading, 'right');
+      const selectAllItem = '.float-menu [data-menu-label="Select All"]';
+      await until('the editor Select All action', () => js(selector => !!document.querySelector(selector), selectAllItem));
+      await clickAt(selectAllItem);
+      await until('context Select All to include the Notepad text', () => js(() => getSelection().toString().includes('Follow-up observations')));
+      check(matches(await adjustAll(heading), allThumbnails),
+        'context Select All and right-clicking selected text offer cleanup for all three scans');
+      await captureAllPages('dark');
+      await cancelCleanup();
 
       nativeTheme.themeSource = 'light';
       await until('light appearance', () => js(() => !matchMedia('(prefers-color-scheme: dark)').matches));

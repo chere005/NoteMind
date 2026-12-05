@@ -522,19 +522,29 @@
    const next=eligibleImages().filter(page=>page===img?!removing:previous.includes(page));
    selectImages(next,removing?(next.includes(anchor)?anchor:next[0]):img,removing?next.at(-1):img);
   }
-  function nativeImages(){
+  function selectAll(){
+   clear();
+   rich.focus({preventScroll:true});
+   // Include docked pictures at either edge of the note, even when Chromium skips their locked wrappers.
+   const selection=window.getSelection(),range=document.createRange();
+   range.selectNodeContents(rich);
+   selection.removeAllRanges();
+   selection.addRange(range);
+  }
+  function nativeImages(target=rich){
    const selection=window.getSelection?.();
    if(!visual||!selection?.rangeCount||selection.isCollapsed)return [];
    const range=selection.getRangeAt(0);
-   if(!rich.contains(range.startContainer)||!rich.contains(range.endContainer))return [];
+   if(!rich.contains(range.startContainer)||!rich.contains(range.endContainer)||!range.intersectsNode(target))return [];
    return eligibleImages().filter(img=>range.intersectsNode(img));
   }
-  function cleanupSelection(img){
+  function cleanupSelection(target){
+   const img=imageAt(target);
    const pressed=contextSelection;
    contextSelection=null;
-   if(current()&&images.length>1)return images.includes(img)?images.filter(canCleanInPlace):[];
-   const native=pressed?.tab===activeTab&&pressed.img===img?pressed.images.filter(canCleanInPlace):nativeImages();
-   return native.includes(img)?native:[];
+   if(img&&current()&&images.length>1&&images.includes(img))return images.filter(canCleanInPlace);
+   const native=pressed?.tab===activeTab&&pressed.target===target?pressed.images.filter(canCleanInPlace):nativeImages(target);
+   return !img||native.includes(img)?native:[];
   }
   const toggleModifier=e=>e.metaKey||(!mac&&e.ctrlKey);
   const modifiedClick=e=>!e.altKey&&e.pointerType!=='pen'&&(e.shiftKey||toggleModifier(e));
@@ -546,13 +556,19 @@
     e.preventDefault();e.stopImmediatePropagation();
     rich.focus({preventScroll:true});
     if(e.shiftKey)extend(img);else toggle(img);
-   }else select(img);
+   }else{
+    if(canCleanInPlace(img))rich.focus({preventScroll:true});
+    select(img);
+   }
   });
   document.addEventListener('pointerdown',e=>{
    contextSelection=null;
    const img=imageAt(e.target);
    if(e.button===2||mac&&e.button===0&&e.ctrlKey){
-    if(img){const native=nativeImages();if(native.length>1&&native.includes(img))contextSelection={tab:activeTab,img,images:native};}
+    if(rich.contains(e.target)){
+     const native=nativeImages(e.target);
+     if(native.length>1)contextSelection={tab:activeTab,target:e.target,images:native};
+    }
     return;
    }
    if(e.button!==0||box.contains(e.target))return;
@@ -621,7 +637,7 @@
   }
   handle.onpointerup=e=>finish(e,false);handle.onpointercancel=e=>finish(e,true);handle.onlostpointercapture=e=>finish(e,true);
   // notes-image-gaps.js selects with the keyboard and deletes the selected picture.
-  return {selected:()=>current()?selected:null,select,clear,cleanupSelection};
+  return {selected:()=>current()?selected:null,select,selectAll,clear,cleanupSelection};
  }
  window.NoteMindPicture={edit,editSize,canCleanInPlace,adjustCleanup,cleanInPlace:img=>cleanOnce(img,'white',true),cleanForTablet:(img,colour)=>cleanOnce(img,colour,false),...(typeof rich!=='undefined'&&document.body?installSelection():null)};
 })();
