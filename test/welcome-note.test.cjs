@@ -32,3 +32,9 @@ test('existing and deleted guide paths are never overwritten or resurrected',asy
 test('concurrent welcome opens share the same document',async t=>{
  const options=await fixture(t),files=await Promise.all(Array.from({length:4},()=>guide.ensure(options)));assert.equal(new Set(files).size,1);assert.equal((await fs.readdir(options.directory)).length,1);
 });
+
+test('an upgrade from the legacy preferences folder keeps the existing guide',async t=>{
+ const legacy=await fixture(t),file=await guide.ensure(legacy),first=await fs.readFile(file),before=await fs.readdir(legacy.directory);
+ const options={...legacy,stateFile:path.join(path.dirname(path.dirname(legacy.stateFile)),'notemind-preferences','welcome-note.json'),legacyStateFile:legacy.stateFile};
+ assert.equal(await guide.ensure(options),file);assert.deepEqual(await fs.readFile(file),first);assert.deepEqual(await fs.readdir(legacy.directory),before);
+});
