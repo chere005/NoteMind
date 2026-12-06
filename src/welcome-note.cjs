@@ -80,9 +80,9 @@ function document(){
  return {id:randomUUID(),title:'Welcome to NoteMind',text,assets:{[ink]:Buffer.from(svg).toString('base64'),[ink+'.json']:Buffer.from(graphics.encode(sheet)).toString('base64'),[pdf]:bytes.toString('base64')},meta:{tags:['Guide'],graphicsPanes:{[ink]:{version:1}},attachments:{[pdf]:{title:'Example reference.pdf',bytes:bytes.length,pages:2,text:'A reference beside your notes. Bring useful parts into your writing.'}}}};
 }
 let pending=Promise.resolve();
-function ensure({directory,stateFile,version,preserve=false,blocked=[]}){
+function ensure({directory,stateFile,legacyStateFile,version,preserve=false,blocked=[]}){
  const task=pending.catch(()=>{}).then(async()=>{
-  await fs.mkdir(directory,{recursive:true});let state;try{state=JSON.parse(await fs.readFile(stateFile,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
+  await fs.mkdir(directory,{recursive:true});let state;try{state=JSON.parse(await fs.readFile(stateFile,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;if(legacyStateFile)try{state=JSON.parse(await fs.readFile(legacyStateFile,'utf8'));}catch{}}
   const allowed=file=>path.dirname(path.resolve(file))===path.resolve(directory)&&!blocked.some(p=>p&&path.resolve(p).toLowerCase()===path.resolve(file).toLowerCase());
   if(state?.file&&allowed(state.file))try{
    const bytes=await fs.readFile(state.file);

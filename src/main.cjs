@@ -662,7 +662,7 @@ ipcMain.handle('spell-add',(_,word)=>{if(typeof word!=='string'||!word.trim()||w
 ipcMain.handle('recent-remember',(_,file)=>fileOperationRequests.run(async()=>{if(typeof file!=='string'||!file)throw Error('Invalid file');return projectService.recents.remember(path.resolve(file),'file');}));
 ipcMain.handle('shortcuts-list',()=>require('./shortcuts.cjs').list(Menu.getApplicationMenu()));
 ipcMain.handle('welcome-note',(_,options)=>fileOperationRequests.run(async()=>{
-  const file=await require('./welcome-note.cjs').ensure({directory:path.join(app.getPath('documents'),'NoteMind'),stateFile:path.join(projectHome,'preferences','welcome-note.json'),version:app.getVersion(),preserve:options?.preserve===true,blocked:(await notesStore.deletedForSync()).map(item=>item.path)});
+  const file=await require('./welcome-note.cjs').ensure({directory:path.join(app.getPath('documents'),'NoteMind'),stateFile:path.join(projectHome,'notemind-preferences','welcome-note.json'),legacyStateFile:path.join(projectHome,'preferences','welcome-note.json'),version:app.getVersion(),preserve:options?.preserve===true,blocked:(await notesStore.deletedForSync()).map(item=>item.path)});
   const current=(await projectService.registry.list()).find(w=>w.id==='default')||{id:'default',name:'Default Workspace',folders:[],files:[]};
   const {sameFile}=require('./workspaces.cjs'),covered=current.folders.some(folder=>{const rel=path.relative(folder,file);return !rel||!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel);});
   if(!covered&&!(current.files||[]).some(p=>sameFile(p,file)))await projectService.registry.put({...current,files:[...(current.files||[]),file]});

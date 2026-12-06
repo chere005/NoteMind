@@ -16,7 +16,10 @@ module.exports = function installFeatures(window, projectService) {
  let folderWatches=[],folderKey='',folderTimer;
  ipcMain.handle('watch-folders',(_,folders)=>{if(!Array.isArray(folders)||folders.some(f=>typeof f!=='string'))throw Error('Invalid folders');const key=folders.join('\n');if(key===folderKey)return;folderKey=key;folderWatches.forEach(w=>w.close());folderWatches=[];for(const folder of folders){try{const watcher=require('node:fs').watch(folder,{recursive:true},()=>{clearTimeout(folderTimer);folderTimer=setTimeout(()=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('folders-changed');},150);});watcher.on('error',()=>{});folderWatches.push(watcher);}catch{}}});
  app.on('will-quit',()=>{folderWatches.forEach(w=>w.close());clearTimeout(folderTimer);});
- const preferenceFile=key=>path.join(home,'preferences',key+'.json');
+ // Electron keeps its own 'Preferences' file in userData; on case-insensitive disks a 'preferences' folder collides with it (EEXIST).
+ const preferenceDir=path.join(home,'notemind-preferences'),legacyPreferenceDir=path.join(home,'preferences');
+ const preferenceFile=key=>path.join(preferenceDir,key+'.json');
+ async function migratePreferences(){let names;try{if(!(await fs.lstat(legacyPreferenceDir)).isDirectory())return;names=await fs.readdir(legacyPreferenceDir);}catch{return;}for(const name of names){if(!name.endsWith('.json'))continue;await fs.copyFile(path.join(legacyPreferenceDir,name),path.join(preferenceDir,name),require('node:fs').constants.COPYFILE_EXCL).catch(()=>{});}}
  const readPreference=async key=>{if(!preferenceKeys.includes(key))throw Error('Invalid preference');try{return JSON.parse(await fs.readFile(preferenceFile(key),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}};
  ipcMain.handle('preference-get',(_,key)=>readPreference(key));
  const preferenceWrites=new Map();
@@ -26,7 +29,7 @@ module.exports = function installFeatures(window, projectService) {
   const next=(preferenceWrites.get(key)||Promise.resolve()).catch(()=>{}).then(async()=>{await fs.mkdir(path.dirname(preferenceFile(key)),{recursive:true});const temp=preferenceFile(key)+'.'+require('node:crypto').randomUUID()+'.tmp';try{await fs.writeFile(temp,JSON.stringify(value));await fs.rename(temp,preferenceFile(key));}finally{await fs.unlink(temp).catch(()=>{});}});
   preferenceWrites.set(key,next);try{await next;}finally{if(preferenceWrites.get(key)===next)preferenceWrites.delete(key);}
  }));
- app.whenReady().then(async()=>{await fs.mkdir(path.join(home,'preferences'),{recursive:true});const watcher=require('node:fs').watch(path.join(home,'preferences'),(_,file)=>{const key=String(file).replace(/\.json$/,'');if(!preferenceKeys.includes(key))return;readPreference(key).then(value=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('preference-changed',{key,value});}).catch(()=>{});});app.on('will-quit',()=>watcher.close());});
+ app.whenReady().then(async()=>{await fs.mkdir(preferenceDir,{recursive:true});await migratePreferences();const watcher=require('node:fs').watch(preferenceDir,(_,file)=>{const key=String(file).replace(/\.json$/,'');if(!preferenceKeys.includes(key))return;readPreference(key).then(value=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('preference-changed',{key,value});}).catch(()=>{});});app.on('will-quit',()=>watcher.close());});
  ipcMain.handle('workspace-list',()=>outputWrite(()=>registry.migrate()));
  ipcMain.handle('workspace-put',(event,workspace,remove)=>outputWrite(()=>registry.put(workspace,remove,{owner:event?.sender?.id})));
  ipcMain.handle('workspace-save',(_,workspace)=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:(workspace.id==='default'?'Project':workspace.name)+'.wmpr',filters:[{name:'Project',extensions:['wmpr']}]});if(result.canceled)return null;const file=result.filePath.toLowerCase().endsWith('.wmpr')?result.filePath:result.filePath+'.wmpr';const saved={...workspace,id:require('./workspaces.cjs').idFor(file),name:path.basename(file,'.wmpr'),file,readOnly:false};await registry.put(saved);await recents.remember(file,'project');return saved;}));
