@@ -1,6 +1,6 @@
 # NoteMind
 
-A desktop Notepad application with a visual/Markdown editor, a folder and project sidebar, and integrated drawing and camera panes. The sidebar can be resized and adapts to small windows; Lists, Insert and Format group writing actions; the capture pane owns its source and device menu.
+Bringing paper notes and a Wacom tablet to Markdown files. A desktop Notepad application with a visual/Markdown editor, a folder and project sidebar, and integrated drawing and camera panes. The sidebar can be resized and adapts to small windows; Lists, Insert and Format group writing actions; the capture pane owns its source and device menu.
 
 ## Run
 
