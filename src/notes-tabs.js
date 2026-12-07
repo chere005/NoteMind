@@ -76,6 +76,12 @@
     if(intent!==activationIntent||!tabs.includes(tab))return false;
     if(result.action==='reload'){
      if(!await window.NoteMindNotes?.reloadFromDisk?.(tab,tab.doc.path))return false;
+    }else if(result.action==='saveas'){
+     tab.ignoredExternalRevision=result.revision;
+     if(!await commit(tab,navigation))return false;
+     const saved=await window.NoteMindNotes?.saveTab?.(tab,true);
+     if(saved&&tab.doc.path)tab.ignoredExternalRevision=null;
+     return true;
     }else if(result.action==='keep')tab.ignoredExternalRevision=result.revision;
     else if(result.revision===tab.doc.revision)tab.ignoredExternalRevision=null;
     if(intent!==activationIntent||!tabs.includes(tab))return false;

@@ -419,19 +419,22 @@ app.on('window-all-closed', () => { globalShortcut.unregisterAll();pen?.dispose(
 
 ipcMain.handle('dirty', (event,value,canDelete) => {const window=BrowserWindow.fromWebContents(event.sender);if(!window)return;window.isDirty=value;if(typeof canDelete==='boolean'){window.canDelete=canDelete;if(window===win){const item=Menu.getApplicationMenu()?.getMenuItemById('delete-note');if(item)item.enabled=canDelete;}}});
 
+const MISSING_FILE_REVISION='missing-file';
 async function checkExternalFile(file,expected,ignoredRevision,parent){
  if(typeof file!=='string'||!path.isAbsolute(file)||!/[.](nm|wm|md|txt|py)$/i.test(file))throw Error('Choose a saved Notepad to check.');
  await settleDocumentWrites(file);
  const current=await require('./file-revision-cache.cjs').shared.current(file,expected);
  if(!current.changed)return {action:'same',revision:current.revision};
+ if(current.revision===null&&ignoredRevision===MISSING_FILE_REVISION)return {action:'keep',revision:MISSING_FILE_REVISION,ignored:true};
  if(ignoredRevision&&current.revision===ignoredRevision)return {action:'keep',revision:current.revision,ignored:true};
  const missing=current.revision===null,options={type:'warning',title:'File Changed Outside NoteMind',
   message:missing?'This file is no longer available at this location.':'This file changed outside NoteMind.',
-  detail:'Reload the newer file? Reloading saves a snapshot of your current draft first. If you keep editing this version, saving over the newer file is blocked; use Save As to keep both.',
-  buttons:[missing?'Try to Reload':'Reload from Disk',missing?'Keep This Draft':'Keep This Version'],defaultId:0,cancelId:1,noLink:true};
+  detail:missing?'Your draft is safe. Use Save As to give it a new home, or keep it as an unsaved draft. Saving to the old location stays blocked until you choose Save As.':'Reload the newer file? Reloading saves a snapshot of your current draft first. If you keep editing this version, saving over the newer file is blocked; use Save As to keep both.',
+  buttons:[missing?'Save As…':'Reload from Disk',missing?'Keep This Draft':'Keep This Version'],defaultId:0,cancelId:1,noLink:true};
  const window=parent&&!parent.isDestroyed?.()?parent:null;
  const choice=window?await dialog.showMessageBox(window,options):await dialog.showMessageBox(options);
- return {action:choice.response===0?'reload':'keep',revision:current.revision};
+ if(choice.response===0)return {action:missing?'saveas':'reload',revision:missing?MISSING_FILE_REVISION:current.revision};
+ return {action:'keep',revision:missing?MISSING_FILE_REVISION:current.revision};
 }
 
 async function openPath(file, recover = true) {
@@ -445,7 +448,7 @@ async function openPath(file, recover = true) {
       if(kept?.dirty&&kept.path&&keyPath(kept.path)===keyPath(file)){
         const decision=await checkExternalFile(file,kept.revision,null,win);
         if(decision.action!=='reload'){
-          kept.externalCheckHandled=true;if(decision.action==='keep')kept.externalRevisionKept=decision.revision;
+          kept.externalCheckHandled=true;kept.externalRevisionKept=decision.revision;
           return kept;
         }
         await notesStore.version(kept,'Before reloading newer file');
