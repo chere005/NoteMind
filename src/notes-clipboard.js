@@ -6,17 +6,29 @@
  const say=message=>{$('status').textContent=message;};
  // An HTML-only clipboard (no plain text beside it) becomes Markdown; pictures, scripts and styles are left out.
  function markdownFromHtml(html){const parsed=new DOMParser().parseFromString(html,'text/html');parsed.querySelectorAll('script,style,img,iframe,object,link,meta').forEach(n=>n.remove());return NoteMindDocument.toMarkdown(parsed.body.innerHTML).trim();}
+ // Pictures from one Notepad's paste or drop go in one at a time, in order; a paste that arrives while an earlier one is still
+ // reading continues at the earlier one's insertion point instead of capturing the same stale caret.
+ const flights=new Map(),handled=new WeakSet();
  async function insertImages(files,target=window.NoteMindNotes.captureInsertion()){
   for(const file of files){
    const stem=(file.name||'pasted-image').replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9._-]/g,'-')||'pasted-image';
-   if(!window.NoteMindNotes.insertAssetFor(target,'assets/'+Date.now()+'-'+(serial++)+'-'+stem+'.'+types[file.type],await readBase64(file)))return;
+   const blob=window.NoteMindPasteImage&&file.size>=window.NoteMindPasteImage.KEEP_BELOW?await window.NoteMindPasteImage.prepare(file):file,extension=types[blob.type]||types[file.type];
+   if(!window.NoteMindNotes.insertAssetFor(target,'assets/'+Date.now()+'-'+(serial++)+'-'+stem+'.'+extension,await readBase64(blob)))return;
   }
+ }
+ function queueImages(files){
+  const captured=window.NoteMindNotes.captureInsertion(),tab=captured.tab,busy=flights.get(tab),flight=busy||{target:captured,tail:null,count:0};
+  flights.set(tab,flight);flight.count++;
+  const run=busy?flight.tail.then(()=>insertImages(files,flight.target)):insertImages(files,flight.target);
+  flight.tail=run.catch(()=>{});
+  return run.finally(()=>{if(--flight.count===0&&flights.get(tab)===flight)flights.delete(tab);});
  }
  const insertHtml=html=>{const markdown=markdownFromHtml(html);if(markdown)window.NoteMindWriting.insertMarkdown(markdown);return !!markdown;};
  // True when the clipboard was handled here; plain text and tables stay with the editor's own paste.
  function paste(event){
   const data=event.clipboardData,text=data.getData('text/plain'),html=data.getData('text/html'),images=[...data.files].filter(file=>types[file.type]);
-  if(!text&&images.length){insertImages(images).catch(error=>say(error.message));return true;}
+  if(handled.has(event))return true;
+  if(!text&&images.length){handled.add(event);queueImages(images).catch(error=>say(error.message));return true;}
   if(!text&&html)return insertHtml(html);
   return false;
  }
@@ -27,7 +39,7 @@
   if(files.length){
    event.preventDefault();if(event.currentTarget===rich)caretAt(event);
    const images=files.filter(file=>types[file.type]);
-   if(images.length)insertImages(images).catch(error=>say(error.message));
+   if(images.length)queueImages(images).catch(error=>say(error.message));
    for(const file of files.filter(file=>!types[file.type])){const path=window.notemind.pathForFile?.(file);if(path&&openable.test(path))window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:path}));}
    return;
   }

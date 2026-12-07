@@ -74,3 +74,30 @@ test('owned imports into a large untitled source note reuse the proven automatic
 test('automatic title parsing remains exact for headings, images, blank lines and literal Untitled text',()=>{const h=fixture(),old=text=>text.split(/\r?\n/).map(s=>s.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i,'').replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/[*_`=]/g,'').trim()).find(Boolean)?.slice(0,100)||'Untitled';for(const text of ['','\r\n  \n# Heading **bold**','![Image](assets/x.png)\n\nNext','- [X] task','Untitled\nmore','A'.repeat(1000),'#####\n## \nnext','***\n![a](b)'])assert.equal(h.notes.automaticTitle(text),old(text));});
 
 test('programmatic content changes retire prior source caret text for active and inactive owners while metadata-only edits preserve it',()=>{for(const inactive of[false,true]){const h=fixture(),tab=h.a;if(inactive)h.c.activateTab(h.b);const receipt=()=>({document:new WeakRef(tab.doc),text:tab.doc.text,start:2,end:4,direction:'backward'});h.c.sourceCarets.set(tab,receipt());tab.doc.meta.tags=['same text'];h.notes.changed(tab,{history:false,scheduleSave:false});assert.equal(h.c.sourceCarets.has(tab),true);tab.doc.text='programmatic replacement';if(!inactive)h.source.value=tab.doc.text;h.notes.changed(tab,{history:false,scheduleSave:false});assert.equal(h.c.sourceCarets.has(tab),false);h.c.sourceCarets.set(tab,receipt());tab.doc={...tab.doc};if(!inactive)h.c.doc=tab.doc;h.notes.changed(tab,{history:false,scheduleSave:false});assert.equal(h.c.sourceCarets.has(tab),false);if(inactive)assert.equal(h.c.activeTab,h.b);}});
+function pasteFixture(){
+ const h=fixture(),readers=[];h.c.FileReader=class{readAsDataURL(blob){this.blob=blob;readers.push(this)}};vm.runInContext(fs.readFileSync('src/notes-clipboard.js','utf8'),h.c);
+ const finish=async(reader,text)=>{reader.result='data:image/png;base64,'+text;reader.onload();await tick();};
+ const event=files=>({clipboardData:{getData:()=>'',files}});
+ return {h,readers,finish,event};
+}
+test('overlapping image pastes continue where the earlier one stopped and keep their order',async()=>{
+ const {h,readers,finish,event}=pasteFixture();
+ h.c.window.NoteMindClipboard.paste(event([{name:'a.png',type:'image/png'},{name:'b.png',type:'image/png'}]));
+ h.c.window.NoteMindClipboard.paste(event([{name:'c.png',type:'image/png'}]));
+ h.c.activateTab(h.b);assert.equal(readers.length,1);
+ await finish(readers[0],'A');await finish(readers[1],'B');await finish(readers[2],'C');
+ const text=h.a.doc.text,order=['a.png','b.png','c.png'].map(name=>text.indexOf(name.replace('.png','')+'.png'));
+ assert.ok(order[0]>0&&order[0]<order[1]&&order[1]<order[2],text);assert.equal(Object.keys(h.a.doc.assets).length,3);assert.ok(text.startsWith('left\n\n![')&&text.endsWith('RIGHT'));
+});
+test('the same paste event is never handled twice',async()=>{
+ const {h,readers,finish,event}=pasteFixture(),e=event([{name:'one.png',type:'image/png'}]);
+ assert.equal(h.c.window.NoteMindClipboard.paste(e),true);assert.equal(h.c.window.NoteMindClipboard.paste(e),true);h.c.activateTab(h.b);
+ await finish(readers[0],'ONE');assert.equal(readers.length,1);assert.equal(Object.keys(h.a.doc.assets).length,1);
+});
+test('large pasted pictures are stored through the compact encoder and take its type',async()=>{
+ const {h,readers,finish,event}=pasteFixture(),seen=[],out={type:'image/jpeg',size:5};
+ h.c.window.NoteMindPasteImage={KEEP_BELOW:100,prepare:async file=>{seen.push(file.name);return out;}};
+ h.c.window.NoteMindClipboard.paste(event([{name:'shot.png',type:'image/png',size:5e6},{name:'icon.png',type:'image/png',size:10}]));h.c.activateTab(h.b);
+ await tick();assert.equal(readers[0].blob,out);await finish(readers[0],'JPG');await finish(readers[1],'PNG');
+ const names=Object.keys(h.a.doc.assets);assert.deepEqual(seen,['shot.png']);assert.match(names[0],/-shot\.jpg$/);assert.match(names[1],/-icon\.png$/);
+});
