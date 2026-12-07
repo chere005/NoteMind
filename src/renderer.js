@@ -267,6 +267,7 @@ function insertAsset(name, data, sheet=null, sidecar=null,sidecarChunks=null,ima
 	selection.addRange(range);
 	carets.set(activeTab.id,range.cloneRange());
 	richChanged=true;
+	window.NoteMindPicture?.clear?.();
  }
  else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');
  markDirty();return true;

@@ -511,18 +511,19 @@
   const mac=window.notemind?.platform==='darwin'||/Mac/i.test(window.navigator?.platform||'');
   const imageAt=target=>{const img=target.closest?.(selector);return img&&rich.contains(img)?img:null;};
   const eligibleImages=()=>Array.from(rich.querySelectorAll(selector)).filter(canCleanInPlace);
-  let selected=null,images=[],anchor=null,extent=null,owner=null,drag=null,contextSelection=null;
+  let selected=null,images=[],anchor=null,extent=null,owner=null,drag=null,contextSelection=null,marker=null;
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>place()):null;
   const current=()=>owner===activeTab&&visual&&images.length>0&&images.every(img=>img.isConnected&&rich.contains(img));
   const unmark=()=>{if(images.length>1)for(const img of images)img.removeAttribute('data-paper-selected');};
-  const clear=()=>{unmark();selected=anchor=extent=owner=null;images=[];observer?.disconnect();box.hidden=true;if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);};
+  const where=()=>{const s=window.getSelection?.();return s?.rangeCount?[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset]:null;};
+  const clear=()=>{unmark();selected=anchor=extent=owner=marker=null;images=[];observer?.disconnect();box.hidden=true;if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);};
   function place(){if(!current()){clear();return;}if(!selected){box.hidden=true;return;}const r=selected.getBoundingClientRect();if(!r.width||!r.height){box.hidden=true;return;}box.hidden=false;box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';const editor=rich.closest?.('.editor-wrap')?.getBoundingClientRect();if(editor)box.style.clipPath=`inset(${editor.top-r.top}px ${r.right-editor.right}px ${r.bottom-editor.bottom}px ${editor.left-r.left}px)`;}
   function commit(img,canvas,tab){if(tab!==activeTab||!img.isConnected)return;const data=canvas.toDataURL('image/png').split(',')[1],name='assets/picture-'+crypto.randomUUID()+'.png';applyPixels(img,name,data);img.addEventListener('load',place,{once:true});place();}
   function selectImages(next,start=next[0],end=next.at(-1)){
    if(drag||!next.length)clear();
    if(!next.length)return;
    unmark();observer?.disconnect();
-   images=next;anchor=start;extent=end;owner=activeTab;
+   images=next;anchor=start;extent=end;owner=activeTab;marker=where();
    selected=next.length===1?next[0]:null;
    if(selected)observer?.observe(selected);
    else for(const img of next)img.setAttribute('data-paper-selected','');
@@ -618,6 +619,13 @@
    next.scrollIntoView({block:'nearest',inline:'nearest'});
   },true);
   rich.addEventListener('beforeinput',()=>{if(images.length>1)clear();});
+  // The selected look belongs to the selection the picture was chosen with: once the text selection moves (typing, a paste, undo,
+  // the arrow keys), the picture is no longer the selection.
+  document.addEventListener('selectionchange',()=>{
+   if(drag||!images.length)return;
+   const now=where();
+   if(!current()||!marker||!now||now.some((part,index)=>part!==marker[index]))clear();
+  });
   window.addEventListener('scroll',place,true);window.addEventListener('resize',place);
   new MutationObserver(place).observe(rich,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
   box.querySelector('[data-edit]').onclick=()=>{if(!selected)return;const img=selected;clear();edit(img).catch(error=>alert(error.message));};
