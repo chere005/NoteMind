@@ -16,8 +16,8 @@ module.exports=function install(getMain,openPath,projectService,openProjectWindo
  ipcMain.handle('start-guide',()=>{getMain().webContents.send('menu:command','welcomeNote');reveal();});
  ipcMain.handle('start-open-path',(_,file)=>open(file));
  ipcMain.handle('start-forget',(_,file)=>recents.forget(file));
- ipcMain.handle('start-open',async()=>{const r=await dialog.showOpenDialog(window||getMain(),{properties:['openFile'],filters:[{name:'Documents and projects',extensions:['nm','wm','wmpr','md','txt','py','docx','pdf']}]});if(!r.canceled)await open(r.filePaths[0]);});
- ipcMain.handle('start-new-project',async()=>{const r=await dialog.showSaveDialog(window||getMain(),{defaultPath:'Project.wmpr',filters:[{name:'Project',extensions:['wmpr']}]});if(r.canceled)return;const project=await projectService.create(r.filePath);await openWorkspaceWindow(project);window?.close();});
+ ipcMain.handle('start-open',async()=>{const r=await dialog.showOpenDialog(window||getMain(),{properties:['openFile'],filters:[{name:'Documents and projects',extensions:['nm','wm','nmpr','wmpr','md','txt','py','docx','pdf']}]});if(!r.canceled)await open(r.filePaths[0]);});
+ ipcMain.handle('start-new-project',async()=>{const r=await dialog.showSaveDialog(window||getMain(),{defaultPath:'Project.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});if(r.canceled)return;const project=await projectService.create(r.filePath);await openWorkspaceWindow(project);window?.close();});
  const show=()=>{if(window&&!window.isDestroyed()){window.show();window.focus();return;}window=new BrowserWindow({width:780,height:520,minWidth:660,minHeight:420,title:'Welcome to NoteMind',icon:path.join(__dirname,'icon.png'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false}});window.setMenuBarVisibility(false);window.on('closed',()=>{window=null;if(getMain()&&!getMain().isDestroyed()&&!getMain().isVisible()&&process.platform!=='darwin')app.quit();});window.loadFile(path.join(__dirname,'welcome.html'));};
  return {show,remember,dispose:()=>{if(window&&!window.isDestroyed())window.destroy();}};
 };

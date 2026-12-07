@@ -190,7 +190,7 @@ const instance = app.requestSingleInstanceLock();
 const closeOnly=process.argv.includes('--close-window');
 if (!instance||closeOnly) app.quit();
 
-const documentExtension = /\.(nm|wm|wmpr|md|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
+const documentExtension = /\.(nm|wm|nmpr|wmpr|md|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
 const documentArg = args => args.slice(1).find(arg => !arg.startsWith('-') && documentExtension.test(arg));
 
 const firstDocument=documentArg(process.argv),startupFiles=firstDocument?[path.resolve(firstDocument)]:[];
@@ -472,7 +472,7 @@ async function openPath(file, recover = true) {
   }
 
 
-  if(ext==='.wmpr')return {workspace:await projectService.open(file)};
+  if(ext==='.nmpr'||ext==='.wmpr')return {workspace:await projectService.open(file)};
   if(['.docx','.pdf','.png','.jpg','.jpeg','.webp','.gif','.bmp','.svg','.avif'].includes(ext))return {preview:{path:file,name:path.basename(file)}};
   if (!['.nm', '.wm', '.md', '.txt', '.py'].includes(ext)) throw Error('Unsupported file type.');
 

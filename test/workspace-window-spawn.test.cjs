@@ -21,7 +21,7 @@ test('workspace opening returns its validated PID only after successful spawn ac
 test('workspace spawn acknowledgement with invalid PID rejects instead of claiming a window opened',async t=>{const h=await fixture(t);h.child.pid=undefined;const opening=h.open(),rejected=assert.rejects(opening,/could not start/);await h.spawned;h.child.emit('spawn');await rejected;assert.equal(h.child.unrefs,0);});
 
 test('opening a stale project window and reading its seed only load the latest saved project',async t=>{
- const h=await fixture(t),file=path.join(h.root,'Edited.wmpr');
+ const h=await fixture(t),file=path.join(h.root,'Edited.nmpr');
  const first='{"version":2,"folders":["First"],"extra":{"keep":true}}\n';
  await fs.writeFile(file,first);
  const stale=await h.service.open(file);

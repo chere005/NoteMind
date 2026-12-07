@@ -44,7 +44,7 @@ Other keys (`title`, `date`, `draft`, `id`, …) are kept verbatim and in place;
 
 **Literal braces.** Only blocks of exactly these attributes directly after a picture or link are metadata; any other `{…}` stays text. A literal block that would read as metadata is written `\{…}` and read back as `{…}`. Fenced code, indented code and code spans are never read or changed.
 
-Kinds are `notepad`, `drawing`, and `workspace`. A drawing adds `drawing.json` describing its page proportions, pressure samples, stroke colors and widths, paper, and optional background. A workspace adds `workspace.json` describing folder/file links, section order, and hidden sections. This kind is the older way to save a project: opening one writes a `.wmpr` beside it and leaves the `.wm` untouched.
+Kinds are `notepad`, `drawing`, and `workspace`. A drawing adds `drawing.json` describing its page proportions, pressure samples, stroke colors and widths, paper, and optional background. A workspace adds `workspace.json` describing folder/file links, section order, and hidden sections. This kind is the older way to save a project: opening one writes a `.nmpr` beside it and leaves the `.wm` untouched.
 
 ## Timeline blocks (NoteMind Markdown extension)
 
@@ -73,9 +73,9 @@ today: true             # marker at today's date (default false)
 * The graphic is a self-contained SVG: system fonts, transparent background, `viewBox` with an intrinsic width (without `width`: a horizontal timeline is as wide as its entries need at 150 per entry, at least 320, or 720 for spacing by date; a vertical one is 640 wide, or narrower when its longest line plus margins needs less), and colours in a `<style>` that follows `prefers-color-scheme`, so one file reads on light and dark pages. A `#rrggbb` colour has no dark variant, so its marks get an outline that follows the scheme. Vertical titles wrap; horizontal titles and notes are shortened with the full text in a `<title>` tooltip, and a horizontal timeline's narrowest spacing leaves room for every date in full. PDF export prints it in the light theme and Word export inserts it as a picture; in both, a horizontal timeline wider than 960 is drawn vertically so its text stays readable on the page; and Save as SVG writes the standalone file.
 * Other graphics may follow under their own info strings; each one is a fenced block whose source the `.md` file keeps.
 
-## Project file, `.wmpr`
+## Project file, `.nmpr`
 
-A project is a name (the file's own name) and the files and folders put in it. The file is UTF-8 JSON with the keys `excluded`, `files`, `folders` and `version` (2), printed with sorted keys, two-space indent and `"key" : value`. Paths are relative to the project file's folder when they lie at or under it, absolute otherwise; a reader takes both and keeps a path from another kind of machine exactly as written. Unknown keys are kept. A version above 2 opens read-only and is never written. The project saves itself after every change. Links refer to external files; a project is not a backup of their contents.
+A project is a name (the file's own name) and the files and folders put in it. The file is UTF-8 JSON with the keys `excluded`, `files`, `folders` and `version` (2), printed with sorted keys, two-space indent and `"key" : value`. Paths are relative to the project file's folder when they lie at or under it, absolute otherwise; a reader takes both and keeps a path from another kind of machine exactly as written. Unknown keys are kept. A version above 2 opens read-only and is never written. The project saves itself after every change. Links refer to external files; a project is not a backup of their contents. `.wmpr` is the older name; it is read, and renamed to `.nmpr` when opened.
 
 Imported images receive stable relative asset names. An image can have an adjacent `.json` asset holding editable strokes so Edit with Tablet can recover the drawing. Cleaning unused assets retains the drawing description while its image is referenced.
 

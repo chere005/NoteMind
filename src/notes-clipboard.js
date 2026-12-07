@@ -1,6 +1,6 @@
 (() => {
  const types={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp','image/bmp':'bmp','image/avif':'avif','image/svg+xml':'svg'};
- const openable=/\.(nm|wm|wmpr|md|txt|py|docx|pdf)$/i;
+ const openable=/\.(nm|wm|nmpr|wmpr|md|txt|py|docx|pdf)$/i;
  let serial=0,internal=false;
  const readBase64=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
  const say=message=>{$('status').textContent=message;};

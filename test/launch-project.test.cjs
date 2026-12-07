@@ -28,7 +28,7 @@ for (const [route, label] of Object.entries(cases)) {
     const name = 'Independent Research Project';
     const note = path.join(root, 'Experiments and observations.md');
     const defaultNote = path.join(root, 'Default-only notes.md');
-    const file = path.join(root, name + '.wmpr');
+    const file = path.join(root, name + '.nmpr');
     const launchFile = route === 'legacy' ? path.join(root, name + '.wm') : file;
     const project = {id: 'known-research-project', name, file, folders: [], files: [note]};
     fs.writeFileSync(note, '# Project notebook\n\nExperiment observations are recorded in the linked Notepad.\n');

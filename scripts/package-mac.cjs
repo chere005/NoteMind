@@ -15,7 +15,7 @@ set('CFBundleExecutable',brandedExecutable);
 const version=require('../package.json').version;
 set('CFBundleName','NoteMind');set('CFBundleDisplayName','NoteMind');set('CFBundleIdentifier','com.seancheren.notemind');set('CFBundleShortVersionString',version);set('CFBundleVersion',version);
 set('NSCameraUsageDescription','NoteMind uses the camera to capture pages and pictures.');
-const types=JSON.stringify([{CFBundleTypeName:'NoteMind document',CFBundleTypeRole:'Editor',CFBundleTypeExtensions:['nm'],LSItemContentTypes:['com.seancheren.notemind.document'],LSHandlerRank:'Owner'},{CFBundleTypeName:'Legacy Notepad or project',CFBundleTypeRole:'Editor',CFBundleTypeExtensions:['wm','wmpr'],LSHandlerRank:'Alternate'}]);
+const types=JSON.stringify([{CFBundleTypeName:'NoteMind project',CFBundleTypeRole:'Editor',CFBundleTypeExtensions:['nmpr'],LSHandlerRank:'Owner'},{CFBundleTypeName:'NoteMind document',CFBundleTypeRole:'Editor',CFBundleTypeExtensions:['nm'],LSItemContentTypes:['com.seancheren.notemind.document'],LSHandlerRank:'Owner'},{CFBundleTypeName:'Legacy Notepad or project',CFBundleTypeRole:'Editor',CFBundleTypeExtensions:['wm','wmpr'],LSHandlerRank:'Alternate'}]);
 const nativeType=JSON.stringify([{UTTypeIdentifier:'com.seancheren.notemind.document',UTTypeDescription:'NoteMind document',UTTypeConformsTo:['public.zip-archive'],UTTypeTagSpecification:{'public.filename-extension':['nm']}}]);
 cp.execFileSync('/usr/bin/plutil',['-replace','UTExportedTypeDeclarations','-json',nativeType,plist]);
 try{cp.execFileSync('/usr/bin/plutil',['-replace','CFBundleDocumentTypes','-json',types,plist]);}catch{cp.execFileSync('/usr/bin/plutil',['-insert','CFBundleDocumentTypes','-json',types,plist]);}

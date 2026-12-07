@@ -1,9 +1,9 @@
-// The project file: `<Name>.wmpr`, a small JSON file listing a project's files and folders.
+// The project file: `<Name>.nmpr`, a small JSON file listing a project's files and folders.
 // A project is a name (the file's own name; no key holds it) plus its files and folders. Paths are written relative to the
 // project file's folder when they lie at or under it, absolute otherwise, and a reader takes both. Keys we do not know are kept.
 const path=require('node:path');
-const EXTENSION='.wmpr',VERSION=2,KNOWN=new Set(['version','folders','excluded','files']);
-const isProjectName=name=>/\.wmpr$/i.test(name);
+const EXTENSION='.nmpr',VERSION=2,KNOWN=new Set(['version','folders','excluded','files']);
+const isProjectName=name=>/\.(nmpr|wmpr)$/i.test(name);
 const isRecord=v=>typeof v==='object'&&v!==null&&!Array.isArray(v);
 const strings=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'):[];
 // A path from the other kind of machine (a POSIX path on Windows, a drive or UNC path elsewhere) is kept exactly as written.

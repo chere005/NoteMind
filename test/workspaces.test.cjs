@@ -12,7 +12,7 @@ test('saved workspaces update atomically and imported metadata cannot choose its
 test('queued edits can follow the same window but never cross a competing disk revision',async t=>{
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-workspace-lineage-')));
  t.after(()=>fs.rm(root,{recursive:true,force:true}));
- const service=require('../src/projects.cjs')(root,path.join(root,'Workspaces')),file=path.join(root,'Project.wmpr');
+ const service=require('../src/projects.cjs')(root,path.join(root,'Workspaces')),file=path.join(root,'Project.nmpr');
  const original=await service.create(file),own={owner:1},competing={owner:2};
  const first=path.join(root,'First'),second=path.join(root,'Second');
  await Promise.all([

@@ -12,12 +12,40 @@ const physicalReference=file=>localAbsolute(file)?physicalSpelling(file):file,re
 function valid(workspace){return workspace && /^[a-zA-Z0-9-]+$/.test(workspace.id) && typeof workspace.name==='string' && Array.isArray(workspace.folders) && workspace.folders.every(x=>typeof x==='string') && (!workspace.files || (Array.isArray(workspace.files)&&workspace.files.every(x=>typeof x==='string')));}
 
 const folded=keyPath;
+// The one upgrade for an older project: `<stem>.wmpr` is renamed to `<stem>.nmpr` beside it before it is read. The path to use comes
+// back: the `.nmpr` after a rename, or when it already holds identical bytes (nothing is deleted); the `.wmpr` itself when the
+// `.nmpr` differs or the rename fails, and it is then read and saved in place as JSON.
+async function upgradeFile(file){
+ if(typeof file!=='string'||!/\.wmpr$/i.test(file))return file;
+ const target=file.slice(0,-5)+'.nmpr';
+ let old;try{old=await fs.lstat(file);}catch(error){if(error.code!=='ENOENT')return file;try{await fs.lstat(target);return target;}catch{return file;}}
+ if(!old.isFile())return file;
+ let existing=true;try{await fs.lstat(target);}catch(error){if(error.code==='ENOENT')existing=false;else return file;}
+ if(existing){try{const [a,b]=await Promise.all([fs.readFile(file),fs.readFile(target)]);return a.equals(b)?target:file;}catch{return file;}}
+ try{await fs.rename(file,target);return target;}catch{return file;}
+}
+// Registry entries that pointed at `from` follow the file to `to`, keeping their id and order.
+function follow(items,from,to){
+ let changed=false;
+ const moved=items.map(item=>{if(!item.file||!sameFile(item.file,from))return item;changed=true;const next={...item,file:to};if(item.fileRevision)next.fileRevision={...item.fileRevision,path:keyPath(to)};return next;});
+ if(!changed)return items;
+ const kept=moved.find(item=>item.file===to);
+ return moved.filter(item=>item===kept||!item.file||!sameFile(item.file,to));
+}
 const sameFile=(a,b)=>!!a&&!!b&&folded(a)===folded(b);
 // A project file keeps its registry entry (and so its window profile) however it is renamed; a new one gets an id from its path.
 const idFor=file=>crypto.createHash('sha1').update(folded(file)).digest('hex').slice(0,32);
 
 // `defaultFile`: where the Default Workspace saves itself (absolute paths only, since that file never moves).
 function store(root,defaultFile,migrationDir){
+ const legacyDefault=/\.nmpr$/i.test(defaultFile)?defaultFile.slice(0,-5)+'.wmpr':null;
+ // Run with the registry lock held: upgrade `file` (and the older default project) and move the entries that named it.
+ const adopt=async(items,file)=>{
+  if(legacyDefault&&(!file||sameFile(file,defaultFile)))await upgradeFile(legacyDefault);
+  if(!file)return {file,items};
+  const to=await upgradeFile(file);
+  return to===file?{file,items}:{file:to,items:follow(items,file,to),moved:true};
+ };
 
  let pending=Promise.resolve();const revisions=new Map();
 
@@ -33,6 +61,7 @@ function store(root,defaultFile,migrationDir){
  });pending=task;return task;};
 
  const put=(workspace,remove=false,{owner}={})=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));return modify(async previous=>{
+   if(workspace.id==='default')await adopt(previous,null);
    const known=previous.find(x=>x.id===workspace.id);if(!workspace.file&&known?.file&&known.migratedRegistry)workspace={...workspace,file:known.file,migratedRegistry:true};
    const items=previous.filter(x=>x.id!==workspace.id);
    if(!remove){
@@ -64,7 +93,9 @@ function store(root,defaultFile,migrationDir){
  });};
 
  // Opening refreshes the shared index from disk without issuing a project save.
- const open=(file,fallback)=>modify(async items=>{
+ const open=(file,fallback)=>modify(async previous=>{
+  const adopted=await adopt(previous,file),items=adopted.items;file=adopted.file;
+  if(adopted.moved)await publish(items);
   const known=items.find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
   const project=await readProject(file,known||fallback);
   if(known?.migratedRegistry)project.migratedRegistry=true;
@@ -78,12 +109,13 @@ function store(root,defaultFile,migrationDir){
   await fs.mkdir(root,{recursive:true});const guard=await lock();
   try{
    const items=await list();let changed=false;
+   await adopt(items,null);
    for(const project of items){
     if(project.id==='default'||project.file)continue;
     await fs.mkdir(migrationDir,{recursive:true});
     const stem=project.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'-').trim().replace(/[. ]+$/,'')||'Project';
     for(let n=1;;n++){
-     const folder=path.join(migrationDir,stem+' ('+project.id+(n===1?'':'-'+n)+')');await fs.mkdir(folder,{recursive:true});const file=path.join(folder,stem+'.wmpr');
+     const folder=path.join(migrationDir,stem+' ('+project.id+(n===1?'':'-'+n)+')');await fs.mkdir(folder,{recursive:true});const file=path.join(folder,stem+'.nmpr');
      const next={...project,file};const data=projects.write(next);
      try{await fs.writeFile(file,data,{flag:'wx'});project.file=file;project.migratedRegistry=true;changed=true;break;}
      catch(e){if(e.code!=='EEXIST')throw e;if(await fs.readFile(file,'utf8')===data){project.file=file;project.migratedRegistry=true;changed=true;break;}}
@@ -118,13 +150,13 @@ function encode(workspace){if(!valid(workspace))throw Error('Invalid workspace')
 
 function decode(buffer){const files=require('./notepad-format.cjs').decode(buffer).files;if(!files['workspace.json'])throw Error('This Notepad does not contain a workspace.');const workspace=JSON.parse(files['workspace.json'].toString('utf8'));if(!valid(workspace))throw Error('Invalid workspace');delete workspace.file;return workspace;}
 
-// A project is a `.wmpr`; an older NoteMind workspace file (`.wm`) is still written as it was until it is converted.
+// A project is a `.nmpr` (an older `.wmpr` is read and saved in place the same way); an older NoteMind workspace file (`.wm`) is still written as it was until it is converted.
 async function save(file,workspace,{target=file,expectedRevision}={}){
  file=await physicalPath(file);target=await physicalPath(target);
  const extension=path.extname(target).toLowerCase();
- if(extension!=='.wmpr'&&extension!=='.wm'&&extension!=='.nm')throw Error('Choose a .wmpr project file.');
+ if(extension!=='.nmpr'&&extension!=='.wmpr'&&extension!=='.wm'&&extension!=='.nm')throw Error('Choose a .nmpr project file.');
  const writing={...workspace,file:workspace.file===null?null:file,folders:workspace.folders.map(physicalReference),files:(workspace.files||[]).map(physicalReference),excluded:(workspace.excluded||[]).map(physicalReference)};
- const data=extension==='.wmpr'?projects.write(writing):encode(workspace);
+ const data=extension==='.nmpr'||extension==='.wmpr'?projects.write(writing):encode(workspace);
  let previous;try{previous=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}
  const before=previous?revisionOf(previous):null;
  const revision=revisionOf(data);
@@ -138,7 +170,7 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  return true;
 }
 
-// The project in a `.wmpr`; `known` is the registry entry for the same file, which keeps its id and the hand-kept sidebar order.
+// The project in a `.nmpr`; `known` is the registry entry for the same file, which keeps its id and the hand-kept sidebar order.
 async function readProject(file,known){
  file=await physicalPath(file);
  const bytes=await fs.readFile(file),project=projects.read(bytes.toString('utf8'),path.resolve(file),known?.id||idFor(file));
@@ -147,17 +179,22 @@ async function readProject(file,known){
  return project;
 }
 
-// Opening an older `.wm` workspace converts it: `<stem>.wmpr` is written beside it and the old file is left as it was.
+// Opening an older `.wm` workspace converts it: `<stem>.nmpr` is written beside it and the old file is left as it was.
 async function convertLegacy(file,buffer){
  const old=decode(buffer),stem=path.join(path.dirname(path.resolve(file)),path.basename(file,path.extname(file)));
  const sameLinks=project=>['folders','files','excluded'].every(key=>{const links=value=>[...new Set(projects.resolvePaths(value[key]||[],project.file).map(referenceKey))].sort();return JSON.stringify(links(project))===JSON.stringify(links(old));});
- let target=stem+'.wmpr';
+ let target=stem+'.nmpr';
  for(let n=2;;n++){
-  try{const text=await fs.readFile(target,'utf8');if(projects.parse(text)){const existing=await readProject(target);if(existing.extra?.notemindLegacy?.id===old.id||sameLinks(existing))return {...existing,id:old.id};}}catch(e){if(e.code!=='ENOENT')throw e;break;}
-  target=stem+' '+n+'.wmpr';
+  let found=false;
+  // An earlier conversion may have been written (or not yet upgraded) as `.wmpr`; it counts as the same candidate.
+  for(const candidate of [target,target.slice(0,-5)+'.wmpr']){
+   try{const text=await fs.readFile(candidate,'utf8');found=true;if(projects.parse(text)){const existing=await readProject(candidate);if(existing.extra?.notemindLegacy?.id===old.id||sameLinks(existing))return {...existing,id:old.id};}}catch(e){if(e.code!=='ENOENT')throw e;}
+  }
+  if(!found)break;
+  target=stem+' '+n+'.nmpr';
  }
- const converted={...old,name:path.basename(target,'.wmpr'),file:target,extra:{...old.extra,notemindLegacy:{id:old.id}}};
+ const converted={...old,name:path.basename(target,'.nmpr'),file:target,extra:{...old.extra,notemindLegacy:{id:old.id}}};
  await save(target,converted);
  return converted;
 }
-module.exports={store,valid,encode,decode,save,readProject,convertLegacy,idFor,sameFile};
+module.exports={upgradeFile,store,valid,encode,decode,save,readProject,convertLegacy,idFor,sameFile};
