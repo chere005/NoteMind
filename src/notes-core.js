@@ -191,7 +191,7 @@
   if(!affected.length)return false;
   return serial(async()=>{for(const tab of affected)await detachDeletedTab(tab,{close:!tab.dirty});return true;});
  }
- api.onChanged(()=>{reconcileTrashed().catch(()=>{});});
+ api.onChanged?.(()=>{reconcileTrashed().catch(()=>{});});
  const pendingTrash=new Set();
  async function trash(target,ask=true){
   const key=target.path||target.id;if(!key||pendingTrash.has(key))return false;
