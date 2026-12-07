@@ -432,7 +432,7 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
  if(missing&&typeof notesStore!=='undefined'){try{const key=keyPath(file);deletedItem=(await notesStore.deleted()).find(item=>item.kind!=='draft'&&item.path&&(keyPath(item.path)===key||key.startsWith(keyPath(item.path).replace(/[\\/]+$/,'')+'/')||key.startsWith(keyPath(item.path).replace(/[\\/]+$/,'')+path.sep)))||null;}catch{}}
  if(deletedItem){
   const asked={type:'warning',title:'Notepad Deleted',message:'This Notepad is in Recently Deleted.',detail:'Restore it, keep your current text as an unsaved draft you can Save As to a new file, or close this tab.',buttons:['Restore','Keep as Draft','Close Tab'],defaultId:0,cancelId:1,noLink:true};
-  const owner=parent&&!parent.isDestroyed?.()?parent:null,picked=owner?await dialog.showMessageBox(owner,asked):await dialog.showMessageBox(asked);
+  const host=parent&&!parent.isDestroyed?.()?parent:null,picked=host?await dialog.showMessageBox(host,asked):await dialog.showMessageBox(asked);
   if(picked.response===0){await notesStore.restoreDeleted(deletedItem.id);try{notesIPC?.send();}catch{}return {action:'restored',revision:null};}
   return {action:picked.response===2?'close':'detach',revision:null};
  }
