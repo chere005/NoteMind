@@ -400,8 +400,10 @@ function installApp({ sh, app, version, spawn, team, fileSystem = fs, log = cons
   const running = () => sh('/usr/bin/pgrep', ['-f', `${destination}/Contents/MacOS/NoteMind`], { allowFail: true }).status === 0;
   const wasRunning = running();
   if (wasRunning) {
-    sh('/usr/bin/osascript', ['-e', 'tell application id "com.seancheren.notemind" to quit'], { allowFail: true });
-    for (let i = 0; i < 60 && running(); i++) sleep(1000);
+    // Each project window is its own process and a quit Apple Event reaches only one of them: ask again while any is left.
+    const quit = () => sh('/usr/bin/osascript', ['-e', 'tell application id "com.seancheren.notemind" to quit'], { allowFail: true });
+    quit();
+    for (let i = 0; i < 60 && running(); i++) { sleep(1000); if (i % 10 === 9 && running()) quit(); }
     if (running()) throw new ReleaseError('NoteMind did not quit; the new version is published but not installed.', 4);
   }
   const staging = `${destination}.installing`, previous = `${destination}.previous`;

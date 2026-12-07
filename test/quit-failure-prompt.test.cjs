@@ -4,7 +4,7 @@ assert.ok(start>0&&end>start);
 function harness({windows=[],choice=0}={}){
  const app=new EventEmitter(),dialogs=[],calls=[],logged=[],queue=[];
  app.getPath=()=>'/profile';app.exit=code=>calls.push(['exit',code]);app.quit=()=>calls.push(['quit']);
- const scope={app,BrowserWindow:{getAllWindows:()=>windows},dialog:{showMessageBoxSync:options=>{dialogs.push(options);return choice;}},fs:{appendFile:(file,text)=>{logged.push([file,text]);return Promise.resolve();}},path:require('node:path'),setImmediate:fn=>queue.push(fn),String,Date};
+ const scope={app,BrowserWindow:{getAllWindows:()=>windows},dialog:{showMessageBoxSync:options=>{dialogs.push(options);return choice;}},appendFileSync:(file,text)=>{logged.push([file,text]);},path:require('node:path'),setImmediate:fn=>queue.push(fn),String,Date};
  vm.runInNewContext(main.slice(start,end),scope);
  return{app,dialogs,calls,logged,flush(){while(queue.length)queue.shift()();}};
 }
@@ -30,13 +30,13 @@ test('Quit cleanup that never settles is reported after a minute, once per attem
  const start=main.indexOf('let quitSlowTimer'),end=main.indexOf('\n',main.indexOf("app.on('will-quit',()=>{if(coreQuitReady||quitSlowTimer)",start))+1;
  for(const finished of [false,true]){
   const app=new EventEmitter(),timers=[],reported=[];app.on('notemind-quit-failed',(label,error)=>reported.push([label,error.message]));
-  const scope={app,coreQuitReady:false,Error,setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;}};
+  const scope={app,coreQuitReady:false,quitPending:new Set(['notesIPC.stop()']),Error,setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;}};
   vm.runInNewContext(main.slice(start,end),scope);
   app.emit('will-quit');app.emit('will-quit');
   assert.equal(timers.length,1,'repeated will-quit keeps one deadline');assert.equal(timers[0].ms,60000);
   if(finished)scope.coreQuitReady=true;
   timers[0].fn();
   assert.equal(reported.length,finished?0:1);
-  if(!finished){assert.equal(reported[0][0],'Quit');app.emit('will-quit');assert.equal(timers.length,2,'Try Again starts a new deadline');}
+  if(!finished){assert.equal(reported[0][0],'Quit');assert.match(reported[0][1],/Still waiting for: notesIPC\.stop\(\)/);app.emit('will-quit');assert.equal(timers.length,2,'Try Again starts a new deadline');}
  }
 });

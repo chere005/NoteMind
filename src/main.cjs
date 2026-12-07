@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, screen, powerMonitor, session, shell, clipboard, ClipboardItem, nativeImage, Menu, globalShortcut, nativeTheme } = require('electron');
 
 const fs = require('node:fs/promises');
+const {appendFileSync}=require('node:fs');
 
 const path = require('node:path');
 const {keyPath,physicalPath}=require('./path-key.cjs');
@@ -23,9 +24,12 @@ const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'
 const fileOperationRequests=new(require('./file-operation-requests.cjs').FileOperationRequests)();
 let win, padController;
 const projectHome=process.env.NOTEMIND_HOME||app.getPath('userData'),projectService=require('./projects.cjs')(projectHome,process.env.NOTEMIND_WORKSPACES||path.join(projectHome,'workspaces'),path.join(process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_HOME?projectHome:app.getPath('documents'),'NoteMind Projects'));
-const quitNotice=process.platform==='darwin'?require('./workspace-quit.cjs').workspaceQuit({root:projectService.root,home:projectHome,launchedAt:process.env.NOTEMIND_WORKSPACE_STARTED,onQuit:()=>app.quit(),onError:()=>console.error('Could not check for a project quit request.')}):null;
+const quitNotice=process.platform==='darwin'?require('./workspace-quit.cjs').workspaceQuit({root:projectService.root,home:projectHome,launchedAt:process.env.NOTEMIND_WORKSPACE_STARTED,onQuit:()=>{quitHeard=true;app.quit();},onError:()=>console.error('Could not check for a project quit request.')}):null;
+// Quit from the Dock, AppleScript or logout reaches only this process: tell the other project windows too, unless they told us.
+let quitHeard=false,quitSent=false;
+app.on('before-quit',()=>{if(quitHeard||quitSent||!quitNotice)return;quitSent=true;void quitNotice.publish().catch(()=>console.error('Could not send Quit to other project windows.'));});
 function requestWorkspaceQuit(){
- void (quitNotice?.publish()||Promise.resolve()).catch(()=>console.error('Could not send Quit to other project windows.')).then(()=>app.quit());
+ quitSent=true;void (quitNotice?.publish()||Promise.resolve()).catch(()=>console.error('Could not send Quit to other project windows.')).then(()=>app.quit());
 }
 const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>features.openProjectWindow(file),project=>features.openWorkspaceWindow(project));
 const pdfReferences=require('./pdf-reference-service.cjs').register();
@@ -110,10 +114,10 @@ let sheetPersistenceService=null;const sheetPersistence=()=>sheetPersistenceServ
 let cameraPersistenceService=null;const cameraPersistence=()=>cameraPersistenceService ||= new(require('./sheet-persistence.cjs').SheetPersistence)(path.join(app.getPath('userData'),'camera-pages.json'),{legacyKind:'camera'});
 const sheetLoads=require('./sheet-load-transport.cjs').shared;
 const sheetReads=new(require('./sheet-read-requests.cjs').SheetReadRequests)({loads:sheetLoads});
-let coreQuitReady=false,coreQuitWaiting=null,coreQuitRetry=null,coreQuitRequestedAgain=false;
+let coreQuitReady=false,coreQuitWaiting=null,coreQuitRetry=null,coreQuitRequestedAgain=false;const quitPending=new Set();
 app.on('will-quit',event=>{
  if(coreQuitReady)return;event?.preventDefault?.();if(coreQuitWaiting){coreQuitRequestedAgain=true;coreQuitRetry?.();return;}
- const invoke=run=>Promise.resolve().then(run),settle=async runs=>{const results=await Promise.allSettled(runs.map(invoke)),errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);if(errors.length)throw new AggregateError(errors,'Core cleanup could not finish.');},retry=runs=>{void Promise.allSettled(runs.map(invoke));};
+ const invoke=run=>{const label=String(run).replace(/^\(\)=>/,'').slice(0,80);quitPending.add(label);return Promise.resolve().then(run).finally(()=>quitPending.delete(label));},settle=async runs=>{const results=await Promise.allSettled(runs.map(invoke)),errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);if(errors.length)throw new AggregateError(errors,'Core cleanup could not finish.');},retry=runs=>{void Promise.allSettled(runs.map(invoke));};
  coreQuitWaiting=Promise.resolve().then(async()=>{
   const producers=[()=>fileOperationRequests.dispose(),()=>features.dispose(),()=>notesIPC.stop(),()=>sheetReads.dispose(),()=>sheetLoads.dispose(),()=>imagePickerIPC.dispose(),()=>sheetUploads.dispose(),()=>cameraUploads.dispose(),()=>documentIO.dispose(),()=>pdfReferences.dispose()];coreQuitRetry=()=>retry(producers);await settle(producers);
   const noteAssets=[()=>notesIPC.dispose()];coreQuitRetry=()=>retry(noteAssets);await settle(noteAssets);
@@ -135,11 +139,12 @@ let cameraWrite = Promise.resolve();
 // Once no window is on screen, ask: Try Again runs Quit again, Quit Anyway ends now (files already saved are kept).
 // A cleanup step that never settles would hold Quit forever: after a minute it is reported like a failure.
 let quitSlowTimer=null;
-app.on('will-quit',()=>{if(coreQuitReady||quitSlowTimer)return;quitSlowTimer=setTimeout(()=>{quitSlowTimer=null;if(!coreQuitReady)app.emit('notemind-quit-failed','Quit',Error('Saving and closing has taken more than a minute.'));},60000);});
+app.on('will-quit',()=>{if(coreQuitReady||quitSlowTimer)return;quitSlowTimer=setTimeout(()=>{quitSlowTimer=null;if(!coreQuitReady)app.emit('notemind-quit-failed','Quit',Error('Saving and closing has taken more than a minute.'+(quitPending.size?' Still waiting for: '+[...quitPending].join(', ')+'.':'')));},60000);});
 let quitFailurePrompt=false;
 app.on('notemind-quit-failed',(label,error)=>{
  const detail=`${label}: ${String(error?.message||error).slice(0,2000)}`;
- void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),`${new Date().toISOString()} quit cleanup failed: ${detail}\n`).catch(()=>{});
+ // Written synchronously: the prompt below blocks the event loop, so an async write would never land.
+ try{appendFileSync(path.join(app.getPath('userData'),'startup.log'),`${new Date().toISOString()} quit cleanup failed: ${detail}\n`);}catch{}
  if(quitFailurePrompt||BrowserWindow.getAllWindows().some(window=>!window.isDestroyed()&&window.isVisible()))return;
  quitFailurePrompt=true;
  setImmediate(()=>{
