@@ -6,6 +6,8 @@ const syntax=require('./syntax-highlighter.cjs');
 const graphics=require('./graphic-blocks.cjs');
 function imageDimensions(bytes){try{const size=imageSize(bytes),rotated=size.orientation>=5&&size.orientation<=8,width=rotated?size.height:size.width,height=rotated?size.width:size.height;return Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0&&width<=1000000&&height<=1000000?{width,height}:null;}catch{return null;}}
 const md=new MarkdownIt({html:false,linkify:true,breaks:false,typographer:false,highlight:(text,language)=>syntax.highlight(text,language)});
+// markdown-it rejects file: destinations; NoteMind renders them as ordinary links (display only: clicks never open local files, see main's will-navigate guard). javascript:, vbscript: and data: stay rejected.
+const validateLink=md.validateLink.bind(md);md.validateLink=url=>/^file:/i.test(String(url).trim())||validateLink(url);
 // A page break is an explicit block marker in NoteMind's Markdown format.
 md.block.ruler.before('paragraph','notemind_page_break',(state,startLine,endLine,silent)=>{const start=state.bMarks[startLine]+state.tShift[startLine],end=state.eMarks[startLine];if(state.sCount[startLine]-state.blkIndent>3||!/^\\newpage[ \t]*$/.test(state.src.slice(start,end)))return false;if(silent)return true;const token=state.push('notemind_page_break','hr',0);token.block=true;token.map=[startLine,startLine+1];state.line=startLine+1;return true;});
 // Markdown tables use a safe, attribute-free line break for multiline entries.
