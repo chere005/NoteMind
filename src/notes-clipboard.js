@@ -23,11 +23,65 @@
   flight.tail=run.catch(()=>{});
   return run.finally(()=>{if(--flight.count===0&&flights.get(tab)===flight)flights.delete(tab);});
  }
+
+ // Copying a selection that holds pictures keeps them: the clipboard names a record of the selection's Markdown and assets,
+ // and pasting copies those assets into the target Notepad under fresh names.
+ const clipType='application/x-notemind-clip',clips=new Map();
+ const hasPicture=()=>!!window.NoteMindPicture?.selected?.();
+ function clipRange(){
+  const picture=window.NoteMindPicture?.selected?.();
+  if(picture){const range=document.createRange();range.selectNode(picture.closest('.graphics-pane')||picture);return range;}
+  const selection=getSelection();
+  if(!selection.rangeCount||selection.isCollapsed)return null;
+  const range=selection.getRangeAt(0);
+  return rich.contains(range.commonAncestorContainer)?range:null;
+ }
+ function copyPictures(event){
+  if(event.defaultPrevented||!visual||rich.contentEditable!=='true')return false;
+  const range=clipRange();if(!range)return false;
+  const holder=document.createElement('div');holder.appendChild(range.cloneContents());
+  const images=[...holder.querySelectorAll('img[data-asset]')].filter(image=>!image.closest('.attachment-card'));
+  if(!images.length)return false;
+  const names=[...new Set(images.map(image=>image.getAttribute('data-asset')))].filter(name=>Object.hasOwn(doc.assets,name));
+  if(!names.length)return false;
+  const sidecars=names.map(name=>name+'.json').filter(name=>Object.hasOwn(doc.assets,name)),all=[...names,...sidecars];
+  const panes={},widths={};
+  for(const name of names){const pane=doc.meta?.graphicsPanes?.[name],width=doc.meta?.imageWidths?.[name];if(pane)panes[name]={...pane};if(width)widths[name]=width;}
+  holder.querySelectorAll('[data-editor-control],button').forEach(node=>node.remove());
+  const markdown=NoteMindDocument.toMarkdown(holder.innerHTML).trim(),token=crypto.randomUUID();
+  clips.set(token,{markdown,assets:window.NoteMindDocumentSync?.copyAssets?window.NoteMindDocumentSync.copyAssets(doc.assets,all):Object.fromEntries(all.map(name=>[name,doc.assets[name]])),names,panes,widths});
+  while(clips.size>8)clips.delete(clips.keys().next().value);
+  const plain=markdown.replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\n{3,}/g,'\n\n').trim();
+  event.clipboardData.setData('text/plain',plain);
+  event.clipboardData.setData('text/html','<div data-notemind-clip="'+token+'">'+holder.innerHTML+'</div>');
+  event.clipboardData.setData(clipType,token);
+  event.preventDefault();
+  return true;
+ }
+ function insertClip(clip,target=window.NoteMindNotes.captureInsertion()){
+  const sync=window.NoteMindDocumentSync,assets={},graphics=[];let markdown=clip.markdown;
+  for(const name of clip.names){
+   const extension=/\.[^./]+$/.exec(name)?.[0]||'',stem=name.replace(/^.*\//,'').replace(/\.[^.]+$/,'').replace(/^\d+-\d+-/,'').replace(/[^a-zA-Z0-9._-]/g,'-')||'image';
+   const next='assets/'+Date.now()+'-'+(serial++)+'-'+stem+extension;
+   for(const suffix of ['','.json'])if(Object.hasOwn(clip.assets,name+suffix)){
+    const data=assets[next+suffix]=clip.assets[name+suffix],chunks=sync?.assetChunks?.(clip.assets,name+suffix);
+    if(chunks)sync.hint(assets,next+suffix,data,chunks);
+   }
+   for(const form of new Set([name,NoteMindDocument.md.normalizeLink(name)]))markdown=markdown.split('('+form+')').join('('+next+')');
+   if(clip.panes[name]||clip.widths[name])graphics.push({name:next,pane:clip.panes[name],width:clip.widths[name]});
+  }
+  const alone=!/\S/.test(markdown.replace(/!\[[^\]]*\]\([^)]*\)/g,''));
+  return window.NoteMindNotes.insertMarkdownFor(target,alone?'\n\n'+markdown+'\n\n':markdown,{assets,graphics,inline:!alone&&!/\n/.test(markdown)});
+ }
+ rich.addEventListener('copy',event=>{copyPictures(event);});
+ rich.addEventListener('cut',event=>{if(copyPictures(event))window.NoteMindImageGaps?.removeSelection?.();});
  const insertHtml=html=>{const markdown=markdownFromHtml(html);if(markdown)window.NoteMindWriting.insertMarkdown(markdown);return !!markdown;};
  // True when the clipboard was handled here; plain text and tables stay with the editor's own paste.
  function paste(event){
   const data=event.clipboardData,text=data.getData('text/plain'),html=data.getData('text/html'),images=[...data.files].filter(file=>types[file.type]);
   if(handled.has(event))return true;
+  const clip=clips.get(/data-notemind-clip="([\w-]+)"/.exec(html)?.[1]||data.getData(clipType));
+  if(clip){handled.add(event);try{insertClip(clip);}catch(error){say(error.message);}return true;}
   if(!text&&images.length){handled.add(event);queueImages(images).catch(error=>say(error.message));return true;}
   if(!text&&html)return insertHtml(html);
   return false;
@@ -57,7 +111,7 @@
   if(document.activeElement===rich&&rich.contentEditable==='true')selectAll();
   else window.notemind.editNative('selectAll').catch(error=>say(error.message));
  });
- const hasSelection=()=>visual?!getSelection().isCollapsed:source.selectionStart!==source.selectionEnd;
+ const hasSelection=()=>visual?!getSelection().isCollapsed||hasPicture():source.selectionStart!==source.selectionEnd;
  // The word under the pointer, when the spell checker does not know it.
  function misspelled(event){
   if(!visual||!window.notemind.spell)return null;

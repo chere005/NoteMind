@@ -101,3 +101,21 @@ test('large pasted pictures are stored through the compact encoder and take its 
  await tick();assert.equal(readers[0].blob,out);await finish(readers[0],'JPG');await finish(readers[1],'PNG');
  const names=Object.keys(h.a.doc.assets);assert.deepEqual(seen,['shot.png']);assert.match(names[0],/-shot\.jpg$/);assert.match(names[1],/-icon\.png$/);
 });
+test('copying a selection with pictures carries them, and pasting copies the assets into the other Notepad',()=>{
+ const h=fixture(),{createWindow}=require('@mixmark-io/domino'),page=createWindow('<div id=r><p>Intro <span class="graphics-pane" contenteditable="false"><img data-asset="assets/word 1.png" alt="Image"><button data-editor-control="graphics">Edit</button></span></p><p>Tail</p></div>').document;
+ const listeners={},clipboard={},holder=page.getElementById('r');
+ Object.assign(h.c,{document:page,DOMParser:page.defaultView.DOMParser,visual:true,rich:{contentEditable:'true',contains:()=>true,addEventListener:(type,fn)=>{listeners[type]=fn}},
+  getSelection:()=>({rangeCount:1,isCollapsed:false,getRangeAt:()=>({commonAncestorContainer:holder,cloneContents:()=>{const f=page.createDocumentFragment();for(const n of holder.childNodes)f.appendChild(n.cloneNode(true));return f}})})});
+ h.a.doc.assets['assets/word 1.png']='WORDBYTES';h.a.doc.meta={graphicsPanes:{'assets/word 1.png':{version:1}},imageWidths:{'assets/word 1.png':300}};
+ vm.runInContext(fs.readFileSync('src/notes-clipboard.js','utf8'),h.c);
+ let prevented=false;listeners.copy({defaultPrevented:false,preventDefault(){prevented=true},clipboardData:{setData:(type,value)=>{clipboard[type]=value}}});
+ assert.equal(prevented,true);assert.ok(!/Image/.test(clipboard['text/plain']),clipboard['text/plain']);assert.match(clipboard['text/plain'],/^Intro\s+Tail$/);
+ assert.match(clipboard['text/html'],/data-notemind-clip="[\w-]+"/);assert.ok(!/Edit/.test(clipboard['text/html']));
+ h.c.visual=false;h.c.activateTab(h.b);const target={tab:h.b,text:h.b.doc.text,start:0,end:0,range:null};h.c.window.NoteMindNotes.captureInsertion=()=>target;
+ const event={clipboardData:{getData:type=>clipboard[type]||'',files:[]}};
+ assert.equal(h.c.window.NoteMindClipboard.paste(event),true);
+ const names=Object.keys(h.b.doc.assets);assert.equal(names.length,1);assert.notEqual(names[0],'assets/word 1.png');assert.match(names[0],/^assets\/\d+-\d+-word-1\.png$/);
+ assert.equal(h.b.doc.assets[names[0]],'WORDBYTES');assert.ok(h.b.doc.text.includes('('+names[0]+')'),h.b.doc.text);assert.ok(!h.b.doc.text.includes('Image\n'));
+ assert.equal(JSON.stringify(h.b.doc.meta.graphicsPanes[names[0]]),'{"version":1}');assert.equal(h.b.doc.meta.imageWidths[names[0]],300);
+ assert.equal(h.a.doc.assets['assets/word 1.png'],'WORDBYTES');
+});
