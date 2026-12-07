@@ -407,7 +407,7 @@
     rowControls(button,item.name,()=>entryActions(item,isRoot));
     tree.append(button);
 
-    if (directory && expanded.has(item.path)) { addRow(depth+1,item.path);for (const child of orderItems(contents.get(item.path) || [])) row(child, depth + 1); }
+    if (directory && expanded.has(item.path)) { for (const child of orderItems(contents.get(item.path) || [])) row(child, depth + 1);addRow(depth+1,item.path); }
 
   }
 
