@@ -14,5 +14,19 @@
     const source = key(from); const change = path => { const normal = key(path); return normal === source || normal.startsWith(source + '/') ? to + path.slice(from.length) : path; };
     return Object.fromEntries(Object.entries(orders).map(([parent, paths]) => [change(parent), paths.map(change)]));
   }
-  return { sortItems, reorder, remap };
+  const within = (file, base) => { const f = key(file), b = key(base); return f === b || f.startsWith(b + '/'); };
+  // The first-level folder of a project's content folder that holds the file, or null for files directly in it or outside it.
+  function sectionFor(file, contentFolder) {
+    if (!file || !contentFolder) return null; const f = key(file), b = key(contentFolder);
+    if (!f.startsWith(b + '/')) return null; const first = f.slice(b.length + 1).split('/')[0];
+    if (!first || f.length === b.length + 1 + first.length) return null;
+    return file.replace(/\\/g, '/').slice(0, b.length + 1 + first.length).replace(/\//g, file.includes('\\') ? '\\' : '/');
+  }
+  // Folders of the project that a candidate folder would swallow whole (a strict ancestor of them, or equal to the project file's own folder).
+  function swallowed(candidate, folders, contentFolder) {
+    const c = key(candidate), list = folders.filter(f => key(f) !== c && within(f, candidate));
+    if (contentFolder && within(contentFolder, candidate) && !list.length) list.push(contentFolder);
+    return list;
+  }
+  return { sortItems, reorder, remap, sectionFor, swallowed };
 });

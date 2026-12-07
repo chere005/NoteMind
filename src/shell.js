@@ -282,7 +282,14 @@
     render();
   }
 
-  window.addEventListener('notemind-keep-file',e=>addWorkspaceFile(e.detail));
+  function adoptSavedSection(file){
+    const current=currentProject();if(!file||!current.file||current.readOnly||workspaceId==='default')return false;
+    const section=window.sidebarOrder.sectionFor(file,parentOf(current.file));
+    if(!section||roots.some(folder=>descendant(file,folder))||(current.excluded||[]).some(folder=>descendant(file,folder)))return false;
+    trackProject('Add Section to Project',()=>{roots.push(section);expanded.add(section);saveWorkspaces();});
+    read(section).then(render);return true;
+  }
+  window.addEventListener('notemind-keep-file',e=>{if(!adoptSavedSection(e.detail))addWorkspaceFile(e.detail);});
   const sectionFolder=()=>activePath&&roots.some(folder=>descendant(activePath,folder))&&!(currentProject().excluded||[]).some(folder=>descendant(activePath,folder))?parentOf(activePath):roots[0];
   function newNotepad(){const folder=sectionFolder();if(folder)window.dispatchEvent(new CustomEvent('notemind-new-in-folder',{detail:{folder}}));else byId('new').click();}
   async function newSection(folder=sectionFolder()){
@@ -498,7 +505,7 @@
 
     if (!window.notemind.chooseFolder) { byId('status').textContent = 'Folder browsing is unavailable.'; return; }
 
-    try { const path = await window.notemind.chooseFolder(); if (!path) return; trackProject('Add Folder to Project',()=>{if (!roots.some(root => samePath(root, path))) roots.push(path); expanded.add(path); saveWorkspaces();}); await read(path); render(); }
+    try { const path = await window.notemind.chooseFolder(); if (!path) return; { const swallowed = window.sidebarOrder.swallowed(path, roots, currentProject().file ? parentOf(currentProject().file) : null); if (swallowed.length && !confirm('“' + basename(path) + '” contains ' + (swallowed.length === 1 ? '“' + basename(swallowed[0]) + '”, which is already in this project' : swallowed.length + ' folders already in this project') + '. Adding it would list everything inside it. Add it anyway?')) return; } trackProject('Add Folder to Project',()=>{if (!roots.some(root => samePath(root, path))) roots.push(path); expanded.add(path); saveWorkspaces();}); await read(path); render(); }
 
     catch (error) { byId('status').textContent = `Could not open folder: ${error.message}`; }
 
