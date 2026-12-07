@@ -175,6 +175,23 @@
  function dialog(title,body,buttons=[]){const d=document.createElement('dialog');d.className='shell-dialog notes-dialog';const h=document.createElement('h2');h.textContent=title;d.append(h);if(typeof body==='string'){const div=document.createElement('div');div.className='notes-body';div.innerHTML=body;d.append(div)}else d.append(body);const status=document.createElement('p');status.className='notes-message';status.setAttribute('role','status');d.append(status);const actions=document.createElement('div');actions.className='dialog-actions';for(const item of [...buttons,{label:'Close',run:()=>d.close()}]){const b=document.createElement('button');b.textContent=item.label;b.title=item.title||(item.label==='Close'?'Close '+title:item.label);b.type='button';b.onclick=async()=>{b.disabled=true;try{await item.run(d);}catch(error){status.textContent=error.message;}finally{b.disabled=false;}};actions.append(b);}d.append(actions);d.addEventListener('close',()=>d.remove());document.body.append(d);d.showModal();return d;}
  function command(id){return document.dispatchEvent(new CustomEvent('notemind-command',{detail:id,bubbles:true,cancelable:true}));}
  async function openRecord(record){const found=tabs.find(t=>t.doc.id===record.id);if(found){activateTab(found);return;}await addTab(await api.resolve(record.id));}
+ // A Notepad deleted in one window must not leave a looping tab in another: clean tabs close, edited ones become plain drafts with a new identity.
+ async function detachDeletedTab(tab,{close=false}={}){
+  if(!tabs.includes(tab))return false;
+  if(close){removeTrashedTabs([tab]);await session();return true;}
+  clearTimeout(timer);
+  tab.doc={...tab.doc,id:crypto.randomUUID(),path:null,revision:null};delete tab.doc.recoveryId;
+  tab.ignoredExternalRevision=null;tab.saveError=null;tab.dirty=true;tab.editVersion=(tab.editVersion||0)+1;
+  if(tab===activeTab){doc=tab.doc;dirty=true;}
+  await persist(tab,false);await session();updateTitle();return true;
+ }
+ async function reconcileTrashed(){
+  const gone=await api.deletedPaths();if(!gone?.length)return false;
+  const affected=tabs.filter(t=>t.doc.path&&gone.some(file=>belongsTo(t.doc.path,file)));
+  if(!affected.length)return false;
+  return serial(async()=>{for(const tab of affected)await detachDeletedTab(tab,{close:!tab.dirty});return true;});
+ }
+ api.onChanged(()=>{reconcileTrashed().catch(()=>{});});
  const pendingTrash=new Set();
  async function trash(target,ask=true){
   const key=target.path||target.id;if(!key||pendingTrash.has(key))return false;
@@ -211,5 +228,5 @@
  window.addEventListener('camera-flush',e=>e.detail.promises.push(flush({requireDurable:e.detail.requireDurable===true})));
  window.addEventListener('notemind-command',e=>{if(e.detail==='quickNote'){$('new').click();rich.focus();}if(e.detail==='indexImages')action(indexCurrent);if(e.detail==='deleteNote'){const focused=window.NoteMindSidebar?.focusedDelete();if(focused)action(focused);else if(!activeTab.placeholder)action(()=>trash({path:doc.path,id:doc.id,title:doc.title}));}});
  api.onIndexProgress(value=>{const tab=activeTab;if(!tab||value.id!==tab.doc.id)return;const pending=[manualIndexes.get(tab),indexStates.get(tab)].filter(state=>state?.running&&state.inputs&&!state.controller.signal.aborted&&state.id===tab.doc.id);if(pending.length){const inputs=indexInputs(tab);if(pending.some(state=>sameIndexInputs(state.inputs,inputs)))$('status').textContent='Indexing image text…';}});
- window.NoteMindNotes={session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
+ window.NoteMindNotes={detachDeletedTab,reconcileTrashed,session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
 })();

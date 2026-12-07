@@ -427,7 +427,16 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
  if(!current.changed)return {action:'same',revision:current.revision};
  if(current.revision===null&&ignoredRevision===MISSING_FILE_REVISION)return {action:'keep',revision:MISSING_FILE_REVISION,ignored:true};
  if(ignoredRevision&&current.revision===ignoredRevision)return {action:'keep',revision:current.revision,ignored:true};
- const missing=current.revision===null,options={type:'warning',title:'File Changed Outside NoteMind',
+ const missing=current.revision===null;
+ let deletedItem=null;
+ if(missing&&typeof notesStore!=='undefined'){try{const key=keyPath(file);deletedItem=(await notesStore.deleted()).find(item=>item.kind!=='draft'&&item.path&&(keyPath(item.path)===key||key.startsWith(keyPath(item.path).replace(/[\\/]+$/,'')+'/')||key.startsWith(keyPath(item.path).replace(/[\\/]+$/,'')+path.sep)))||null;}catch{}}
+ if(deletedItem){
+  const asked={type:'warning',title:'Notepad Deleted',message:'This Notepad is in Recently Deleted.',detail:'Restore it, keep your current text as an unsaved draft you can Save As to a new file, or close this tab.',buttons:['Restore','Keep as Draft','Close Tab'],defaultId:0,cancelId:1,noLink:true};
+  const owner=parent&&!parent.isDestroyed?.()?parent:null,picked=owner?await dialog.showMessageBox(owner,asked):await dialog.showMessageBox(asked);
+  if(picked.response===0){await notesStore.restoreDeleted(deletedItem.id);try{notesIPC?.send();}catch{}return {action:'restored',revision:null};}
+  return {action:picked.response===2?'close':'detach',revision:null};
+ }
+ const options={type:'warning',title:'File Changed Outside NoteMind',
   message:missing?'This file is no longer available at this location.':'This file changed outside NoteMind.',
   detail:missing?'Your draft is safe. Use Save As to give it a new home, or keep it as an unsaved draft. Saving to the old location stays blocked until you choose Save As.':'Reload the newer file? Reloading saves a snapshot of your current draft first. If you keep editing this version, saving over the newer file is blocked; use Save As to keep both.',
   buttons:[missing?'Save As…':'Reload from Disk',missing?'Keep This Draft':'Keep This Version'],defaultId:0,cancelId:1,noLink:true};

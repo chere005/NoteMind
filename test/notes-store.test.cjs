@@ -165,3 +165,13 @@ test('writing and attachment markup round trips without editor decoration',()=>{
 test('Word export and import retain interactive tasks and highlighting',async()=>{
  const {exportWord,importWord}=require('../src/documents.cjs');const bytes=await exportWord({text:'- [ ] Open\n- [x] Done\n\n==A highlight==',assets:{}}),back=await importWord(bytes);assert.match(back.text,/\[ \]/);assert.match(back.text,/\[x\]/);assert.match(back.text,/==A highlight==/);
 });
+test('a tab detached from a deleted Notepad saves as a new file under a fresh identity while the old identity stays deleted',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-detach-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const store=new NotesStore(path.join(root,'store')),file=path.join(root,'one.wm');await fs.writeFile(file,'original');
+ const doc=await store.register({path:file,text:'Original',assets:{}}),item=await store.captureDeleted(file);await fs.unlink(file);await store.finishDeleted(item);
+ await assert.rejects(()=>store.draft({...doc,text:'edited',dirty:true}),/Recently Deleted/);
+ const fresh={...doc,id:'fresh-identity',path:null,revision:null};delete fresh.recoveryId;
+ const draft=await store.draft({...fresh,text:'edited',dirty:true});assert.equal(draft.id,'fresh-identity');
+ const target=path.join(root,'new.wm'),saved=await store.register({...fresh,path:target,text:'edited',assets:{}},{adoptDraft:true});assert.equal(saved.path,target);
+ assert.equal((await store.deleted()).length,1);
+});

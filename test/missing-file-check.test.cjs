@@ -9,15 +9,15 @@ const {createRequire}=require('node:module');
 const mainPath=require.resolve('../src/main.cjs');
 const source=require('node:fs').readFileSync(mainPath,'utf8');
 
-async function fixture(t,responses){
+async function fixture(t,responses,deleted=[]){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-missing-'));
  t.after(()=>fs.rm(root,{recursive:true,force:true}));
- const prompts=[],context={path,settleDocumentWrites:async()=>{},require:createRequire(mainPath),
+ const restored=[],prompts=[],context={path,keyPath:require('../src/path-key.cjs').keyPath,notesStore:{deleted:async()=>deleted,restoreDeleted:async id=>{restored.push(id);}},settleDocumentWrites:async()=>{},require:createRequire(mainPath),
   dialog:{showMessageBox:async(...args)=>{prompts.push(args.at(-1));return{response:responses.shift()??1};}}};
  vm.createContext(context);
  const start=source.indexOf('const MISSING_FILE_REVISION'),end=source.indexOf('async function openPath(');
  vm.runInContext(source.slice(start,end)+';this.check=checkExternalFile;',context);
- return{root,prompts,check:context.check};
+ return{root,restored,prompts,check:context.check};
 }
 
 test('a vanished file offers Save As and Keep This Draft, never a reload',async t=>{
@@ -47,4 +47,24 @@ test('when the file reappears with different content the normal changed prompt r
  assert.equal(next.action,'keep');assert.notEqual(next.ignored,true);
  assert.equal(f.prompts.length,2);
  assert.equal(f.prompts[1].message,'This file changed outside NoteMind.');
+});
+
+test('a file that sits in Recently Deleted offers Restore, Keep as Draft or Close Tab and never loops',async t=>{
+ const file=path.join(os.tmpdir(),'notemind-deleted-note','gone.md');
+ for(const [response,action]of[[0,'restored'],[1,'detach'],[2,'close']]){
+  const f=await fixture(t,[response],[{id:'del1',kind:'file',path:file}]);
+  require('../src/file-revision-cache.cjs').shared.clear();
+  const result=await f.check(file,'abc',null,null);
+  assert.equal(result.action,action);
+  assert.equal(f.prompts.length,1);
+  assert.equal(f.prompts[0].message,'This Notepad is in Recently Deleted.');
+  assert.equal(f.prompts[0].buttons.join('|'),'Restore|Keep as Draft|Close Tab');
+  assert.equal(f.restored.join(),response===0?'del1':'');
+ }
+});
+
+test('a file inside a deleted folder is recognised as deleted',async t=>{
+ const dir=path.join(os.tmpdir(),'notemind-deleted-folder'),f=await fixture(t,[1],[{id:'d2',kind:'file',path:dir}]);
+ require('../src/file-revision-cache.cjs').shared.clear();
+ assert.equal((await f.check(path.join(dir,'inner','a.md'),'abc',null,null)).action,'detach');
 });

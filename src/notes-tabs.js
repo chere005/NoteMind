@@ -76,6 +76,13 @@
     if(intent!==activationIntent||!tabs.includes(tab))return false;
     if(result.action==='reload'){
      if(!await window.NoteMindNotes?.reloadFromDisk?.(tab,tab.doc.path))return false;
+    }else if(result.action==='restored'){
+     tab.ignoredExternalRevision=null;
+    }else if(result.action==='detach'){
+     await window.NoteMindNotes?.detachDeletedTab?.(tab);
+    }else if(result.action==='close'){
+     await window.NoteMindNotes?.detachDeletedTab?.(tab,{close:true});
+     return false;
     }else if(result.action==='saveas'){
      tab.ignoredExternalRevision=result.revision;
      if(!await commit(tab,navigation))return false;
