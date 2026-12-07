@@ -701,7 +701,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  const key=keyPath(file);
  const write=async()=>{
   const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.txt','.py'].includes(ext))throw Error('Choose a .nm, .md, .txt, or .py file.');
-  if((doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
+  if(!saveAs&&(doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
   if(!['.nm','.wm','.md'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected;
   if(archive)expected=await require('./source-file-revision.cjs').sourceFileRevision(file);
