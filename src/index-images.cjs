@@ -33,7 +33,7 @@ function createIndexer({store,documentIO,send,storage=codec,tempRoot,maxPending=
    const options={id:'index-'+randomUUID(),language:'auto',priority:job.background?'background':'foreground',textOnly:true,signal};
    const value=pixels?await documentIO.reader.readPixels(pixels,{...options,takeOwnership:true,onPreempt:()=>job.controller.abort()}):await documentIO.reader.read(bytes,options);
    check(signal);row.text=value.text;job.byHash.set(row.hash,value.text);state.cached[row.name]={hash:row.hash,text:value.text,ocr:OCR_VERSION};job.cursor++;}
-  catch(error){if(signal.aborted)throw error;job.errors.push(row.name+': '+error.message);job.cursor++;}
+  catch(error){if(signal.aborted)throw error;if(!require('./busy-retry.cjs').isBusy(error))job.errors.push(row.name+': '+error.message);job.cursor++;}
   finally{await documentIO.reader.awaitStopped?.();discard(converted?.pixels?.data||converted?.bytes||converted?.data);converted=null;await phase?.afterOCR();}
  }
  async function releaseEngine(){clearTimeout(engineTimer);engineTimer=null;if(engineDrop)return engineDrop;const held=engine;if(!held)return;held.stopping=true;engine=null;let nativeStopped=false,leaseEnded=false;const drop=(async()=>{await documentIO.reader.retireIdle?.();await documentIO.reader.awaitStopped?.();nativeStopped=true;held.off();try{await held.working()}finally{try{await held.lease.release();leaseEnded=true;}finally{await storage.releaseRawAssets(held.owner)}}})();engineDrop=drop;try{await drop}catch(error){const backendEnded=Object.hasOwn(storage,'worker')&&(storage.epoch!==held.lease.epoch||!storage.worker&&!storage.stoppingWorker&&!storage.stopping);if(!nativeStopped||!leaseEnded&&!backendEnded)engine=held;throw error}finally{if(engineDrop===drop)engineDrop=null;}}

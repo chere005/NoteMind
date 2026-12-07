@@ -14,3 +14,7 @@ test('a parked search can be cancelled and the latest request per document wins'
  const c1=index(null,doc('C'),{background:true}),c2=index(null,doc('C'),{background:true});assert.deepEqual(await c1,{count:0,errors:[],deferred:true});
  await until(()=>reads.length===1);reads[0].resolve({text:'x'});await a;await until(()=>reads.length===2);reads[1].resolve({text:'y'});assert.equal((await c2).count,1);await index.dispose();
 });
+test('a transient raw-capacity busy while reading one image is not reported as an image-search error',async()=>{
+ const index=createIndexer({storage:{},activityMs:0,prepare:async doc=>({rows:Object.entries(doc.assets).map(([name,data])=>({name,hash:createHash('sha256').update(data).digest('hex'),source:{file:data},type:'image/png'})),cleanup:async()=>{}}),store:{ocrCache:async()=>({}),indexText:async()=>{}},documentIO:{convertImageFile:async()=>{throw Object.assign(Error('Archive raw asset capacity is busy. The current document remains open.'),{code:'ARCHIVE_RAW_BUSY'})},reader:{}},send(){}});
+ const result=await index(null,doc('A'),{background:true});assert.deepEqual(result.errors,[]);await index.dispose();
+});
