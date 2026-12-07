@@ -255,7 +255,8 @@
   catch(error){status.textContent='Could not load Recently Deleted. '+error.message;}
   return d;
  }
- rich.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(!a)return;const href=a.getAttribute('href');if(/^https?:|^mailto:/i.test(href)){e.preventDefault();action(()=>window.notemind.openExternal(href));}else if(doc.assets[href]&&!a.dataset.attachment){e.preventDefault();action(()=>window.NoteMindAttachments.preview(href));}});
+ const linkMessages={missing:'That file was not found.',['needs-save']:'Save this Notepad first to open links relative to it.',blocked:'That link type is not opened.',cancelled:''};
+ rich.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(!a||e.button!==0||a.dataset.attachment)return;const href=a.getAttribute('href'),force=e.metaKey||e.ctrlKey;if(!force&&(e.shiftKey||e.altKey||!getSelection().isCollapsed))return;if(doc.assets[href]){e.preventDefault();action(()=>window.NoteMindAttachments.preview(href));return;}if(/^notemind:|^#/i.test(href))return;e.preventDefault();action(async()=>{const result=await window.notemind.openLinkPath(href,doc.path||null);if(result?.status==='notepad')window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:result.path}));else if(result?.status==='failed')$('status').textContent='Could not open the link: '+result.message;else if(result&&linkMessages[result.status])$('status').textContent=linkMessages[result.status];});});
  rich.addEventListener('click',e=>{const a=e.target.closest('a[href^="notemind:"]');if(!a)return;e.preventDefault();action(()=>N.openRecord({id:a.getAttribute('href').slice(9)}));});
  window.addEventListener('notemind-command',e=>{const tasks={noteInfo:info,library,smartFolders,versions,recentlyDeleted:deleted,insertNoteLink:()=>library({link:true})};if(tasks[e.detail])action(tasks[e.detail]);});
  window.addEventListener('notes-details',e=>action(()=>info(e.detail)));

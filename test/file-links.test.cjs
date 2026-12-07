@@ -31,9 +31,12 @@ test('the committed browser bundle is rebuilt with the file: link rule',()=>{
  assert.ok(/validateLink=\w+=>\/\^file:\/i\.test/.test(fs.readFileSync(require.resolve('../src/document-renderer.js'),'utf8')));
 });
 
-test('clicking a link never launches a local file: navigation is blocked and external opens are limited to web and mail',()=>{
+test('clicking a link: navigation stays blocked, web opens externally, local paths go through the validated opener',()=>{
  const main=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8');
  assert.match(main,/will-navigate',\(event,url\)=>\{event\.preventDefault\(\);external\(url\);\}/);
  assert.match(main,/\['https:','http:','mailto:'\]\.includes\(new URL\(url\)\.protocol\)\)void shell\.openExternal/);
  assert.match(main,/open-external[^\n]*\['https:','http:','mailto:'\]/);
+ assert.ok(!/file:/.test(main.slice(main.indexOf('const external=url'),main.indexOf('const external=url')+200)),'the window itself never navigates to file:');
+ const lib=fs.readFileSync(require.resolve('../src/notes-library.js'),'utf8');
+ assert.match(lib,/window\.notemind\.openLinkPath\(href,doc\.path\|\|null\)/);
 });

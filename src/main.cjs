@@ -697,6 +697,9 @@ ipcMain.handle('reveal-path', (_, source) => shell.showItemInFolder(source));
 
 ipcMain.handle('open-external',(_,url)=>{if(typeof url!=='string'||!['https:','http:','mailto:'].includes(new URL(url).protocol))throw Error('Unsupported link.');return shell.openExternal(url);});
 
+const openLinkTarget=require('./link-target.cjs').createLinkOpener({fs,shell,confirm:async file=>(await dialog.showMessageBox(win&&!win.isDestroyed()?win:undefined,{type:'warning',buttons:['Cancel','Open'],defaultId:0,cancelId:0,message:'Open "'+path.basename(file)+'"?',detail:file+'\n\nThis can run a program. Only open it if you trust it.'})).response===1});
+ipcMain.handle('open-link-path',(_,href,baseFile)=>{if(typeof href!=='string')throw Error('Unsupported link.');return openLinkTarget(href,typeof baseFile==='string'?baseFile:null);});
+
 ipcMain.handle('copy-table', (_, data) => { if(typeof data?.text!=='string'||typeof data?.html!=='string'||data.html.length>5_000_000)throw Error('Invalid table clipboard data.'); return ClipboardItem ? clipboard.write([new ClipboardItem({'text/plain':data.text,'text/html':data.html})]) : clipboard.write({text:data.text,html:data.html}); });
 const drawingClipboard = require('./drawing-clipboard-native.cjs').drawingClipboard({clipboard, ClipboardItem, nativeImage});
 ipcMain.handle('copy-drawing', (_, value) => drawingClipboard.copy(value));
