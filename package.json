@@ -63,6 +63,12 @@
           "name": "NoteMind document",
           "description": "NoteMind document",
           "role": "Editor"
+        },
+        {
+          "ext": "nmpr",
+          "name": "NoteMind project",
+          "description": "NoteMind project",
+          "role": "Editor"
         }
       ]
     },
