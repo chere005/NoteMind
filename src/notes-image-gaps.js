@@ -479,12 +479,90 @@
       }
     }, true);
 
-    // Deleting in the unused paragraph would only merge it into a picture's paragraph and mark the note changed.
+    // Deleting in the unused paragraph would only merge it into a picture's paragraph: it removes the picture beside it instead.
     document.addEventListener('beforeinput', event => {
       if (!gap || !gap.isConnected || !/^delete/.test(event.inputType || '')) return;
       const selection = getSelection();
-      if (selection.isCollapsed && caretInside(gap) && isUnusedGap(gap)) event.preventDefault();
+      if (!selection.isCollapsed || !caretInside(gap) || !isUnusedGap(gap)) return;
+      event.preventDefault();
+      const direction = /Backward$/.test(event.inputType) ? -1 : /Forward$/.test(event.inputType) ? 1 : 0;
+      const image = direction && editable() ? gapPicture(direction) : null;
+      if (!image) return;
+      dropUnusedGap();
+      deletePicture(image, selection);
     }, true);
+
+    // The picture a deletion from the open gap takes: the one the gap sits beside in that direction.
+    function gapPicture(direction) {
+      if (gapJoin) return direction < 0 ? gapJoin.previous : gapJoin.next;
+      return edgePicture(neighbour(gap, direction), direction);
+    }
+
+    // The picture of an image block that faces a caret arriving from `direction` (-1: the block is before the caret).
+    function edgePicture(block, direction) {
+      if (!isImageBlock(block) || block.matches(GRAPHIC)) return null;
+      const pictures = picturesIn(block);
+      return (direction < 0 ? pictures[pictures.length - 1] : pictures[0]) || null;
+    }
+
+    // The picture directly before (direction < 0) or after the collapsed caret, with nothing but the block edge between.
+    function pictureBesideCaret(selection, direction) {
+      if (!selection.rangeCount || !selection.isCollapsed) return null;
+      const caret = selection.getRangeAt(0);
+      if (!editor.contains(caret.startContainer)) return null;
+      if (caret.startContainer === editor) {
+        let at = caret.startOffset + (direction < 0 ? -1 : 0);
+        while (editor.childNodes[at] && editor.childNodes[at].nodeType === 3 && !/\S/.test(editor.childNodes[at].data)) at += direction;
+        return edgePicture(editor.childNodes[at], direction);
+      }
+      const block = topLevel(caret.startContainer);
+      if (!block || block.nodeType !== 1 || block === gap) return null;
+      const side = document.createRange();
+      if (direction < 0) { side.setStart(block, 0); side.setEnd(caret.startContainer, caret.startOffset); }
+      else { side.setStart(caret.startContainer, caret.startOffset); side.setEnd(block, block.childNodes.length); }
+      const passed = side.cloneContents();
+      if (isImageBlock(block)) {
+        if (passed.textContent.replace(/[\s\u200b]/g, '')) return null;
+        const pictures = Array.from(passed.querySelectorAll('img[data-asset]'));
+        if (!pictures.length) return null;
+        const inside = picturesIn(block);
+        return direction < 0 ? inside[pictures.length - 1] : inside[inside.length - pictures.length];
+      }
+      if (passed.textContent.replace(/[\s\u200b]/g, '') || passed.querySelector('img,table,hr,input,button')) return null;
+      return edgePicture(neighbour(block, direction), direction);
+    }
+
+    function picturesInRange(range) {
+      return Array.from(editor.querySelectorAll('img[data-asset]')).filter(image => !image.closest('.attachment-card') && range.intersectsNode(image));
+    }
+
+    // Removes the selected text and every picture it touches, as one undo step.
+    function deleteRange(range) {
+      const pictures = picturesInRange(range);
+      if (!pictures.length) return false;
+      root.NoteMindHistory.transaction(() => {
+        root.NoteMindPicture?.clear();
+        document.execCommand('delete');
+        for (const image of pictures) {
+          if (!image.isConnected) continue;
+          const picture = pictureNode(image);
+          const block = topLevel(picture);
+          (block && isImageBlock(block) && block.querySelectorAll(PICTURE).length <= 1 ? block : picture).remove();
+        }
+        richChanged = true;
+        forgetAssets(new Set(pictures.map(image => image.dataset.asset)));
+        markDirty();
+      });
+      return true;
+    }
+
+    function forgetAssets(names) {
+      for (const name of names) {
+        const kept = root.NoteMindPruneReplacedAssets(NoteMindDocument.md, { ...doc, text: currentText() }, name);
+        for (const asset of kept.removed) delete doc.assets[asset];
+        doc.meta = kept.meta;
+      }
+    }
 
     function caretRect(selection) {
       const range = selection.getRangeAt(0);
@@ -548,21 +626,58 @@
         selection.removeAllRanges();
         selection.addRange(range);
         richChanged = true;
-        const kept = root.NoteMindPruneReplacedAssets(NoteMindDocument.md, { ...doc, text: currentText() }, name);
-        for (const asset of kept.removed) delete doc.assets[asset];
-        doc.meta = kept.meta;
+        forgetAssets(new Set([name]));
         markDirty();
       });
       return true;
     }
 
+    // Shift+Home and Shift+End from a picture reach only the edge of its own block, never past other blocks.
+    function extendFromPicture(event, picture, selection) {
+      const node = pictureNode(picture), block = topLevel(node);
+      if (!block) return false;
+      const start = document.createRange(), end = document.createRange();
+      start.selectNode(node);
+      end.selectNode(node);
+      event.preventDefault();
+      if (event.key === 'Home') selection.setBaseAndExtent(end.endContainer, end.endOffset, block, 0);
+      else selection.setBaseAndExtent(start.startContainer, start.startOffset, block, block.childNodes.length);
+      return true;
+    }
+
+    // The one picture a selection consists of, if it is exactly that: the shape that keyboard and click selection give.
+    function onlyPicture(selection) {
+      const picture = root.NoteMindPicture?.selected?.();
+      if (picture) return picture;
+      if (!selection.rangeCount || selection.isCollapsed) return null;
+      const pictures = picturesInRange(selection.getRangeAt(0));
+      if (pictures.length !== 1) return null;
+      const range = document.createRange();
+      range.selectNode(pictureNode(pictures[0]));
+      const chosen = selection.getRangeAt(0);
+      return !chosen.compareBoundaryPoints(Range.START_TO_START, range) && !chosen.compareBoundaryPoints(Range.END_TO_END, range) ? pictures[0] : null;
+    }
+
     editor.addEventListener('keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !editable()) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || !editable()) return;
+      if (event.shiftKey) {
+        if (event.key !== 'Home' && event.key !== 'End') return;
+        const selection = getSelection();
+        const only = onlyPicture(selection);
+        if (only) extendFromPicture(event, only, selection);
+        return;
+      }
       const selection = getSelection();
       const picture = root.NoteMindPicture?.selected?.();
-      if (picture && (event.key === 'Backspace' || event.key === 'Delete')) {
-        if (deletePicture(picture, selection)) event.preventDefault();
+      if (event.key === 'Backspace' || event.key === 'Delete') {
+        if (picture && deletePicture(picture, selection)) { event.preventDefault(); return; }
+        if (selection.rangeCount && !selection.isCollapsed) {
+          if (deleteRange(selection.getRangeAt(0))) event.preventDefault();
+          return;
+        }
+        const beside = pictureBesideCaret(selection, event.key === 'Backspace' ? -1 : 1);
+        if (beside && deletePicture(beside, selection)) event.preventDefault();
         return;
       }
       const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
@@ -598,12 +713,12 @@
         }
         if (image) {
           event.preventDefault();
-          root.NoteMindPicture.select(image);
           const range = document.createRange();
           range.selectNode(pictureNode(image));
           selection.removeAllRanges();
           selection.addRange(range);
           dropUnusedGap();
+          root.NoteMindPicture.select(image);
           return;
         }
       }
@@ -656,10 +771,19 @@
       event.preventDefault();
       open(boundaryPlace(nodes[index - 1], nodes[index] || tail), true);
     });
+
+    // Cut removes the selected picture, or the pictures inside the selected text, once the clipboard has them.
+    return () => {
+      if (!editable()) return false;
+      const selection = getSelection();
+      const picture = root.NoteMindPicture?.selected?.();
+      if (picture && deletePicture(picture, selection)) return true;
+      return selection.rangeCount && !selection.isCollapsed ? deleteRange(selection.getRangeAt(0)) : false;
+    };
   }
 
   const api = { REACH, findGap, findArrowGap, caretOnEdgeLine, isImageBlock, isSolidBlock, createGapParagraph, isUnusedGap };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NoteMindImageGaps = api;
-  if (typeof document !== 'undefined' && typeof rich !== 'undefined') install(rich);
+  if (typeof document !== 'undefined' && typeof rich !== 'undefined') api.removeSelection = install(rich);
 })(typeof window === 'undefined' ? globalThis : window);
