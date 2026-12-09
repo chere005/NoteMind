@@ -516,7 +516,7 @@ A writer MUST NOT write version 1. A version 1 file is opened as it is and conve
 3. **Folders.** Every `assets/` entry referenced as a picture, and every drawing preview, moves to `img/` under the same remaining path; its destinations in `document.md` (inline and reference definitions) are rewritten in whichever spelling they used. Everything else stays in `assets/`. On a name collision the moved file gets a new stable name.
 4. **Drawings.** For each picture with `.drawing`, or with an adjacent `<picture>.json` entry: read that entry (JSON `notemind-graphics` version 1, or binary `NMGFX2`); create `strokes/<new UUID>.sqlite` with `meta.kind = "pane"`, `meta.name`, and page 0 (`aspect`, `extent`, `paper`); write a decoded `backdrop` data URL as an `img/` entry; insert one `strokes` row per stroke in order (`order_index` = position, `tool` = 0, `format` = 2 when the stroke has pressures, else 1; points copied bit for bit; bounds computed). Replace `strokes=…` with `ink=<UUID>`; `docked`, `ink-only` and `width` carry over. A `strokes=` value that differs from the picture's name plus `.json` was never read in version 1 and is dropped. Delete the `.json` entry.
 5. **PDF ink.** For each link with `ink='{"version":1,"id":…,"sourceHash":…,"pages":{…}}'` (or, lacking the attribute, the same object under `meta.attachments[…].reference`): create `strokes/<ink-id>.sqlite` with `meta.kind = "pdf"`, `source_hash` and `page_count` from the PDF; the `ink-id` is the reference's `id` if it is a lowercase UUID not already used, else a new UUID. For each `pages[n].asset`, read the ink file, take `aspect` from its `paper.pdfReference` (not the sheet's own aspect, which is 1), verify that its `sourceHash` and `page` agree, and insert page `n` and its strokes as in step 4. Replace the attribute with `ink=<ink-id>`. `revision` and `generation` are dropped: they guarded an external ink store that no longer exists. Delete the ink entries.
-6. **Kinds.** A `drawing` archive (one picture plus `drawing.json`) converts by steps 3–4 and `drawing.json` is dropped. A `workspace` archive is not converted: as in version 1, opening it writes a `.wmpr` beside it and leaves the file untouched. A `recovery.json` entry belongs to local recovery and is not carried over.
+6. **Kinds.** A `drawing` archive (one picture plus `drawing.json`) converts by steps 3–4 and `drawing.json` is dropped. A `workspace` archive is not a note: it becomes a project container, a `.wmpr` written beside it (§8.2, "Migration"), and the file itself is left untouched. A `recovery.json` entry belongs to local recovery and is not carried over.
 7. **Extension.** A `.wm` is saved as a `.nm` beside it; the `.wm` is left in place.
 
 Conversion is one-way: a version 1 application refuses a version 2 file by its manifest version.
@@ -527,8 +527,15 @@ A document is never edited in place. This section is normative for an applicatio
 
 ### 7.1 Working folder
 
-1. On opening `X.nm` the application unpacks it into a working folder in its own local data directory, `<userData>/open/<manifest id>/` (with a numeric suffix when that name is taken by a working copy of a different file). The working folder MUST NOT be beside the document or anywhere inside the user's document folders.
-2. The working folder holds the version 2 layout exactly (`manifest.json`, `document.md`, `img/`, `assets/`, `strokes/`) plus `working.json` (§7.2) and a lock file. A version 1 file is converted (§6) while unpacking; the `.nm` itself is not touched until the first pack.
+1. On opening `X.nm` the application creates a working folder for it in its own local data directory, `<userData>/open/<manifest id>/` (with a numeric suffix when that name is taken by a working copy of a different file). The working folder MUST NOT be beside the document or anywhere inside the user's document folders.
+2. **Only what is open is unpacked.** The working folder uses the version 2 layout and holds `working.json` (§7.2), a lock file, and only the entries being edited:
+   * `document.md` (and `manifest.json`), unpacked when the document is opened;
+   * `strokes/<ink-id>.sqlite`, unpacked when that drawing is first opened for editing or its strokes are first needed. Showing a drawing uses its preview picture and unpacks nothing;
+   * a picture, backdrop or attachment only when it is new or replaced and not yet packed.
+
+   Existing `img/` and `assets/` entries MUST NOT be unpacked to be shown: they are read straight from the `.nm` through the central directory (a stored entry is a byte range at a known offset; a deflated one is inflated as a stream). Entries that are not in the working folder are **pass-through**: a pack copies their central-directory records unchanged and never reads their data. An append never moves existing entries, so offsets stay valid across appends; a compaction replaces the file, so the application MUST close its read handles before the rename and read the new central directory after it.
+
+   A version 1 file is the exception: it is converted (§6) into a complete working folder when it is opened for editing; the file itself is not touched until the first pack.
 3. Each stroke database is opened in WAL mode with `synchronous=FULL`; each committed stroke is one small transaction. `document.md` and other files are replaced by write-to-temporary-and-rename inside the folder.
 4. The lock file names the owning process. A second open of the same document on the same machine MUST join the owner or open read-only; it MUST NOT unpack a second working copy of the same file.
 
@@ -612,7 +619,7 @@ After a clean close (final pack succeeded, or there was nothing to pack) the wor
 | `changed` later than `packed`, or `packing` present | does not match `source` | Both changed. The application MUST ask, and MUST be able to keep both (open the `.nm`, save the working copy as a separate file). Neither is discarded silently |
 | unreadable (`working.json` missing or damaged) | any | Open the `.nm`; keep the folder aside for manual recovery rather than deleting it |
 
-On recovery SQLite replays each WAL by itself when the database is opened, so strokes committed up to the crash are present; a stroke database in the working folder that then fails §5.7 is handled as that section says, for that drawing only. A leftover working folder whose `.nm` no longer exists at `source.path` is offered as a recovered document at startup.
+On recovery SQLite replays each WAL by itself when the database is opened, so strokes committed up to the crash are present. Entries that were never unpacked are still in the `.nm` and need no recovery. A stroke database in the working folder that then fails §5.7 is handled as that section says, for that drawing only. A leftover working folder whose `.nm` no longer exists at `source.path` is offered as a recovered document at startup.
 
 ## 8. Related files outside the container
 
@@ -636,9 +643,103 @@ A plain Markdown document uses the dialect of §3–§4 unchanged and keeps its 
 * The limits of §2.5 apply to the corresponding files (without the archive-file limit). Import reads only local files inside the Markdown file's own directory, resolves real paths, and never downloads remote content.
 * Conversion from version 1 on first save: the original `.md` and its `notemind.json` go into version history first; files directly in `<name>.assets/` move into `img/` or `assets/` by the rule of §2.6 and their destinations are rewritten; `<picture>.json` stroke files and PDF ink files become stroke databases as in §6 steps 4–5 and are deleted; `notemind.json` is rewritten to the four members above. A version 1 `notemind.json` without `"markdownMetadata": 1` means the front matter is read but a `{…}` after a picture or link is text, and its metadata comes from that file.
 
-### 8.2 Project file, `.wmpr` (unchanged)
+### 8.2 Project file, `.wmpr` (container, version 3)
 
-UTF-8 JSON with the keys `excluded`, `files`, `folders` and `version` (2), printed with sorted keys, two-space indent and `"key" : value`. Paths are relative to the project file's folder when at or under it, absolute otherwise; a path from another kind of machine is kept exactly as written. Unknown keys are kept. A version above 2 opens read-only and is never written. A project links to files; it does not contain them.
+A project is one file: a ZIP container holding all of its notes and other files. It is built from the same parts as a `.nm` (the ZIP rules of §2.1, appended generations of §2.7, the working copy and packing of §7), so a save costs what changed in the notes that changed, whatever the size of the project. Versions 1 and 2 of `.wmpr` were a JSON list of links to files elsewhere; they are read and converted (see "Migration").
+
+**Telling the two apart.** A file whose first four bytes are `50 4B 03 04` is a container. A file whose first non-whitespace byte (after an optional byte order mark) is `{` is a version 1 or 2 JSON project. Anything else is not a project.
+
+**Layout: flattened, not nested.** Each note's entries sit under the note's own prefix, exactly as they would sit in its `.nm`:
+
+```abnf
+project-entry = "project.json" / note-entry / file-entry
+note-entry    = "notes/" note-id "/" ("manifest.json" / "document.md" / stroke-name / folder-name)   ; §2.1
+file-entry    = "files/" file-id "/" segment
+note-id       = uuid          ; lowercase UUID v4, equal to the "id" in that note's manifest.json
+file-id       = uuid
+```
+
+| Entry | Contents |
+| --- | --- |
+| `project.json` | The project's identity and its tree: order, groups, names, hidden items |
+| `notes/<note-id>/…` | One note: `manifest.json`, `document.md`, `img/…`, `assets/…`, `strokes/<ink-id>.sqlite`, each exactly as §2–§5 define it |
+| `files/<file-id>/<name>` | Any other file of the project (`.py`, `.txt`, a PDF, …), one file per id |
+
+A `.nm` nested inside the ZIP was rejected: changing one stroke would mean appending a whole new copy of that note, and the note's own append structure would be unreachable from the outer directory. Flattened, the project's one central directory addresses every picture and every stroke database of every note directly, so §2.7 and §7.3 work unchanged on the project as a whole. Prefixes are ids, not names, so renaming or moving a note or file changes only `project.json` (a ZIP entry cannot be renamed without rewriting it). Inside a note, destinations in `document.md` stay relative to the note's prefix (`img/x.png`, `assets/report.pdf`) and `ink=<ink-id>` names `notes/<note-id>/strokes/<ink-id>.sqlite`; a note's text is byte-identical inside and outside a project.
+
+All of §2.1 applies with `project-entry` as the name grammar (each name at most 255 bytes). §2.7 applies with `project.json` as the entry a valid central directory must list. Compression per §2.1(2); a `files/` entry follows the rule for `assets/`. The central directory SHOULD list `project.json` first.
+
+**`project.json`.** UTF-8 JSON, deflated, at most 4 MiB. Unknown members, at every level, MUST be preserved.
+
+```json
+{
+  "format": "notemind-project", "version": 3,
+  "id": "0b6f2a1e-52c4-4c0a-9b1d-7e3f8a9c2d10", "created": "2026-12-08T09:30:00.000Z",
+  "items": [
+    { "note": "3f2c9a7e-0d1b-4f5e-9c3a-6b2d8e1f4a70", "name": "Meeting notes" },
+    { "group": "Research", "collapsed": false, "items": [
+      { "file": "5b0e7c1a-9d2f-4a37-8c55-0a1b2c3d4e5f/analysis.py", "name": "analysis.py" },
+      { "note": "7c1f0b52-6e0a-4d6c-9a8e-2f4f8f1d3b10", "name": "Findings", "hidden": true }
+    ] }
+  ],
+  "external": []
+}
+```
+
+| Member | Rule |
+| --- | --- |
+| `format`, `version` | `"notemind-project"`, `3`. A reader MUST open a higher version read-only and never write it |
+| `id`, `created` | As §2.3. The project's name is the file's own name; no member holds it |
+| `items` | The tree, in display order. An item is exactly one of: `note` (a `note-id`), `file` (the part of a `file-entry` after `files/`), `group` (a name, with its own `items`) |
+| `name` | On a note or file: the name shown in the sidebar (what the file name was). Renaming changes only this |
+| `hidden` | Optional, on any item: not shown in the sidebar (what `excluded` and hidden sections were) |
+| `collapsed` | Optional, on a group: folded in the sidebar |
+| `external` | Optional: paths a converted project linked to but did not take in (see "Migration"). Shown as not included; never read for content |
+
+The tree and the entries are reconciled on read, so neither can strand the other: a note or file present in the central directory but named by no item is shown at the end of the root (a writer adds the item at its next pack); an item naming a note or file with no entries is shown as missing and is preserved. Each note and each file appears in at most one item. Deleting a note removes its item and drops its entries from the next central directory.
+
+**Limits.** No ZIP64, so the ZIP format itself allows at most 65,535 entries and offsets below 4 GiB. Within that:
+
+| Limit | Value |
+| --- | --- |
+| Live entries | 65,535 |
+| One note | The limits of §2.5 and §5.5, applied to that note's entries (199 MiB, 9,999 entries) |
+| One `files/` entry | 50 MiB |
+| Sum of uncompressed sizes of live entries | 1.5 GiB |
+| Project file, including dead space | 3 GiB |
+
+The file limit is twice the content limit, as in §2.5, and leaves a quarter of the 4 GiB offset range as margin for one pack. A project that outgrows these is split into two projects; ZIP64 was not adopted because it would change the end-record format that §2.7's recovery scan validates, for a size few projects reach. One cost grows with the project rather than with the change: every append writes a complete central directory, about 46 bytes plus the name per live entry (roughly 120 bytes in a project). A 1,000-note project with 10,000 entries therefore adds about 1.2 MiB per pack. That is acceptable at the pack rate of §7.3 and is reclaimed by compaction.
+
+**Working copy: lazy.** §7 applies to the project file as a whole, with these differences:
+
+1. **Opening a project unpacks nothing.** The application reads the authoritative central directory and `project.json` straight from the container and builds the sidebar from `project.json` alone. `project.json` is written to the working folder only when it changes.
+2. **The working copy holds only the notes and files that are open now.** Opening a note creates `<userData>/open/<project id>/notes/<note-id>/` and unpacks into it exactly what §7.1(2) allows for a `.nm`: its `document.md`, and a stroke database only when that drawing is opened; pictures and attachments are read from the container by offset. Opening a file unpacks it to `…/files/<file-id>/`. `working.json` (§7.2) stamps the `.wmpr` and lists the prefixes that are unpacked.
+3. Entries that are not unpacked are **pass-through** (§7.1). Listings, names, titles, previews and search MUST come from the central directory and from reading the needed small entries directly out of the container (see "Search and indexing"); they MUST NOT unpack a note.
+4. One pack covers the whole project: the change set (§7.3 step 2) is computed only over unpacked prefixes and `project.json`, all changed entries of all changed notes are appended, and one new central directory and end record are written. The append order, flush points, `packing` record, crash behaviour and stamp check are those of §7.3.
+5. Compaction is §7.3's, with the limits above. Because a full rewrite of a large project is long, an application SHOULD run a compaction that is due only because of the 50 % rule when the project is idle or closing, in the background, copying pass-through entries as raw bytes without decompressing them. A compaction required by the file limit MUST run before the append that would pass it.
+6. One process owns an open project (the lock of §7.1); a second window joins the owner.
+7. **Closing a note or file packs its changes and removes its working folder at once**, not at project close: the close triggers a pack (§7.3) if that prefix has unpacked changes, and when the pack has succeeded the prefix's folder is deleted and it becomes pass-through again. If the pack fails, the folder stays and the failure is reported. Closing the project packs whatever is still open and removes the whole working folder (§7.4). Recovery is per project and covers the notes that were open at the crash.
+
+**Search and indexing.** Titles, previews, the id-to-note map and the full-text index are an application-side cache, never stored in the container: a stored index would be rewritten by every edit and would make every save touch a shared entry. The cache is keyed by project `id`, entry name, and the entry's CRC-32 and size from the central directory, so a reader knows which notes changed without reading any of them, and indexes a changed note by inflating only its `document.md`.
+
+**Links.** `notemind:<id>` (§4.7) resolves first to `notes/<id>/` in the same project (a lookup in the central directory), then among the library and recently opened files.
+
+**Notes in and out.** These are byte copies of entries: the stored or deflated data is copied as it is, with its CRC-32, and only the local headers and names are rewritten. Nothing is recompressed.
+
+* **Export note as `.nm`**: a single-generation `.nm` (§2) is written from the entries under `notes/<note-id>/`, with the prefix removed. The note keeps its id; the duplicate-id rule of §2.3 applies to the two copies from then on.
+* **Import `.nm` into project** (also by dragging one in): the `.nm`'s live entries are appended under `notes/<id>/` and an item is added, in one pack. A version 1 file is converted first (§6). A note id that is not a lowercase UUID, or that already exists in the project, is replaced by a new UUID; `manifest.json` is then the one entry written fresh.
+* **Importing several notes at once** (a folder, or another project): ids are assigned as above, and every `notemind:` link inside the imported set that pointed at a replaced id is rewritten to the new id in the same pack. Links from notes already in the project are not changed: they keep pointing at the note that already had the id.
+* **Files**: any other file is appended under a new `files/<file-id>/` with its own name as the last segment. Export writes it back out under its item's `name`. A file is edited through the working copy like a note's `document.md`.
+
+**Migration.** A version 1 or 2 JSON `.wmpr`, and a version 1 workspace `.wm` (§6 step 6), open as they are and are converted on the first save; the conversion is a full rewrite. Before it, the original JSON file (or the `.wm`) MUST go into version history. A workspace `.wm` is not replaced: the new `.wmpr` is written beside it.
+
+1. Every linked file and every file under a linked folder, except those `excluded`, is **copied** in; the originals are left where they are, untouched, and are no longer part of the project. The application MUST tell the user this once, at conversion.
+2. A `.nm` or `.wm` note becomes `notes/<id>/` (converted per §6 if version 1). A Markdown document (`.md`, with its `<name>.assets/` folder if any, §8.1) also becomes a note: its text becomes `document.md` with destinations into the companion folder rewritten to the note's own `img/…` and `assets/…`, and its stroke databases move to `strokes/`. Every other file goes to `files/`.
+3. Folders become groups; the sidebar order, folded state and hidden sections the application held for the project become the order of `items`, `collapsed` and `hidden`. Duplicate note ids are resolved as for importing several notes.
+4. Files inside the project file's own folder and files outside it are treated alike. Before copying, the application totals what would be taken in. If that exceeds the limits above it MUST NOT convert as it stands; if it exceeds 500 MiB or 5,000 files it MUST ask first. In both cases the user chooses which links to take in; each link left out is recorded in `external` as it was written, so nothing is silently forgotten.
+5. A JSON project whose `version` is above 2 is not converted and stays read-only.
+
+A version 2 application reading a container fails cleanly with "not a project", since the file is not JSON.
 
 ### 8.3 Local stores *(informative)*
 
@@ -663,7 +764,7 @@ Version history and Recently Deleted are application state, not part of a docume
 5. Never place stroke data in `document.md`, and never write version 1 attributes (`strokes=`, JSON `ink=`), sidecar stroke files, or any sync or cloud identifier.
 6. Keep `id` and `created` across saves (except the duplicate-id rule, §2.3), and change a file only by full rewrite or by append in the order of §7.3.
 
-**A conforming editor** (an application that opens documents for editing) MUST additionally follow §7 for `.nm` files and §8.1 for Markdown documents, and put a version 1 original into version history before converting it (§6).
+**A conforming editor** (an application that opens documents for editing) MUST additionally follow §7 for `.nm` files, §8.1 for Markdown documents and §8.2 for projects, and put a version 1 original into version history before converting it (§6).
 
 **A writer SHOULD** order the central directory per §2.1(5) and regenerate a drawing's preview whenever its strokes change. **A writer MAY** remove unused entries and orphans on an explicit cleanup.
 
@@ -681,6 +782,7 @@ A plain Markdown reader is not a conforming reader; the "degradation" notes in �
 | Manifest | The four-field `manifest.json` stays (§2.3) |
 | Duplicate ids | When two files share an id, the copy seen later is given a new id at its next pack (§2.3) |
 | Version 1 files | `.nm` v1, `.wm` and manifest-less drafts open as they are and are converted in place on first save; the version 1 original goes into version history first (§6) |
+| Projects | A `.wmpr` is one ZIP container holding all of the project's notes and files, flattened under `notes/<note-id>/` and `files/<file-id>/`, with `project.json` for the tree; same append saves and lazy working copy as a `.nm`. Linking-JSON projects and workspace `.wm` files are converted on first save, originals into version history (§8.2) |
 | Markdown documents | Same layout inside `<name>.assets/`, with `strokes/<ink-id>.sqlite`; edited through the working copy, each database written back by atomic rename (§8.1) |
 | Point precision | Exact binary64 only; no compact format (§5.4) |
 | Backdrops | `img/` entries referenced from `pages.backdrop` (§5.3) |
