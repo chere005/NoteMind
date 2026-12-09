@@ -13,7 +13,9 @@ test('queued edits can follow the same window but never cross a competing disk r
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-workspace-lineage-')));
  t.after(()=>fs.rm(root,{recursive:true,force:true}));
  const service=require('../src/projects.cjs')(root,path.join(root,'Workspaces')),file=path.join(root,'Project.nmpr');
- const original=await service.create(file),own={owner:1},competing={owner:2};
+ // The lineage rules belong to a linking (JSON) project; a new project is a container, which the registry never writes.
+ const workspaces=require('../src/workspaces.cjs'),original={id:workspaces.idFor(file),name:'Project',folders:[],files:[],excluded:[],file},own={owner:1},competing={owner:2};
+ await workspaces.save(file,original,{expectedRevision:null});await service.registry.put(original);
  const first=path.join(root,'First'),second=path.join(root,'Second');
  await Promise.all([
   service.registry.put({...original,folders:[first]},false,own),

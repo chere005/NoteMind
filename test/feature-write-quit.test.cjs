@@ -1,4 +1,5 @@
 const{test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),raw=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm'),{EventEmitter}=require('node:events');
+const linking=require('./helpers/linking-project.cjs');
 const source=raw.readFileSync(require.resolve('../src/features.cjs'),'utf8'),main=raw.readFileSync(require.resolve('../src/main.cjs'),'utf8'),tick=()=>new Promise(setImmediate),gate=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
 async function until(check){for(let n=0;n<200;n++){if(check())return;await new Promise(resolve=>setTimeout(resolve,1))}assert.fail('Expected accepted guarded write')}
 async function fixture(t,{core=true,projects=false}={}){
@@ -34,7 +35,7 @@ test('shutdown joins every already accepted per-key preference tail, including o
 });
 
 test('actual accepted workspace registry checkpoint remains owned before Core final quit',async t=>{
- const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await h.projectService.create(file),rename=fs.rename;let writing=false;t.mock.method(fs,'rename',async(from,to,...args)=>{if(to===file){writing=true;await h.writes.promise;}return rename(from,to,...args)});const saving=h.handlers.get('workspace-put')({}, {...project,files:[path.join(h.root,'New note.nm')]});await until(()=>writing);h.app.quit();await tick();await tick();assert.deepEqual(h.archive,[],'Accepted project checkpoint must finish before final quit');h.writes.resolve();await saving;await tick();assert.equal(h.quits.at(-1),false);assert.deepEqual((await require('../src/workspaces.cjs').readProject(file)).files,[path.join(h.root,'New note.nm')]);
+ const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await linking(h.projectService,file),rename=fs.rename;let writing=false;t.mock.method(fs,'rename',async(from,to,...args)=>{if(to===file){writing=true;await h.writes.promise;}return rename(from,to,...args)});const saving=h.handlers.get('workspace-put')({}, {...project,files:[path.join(h.root,'New note.nm')]});await until(()=>writing);h.app.quit();await tick();await tick();assert.deepEqual(h.archive,[],'Accepted project checkpoint must finish before final quit');h.writes.resolve();await saving;await tick();assert.equal(h.quits.at(-1),false);assert.deepEqual((await require('../src/workspaces.cjs').readProject(file)).files,[path.join(h.root,'New note.nm')]);
 });
 
 async function holdProjectCheckpoint(t,h,channel,args,checkpoint){
@@ -43,6 +44,12 @@ async function holdProjectCheckpoint(t,h,channel,args,checkpoint){
   destinations.push(to);
   if(to===checkpoint){waiting=true;await h.writes.promise;}
   return rename(from,to,...rest);
+ });
+ // A new project (section 8.2 container) is published with link(), never overwriting: the same checkpoint.
+ const link=fs.link;
+ t.mock.method(fs,'link',async(from,to,...rest)=>{
+  if(to===checkpoint){waiting=true;await h.writes.promise;}
+  return link(from,to,...rest);
  });
  const invocation=h.handlers.get(channel)({},...args);
  try{
@@ -57,14 +64,14 @@ async function holdProjectCheckpoint(t,h,channel,args,checkpoint){
 }
 
 for(const channel of['workspace-save','workspace-new'])test('accepted '+channel+' keeps the new project publication owned through final quit',async t=>{
- const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await h.projectService.create(file);
+ const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await linking(h.projectService,file);
  const target=path.join(h.root,'image.svg.nmpr'),args=channel==='workspace-save'?[project]:[];
  const {result}=await holdProjectCheckpoint(t,h,channel,args,target);
  assert.equal(result.file,target);assert.ok(await fs.stat(target));
 });
 
 test('accepted workspace rename keeps its registry publication owned through final quit',async t=>{
- const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await h.projectService.create(file);
+ const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await linking(h.projectService,file);
  const source=await fs.readFile(file,'utf8'),target=path.join(h.root,'Renamed.nmpr');
  const registry=path.join(h.projectService.root,'index.json');
  const {result,destinations}=await holdProjectCheckpoint(t,h,'workspace-rename',[project,'Renamed'],registry);
@@ -76,7 +83,7 @@ test('accepted workspace rename keeps its registry publication owned through fin
 
 for(const channel of['workspace-open-path','workspace-open','workspace-window'])for(const changed of[false,true])test('accepted '+channel+' retains '+(changed?'a registry refresh':'the unchanged project’s launch metadata')+' through final quit',async t=>{
  const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr');
- await h.projectService.create(file);
+ await linking(h.projectService,file);
  const project=await h.projectService.open(file),registry=path.join(h.projectService.root,'index.json');
  const folder=path.join(h.root,'Changed outside NoteMind');
  if(changed)await fs.writeFile(file,require('../src/projectfile.cjs').write({...project,folders:[folder]}));
@@ -99,7 +106,7 @@ test('accepted Python interpreter selection retains its actual preference file b
  const h=await fixture(t),saving=h.handlers.get('python-select')({});await until(h.writing);h.app.quit();await tick();await tick();assert.deepEqual(h.archive,[],'Accepted interpreter preference must finish before final quit');h.writes.resolve();await saving;await tick();assert.equal(h.quits.at(-1),false);assert.deepEqual(JSON.parse(await fs.readFile(path.join(h.root,'python.json'),'utf8')),{executable:path.join(h.root,'Project.nmpr')});
 });
 test('accepted queued project checkpoints remain joined after an earlier caller write fails',async t=>{
- const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await h.projectService.create(file),first=gate(),second=gate(),rename=fs.rename;let writes=0;t.mock.method(fs,'rename',async(from,to,...args)=>{if(to===file){const index=writes++;await(index===0?first:second).promise;}return rename(from,to,...args)});const saving=h.handlers.get('workspace-put')({}, {...project,files:[path.join(h.root,'First.nm')]}),failed=assert.rejects(saving,/project write failed/),latest=h.handlers.get('workspace-put')({}, {...project,files:[path.join(h.root,'Newest.nm')]});await until(()=>writes===1);h.app.quit();first.reject(Error('project write failed'));await failed;await until(()=>writes===2);assert.deepEqual(h.archive,[]);second.resolve();await latest;await tick();assert.equal(h.quits.at(-1),false);assert.equal(writes,2);assert.deepEqual((await require('../src/workspaces.cjs').readProject(file)).files,[path.join(h.root,'Newest.nm')]);
+ const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await linking(h.projectService,file),first=gate(),second=gate(),rename=fs.rename;let writes=0;t.mock.method(fs,'rename',async(from,to,...args)=>{if(to===file){const index=writes++;await(index===0?first:second).promise;}return rename(from,to,...args)});const saving=h.handlers.get('workspace-put')({}, {...project,files:[path.join(h.root,'First.nm')]}),failed=assert.rejects(saving,/project write failed/),latest=h.handlers.get('workspace-put')({}, {...project,files:[path.join(h.root,'Newest.nm')]});await until(()=>writes===1);h.app.quit();first.reject(Error('project write failed'));await failed;await until(()=>writes===2);assert.deepEqual(h.archive,[]);second.resolve();await latest;await tick();assert.equal(h.quits.at(-1),false);assert.equal(writes,2);assert.deepEqual((await require('../src/workspaces.cjs').readProject(file)).files,[path.join(h.root,'Newest.nm')]);
 });
 test('every feature mutation registration rejects later admission after its shared service closes',async t=>{
  const h=await fixture(t);await h.features.dispose();for(const channel of['save-pane','export-image','preference-set','workspace-put','workspace-save','workspace-new','workspace-rename','workspace-open-path','workspace-open','workspace-window','workspace-list','workspace-seed','workspace-reload','python-select'])await assert.rejects(h.handlers.get(channel)({}),/closing/,channel);

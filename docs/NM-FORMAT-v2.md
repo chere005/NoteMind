@@ -452,7 +452,7 @@ A `.nm` or a project note is a NoteMind document (§3 + §4). A standalone `.md`
 7. A Markdown file taken into a project becomes a note by rule 6 (§8.2).
 8. The size limit is that of `document.md` (§2.5).
 
-### 8.2 Project, `.nmpr` (container, version 3; planned, not yet written: today a project is the JSON version 2 file in FORMAT.md)
+### 8.2 Project, `.nmpr` (container, version 3)
 
 A project is one ZIP holding its notes and files. First bytes `50 4B 03 04`: container. First non-whitespace byte (after an optional BOM) `{`: a version 1–2 JSON project (see Migration). Otherwise not a project.
 
