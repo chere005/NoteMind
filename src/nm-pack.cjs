@@ -129,6 +129,8 @@ async function pack(options){
     const inArchive=live.get(name),remembered=known[name];
     const sure=inArchive&&item.size>=262144&&!dirty.has(name)&&remembered&&remembered.size===item.size&&remembered.mtimeMs===item.mtimeMs&&remembered.crc===inArchive.crc&&inArchive.size===item.size;
     if(sure){current.set(name,{unchanged:true,entry:inArchive,item});continue;}
+    // A target that will be rewritten whole (not a current archive yet) streams its entries: nothing is held in memory.
+    if(!isV2&&profile==='project'&&!/(^|\/)strokes\/[^/]+$/.test(name)){const crc=await crcOfFile(item.file);changed.set(name,{lazyFile:item.file,crc,size:item.size});current.set(name,{changed:true,item});continue;}
     let file=item.file;
     if(/(^|\/)strokes\/[^/]+$/.test(name)){const snap=await snapshot(name,tempRoot);if(snap)file=snap;}
     const data=await fsp.readFile(file),crc=zip.crc32(data);
@@ -139,7 +141,7 @@ async function pack(options){
   // Entries copied from another archive as raw bytes (section 8.2, notes in and out): compressed data and CRC-32 are reused.
   for(const [name,value] of raw){
    if(!zip.nameAllowed(name,{project:true})&&!zip.nameAllowed(name))throw Error('Invalid entry name: '+name);
-   changed.set(name,{raw:await value.read(),method:value.method,crc:value.crc,csize:value.csize,size:value.size});current.set(name,{changed:true,item:null});
+   changed.set(name,{read:value.read,method:value.method,crc:value.crc,csize:value.csize,size:value.size});current.set(name,{changed:true,item:null});
   }
   // An entry that is in the archive but not unpacked is kept as is; only an explicit deletion removes it.
   const removed=[...live.keys()].filter(name=>!folderEntries.has(name)&&removedNames.has(name));
@@ -152,7 +154,7 @@ async function pack(options){
   }
   // 3. Append or compact.
   let mode='compact',plan=null;
-  if(isV2&&!forceCompact&&!overwrite&&!archive.scanned&&fileLength===archive.validEnd&&firstAtZero(archive)){
+  if(isV2&&!forceCompact&&!overwrite&&!archive.scanned&&fileLength===archive.validEnd&&(profile==='project'?await startsAtZero(target):firstAtZero(archive))){
    plan=planAppend(archive,changed,current,removed,fileLength);
    if(plan.dead<=0.5*plan.length&&plan.length<=(profile==='project'?zip.PROJECT_LIMITS.file:zip.LIMITS.file))mode='append';
   }
@@ -167,13 +169,20 @@ async function pack(options){
   return {mode,changed:[...changed.keys()],removed,stamp};
  }finally{if(archive)await archive.close().catch(()=>{});}
 }
+// A project's first entry (project.json) moves at every change, so its archive starts at offset 0 with whatever local header is there.
+async function startsAtZero(file){const handle=await fsp.open(file,'r');try{const head=Buffer.alloc(4);await handle.read(head,0,4,0);return head.readUInt32LE(0)===0x04034b50;}finally{await handle.close();}}
 const firstAtZero=archive=>archive.entries.length===0||Math.min(...archive.entries.map(entry=>entry.offset))===0;
+async function crcOfFile(file){
+ const handle=await fsp.open(file,'r'),buffer=Buffer.allocUnsafe(1024*1024);let crc=0;
+ try{for(;;){const {bytesRead}=await handle.read(buffer,0,buffer.length,null);if(!bytesRead)break;crc=zip.crc32(buffer.subarray(0,bytesRead),crc);}}finally{await handle.close();}
+ return crc;
+}
 async function cleanup(dir){await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 async function truncateTo(file,length){const handle=await fsp.open(file,'r+');try{await handle.truncate(length);await handle.sync();}finally{await handle.close();}}
 // What an append would produce: the new entries after the old end, then the directory and EOCD.
 function planAppend(archive,changed,current,removed,fileLength){
  const encoded=[],directory=[];let offset=fileLength;
- for(const [name,value] of changed){const entry=value.raw?zip.encodeRawEntry(name,value,value.raw):zip.encodeEntry(name,value.data);entry.offset=offset;offset+=entry.length;encoded.push(entry);directory.push({name,method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,offset:entry.offset});}
+ for(const [name,value] of changed){const entry=value.read?zip.encodeRawEntry(name,value,null):zip.encodeEntry(name,value.data);if(value.read)entry.read=value.read;entry.offset=offset;offset+=entry.length;encoded.push(entry);directory.push({name,method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,offset:entry.offset});}
  for(const [name,value] of current)if(value.unchanged){const entry=value.entry;directory.push({name,method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,offset:entry.offset});}
  const dir=zip.encodeDirectory(directory),length=offset+dir.size+22;
  const dead=length-zip.liveBytes(directory)-dir.size-22;
@@ -189,7 +198,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
   handle=await fsp.open(target,'r+');await hooks.after('packing');
   // 5. New and changed entries, starting right after the old EOCD.
   let at=from;
-  for(const entry of plan.encoded)for(const part of entry.parts){await writeAll(handle,part,at);at+=part.length;}
+  for(const entry of plan.encoded){const parts=entry.read?[...entry.parts,await entry.read()]:entry.parts;for(const part of parts){await writeAll(handle,part,at);at+=part.length;}}
   await hooks.after('entries-written');
   // 6. Entry data reaches the disk before any directory refers to it.
   await handle.sync();await hooks.after('entries-synced');
@@ -207,7 +216,7 @@ async function writeAll(handle,buffer,position){let done=0;while(done<buffer.len
 async function doCompact({folder,target,state,folderEntries,changed,current,archive,removedNames,profile='nm',hooks}){
  const project=profile==='project',limits=project?{entries:zip.PROJECT_LIMITS.entries,contents:zip.PROJECT_LIMITS.contents,file:zip.PROJECT_LIMITS.file}:zip.LIMITS,required=project?['project.json']:['document.md','manifest.json'];
  const retained=[...current].filter(([name,value])=>!folderEntries.has(name)&&value.unchanged&&value.entry&&archive).map(([name])=>name);
-const rawNames=[...changed].filter(([,value])=>value.raw).map(([name])=>name);
+const rawNames=[...changed].filter(([,value])=>value.read).map(([name])=>name);
  const names=[...new Set([...folderEntries.keys(),...retained,...rawNames])].map(name=>({name})).sort(zip.byRank).map(item=>item.name);
  if(names.length>limits.entries)throw Error('The document has too many entries.');
  if(!required.every(name=>names.includes(name)))throw Error('The working copy is incomplete.');
@@ -220,10 +229,10 @@ const rawNames=[...changed].filter(([,value])=>value.raw).map(([name])=>name);
    const value=changed.get(name);
    // A project copies the entries it did not touch as raw bytes (section 8.2, working copy 5): nothing is inflated or deflated again.
    let entry,size;
-   if(value?.raw){entry=zip.encodeRawEntry(name,value,value.raw);size=value.size;}
+   if(value?.read){entry=zip.encodeRawEntry(name,value,await value.read());size=value.size;}
    else if(project&&!value&&!folderEntries.has(name)){const source=current.get(name).entry;entry=zip.encodeRawEntry(name,source,await zip.readRaw(archive,source));size=source.size;}
    else{
-    const data=value?value.data:folderEntries.has(name)?await fsp.readFile(folderEntries.get(name).file):await zip.readEntry(archive,current.get(name).entry);
+    const data=value?(value.data??await fsp.readFile(value.lazyFile)):folderEntries.has(name)?await fsp.readFile(folderEntries.get(name).file):await zip.readEntry(archive,current.get(name).entry);
     if(!value&&folderEntries.has(name)){const crcCheck=zip.crc32(data);const live=current.get(name);if(live?.entry&&live.entry.crc!==crcCheck)throw Error('The working copy changed while it was being packed.');}
     entry=zip.encodeEntry(name,data);size=data.length;
    }

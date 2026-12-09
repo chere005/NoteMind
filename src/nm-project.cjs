@@ -108,6 +108,16 @@ function addressOf(items,wanted,prefix=[]){
  }
  return null;
 }
+// The group for a path of folder names under `parent` (an address, [] for the root), created when it is not there; returns its address.
+function ensureGroups(project,parent,names){
+ let address=parent;
+ for(const name of names){
+  const list=address.length?locate(project,address).item.items:project.items;
+  const index=list.findIndex(item=>kindOf(item)==='group'&&item.group===name);
+  address=index<0?addGroup(project,name,{parent:address}):[...address,index];
+ }
+ return address;
+}
 // A note or file that has entries but no item gets an item at the end of the root (next pack). `present` = {notes,files}.
 function adoptOrphans(project,{notes=[],files=[]},{names={}}={}){
  const held=references(project.items),have=new Set([...held.notes.map(id=>'n:'+id),...held.files.map(file=>'f:'+file)]);let changed=false;
@@ -229,4 +239,4 @@ async function writeNew(file,project=newProject()){
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
  return project;
 }
-module.exports={FORMAT,VERSION,ProjectError,isUuid,sniff,parseProject,newProject,printProject,kindOf,references,locate,addNote,addFile,addGroup,renameItem,removeItem,setCollapsed,setHidden,moveItem,addressOf,adoptOrphans,catalog,readContainer,summarize,stripFrontMatter,listing,search,flatten,notePath,parseNotePath,writeNew,sameAddr};
+module.exports={FORMAT,VERSION,ProjectError,isUuid,sniff,parseProject,newProject,printProject,kindOf,references,locate,addNote,addFile,addGroup,renameItem,removeItem,setCollapsed,setHidden,moveItem,addressOf,ensureGroups,adoptOrphans,catalog,readContainer,summarize,stripFrontMatter,listing,search,flatten,notePath,parseNotePath,writeNew,sameAddr};

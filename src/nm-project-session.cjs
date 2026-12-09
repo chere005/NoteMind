@@ -49,7 +49,8 @@ class ProjectSession extends Session{
  // The tree for the sidebar, from this window's project.json and the container's directory. `query` searches names and text.
  async listing({query=''}={}){
   return this.withContainer(async container=>{
-   const project=this.readOnly&&!this.newer?container.project:this.project,args={archive:container.archive,project,catalog:container.catalog,overlay:name=>this.overlay(name)};
+   const gone=this.allRemoved(),entries=gone.size?container.archive.entries.filter(entry=>!gone.has(entry.name)):container.archive.entries;
+   const project=this.readOnly&&!this.newer?container.project:this.project,args={archive:container.archive,project,catalog:nmproject.catalog(entries),overlay:name=>this.overlay(name)};
    if(this.readOnly&&!this.newer)this.project=container.project;
    const base={id:project.id,name:path.basename(this.file,path.extname(this.file)),file:this.file,readOnly:this.readOnly,newer:this.newer,external:project.external||[]};
    if(String(query).trim())return {...base,hits:(await nmproject.search({...args,query})).map(row=>({...row,path:nmproject.notePath(this.file,row.id)}))};
@@ -82,7 +83,8 @@ class ProjectSession extends Session{
   this.schedule();
  }
  allRemoved(){const names=new Set(this.removed);for(const note of this.notes.values())for(const name of note.removed)names.add(note.prefix+name);return names;}
- async catalogNow(){return this.withContainer(container=>container.catalog);}
+ // The container's entries by note and file, without the ones this working copy has removed (they go at the next pack).
+ async catalogNow(){return this.withContainer(container=>{const gone=this.allRemoved();return gone.size?nmproject.catalog(container.archive.entries.filter(entry=>!gone.has(entry.name))):container.catalog;});}
  async createNote({name,parent=[],index=null,text=''}={}){
   return this.edit(async project=>{
    const id=randomUUID(),dir=path.join(this.folder,'notes',id);
@@ -251,7 +253,7 @@ class ProjectSession extends Session{
     });
     // data entries (a replaced id or a rewritten link) are written into the working folder; the rest is copied as raw bytes
     for(const {item} of ids)for(const [name,data] of item.data){const target=inFolder(this.folder,name);await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.writeFile(target,data);this.dirty.add(name);}
-    const placeIn=entry=>this.ensureGroups(this.project,parent,entry.groups);
+    const placeIn=entry=>nmproject.ensureGroups(this.project,parent,entry.groups);
     for(const {id,entry} of ids)nmproject.addNote(this.project,id,{parent:placeIn(entry)});
     for(const entry of others){
      const stat=await fsp.stat(entry.path);if(stat.size>zip.PROJECT_LIMITS.asset)throw Error(path.basename(entry.path)+' is larger than 50 MiB.');
@@ -271,16 +273,6 @@ class ProjectSession extends Session{
     throw error;
    }finally{await sources?.close();for(const item of prepared)await item.cleanup();}
   });
- }
- // The group for a path of folder names under `parent`, created when it is not there; returns its address.
- ensureGroups(project,parent,names){
-  let address=parent;
-  for(const name of names){
-   const list=address.length?nmproject.locate(project,address).item.items:project.items;
-   let index=list.findIndex(item=>nmproject.kindOf(item)==='group'&&item.group===name);
-   if(index<0){address=nmproject.addGroup(project,name,{parent:address});}else address=[...address,index];
-  }
-  return address;
  }
  async importPaths(paths,options={}){
   const entries=await imports.collect(paths);

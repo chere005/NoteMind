@@ -232,7 +232,8 @@ function encodeRawEntry(name,source,raw){
  const nameBytes=Buffer.from(name,'utf8'),header=Buffer.alloc(30);
  header.writeUInt32LE(SIG_LOCAL,0);header.writeUInt16LE(20,4);header.writeUInt16LE(0x800,6);header.writeUInt16LE(source.method,8);header.writeUInt16LE(0,10);header.writeUInt16LE(0x21,12);
  header.writeUInt32LE(source.crc,14);header.writeUInt32LE(source.csize,18);header.writeUInt32LE(source.size,22);header.writeUInt16LE(nameBytes.length,26);
- return {name,method:source.method,crc:source.crc,csize:source.csize,size:source.size,parts:[header,nameBytes,raw],length:30+nameBytes.length+raw.length,headerLength:30+nameBytes.length};
+ // `raw` null: the length is known from the source, the data is added with withRaw() when the entry is written.
+ return {name,method:source.method,crc:source.crc,csize:source.csize,size:source.size,parts:raw?[header,nameBytes,raw]:[header,nameBytes],length:30+nameBytes.length+source.csize,headerLength:30+nameBytes.length};
 }
 const readRaw=(archive,entry)=>archive.source.read(entry.dataStart,entry.csize);
 module.exports={encodeRawEntry,readRaw,prefixView,innerName,noteOf,UUID_V4,PROJECT_LIMITS,candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};

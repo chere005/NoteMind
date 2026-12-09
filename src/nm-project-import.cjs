@@ -47,34 +47,46 @@ async function convert(doc,tempRoot){
  catch(error){await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});throw error;}
  return {file:target,cleanup:()=>fsp.rm(dir,{recursive:true,force:true}).catch(()=>{})};
 }
-// The entries of the note sources, ready to be appended: for each source {oldId,id,replaced,raw:Map(name->raw entry), data:Map(name->Buffer)}.
-// `taken` is the set of note ids the project already has; links between the sources follow replaced ids.
-async function noteEntries(sources,{taken=new Set()}={}){
- const opened=[],used=new Set(taken),result=[];
- try{
-  for(const source of sources){
-   const archive=await zip.openArchive(source,{legacy:false});opened.push(archive);
+// The identity each note source gets in the project: its own id when that is a lowercase UUID not taken yet, else a new one.
+// [{path, manifest, oldId, id, replaced}] in source order; `taken` is the set of note ids the project already has.
+async function assignIds(sources,{taken=new Set()}={}){
+ const used=new Set(taken),result=[];
+ for(const source of sources){
+  const archive=await zip.openArchive(source,{legacy:false});
+  try{
    if(archive.profile!=='nm'||!archive.byName.has('manifest.json'))throw Error('Only a version 2 NoteMind file can be imported.');
    const manifest=JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8'));
    if(manifest.version!==2)throw Error('Only a version 2 NoteMind file can be imported.');
    const oldId=String(manifest.id??''),keep=nmproject.isUuid(oldId)&&!used.has(oldId),id=keep?oldId:randomUUID();
-   used.add(id);result.push({archive,manifest,oldId,id,replaced:!keep,raw:new Map(),data:new Map()});
-  }
-  const map=new Map(result.filter(item=>item.replaced&&item.oldId).map(item=>[item.oldId,item.id]));
-  for(const item of result){
-   const prefix='notes/'+item.id+'/';
-   for(const entry of item.archive.entries){
-    const name=prefix+entry.name;
-    if(entry.name==='manifest.json'&&item.replaced){item.data.set(name,Buffer.from(JSON.stringify({...item.manifest,id:item.id})));continue;}
-    if(entry.name==='document.md'&&map.size){
-     const text=(await zip.readEntry(item.archive,entry)).toString('utf8'),next=rewriteLinks(text,map);
-     if(next!==text){item.data.set(name,Buffer.from(next,'utf8'));continue;}
-    }
-    item.raw.set(name,{method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,read:()=>zip.readRaw(item.archive,entry)});
+   used.add(id);result.push({path:source,manifest,oldId,id,replaced:!keep});
+  }finally{await archive.close();}
+ }
+ return result;
+}
+// `notemind:` links between the imported notes that point at a replaced id follow it (links to notes already in the project stay).
+const linkMap=assigned=>new Map(assigned.filter(item=>item.replaced&&item.oldId).map(item=>[item.oldId,item.id]));
+// One source's entries under `notes/<id>/`: {raw:Map(name -> {method,crc,csize,size,read()}), data:Map(name -> Buffer)}. The source
+// is read again, entry by entry, only when its bytes are written.
+async function entriesFor(item,map){
+ const prefix='notes/'+item.id+'/',raw=new Map(),data=new Map(),archive=await zip.openArchive(item.path,{legacy:false});
+ try{
+  for(const entry of archive.entries){
+   const name=prefix+entry.name;
+   if(entry.name==='manifest.json'&&item.replaced){data.set(name,Buffer.from(JSON.stringify({...item.manifest,id:item.id})));continue;}
+   if(entry.name==='document.md'&&map.size){
+    const text=(await zip.readEntry(archive,entry)).toString('utf8'),next=rewriteLinks(text,map);
+    if(next!==text){data.set(name,Buffer.from(next,'utf8'));continue;}
    }
+   const source=entry.name;
+   raw.set(name,{method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,read:async()=>{const again=await zip.openArchive(item.path,{legacy:false});try{const found=again.byName.get(source);if(!found||found.crc!==entry.crc)throw Error('The note changed while it was being imported.');return await zip.readRaw(again,found);}finally{await again.close();}}});
   }
-  return {items:result,close:()=>Promise.all(opened.map(archive=>archive.close().catch(()=>{})))};
- }catch(error){await Promise.all(opened.map(archive=>archive.close().catch(()=>{})));throw error;}
+  return {raw,data};
+ }finally{await archive.close();}
+}
+async function noteEntries(sources,{taken=new Set()}={}){
+ const assigned=await assignIds(sources,{taken}),map=linkMap(assigned),items=[];
+ for(const item of assigned)items.push({...item,...await entriesFor(item,map)});
+ return {items,close:async()=>{}};
 }
 // A single-generation `.nm` of a project note: the entries of `notes/<id>/` with the prefix removed, as raw bytes, id kept.
 async function exportNoteBytes(archive,id){
@@ -100,11 +112,12 @@ async function writeNew(target,bytes){
 }
 // Files to take in, from paths (files and folders): [{path, groups:[folder names], note:boolean}] with folders walked in name order;
 // names starting with a dot, links and anything that is not a regular file are skipped.
-async function collect(paths,{excluded=()=>false}={}){
+async function collect(paths,{excluded=()=>false,order=()=>null}={}){
  const plan=[];
  async function walk(dir,groups){
   let items;try{items=await fsp.readdir(dir,{withFileTypes:true});}catch{return;}
   items.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
+  const kept=order(dir);if(kept)items=require('./sidebar-order.js').sortItems(items.map(item=>({item,path:path.join(dir,item.name)})),kept).map(entry=>entry.item);
   for(const item of items){
    if(item.name.startsWith('.')||item.isSymbolicLink())continue;
    const full=path.join(dir,item.name);if(excluded(full))continue;
@@ -120,4 +133,4 @@ async function collect(paths,{excluded=()=>false}={}){
  }
  return plan;
 }
-module.exports={safeSegment,rewriteLinks,prepareNote,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};
+module.exports={safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};
