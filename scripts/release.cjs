@@ -7,14 +7,14 @@
 //   4. creates a DRAFT release with the Mac zip, dmg and checksums,
 //   5. waits for the Windows installer, its blockmap and latest.yml (windows-release.yml uploads them),
 //   6. downloads every file of the DRAFT and verifies it as a user or the updater would see it, and only then publishes,
-//   7. confirms GitHub's latest-release feed offers the new zip, records the tag in MindSuite, and
+//   7. confirms GitHub's latest-release feed offers the new zip, and
 //   8. installs the verified app into /Applications.
 // `--mac-only` publishes without waiting for the Windows files (the release then has no Windows update feed).
 // `--resume` continues a run that stopped after the tag was made, using the notarized files in dist: it pushes whatever is not on
 // origin, creates the draft or uploads the files it lacks, waits for Windows, verifies and publishes. A release that is already
-// published is verified, recorded and installed without being published again.
+// published is verified and installed without being published again.
 // `--allow-team-change` accepts a signing team other than the installed app's (installed copies then cannot update).
-// `--no-install` stops after the record step. Nothing here runs in a test: every external command goes through `sh`.
+// `--no-install` stops after the feed check. Nothing here runs in a test: every external command goes through `sh`.
 'use strict';
 const cp = require('node:child_process');
 const crypto = require('node:crypto');
@@ -219,7 +219,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
 
   /**
    * Everything after the draft exists: wait for Windows, check every file on the DRAFT, publish, confirm GitHub's latest-release
-   * feed, record, install. A release that is already published (a lane that stopped after publishing) skips the wait and the
+   * feed, install. A release that is already published (a lane that stopped after publishing) skips the wait and the
    * publish and goes straight to the checks, so --resume can finish it.
    */
   const finish = async ({ made }) => {
@@ -256,7 +256,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
       const downloaded = verifyAssets({ sh, root, repo: REPO, tag, version, scratch, localHashes: made.hashes, macOnly: !!options.macOnly, spawn, fileSystem });
       log(`verified ${downloaded.checked.join(', ')}`);
 
-      const afterPublish = 'The release is published. Finish it (check the feed, record in MindSuite, install) with: npm run release -- --resume';
+      const afterPublish = 'The release is published. Finish it (check the feed, install) with: npm run release -- --resume';
       if (!published) {
         step('Publishing');
         gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest');
@@ -265,11 +265,6 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
         step('Checking GitHub\'s latest-release feed');
         await verifyLatestFeed({ sh, root, repo: REPO, tag, version, previous, sleep, attempts: options.feedAttempts ?? 8 });
         downloaded.checked.push('updater feed');
-
-        step('Recording the release in MindSuite');
-        const recorder = tool('NOTEMIND_MINDSUITE_RELEASE', 'tools/mindsuite-release.mjs');
-        if (!recorder) throw new ReleaseError('MindSuite tools/mindsuite-release.mjs was not found; the release is published but not recorded.', 3);
-        sh('node', [recorder, 'record', 'NoteMind', tag, '--app-repo', root], { cwd: root });
 
         if (!options.noInstall) {
           step('Installing into /Applications');
@@ -288,7 +283,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
   /**
    * --resume: the tag exists locally and the files in dist must still match the checksums written when they were notarized.
    * It pushes what is not on origin yet, creates or completes the draft, and carries on; a release that is already published
-   * is checked, recorded and installed.
+   * is checked and installed.
    */
   const resume = async () => {
     const version = readPackage().version, tag = `v${version}`, file = names(version);
