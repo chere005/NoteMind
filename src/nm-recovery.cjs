@@ -9,7 +9,7 @@
 //   unreadable left where it is for manual recovery
 const fs=require('node:fs'),path=require('node:path');
 const nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),{exportWorkingCopy,keyOf}=require('./nm-session.cjs');
-const nameOf=entry=>path.basename(entry.state?.source?.path||'Untitled.nm').replace(/\.(nm|wm)$/i,'');
+const nameOf=entry=>path.basename(entry.state?.source?.path||'Untitled.nm').replace(/\.(nm|wm|nmpr)$/i,'');
 function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive}={}){
  let queue=Promise.resolve();
  const serial=run=>{const next=queue.then(run,run);queue=next.then(()=>{},()=>{});return next;};
@@ -25,7 +25,8 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
   if(choice===2)return {action:'later'};
   if(choice===1){await nmdoc.settle(entry,'discard');return {action:'discard'};}
   const folder=fs.existsSync(path.dirname(entry.state.source.path))?path.dirname(entry.state.source.path):defaultFolder();
-  const picked=await dialog.showSaveDialog(parent(),{title:'Save Recovered Document',defaultPath:path.join(folder,nameOf(entry)+' (recovered).nm'),filters:[{name:'NoteMind',extensions:['nm']}]});
+  const ext=entry.state?.profile==='project'?'nmpr':'nm';
+  const picked=await dialog.showSaveDialog(parent(),{title:'Save Recovered Document',defaultPath:path.join(folder,nameOf(entry)+' (recovered).'+ext),filters:[{name:'NoteMind',extensions:[ext]}]});
   if(picked.canceled||!picked.filePath)return {action:'later'};
   const saved=await exportWorkingCopy({folder:entry.folder,state:entry.state,target:picked.filePath,removed:entry.state.removed||[]});
   await nmdoc.settle(entry,'discard');return {action:'saved',file:saved};

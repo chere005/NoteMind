@@ -7,6 +7,7 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 // 'v2' | 'v1' | null (not an archive we can read)
 async function kind(file){
  let archive;try{archive=await zip.openArchive(file);}catch{return null;}
+ if(archive.profile==='project'){await archive.close();return null;}
  try{const entry=archive.byName.get('manifest.json');if(!entry)return 'v1';const manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));return manifest.version===2?'v2':'v1';}catch{return 'v1';}finally{await archive.close();}
 }
 const bytesOf=value=>typeof value==='string'?Buffer.from(value,'base64'):value instanceof Uint8Array?Buffer.from(value.buffer,value.byteOffset,value.byteLength):null;
@@ -64,8 +65,8 @@ async function backupOriginal(file,{root=defaultBackupRoot()}={}){
 // straight from the archive, never unpacked): pictures and attachments are listed in `lazy` ({memory name: {entry, bytes}}) and
 // read on demand (readAsset / streamAsset), ink sidecars are in `sidecars` (Map name -> Buffer). assets:'inline' also returns
 // every picture and attachment as base64 in `assets` (what version 1 readers and tests expect).
-async function read(file,{directory=require('node:os').tmpdir(),assets:mode='lazy',archive:given,documentText}={}){
- const archive=given||await zip.openArchive(file,{legacy:false});
+async function read(file,{directory=require('node:os').tmpdir(),assets:mode='lazy',archive:given,documentText,prefix=''}={}){
+ const opened=given?null:await zip.openArchive(file,{legacy:false}),archive=prefix&&!given?zip.prefixView(opened,prefix):given||opened;
  try{
   const manifest=JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8'));
   if(manifest.version!==2)throw Error('This is not a version 2 NoteMind file.');
@@ -83,17 +84,17 @@ async function read(file,{directory=require('node:os').tmpdir(),assets:mode='laz
   for(const [from,to] of result.names)assets[to]=(await zip.readEntry(archive,archive.byName.get(from))).toString('base64');
   for(const [name,data] of result.sidecars)assets[name]=data.toString('base64');
   return {...base,assets};
- }finally{if(!given)await archive.close();}
+ }finally{if(opened)await opened.close();}
 }
 // One picture or attachment: the whole entry, or a byte range of it (a stored entry is read by offset).
-async function readAsset(file,entryName,{archive:given}={}){
+async function readAsset(file,entryName,{archive:given,prefix=''}={}){
  const archive=given||await zip.openArchive(file,{legacy:false});
- try{const entry=archive.byName.get(entryName);return entry?await zip.readEntry(archive,entry):null;}finally{if(!given)await archive.close();}
+ try{const entry=archive.byName.get(prefix+entryName);return entry?await zip.readEntry(archive,entry):null;}finally{if(!given)await archive.close();}
 }
-async function readAssetRange(file,entryName,offset,length){
+async function readAssetRange(file,entryName,offset,length,{prefix=''}={}){
  const archive=await zip.openArchive(file,{legacy:false});
  try{
-  const entry=archive.byName.get(entryName);if(!entry||!(entry.name.startsWith('img/')||entry.name.startsWith('assets/')))return null;
+  const entry=archive.byName.get(prefix+entryName);if(!entry||!(entry.name.slice(prefix.length).startsWith('img/')||entry.name.slice(prefix.length).startsWith('assets/')))return null;
   offset=Math.max(0,Math.min(offset,entry.size));length=Math.max(0,Math.min(length,entry.size-offset));
   if(entry.method===0)return length?await archive.source.read(entry.dataStart+offset,length):Buffer.alloc(0);
   const parts=[];let at=0;

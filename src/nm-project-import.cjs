@@ -1,0 +1,123 @@
+'use strict';
+// Taking notes and files into a project and out of it (docs/NM-FORMAT-v2.md section 8.2, "Notes in and out"): entries are copied as
+// raw bytes (compressed data and CRC-32 are reused, only names and headers are written again), a note whose id is not a lowercase
+// UUID or is already taken gets a new one, and `notemind:` links inside one imported set follow the replaced ids.
+const fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const zip=require('./nm-zip.cjs'),nmproject=require('./nm-project.cjs');
+const isMarkdown=file=>/\.(md|markdown)$/i.test(file),isNoteFile=file=>/\.(nm|wm)$/i.test(file);
+// A file name as the one path segment of a `files/` entry: letters, digits, `_ . space -`, at most 200 bytes, never `.` or `..`.
+function safeSegment(name){
+ let segment=String(name||'').normalize('NFC').replace(/[^\w. -]/g,'_').replace(/^\.+$/,'_').trim()||'file';
+ while(Buffer.byteLength(segment)>200)segment=segment.slice(0,-1);
+ return segment==='.'||segment==='..'?'_':segment;
+}
+// `[x](notemind:<old>)` becomes `[x](notemind:<new>)` for the ids in `map`; fenced code and code spans are never changed.
+function rewriteLinks(text,map){
+ if(!map.size)return text;
+ const lines=text.split(/(\r?\n)/);let fence=null;
+ for(let i=0;i<lines.length;i+=2){
+  const line=lines[i],open=/^ {0,3}(`{3,}|~{3,})/.exec(line);
+  if(fence){if(open&&open[1][0]===fence[0]&&open[1].length>=fence.length&&/^ {0,3}[`~]+\s*$/.test(line))fence=null;continue;}
+  if(open){fence=open[1];continue;}
+  // outside code spans only
+  lines[i]=line.split(/(`+[^`]*`+)/).map((part,at)=>at%2?part:part.replace(/(\]\(\s*<?notemind:)([^)\s>]+)/g,(whole,head,id)=>map.has(id)?head+map.get(id):whole)).join('');
+ }
+ return lines.join('');
+}
+// A readable `.nm` source: a version 2 file as it is; a version 1 file, a Markdown file or a legacy `.wm` document converted into a
+// temporary version 2 file. {file, cleanup}. Rejects anything that is not a note.
+async function prepareNote(file,{tempRoot=os.tmpdir()}={}){
+ const nmdoc=require('./nm-document.cjs');
+ if(isMarkdown(file)){
+  const doc=await require('./markdown-files.cjs').noteFromMarkdown(file);
+  return convert(doc,tempRoot);
+ }
+ const kind=await nmdoc.kind(file);
+ if(kind==='v2')return {file,cleanup:async()=>{}};
+ if(kind==='v1'||isNoteFile(file)){
+  const codec=require('./archive-codec.cjs'),inspected=await codec.inspectFile(file,{files:false});
+  if(inspected.hasWorkspace)throw Error(path.basename(file)+' is a project, not a note.');
+  return convert(inspected.doc,tempRoot);
+ }
+ throw Error(path.basename(file)+' is not a NoteMind note.');
+}
+async function convert(doc,tempRoot){
+ const dir=await fsp.mkdtemp(path.join(tempRoot,'notemind-import-')),target=path.join(dir,'note.nm');
+ try{await require('./nm-document.cjs').write(doc,target,{workRoot:path.join(dir,'open'),backupRoot:path.join(dir,'originals')});}
+ catch(error){await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});throw error;}
+ return {file:target,cleanup:()=>fsp.rm(dir,{recursive:true,force:true}).catch(()=>{})};
+}
+// The entries of the note sources, ready to be appended: for each source {oldId,id,replaced,raw:Map(name->raw entry), data:Map(name->Buffer)}.
+// `taken` is the set of note ids the project already has; links between the sources follow replaced ids.
+async function noteEntries(sources,{taken=new Set()}={}){
+ const opened=[],used=new Set(taken),result=[];
+ try{
+  for(const source of sources){
+   const archive=await zip.openArchive(source,{legacy:false});opened.push(archive);
+   if(archive.profile!=='nm'||!archive.byName.has('manifest.json'))throw Error('Only a version 2 NoteMind file can be imported.');
+   const manifest=JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8'));
+   if(manifest.version!==2)throw Error('Only a version 2 NoteMind file can be imported.');
+   const oldId=String(manifest.id??''),keep=nmproject.isUuid(oldId)&&!used.has(oldId),id=keep?oldId:randomUUID();
+   used.add(id);result.push({archive,manifest,oldId,id,replaced:!keep,raw:new Map(),data:new Map()});
+  }
+  const map=new Map(result.filter(item=>item.replaced&&item.oldId).map(item=>[item.oldId,item.id]));
+  for(const item of result){
+   const prefix='notes/'+item.id+'/';
+   for(const entry of item.archive.entries){
+    const name=prefix+entry.name;
+    if(entry.name==='manifest.json'&&item.replaced){item.data.set(name,Buffer.from(JSON.stringify({...item.manifest,id:item.id})));continue;}
+    if(entry.name==='document.md'&&map.size){
+     const text=(await zip.readEntry(item.archive,entry)).toString('utf8'),next=rewriteLinks(text,map);
+     if(next!==text){item.data.set(name,Buffer.from(next,'utf8'));continue;}
+    }
+    item.raw.set(name,{method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,read:()=>zip.readRaw(item.archive,entry)});
+   }
+  }
+  return {items:result,close:()=>Promise.all(opened.map(archive=>archive.close().catch(()=>{})))};
+ }catch(error){await Promise.all(opened.map(archive=>archive.close().catch(()=>{})));throw error;}
+}
+// A single-generation `.nm` of a project note: the entries of `notes/<id>/` with the prefix removed, as raw bytes, id kept.
+async function exportNoteBytes(archive,id){
+ const prefix='notes/'+id+'/',entries=archive.entries.filter(entry=>entry.name.startsWith(prefix));
+ if(!entries.some(entry=>entry.name===prefix+'document.md'))throw Error('That note is not in the project.');
+ const order=entries.map(entry=>({name:entry.name.slice(prefix.length),entry})).sort(zip.byRank),parts=[],directory=[];let at=0;
+ for(const {name,entry} of order){
+  const encoded=zip.encodeRawEntry(name,entry,await zip.readRaw(archive,entry));encoded.offset=at;at+=encoded.length;parts.push(...encoded.parts);
+  directory.push({name,method:encoded.method,crc:encoded.crc,csize:encoded.csize,size:encoded.size,offset:encoded.offset});
+ }
+ const dir=zip.encodeDirectory(directory);
+ return Buffer.concat([...parts,...dir.parts,zip.encodeEocd(directory.length,dir.size,at)]);
+}
+// Write `bytes` to `target` through a temporary file in the same folder (flushed, then renamed); an existing target is not replaced.
+async function writeNew(target,bytes){
+ const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
+ await fsp.mkdir(path.dirname(target),{recursive:true});
+ try{
+  const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
+  try{await fsp.link(temp,target);}catch(error){if(error.code==='EEXIST')throw Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});
+   if(['ENOTSUP','EOPNOTSUPP','EPERM','EXDEV','ENOSYS'].includes(error.code)){if(fs.existsSync(target))throw Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});await fsp.rename(temp,target);}else throw error;}
+ }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
+}
+// Files to take in, from paths (files and folders): [{path, groups:[folder names], note:boolean}] with folders walked in name order;
+// names starting with a dot, links and anything that is not a regular file are skipped.
+async function collect(paths,{excluded=()=>false}={}){
+ const plan=[];
+ async function walk(dir,groups){
+  let items;try{items=await fsp.readdir(dir,{withFileTypes:true});}catch{return;}
+  items.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
+  for(const item of items){
+   if(item.name.startsWith('.')||item.isSymbolicLink())continue;
+   const full=path.join(dir,item.name);if(excluded(full))continue;
+   if(item.isDirectory())await walk(full,[...groups,item.name]);
+   else if(item.isFile())plan.push({path:full,groups,note:isMarkdown(full)||isNoteFile(full)});
+  }
+ }
+ for(const given of paths){
+  let stat;try{stat=await fsp.lstat(given);}catch{continue;}
+  if(stat.isSymbolicLink())continue;
+  if(stat.isDirectory())await walk(given,[path.basename(given)]);
+  else if(stat.isFile())plan.push({path:given,groups:[],note:isMarkdown(given)||isNoteFile(given)});
+ }
+ return plan;
+}
+module.exports={safeSegment,rewriteLinks,prepareNote,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};

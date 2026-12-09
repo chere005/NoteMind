@@ -5,7 +5,9 @@
 const fs=require('node:fs'),fsp=require('node:fs/promises'),zlib=require('node:zlib'),{createHash}=require('node:crypto');
 const SIG_LOCAL=0x04034b50,SIG_CENTRAL=0x02014b50,SIG_EOCD=0x06054b50;
 const LIMITS={entries:9999,document:50*1024*1024,asset:50*1024*1024,strokes:150*1024*1024,contents:199*1024*1024,file:400*1024*1024,manifest:64*1024};
-const INK_ID=/^[A-Za-z0-9_-]{1,64}$/;
+const PROJECT_LIMITS={entries:65535,project:4*1024*1024,asset:50*1024*1024,contents:1536*1024*1024,file:3*1024*1024*1024};
+const INK_ID=/^[A-Za-z0-9_-]{1,64}$/,UUID_V4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NOTE_PREFIX=/^notes\/([^/]+)\/(.+)$/,FILE_ENTRY=/^files\/([^/]+)\/([^/]+)$/;
 class NmZipError extends Error{constructor(message,code='ARCHIVE_INVALID'){super(message);this.name='NmZipError';this.code=code;}}
 const bad=(message,code)=>new NmZipError(message,code);
 // ---------- names ----------
@@ -15,14 +17,22 @@ function folderName(name){
  return match[2].split('/').every(segmentOk);
 }
 // Names a version 2 archive may contain; `legacy` also allows the extra entries a version 1 archive carried.
-function nameAllowed(name,{legacy=false}={}){
+function nameAllowed(name,{legacy=false,project=false}={}){
  if(typeof name!=='string'||!name||Buffer.byteLength(name)>255)return false;
+ if(project){   // docs/NM-FORMAT-v2.md section 8.2: project-entry
+  if(name==='project.json')return true;
+  let match=NOTE_PREFIX.exec(name);if(match)return UUID_V4.test(match[1])&&nameAllowed(match[2]);
+  match=FILE_ENTRY.exec(name);return !!match&&UUID_V4.test(match[1])&&segmentOk(match[2]);
+ }
  if(name==='manifest.json'||name==='document.md')return true;
  const stroke=/^strokes\/([^/]+)\.sqlite$/.exec(name);if(stroke)return INK_ID.test(stroke[1]);
  if(folderName(name))return true;
  return legacy&&['drawing.json','workspace.json','recovery.json'].includes(name);
 }
-const limitFor=name=>name==='document.md'?LIMITS.document:name==='manifest.json'?LIMITS.manifest:name.startsWith('strokes/')?LIMITS.strokes:LIMITS.asset;
+// The part of a project entry's name that a .nm would have: notes/<id>/document.md -> document.md.
+const innerName=name=>{const match=NOTE_PREFIX.exec(name);return match?match[2]:name;};
+const noteOf=name=>{const match=NOTE_PREFIX.exec(name);return match?match[1]:null;};
+const limitFor=name=>{name=innerName(name);return name==='project.json'?PROJECT_LIMITS.project:name==='document.md'?LIMITS.document:name==='manifest.json'?LIMITS.manifest:name.startsWith('strokes/')?LIMITS.strokes:LIMITS.asset;};
 // ---------- reading ----------
 class FileSource{
  constructor(handle,size){this.handle=handle;this.size=size;}
@@ -37,13 +47,14 @@ class FileSource{
 }
 class BufferSource{constructor(buffer){this.buffer=buffer;this.size=buffer.length;}async read(start,length){if(start<0||length<0||start+length>this.size)throw bad('The archive range is outside the file.');return this.buffer.subarray(start,start+length);}close(){}}
 // Parse the central directory that an EOCD at `position` describes; null when anything about the candidate is invalid (section 2.7).
-async function candidate(source,position,{legacy=true}={}){
+async function candidate(source,position,{legacy=true,profile='auto'}={}){
   if(position<0||position+22>source.size)return null;
   const eocd=await source.read(position,22);
   if(eocd.readUInt32LE(0)!==SIG_EOCD||eocd.readUInt16LE(4)!==0||eocd.readUInt16LE(6)!==0||eocd.readUInt16LE(20)!==0)return null;
   const count=eocd.readUInt16LE(8),total=eocd.readUInt16LE(10),size=eocd.readUInt32LE(12),offset=eocd.readUInt32LE(16);
-  if(count!==total||count>LIMITS.entries+1||offset+size!==position||size<count*46)return null;
+  if(count!==total||count>PROJECT_LIMITS.entries||offset+size!==position||size<count*46)return null;
   const directory=await source.read(offset,size),entries=[],names=new Set(),lower=new Set();let at=0;
+  const parsed=[];
   for(let i=0;i<count;i++){
    if(at+46>size||directory.readUInt32LE(at)!==SIG_CENTRAL)return null;
    const flags=directory.readUInt16LE(at+8),method=directory.readUInt16LE(at+10),crc=directory.readUInt32LE(at+16),csize=directory.readUInt32LE(at+20),usize=directory.readUInt32LE(at+24),nl=directory.readUInt16LE(at+28),el=directory.readUInt16LE(at+30),cl=directory.readUInt16LE(at+32),disk=directory.readUInt16LE(at+34),local=directory.readUInt32LE(at+42);
@@ -51,11 +62,17 @@ async function candidate(source,position,{legacy=true}={}){
    const name=directory.toString('utf8',at+46,at+46+nl);at+=46+nl+el+cl;
    if(flags&1||(method!==0&&method!==8)||csize===0xffffffff||usize===0xffffffff)return null;
    if(!nl||name.endsWith('/')&&usize===0)continue;   // a zero-length directory entry is ignored
-   if(!nameAllowed(name,{legacy})||names.has(name)||lower.has(name.toLowerCase()))return null;
-   names.add(name);lower.add(name.toLowerCase());
-   entries.push({name,method,crc,csize,size:usize,offset:local,flags});
+   parsed.push({name,method,crc,csize,size:usize,offset:local,flags});
   }
-  if(at!==size||!names.has('document.md'))return null;
+  if(at!==size)return null;
+  // A project (section 8.2) is recognised by its project.json; anything else is a .nm.
+  const kind=profile==='auto'?(parsed.some(entry=>entry.name==='project.json')?'project':'nm'):profile,project=kind==='project';
+  if(parsed.length>(project?PROJECT_LIMITS.entries:LIMITS.entries+1))return null;
+  for(const entry of parsed){
+   if(!nameAllowed(entry.name,{legacy:legacy&&!project,project})||names.has(entry.name)||lower.has(entry.name.toLowerCase()))return null;
+   names.add(entry.name);lower.add(entry.name.toLowerCase());entries.push(entry);
+  }
+  if(!names.has(project?'project.json':'document.md'))return null;
   // Local headers: signature and name agree, the entry lies wholly before the directory, and no two overlap.
   const ranges=[];
   for(const entry of entries){
@@ -69,7 +86,7 @@ async function candidate(source,position,{legacy=true}={}){
   }
   ranges.sort((a,b)=>a.offset-b.offset);
   for(let i=1;i<ranges.length;i++)if(ranges[i].offset<ranges[i-1].end)return null;
-  return {entries,validEnd:position+22,cdOffset:offset,cdSize:size,cdHash:createHash('sha256').update(directory).digest('hex'),eocd:position};
+  return {entries,profile:kind,validEnd:position+22,cdOffset:offset,cdSize:size,cdHash:createHash('sha256').update(directory).digest('hex'),eocd:position};
 }
 // Section 2.7: the last 22 bytes first, then every EOCD signature from the end back to offset 0, nearest the end first.
 async function locateDirectory(source,options){
@@ -89,23 +106,35 @@ async function locateDirectory(source,options){
  }
  throw bad('The file is not a readable NoteMind archive.');
 }
-function enforceLimits(entries){
- if(entries.length>LIMITS.entries)throw bad('The archive has too many entries.');
- let total=0;
+function enforceLimits(entries,profile='nm'){
+ const project=profile==='project';
+ if(entries.length>(project?PROJECT_LIMITS.entries:LIMITS.entries))throw bad('The archive has too many entries.');
+ let total=0;const notes=new Map();
  for(const entry of entries){
   if(entry.size>limitFor(entry.name)||entry.csize>limitFor(entry.name)+(entry.method===8?entry.size/8+1024:0))throw bad('The archive entry '+entry.name+' is too large.');
   total+=entry.size;
+  const note=project?noteOf(entry.name):null;
+  if(note){const held=notes.get(note)||{count:0,total:0};held.count++;held.total+=entry.size;notes.set(note,held);if(held.count>LIMITS.entries||held.total>LIMITS.contents)throw bad('A note in the project is too large.');}
  }
- if(total>LIMITS.contents)throw bad('The archive contents are too large.');
+ if(total>(project?PROJECT_LIMITS.contents:LIMITS.contents))throw bad('The archive contents are too large.');
 }
-// Open an archive source (file path or Buffer): its authoritative directory, with limits enforced.
-async function openArchive(input,{legacy=true}={}){
+// Open an archive source (file path or Buffer): its authoritative directory, with limits enforced. `profile` is 'nm', 'project'
+// or 'auto' (a project when the directory lists project.json).
+async function openArchive(input,{legacy=true,profile='auto'}={}){
  const source=Buffer.isBuffer(input)?new BufferSource(input):await FileSource.open(input);
  try{
-  if(source.size<22||source.size>LIMITS.file)throw bad('The file is not a readable NoteMind archive.');
-  const directory=await locateDirectory(source,{legacy});enforceLimits(directory.entries);
+  if(source.size<22||source.size>PROJECT_LIMITS.file)throw bad('The file is not a readable NoteMind archive.');
+  const directory=await locateDirectory(source,{legacy,profile});
+  if(source.size>(directory.profile==='project'?PROJECT_LIMITS.file:LIMITS.file))throw bad('The file is not a readable NoteMind archive.');
+  enforceLimits(directory.entries,directory.profile);
   return {source,...directory,byName:new Map(directory.entries.map(entry=>[entry.name,entry])),close:()=>source.close()};
  }catch(error){await source.close();throw error;}
+}
+// The entries of one note of a project archive as if they were a .nm: names without `notes/<id>/`, the same offsets. readEntry,
+// streamEntry and readEntrySync work on its entries. Closing it closes the project archive when `close` is set.
+function prefixView(archive,prefix,{close=false}={}){
+ const entries=archive.entries.filter(entry=>entry.name.startsWith(prefix)).map(entry=>({...entry,name:entry.name.slice(prefix.length)}));
+ return {source:archive.source,entries,byName:new Map(entries.map(entry=>[entry.name,entry])),scanned:archive.scanned,validEnd:archive.validEnd,cdHash:archive.cdHash,profile:'nm',close:()=>close?archive.close():undefined};
 }
 const crc32=(bytes,seed=0)=>zlib.crc32(bytes,seed)>>>0;
 // One entry's bytes, size and CRC-32 verified; never more than the entry's limit is expanded.
@@ -162,21 +191,25 @@ const ALREADY_COMPRESSED=data=>
  (data.subarray(0,4).toString('latin1')==='RIFF'&&data.subarray(8,12).toString('latin1')==='WEBP')||data.subarray(0,5).toString('latin1')==='%PDF-'||(data[0]===0x50&&data[1]===0x4b&&[3,5,7].includes(data[2]))||(data[0]===0x1f&&data[1]===0x8b)||(data[0]===0x28&&data[1]===0xb5&&data[2]===0x2f&&data[3]===0xfd)||data.subarray(4,8).toString('latin1')==='ftyp';
 // Section 2.1 (2): strokes/ and img/ stored; manifest and document deflated; assets stored when already compressed.
 function methodFor(name,data){
- if(name==='manifest.json'||name==='document.md')return 8;
+ name=innerName(name);
+ if(name==='manifest.json'||name==='document.md'||name==='project.json')return 8;
  if(name.startsWith('strokes/')||name.startsWith('img/'))return 0;
  return ALREADY_COMPRESSED(data)?0:8;
 }
 // A local header plus data for one entry. Deterministic: no clock in the file.
 function encodeEntry(name,data){
- if(!nameAllowed(name))throw bad('Invalid entry name: '+name);
+ if(!nameAllowed(name)&&!nameAllowed(name,{project:true}))throw bad('Invalid entry name: '+name);
  if(data.length>limitFor(name))throw bad('The entry '+name+' is too large.');
  const method=methodFor(name,data),body=method===8?zlib.deflateRawSync(data):data,crc=crc32(data),nameBytes=Buffer.from(name,'utf8'),header=Buffer.alloc(30);
  header.writeUInt32LE(SIG_LOCAL,0);header.writeUInt16LE(20,4);header.writeUInt16LE(0x800,6);header.writeUInt16LE(method,8);header.writeUInt16LE(0,10);header.writeUInt16LE(0x21,12);
  header.writeUInt32LE(crc,14);header.writeUInt32LE(body.length,18);header.writeUInt32LE(data.length,22);header.writeUInt16LE(nameBytes.length,26);
  return {name,method,crc,csize:body.length,size:data.length,parts:[header,nameBytes,body],length:30+nameBytes.length+body.length,headerLength:30+nameBytes.length};
 }
-const rank=name=>name==='manifest.json'?0:name==='document.md'?1:name.startsWith('strokes/')?2:name.startsWith('img/')?3:4;
-const byRank=(a,b)=>rank(a.name)-rank(b.name)||(a.name<b.name?-1:a.name>b.name?1:0);
+const rankOf=name=>name==='manifest.json'?0:name==='document.md'?1:name.startsWith('strokes/')?2:name.startsWith('img/')?3:4;
+// Section 2.1 (5) and 8.2: project.json first, then each note's entries together in that order, then files.
+const rank=name=>name==='project.json'?-1:rankOf(innerName(name));
+const group=name=>name==='project.json'?0:name.startsWith('notes/')?1:name.startsWith('files/')?2:0;
+const byRank=(a,b)=>group(a.name)-group(b.name)||((noteOf(a.name)||'')<(noteOf(b.name)||'')?-1:(noteOf(a.name)||'')>(noteOf(b.name)||'')?1:0)||rank(a.name)-rank(b.name)||(a.name<b.name?-1:a.name>b.name?1:0);
 // A central directory plus its EOCD for `entries` ({name,method,crc,csize,size,offset}), ready to follow entry data at `position`.
 function encodeDirectory(entries){
  const sorted=[...entries].sort(byRank),parts=[];let size=0;
@@ -194,4 +227,12 @@ function encodeEocd(count,directorySize,directoryOffset){
 // Bytes of live entries (local header and data) and the dead space of a file of `length` bytes with these live entries.
 const liveBytes=entries=>entries.reduce((total,entry)=>total+30+Buffer.byteLength(entry.name)+entry.csize,0);
 const candidateAt=(source,position)=>candidate(source,position);
-module.exports={candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};
+// A local header and the raw (still compressed) bytes of an existing entry under its own or another name: nothing is inflated.
+function encodeRawEntry(name,source,raw){
+ const nameBytes=Buffer.from(name,'utf8'),header=Buffer.alloc(30);
+ header.writeUInt32LE(SIG_LOCAL,0);header.writeUInt16LE(20,4);header.writeUInt16LE(0x800,6);header.writeUInt16LE(source.method,8);header.writeUInt16LE(0,10);header.writeUInt16LE(0x21,12);
+ header.writeUInt32LE(source.crc,14);header.writeUInt32LE(source.csize,18);header.writeUInt32LE(source.size,22);header.writeUInt16LE(nameBytes.length,26);
+ return {name,method:source.method,crc:source.crc,csize:source.csize,size:source.size,parts:[header,nameBytes,raw],length:30+nameBytes.length+raw.length,headerLength:30+nameBytes.length};
+}
+const readRaw=(archive,entry)=>archive.source.read(entry.dataStart,entry.csize);
+module.exports={encodeRawEntry,readRaw,prefixView,innerName,noteOf,UUID_V4,PROJECT_LIMITS,candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};

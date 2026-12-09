@@ -23,6 +23,7 @@ const copyOwned=async(source,target)=>{await fsp.mkdir(path.dirname(target),{rec
 // ---------- a working copy that is exported as a document of its own (keep both, save-as after a conflict, orphans) ----------
 // The folder's entries plus every other live entry of the source .nm (when it still exists), under a new identity.
 async function exportWorkingCopy({folder,state,target,removed=[]}){
+ if(state?.profile==='project')return exportProjectWorkingCopy({folder,state,target,removed});
  const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
  try{
   const id=randomUUID(),copy=async name=>{const from=path.join(folder,...name.split('/'));if(fs.existsSync(from))await copyOwned(from,path.join(temp,...name.split('/')));};
@@ -45,12 +46,34 @@ async function exportWorkingCopy({folder,state,target,removed=[]}){
  }finally{await fsp.rm(temp,{recursive:true,force:true}).catch(()=>{});}
 }
 
+// The same for a project's working folder (section 8.2): every entry of the folder and of the generation it last saw, as a project of
+// its own under a new identity.
+async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
+ const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
+ try{
+  const id=randomUUID(),found=await pack.scanFolder(folder,'project');
+  for(const [name,item] of found)await copyOwned(item.file,path.join(temp,...name.split('/')));
+  const source=state?.source?.path;
+  if(source)await pack.keepKnownEntries({folder:temp,target:source,state,removedNames:new Set(removed),sourceGone:true});
+  let project;try{project=JSON.parse(fs.readFileSync(path.join(temp,'project.json'),'utf8'));}catch{project=require('./nm-project.cjs').newProject();}
+  project.id=id;await fsp.writeFile(path.join(temp,'project.json'),JSON.stringify(project,null,2));
+  let file=target;
+  for(let n=2;fs.existsSync(file);n++){const ext=path.extname(target);file=target.slice(0,target.length-ext.length)+' '+n+ext;}
+  await working.writeState(temp,{...working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}}),profile:'project',changed:new Date().toISOString()});
+  await fsp.mkdir(path.dirname(file),{recursive:true});
+  await pack.pack({folder:temp,target:file,profile:'project'});
+  return file;
+ }finally{await fsp.rm(temp,{recursive:true,force:true}).catch(()=>{});}
+}
+
 class Session{
  constructor(manager,{file,folder,lock,manifest,readOnly=false,exists}){
-  Object.assign(this,{manager,file,key:keyOf(file),folder,lock,manifest,readOnly,exists,closed:false,closing:null,blocked:false,keepFolder:false,tail:Promise.resolve(),debounce:null,interval:null});
+  Object.assign(this,{manager,file,prefix:'',key:keyOf(file),folder,lock,manifest,readOnly,exists,closed:false,closing:null,blocked:false,keepFolder:false,tail:Promise.resolve(),debounce:null,interval:null});
   this.served=new Map();this.known=new Map();this.inks=new Map();this.loaded=false;this.removed=new Set();this.dirty=new Set();this.revisions=new Set();this.issued=new Map();this.lastError=null;this.asking=null;
  }
  get state(){return working.readState(this.folder);}
+ // The archive this document's entries are read from; a note of a project reads its own `notes/<id>/` part as if it were a .nm.
+ openArchive(){return zip.openArchive(this.file,{legacy:false}).then(archive=>this.prefix?zip.prefixView(archive,this.prefix,{close:true}):archive);}
  get id(){return this.manifest.id;}
  get hasUnpacked(){const state=this.state;return !!state&&(later(state.changed,state.packed)||!!state.packing);}
  // The revision of the .nm as this working copy last saw it (section 7.2 stamp), never a hash of the file.
@@ -63,9 +86,9 @@ class Session{
  // `adopt` (or this method's own base64 fallback) asks for them; ink sidecars come from the drawings' databases read straight
  // from the archive, so nothing is materialised in the working folder.
  async document({adopt,adoptSidecar}={}){
-  const text=fs.readFileSync(path.join(this.folder,'document.md'),'utf8');
+  const text=await this.readText();
   if(!this.exists){return {id:this.manifest.id,created:this.manifest.created,text,meta:{},assets:{},problems:[],orphans:[]};}
-  const archive=await zip.openArchive(this.file,{legacy:false});
+  const archive=await this.openArchive();
   try{
    const read=await nmdoc.read(this.file,{assets:'lazy',archive,documentText:text});
    const assets={};this.served.clear();this.known.clear();this.issued.clear();this.rememberInks(read.meta);this.loaded=true;
@@ -79,6 +102,7 @@ class Session{
    return {id:this.manifest.id,created:this.manifest.created,text:read.text,meta:read.meta,assets,problems:read.problems,orphans:read.orphans};
   }finally{await archive.close();}
  }
+ async readText(){return fs.readFileSync(path.join(this.folder,'document.md'),'utf8');}
  // A picture or attachment by byte range, straight from the .nm (a stored entry is a byte range at a known offset).
  async readAssetRange(name,offset=0,length=CHUNK){
   const entry=this.known.get(name)||(name.startsWith('img/')||name.startsWith('assets/')?name:null);
@@ -86,14 +110,14 @@ class Session{
   const local=path.join(this.folder,...entry.split('/'));
   if(fs.existsSync(local)){const handle=await fsp.open(local,'r');try{const {size}=await handle.stat(),count=Math.max(0,Math.min(length,size-offset)),buffer=Buffer.alloc(count);if(count)await handle.read(buffer,0,count,offset);return buffer;}finally{await handle.close();}}
   if(!this.exists)return null;
-  return nmdoc.readAssetRange(this.file,entry,offset,length);
+  return nmdoc.readAssetRange(this.file,entry,offset,length,{prefix:this.prefix});
  }
  // A save that comes before this session served the document (a file converted from version 1, or saved from a tab opened
  // before) still needs to know which pictures and attachments the file holds, to remove the ones the document dropped, and which
  // stroke database each drawing has, so an unchanged drawing keeps its ink id (and its strokes) instead of losing them.
  async ensureKnown(){
   if(this.loaded||!this.exists)return;
-  const text=fs.readFileSync(path.join(this.folder,'document.md'),'utf8'),read=await nmdoc.read(this.file,{assets:'lazy',documentText:text});
+  const text=await this.readText(),read=await nmdoc.read(this.file,{assets:'lazy',documentText:text,prefix:this.prefix});
   for(const [name,{entry}] of Object.entries(read.lazy))if(!this.known.has(name))this.known.set(name,entry);
   this.rememberInks(read.meta);this.loaded=true;
  }
@@ -148,7 +172,7 @@ class Session{
    if(was===print&&previous===target){nextKnown.set(name,target);continue;}
    if(was===print&&previous){   // the same bytes under another name (a picture became a link or the reverse)
     const from=path.join(folder,...previous.split('/')),to=path.join(folder,...target.split('/'));
-    if(fs.existsSync(from))await copyOwned(from,to);else if(this.exists){await fsp.mkdir(path.dirname(to),{recursive:true});await fsp.writeFile(to,await nmdoc.readAsset(this.file,previous));}
+    if(fs.existsSync(from))await copyOwned(from,to);else if(this.exists){await fsp.mkdir(path.dirname(to),{recursive:true});await fsp.writeFile(to,await nmdoc.readAsset(this.file,previous,{prefix:this.prefix}));}
     this.dirty.add(target);removed.add(previous);changed=true;nextKnown.set(name,target);continue;
    }
    if(isRaw(value))await this.streamTo(path.join(folder,...target.split('/')),value,{readRaw});else{const data=await this.bytesOf(value,{readRaw});if(!data)throw Error('Asset '+name+' is not available.');await put(target,data);}
@@ -206,7 +230,7 @@ class Session{
   this.clearTimers();
   let result;
   try{
-   result=await this.manager.packImpl({folder:this.folder,target:this.file,removedNames:this.removed,dirty:this.dirty,overwrite,hooks:this.manager.hooks});
+   result=await this.manager.packImpl({folder:this.folder,target:this.file,...await this.packOptions(),overwrite,hooks:this.manager.hooks});
   }catch(error){
    if(error.code!=='TARGET_CHANGED')throw error;
    this.blocked=true;this.lastError=error;
@@ -217,11 +241,16 @@ class Session{
    if(choice?.action==='discard'){await this.discardNow();return {mode:'discarded',discarded:true};}
    throw error;   // 'wait': the folder stays and nothing is written
   }
-  this.blocked=false;this.removed=new Set();this.dirty=new Set();this.exists=true;
-  const kept=this.state;if(kept?.removed?.length)await working.writeState(this.folder,{...kept,removed:[]});
-  await this.releaseUnpacked();
+  this.blocked=false;await this.afterPacked();
   this.noteRevision();this.manager.packed(this,result);
   return result;
+ }
+ // What a pack of this working folder is told: the entries removed and the ones known to have changed.
+ async packOptions(){return {removedNames:this.removed,dirty:this.dirty};}
+ async afterPacked(){
+  this.removed=new Set();this.dirty=new Set();this.exists=true;
+  const kept=this.state;if(kept?.removed?.length)await working.writeState(this.folder,{...kept,removed:[]});
+  await this.releaseUnpacked();
  }
  // Entries that are now in the .nm leave the folder: it holds only what is being edited (section 7.1).
  async releaseUnpacked(){
