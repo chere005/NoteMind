@@ -132,6 +132,8 @@
     const write=window.notemind.workspacePut(project).then(items=>{
       if(projectWrites.get(project.id)!==write)return;
       const saved=items.find(item=>item.id===project.id);
+      // The first save of a linking project wrote the container: from here on the project lists its own items.
+      if(saved?.container&&!project.container&&workspaces.includes(project)){Object.assign(project,saved);rememberWorkspaces();render();}
       if(saved?.fileRevision&&workspaces.includes(project)&&project.file===file){project.fileRevision=saved.fileRevision;rememberWorkspaces();}
       if(projectConflicts.delete(project.id)&&project.id===workspaceId&&byId('status').textContent===conflictStatus)byId('status').textContent='Project saved.';
     },error=>{if(projectWrites.get(project.id)===write)projectError(error,project);}).finally(()=>{if(projectWrites.get(project.id)===write)projectWrites.delete(project.id);});
@@ -195,7 +197,7 @@
 
       {label:'Remove Project from List…',disabled:workspaceId==='default',run:async()=>{if(!confirm('Remove this project from the list? Its file and notes stay on disk.'))return;await window.notemind.workspacePut(current,true);registryReady=false;window.notemind.closeWindow();}},
 
-      '-',{label:'Add Folder…',run:addFolder},{label:'Add Files…',run:projectAddFiles},
+      '-',...(current.container?[{label:'Import Folder…',disabled:current.readOnly,run:()=>window.notemind.project.importDialog(current.file,[],true).then(()=>render())},{label:'Import Files…',disabled:current.readOnly,run:()=>window.notemind.project.importDialog(current.file,[],false).then(()=>render())}]:[{label:'Add Folder…',run:addFolder},{label:'Add Files…',run:projectAddFiles}]),
 
       {label:'Keep Open Notepad in Project',disabled:!activePath,run:()=>addWorkspaceFile(activePath)},
 
@@ -411,6 +413,12 @@
   }
 
   function renderRows() {
+    const container=currentProject();
+    // A container project (docs/NM-FORMAT-v2.md section 8.2) lists its own items; nothing is linked.
+    if(container.container&&window.NoteMindProjectTree){
+      window.NoteMindProjectTree.render({tree,project:container,query:search,showMenu,iconMarkup,askText,say:text=>{byId('status').textContent=text;},refresh:()=>render()});
+      return;
+    }
     tree.replaceChildren();const count=drafts.length+new Set([...contents.values()].flat().filter(e=>e.type==='file').map(e=>e.path).concat(workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!deletedPaths.some(path=>descendant(file,path)))).size;byId('note-count').textContent=String(count);byId('note-count').title=count+(count===1?' Notepad':' Notepads');byId('note-count').setAttribute('aria-label',byId('note-count').title);
 
     const attached=(workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!deletedPaths.some(path=>descendant(file,path))&&!roots.some(folder=>descendant(file,folder)));
@@ -469,6 +477,9 @@
   byId('chooseFolder').onclick = byId('chooseFolderFooter').onclick = addFolder;
 
   byId('projectMenu').onclick = workspaceMenu;
+  // New note in a container project: an item at the end of the project, opened at once.
+  document.addEventListener('click',event=>{const project=currentProject();if(!project?.container||project.readOnly||!event.target.closest?.('#new'))return;event.stopImmediatePropagation();event.preventDefault();window.notemind.project.newNote(project.file,[]).then(made=>{render();window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:made.path}));}).catch(error=>{byId('status').textContent=error.message;});},true);
+  window.NoteMindProjectTree?.installDrop({sidebar,current:currentProject,refresh:()=>render(),say:text=>{byId('status').textContent=text;}});
   window.addEventListener('notemind-command',async e=>{const id=e.detail;try{if(id==='projectNew'){const item=await window.notemind.workspaceNew();if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectOpen'){const item=await window.notemind.workspaceOpen();if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectDefault'){const item=workspaces.find(w=>w.id==='default');if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectSaveAs')await projectSaveAs();else if(id==='projectRename')await projectRename();else if(id==='projectAddFiles')await projectAddFiles();}catch(error){projectError(error);}});
 
   byId('sidebarRefresh').onclick = refresh;

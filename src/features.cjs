@@ -4,7 +4,7 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 const {pack, unpack} = require('./zip.cjs');
 const {keyPath}=require('./path-key.cjs');
-module.exports = function installFeatures(window, projectService) {
+module.exports = function installFeatures(window, projectService, projectIpc = null) {
  const win = () => window();
  const drawingSaves=require('./drawing-save-transport.cjs').installDrawingSaveTransport(ipcMain),outputWrites=new Set();let outputClosed=false,outputDisposal=null,outputQuitReady=false,outputQuitWaiting=null;
  function outputWrite(run){if(outputClosed)return Promise.reject(Error('NoteMind file writes are closing.'));const pending=Promise.resolve().then(run).finally(()=>outputWrites.delete(pending));outputWrites.add(pending);return pending;}
@@ -33,7 +33,11 @@ module.exports = function installFeatures(window, projectService) {
  }));
  app.whenReady().then(async()=>{await preferencesReady;await fs.mkdir(preferenceDir,{recursive:true});const watcher=require('node:fs').watch(preferenceDir,(_,file)=>{const key=String(file).replace(/\.json$/,'');if(!preferenceKeys.includes(key))return;readPreference(key).then(value=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('preference-changed',{key,value});}).catch(()=>{});});app.on('will-quit',()=>watcher.close());});
  ipcMain.handle('workspace-list',()=>outputWrite(()=>registry.migrate()));
- ipcMain.handle('workspace-put',(event,workspace,remove)=>outputWrite(()=>registry.put(workspace,remove,{owner:event?.sender?.id})));
+ ipcMain.handle('workspace-put',(event,workspace,remove)=>outputWrite(async()=>{
+  // The first save of a linking project writes the section 8.2 container instead (one full rewrite).
+  const converted=!remove&&projectIpc?await projectIpc.convert(workspace):null;
+  return registry.put(converted||workspace,remove,{owner:event?.sender?.id});
+ }));
  ipcMain.handle('workspace-save',(_,workspace)=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:(workspace.id==='default'?'Project':workspace.name)+'.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});if(result.canceled)return null;const file=result.filePath.toLowerCase().endsWith('.nmpr')?result.filePath:result.filePath+'.nmpr';const saved={...workspace,id:require('./workspaces.cjs').idFor(file),name:path.basename(file,'.nmpr'),file,readOnly:false};await registry.put(saved);await recents.remember(file,'project');return saved;}));
  ipcMain.handle('workspace-new',()=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:'Project.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});return result.canceled?null:projectService.create(result.filePath);}));
  ipcMain.handle('workspace-rename',(event,workspace,name)=>outputWrite(()=>projectService.rename(workspace,name,{owner:event?.sender?.id})));

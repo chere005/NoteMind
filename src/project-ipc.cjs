@@ -1,0 +1,95 @@
+'use strict';
+// The main process side of a container project (docs/NM-FORMAT-v2.md section 8.2): the sidebar tree, the edits of the tree, importing and
+// exporting notes, and the first-save conversion of an older linking project. Everything goes through the project's one working copy
+// (nm-project-session.cjs); the renderer only ever sees listings and virtual note paths (<project.nmpr>/notes/<id>.nm).
+const fs=require('node:fs/promises'),path=require('node:path');
+const nmproject=require('./nm-project.cjs'),migrate=require('./nm-project-migrate.cjs');
+
+module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,projectService,run=job=>job()}){
+ const sessions=()=>nmFiles.projectSessions();
+ const checked=file=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid project.');return file;};
+ const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};
+ const host=()=>{const window=getWin?.();return window&&!window.isDestroyed?.()?window:null;};
+ const ask=options=>{const window=host();return window?dialog.showMessageBox(window,options):dialog.showMessageBox(options);};
+ const open=async file=>sessions().open(checked(file));
+ const handle=(name,job)=>ipcMain.handle(name,(event,...args)=>run(()=>job(event,...args)));
+
+ handle('project-tree',async(_,file,query)=>(await open(file)).listing({query:typeof query==='string'?query:''}));
+ handle('project-new-note',async(_,file,parent=[],name)=>{
+  const project=await open(file),id=await project.createNote({parent:address(parent),name:typeof name==='string'&&name.trim()?name.trim():undefined});
+  await project.packNow({reason:'new',interactive:true,overwrite:false});
+  return {id,path:nmproject.notePath(project.file,id)};
+ });
+ handle('project-new-group',async(_,file,name,parent=[])=>(await open(file)).newGroup(String(name||'New Group'),{parent:address(parent)}));
+ handle('project-rename-item',async(_,file,addr,name)=>(await open(file)).renameItem(address(addr),String(name||'')));
+ handle('project-collapse',async(_,file,addr,value)=>(await open(file)).setCollapsed(address(addr),!!value));
+ handle('project-hide',async(_,file,addr,value)=>(await open(file)).setHidden(address(addr),!!value));
+ handle('project-move',async(_,file,addr,parent=[],index=null)=>(await open(file)).moveItem(address(addr),address(parent),Number.isSafeInteger(index)?index:null));
+ handle('project-adopt',async(_,file,kind,key)=>(await open(file)).adopt(kind==='note'?'note':'file',String(key)));
+ handle('project-delete-item',async(_,file,addr,label)=>{
+  const choice=await ask({type:'warning',title:'Delete from Project',message:'Delete '+(label?'"'+String(label)+'"':'this item')+' from the project?',detail:'The item and its content are removed from the project file the next time it is saved. This cannot be undone.',buttons:['Delete','Cancel'],defaultId:1,cancelId:1,noLink:true});
+  if(choice.response!==0)return null;
+  return (await open(file)).deleteItem(address(addr));
+ });
+ // Import: notes (.nm, version 1 .nm, Markdown) become notes, folders become groups, anything else goes to files/<id>/<name>.
+ const importPaths=async(file,paths,parent)=>{
+  if(!Array.isArray(paths)||!paths.length||!paths.every(item=>typeof item==='string'&&path.isAbsolute(item)))throw Error('Choose files to import.');
+  const project=await open(file),result=await project.importPaths(paths,{parent:address(parent||[])});
+  await project.packNow({reason:'import',interactive:true,overwrite:false});
+  return result;
+ };
+ handle('project-import-paths',(_,file,paths,parent)=>importPaths(file,paths,parent));
+ handle('project-import',async(_,file,parent,folders)=>{
+  const picked=await dialog.showOpenDialog(host()||undefined,{title:folders?'Import Folder':'Import Files',properties:folders?['openDirectory','multiSelections']:['openFile','multiSelections']});
+  if(picked.canceled||!picked.filePaths.length)return null;
+  return importPaths(file,picked.filePaths,parent);
+ });
+ handle('project-export-note',async(_,file,id,name)=>{
+  const picked=await dialog.showSaveDialog(host()||undefined,{title:'Export Note',defaultPath:String(name||'Note').replace(/[\\/:*?"<>|]/g,'-')+'.nm',filters:[{name:'NoteMind note',extensions:['nm']}]});
+  if(picked.canceled||!picked.filePath)return null;
+  const target=picked.filePath.toLowerCase().endsWith('.nm')?picked.filePath:picked.filePath+'.nm';
+  try{await fs.rm(target,{force:true});}catch{}
+  return (await open(file)).exportNote(String(id),target);
+ });
+ handle('project-open-file',async(_,file,ref)=>(await open(file)).openFile(String(ref)));
+ handle('project-export-file',async(_,file,ref,name)=>{
+  const picked=await dialog.showSaveDialog(host()||undefined,{title:'Export File',defaultPath:String(name||'File')});
+  if(picked.canceled||!picked.filePath)return null;
+  try{await fs.rm(picked.filePath,{force:true});}catch{}
+  return (await open(file)).exportFile(String(ref),picked.filePath);
+ });
+
+ // The first save of a linking project (JSON, version 1-2) is one full rewrite into the container. Returns the registry value of the
+ // converted project, or null when the file is not a linking project (or the user chose not to convert).
+ async function convert(workspace){
+  const file=workspace?.file;
+  if(!file||workspace.id==='default'||workspace.readOnly||workspace.container)return null;
+  if(await nmproject.sniff(file)!=='json')return null;
+  const choose=async links=>{
+   const lines=links.map((link,n)=>(n+1)+'. '+link.written+'  ('+Math.round(link.bytes/1048576)+' MiB, '+link.count+' files)');
+   const choice=await ask({type:'question',title:'Large Project',message:'This project is large. Take in all linked files and folders?',detail:'Linked files and folders are copied into the project file.\n\n'+lines.slice(0,12).join('\n')+(lines.length>12?'\n…':'')+'\n\nLinks you leave out stay where they are and are kept in the project as external links.',buttons:['Take In All','Leave Out Links Over 500 MiB','Cancel'],defaultId:0,cancelId:2,noLink:true});
+   if(choice.response===0)return links.map(link=>link.path);
+   if(choice.response===1){let rest=0;const kept=[];for(const link of links){if(rest+link.bytes<=500*1024*1024&&kept.length+link.count<=5000){kept.push(link.path);rest+=link.bytes;}}return kept;}
+   return null;
+  };
+  let summary;
+  try{summary=await migrate.convertProject({...workspace,file},{choose});}
+  catch(error){if(error.code==='MIGRATION_CANCELLED')return null;throw error;}
+  const converted=await require('./workspaces.cjs').readProject(file,workspace);
+  const moved=summary.notes+summary.files;
+  if(moved||workspace.folders?.length||workspace.files?.length){
+   void ask({type:'info',title:'Project Converted',message:'This project now holds its notes in one file.',detail:'Linked notes and files were copied into the project. The original files are no longer part of the project and were not changed.'+(summary.skipped.length?'\n\nLeft out: '+summary.skipped.map(item=>path.basename(item.path)).slice(0,8).join(', '):''),buttons:['OK'],noLink:true}).catch(()=>{});
+  }
+  return converted;
+ }
+ // A note in a project, found by its id (the id inside a notemind:<id> link), for links that should resolve inside the project first.
+ async function resolveNote(id){
+  if(typeof id!=='string'||!nmproject.isUuid(id))return null;
+  for(const session of sessions().list()){
+   if(session.closed)continue;
+   try{const catalog=await session.catalogNow();if(catalog.notes.has(id.toLowerCase())||session.notes?.has(id.toLowerCase()))return nmproject.notePath(session.file,id.toLowerCase());}catch{}
+  }
+  return null;
+ }
+ return {convert,resolveNote};
+};

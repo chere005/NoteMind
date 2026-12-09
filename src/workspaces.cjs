@@ -1,5 +1,5 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
-const projects=require('./projectfile.cjs');
+const projects=require('./projectfile.cjs'),nmproject=require('./nm-project.cjs');
 const {keyPath,physicalPath:physicalSpelling}=require('./path-key.cjs');
 const revisionOf=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const freshProjects=new WeakSet();
@@ -66,7 +66,8 @@ function store(root,defaultFile,migrationDir){
    const items=previous.filter(x=>x.id!==workspace.id);
    if(!remove){
     items.push(workspace);const target=workspace.id==='default'?defaultFile:workspace.file;
-    if(target&&!workspace.readOnly){
+    // A container project (docs/NM-FORMAT-v2.md section 8.2) is written by its working copy, never by the registry.
+    if(target&&!workspace.readOnly&&!workspace.container){
      const key=keyPath(target),given=workspace.fileRevision?.path===key?workspace.fileRevision.hash:null,own=revisions.get(key);let expectedRevision;
      // A renderer can send another edit before receiving the prior save's new revision. Only this store's own
      // successful saves form that lineage; changes from another window or an external editor still conflict.
@@ -171,8 +172,21 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
 }
 
 // The project in a `.nmpr`; `known` is the registry entry for the same file, which keeps its id and the hand-kept sidebar order.
+// The registry's value for a container project: the file's own name, no links (its notes live in the file), and the members of
+// project.json this app does not know, so a converted workspace is still recognised.
+async function readContainerProject(file,known){
+ const container=await nmproject.readContainer(file),stat=await fs.stat(file);
+ try{
+  const {format,version,id,created,items,external,...extra}=container.project;
+  const project={id:known?.id||idFor(file),name:projects.projectName(file),folders:[],files:[],excluded:[],file,version:container.project.version,container:true,projectId:id,extra,readOnly:container.readOnly};
+  project.fileRevision={path:keyPath(file),hash:revisionOf(Buffer.from(container.archive.cdHash+':'+stat.size))};
+  if(known?.order)project.order=known.order;
+  return project;
+ }finally{await container.archive.close();}
+}
 async function readProject(file,known){
  file=await physicalPath(file);
+ if(await nmproject.sniff(file)==='container')return readContainerProject(file,known);
  const bytes=await fs.readFile(file),project=projects.read(bytes.toString('utf8'),path.resolve(file),known?.id||idFor(file));
  project.fileRevision={path:keyPath(file),hash:revisionOf(bytes)};freshProjects.add(project);
  if(known?.order)project.order=known.order;
@@ -188,7 +202,7 @@ async function convertLegacy(file,buffer){
   let found=false;
   // An earlier conversion may have been written (or not yet upgraded) as `.wmpr`; it counts as the same candidate.
   for(const candidate of [target,target.slice(0,-5)+'.wmpr']){
-   try{const text=await fs.readFile(candidate,'utf8');found=true;if(projects.parse(text)){const existing=await readProject(candidate);if(existing.extra?.notemindLegacy?.id===old.id||sameLinks(existing))return {...existing,id:old.id};}}catch(e){if(e.code!=='ENOENT')throw e;}
+   try{if(await nmproject.sniff(candidate)==='container'){found=true;const existing=await readProject(candidate);if(existing.extra?.notemindLegacy?.id===old.id)return {...existing,id:old.id};continue;}const text=await fs.readFile(candidate,'utf8');found=true;if(projects.parse(text)){const existing=await readProject(candidate);if(existing.extra?.notemindLegacy?.id===old.id||sameLinks(existing))return {...existing,id:old.id};}}catch(e){if(e.code!=='ENOENT')throw e;}
   }
   if(!found)break;
   target=stem+' '+n+'.nmpr';

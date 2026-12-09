@@ -1,4 +1,4 @@
-const fs=require('node:fs/promises'),path=require('node:path');
+const fs=require('node:fs/promises'),path=require('node:path'),nmproject=require('./nm-project.cjs');
 // Projects as the main process holds them: the registry of every project this machine has opened, the recents, and the
 // one way a `.nmpr` (or an older `.wmpr` or an older `.wm` workspace) becomes a project value. `home` is shared by every window.
 module.exports=function projects(home,root,migrationDir){
@@ -49,8 +49,9 @@ module.exports=function projects(home,root,migrationDir){
  async function create(file){
   file=path.resolve(file.toLowerCase().endsWith('.nmpr')?file:file+'.nmpr');
   try{await fs.access(file);throw Error('A project named '+path.basename(file)+' already exists there.');}catch(e){if(e.code!=='ENOENT')throw e;}
-  const project={id:workspaces.idFor(file),name:path.basename(file,'.nmpr'),folders:[],files:[],excluded:[],file};
-  await workspaces.save(file,project,{expectedRevision:null});
+  // A new project is the section 8.2 container: one ZIP holding project.json, nothing linked.
+  await nmproject.writeNew(file);
+  const project=await workspaces.readProject(file,{id:workspaces.idFor(file)});
   await registry.put(project);
   await recents.remember(file,'project');
   return project;
@@ -60,6 +61,17 @@ module.exports=function projects(home,root,migrationDir){
   name=String(name||'').trim();
   if(!name||/[\\/:*?"<>|]/.test(name)||name==='.'||name==='..')throw Error('Choose a name without slashes or other special characters.');
   if(!project.file||project.id==='default')throw Error('This project cannot be renamed.');
+  if(project.container){
+   const held=require('./nm-open-files.cjs').projectSessions().get(project.file),target=path.join(path.dirname(project.file),name+'.nmpr');
+   if(held?.notes?.size||held?.openFiles?.size)throw Error('Close the open notes of this project before renaming it.');
+   if(!workspaces.sameFile(target,project.file)){try{await fs.lstat(target);throw Error('A project named '+name+' already exists.');}catch(error){if(error.code!=='ENOENT')throw error;}}
+   if(held)await held.close();
+   if(!workspaces.sameFile(target,project.file))await fs.rename(project.file,target);
+   const next={...await workspaces.readProject(target,project),name},warnings=[];
+   try{await registry.put(next,false,{owner});}catch(error){warnings.push('Project registry: '+error.message);}
+   try{await recents.moved(project.file,target);}catch(error){warnings.push('Recent projects: '+error.message);}
+   return {...next,renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})};
+  }
   const source=await registry.prepareRename(project,{owner}),target=path.join(path.dirname(source.file),name+'.nmpr');let renamed=false;
   if(!workspaces.sameFile(target,source.file)){
    try{await fs.lstat(target);throw Error('A project named '+name+' already exists.');}catch(error){if(error.code!=='ENOENT')throw error;}

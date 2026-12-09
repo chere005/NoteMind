@@ -62,10 +62,13 @@ const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>fea
 const pdfReferences=require('./pdf-reference-service.cjs').register();
 const documentIO=require('./document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();}),{signal}));
 const notepadFormat=require('./notepad-format.cjs');
-const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,saveDocument:(...args)=>saveDocument(...args),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
+const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
-const features=require('./features.cjs')(() => win, projectService);
+// Container projects (docs/NM-FORMAT-v2.md section 8.2): tree, edits, import and export, and the first-save conversion.
+const nmproject=require('./nm-project.cjs');
+const projectIpc=require('./project-ipc.cjs')({ipcMain,dialog,getWin:()=>win,nmFiles,projectService,run:job=>fileOperationRequests.run(job)});
+const features=require('./features.cjs')(() => win, projectService, projectIpc);
 
 let pen;
 const inputMonitoring=require('./input-monitoring.cjs').createInputMonitoring({shell,helper:process.platform==='darwin'?path.join(__dirname,'helpers','wm-pen-display'):null,onError:error=>console.error('Input Monitoring:',error.message)});
@@ -127,7 +130,7 @@ app.on('will-quit',()=>closeFlush.dispose());
 let nmQuitReady=false,nmQuitWaiting=null;
 app.on('will-quit',event=>{
  if(nmQuitReady)return;event?.preventDefault?.();if(nmQuitWaiting)return;
- nmQuitWaiting=Promise.resolve().then(()=>nmFiles.sessions().closeAll()).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
+ nmQuitWaiting=Promise.resolve().then(()=>Promise.all([nmFiles.sessions().closeAll(),nmFiles.projectSessions().closeAll()])).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
 });
 app.on('quit',()=>quitNotice?.stop());
 // Command-Q asks Electron to close every window, including document workers.
@@ -426,6 +429,7 @@ ipcMain.handle('dirty', (event,value,canDelete) => {const window=BrowserWindow.f
 
 const MISSING_FILE_REVISION='missing-file';
 async function checkExternalFile(file,expected,ignoredRevision,parent){
+ if(nmproject.parseNotePath(file))return {action:'same',revision:expected||null};   // a note inside a project is judged by the project's working copy
  if(typeof file!=='string'||!path.isAbsolute(file)||!/[.](nm|wm|md|markdown|txt|py)$/i.test(file))throw Error('Choose a saved Notepad to check.');
  await settleDocumentWrites(file);
  const current=await require('./file-revision-cache.cjs').shared.current(file,expected);
@@ -451,7 +455,18 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
  return {action:'keep',revision:missing?MISSING_FILE_REVISION:current.revision};
 }
 
+// A note of a container project is opened through the project's working copy; its path is <project.nmpr>/notes/<id>.nm.
+async function openProjectNote({file,id}){
+  const project=await nmFiles.projectSessions().open(file),note=await project.openNote(id);
+  const codec=require('./archive-codec.cjs'),scoped=typeof codec.hasRawAssetScope==='function'&&codec.hasRawAssetScope();
+  const adopt=scoped?async({bytes,read})=>bytes>0?codec.importRawAssetBytes(await read()):'':null;
+  const parsed=await note.document({adopt}),revision=note.revision,virtual=nmproject.notePath(project.file,id);
+  const opened=await notesStore.register({path:virtual,text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision});
+  opened.externalRevisionChecked=revision;opened.projectNote={file:project.file,id,readOnly:!!note.readOnly};
+  return opened;
+}
 async function openPath(file, recover = true) {
+  const inProject=nmproject.parseNotePath(file);if(inProject)return openProjectNote(inProject);
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
   const ext = path.extname(file).toLowerCase();
   let recoveryToReload=null;
@@ -729,7 +744,27 @@ ipcMain.handle('copy-png', (_, base64) => { const image = nativeImage.createFrom
 
 const documentWrites=new Map();
 async function settleDocumentWrites(source){const key=keyPath(source);await Promise.allSettled([...documentWrites.entries()].filter(([file])=>file===key||file.startsWith(key+path.sep)).map(([,pending])=>pending));}
+// Saving a note of a container project: the document goes into the note's part of the project's working copy; an explicit save packs.
+async function saveProjectNote(doc,{file,id},automatic){
+ const virtual=nmproject.notePath(file,id),key=keyPath(virtual),warnings=[];
+ const write=async()=>{
+  const project=await nmFiles.projectSessions().open(file),note=await project.openNote(id);
+  if(note.readOnly)throw Error('This project is read only: it is open in another window or was written by a newer NoteMind. Use Save As to keep your version.');
+  doc=await notesStore.register({...doc,path:virtual},{meta:doc.meta,adoptDraft:true});
+  doc=await require('./markdown-files.cjs').canonicalAsync(doc);
+  const raw=require('./archive-codec.cjs');
+  await note.applyDocument(doc,{readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)});
+  if(!automatic){const packed=await note.pack({reason:'save',interactive:true});if(packed?.discarded)throw Error('The project changed outside NoteMind, so your unsaved changes were discarded. Reload it to continue.');}
+  const revision=note.revision;doc={...doc,path:virtual,revision};delete doc.otherOpenPaths;
+  try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){warnings.push('History: '+error.message);}
+  let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){warnings.push('Recovery: '+error.message);}
+  try{notesIPC.send();}catch(error){warnings.push('Library: '+error.message);}
+  return {...doc,saveWarnings:warnings,recoverySaved};
+ };
+ const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
+}
 async function saveDocument(doc,saveAs=false,automatic=false){
+ const inProject=!saveAs&&doc?.path?nmproject.parseNotePath(doc.path):null;if(inProject)return saveProjectNote(doc,inProject,automatic);
  const previousPath=doc.path;
  let file=saveAs?null:doc.path;
  if(automatic&&!file)throw Error('Choose a file before saving.');
@@ -774,9 +809,9 @@ async function saveDocument(doc,saveAs=false,automatic=false){
 }
 ipcMain.handle('save',(_,doc,saveAs)=>fileOperationRequests.run(()=>saveDocument(doc,saveAs)));
 // The renderer closed a document: its working copy gets its final pack and is deleted (kept, and the error raised, if that fails).
-ipcMain.handle('document-closed',(_,file)=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid file');const session=nmFiles.sessions().get(file);return session?fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});await session.close();return true;}):false;});
+ipcMain.handle('document-closed',(_,file)=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid file');const inProject=nmproject.parseNotePath(file);if(inProject)return fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});const project=nmFiles.projectSessions().get(inProject.file),note=project?.notes?.get(inProject.id);if(note)await note.close();return !!note;});const session=nmFiles.sessions().get(file);return session?fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});await session.close();return true;}):false;});
 // A picture or attachment of an open .nm by byte range, read from the file itself (never unpacked): name is the document's own asset name.
-ipcMain.handle('nm-asset-read',async(_,file,name,offset=0,length=262144)=>{if(typeof file!=='string'||!path.isAbsolute(file)||typeof name!=='string'||!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(length)||length<0||length>1048576)throw Error('Invalid asset read.');const session=nmFiles.sessions().get(file);if(!session)return null;const bytes=await session.readAssetRange(name,offset,length);return bytes&&new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.byteLength);});
+ipcMain.handle('nm-asset-read',async(_,file,name,offset=0,length=262144)=>{if(typeof file!=='string'||!path.isAbsolute(file)||typeof name!=='string'||!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(length)||length<0||length>1048576)throw Error('Invalid asset read.');const inProject=nmproject.parseNotePath(file),session=inProject?nmFiles.projectSessions().get(inProject.file)?.notes?.get(inProject.id):nmFiles.sessions().get(file);if(!session)return null;const bytes=await session.readAssetRange(name,offset,length);return bytes&&new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.byteLength);});
 ipcMain.handle('compact-file',async()=>{
  const picked=await dialog.showOpenDialog(win,{title:'Compact File',filters:[{name:'NoteMind files',extensions:['nm']}],properties:['openFile']});
  if(picked.canceled||!picked.filePaths[0])return null;
