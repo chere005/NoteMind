@@ -349,7 +349,8 @@ test('exporting a note as .nm round-trips: id kept, single generation, same text
     assert.deepEqual(archive.entries.map(entry => entry.name), ['manifest.json', 'document.md']);
     assert.equal(archive.validEnd, fs.statSync(target).size);
     await archive.close();
-    await assert.rejects(project.exportNote(id, target), /already exists/);
+    await project.exportNote(id, target);   // exporting again replaces the file atomically
+    assert.equal(await nmdoc.kind(target), 'v2');
     await project.close();
   } finally { cleanup(dir); }
 });

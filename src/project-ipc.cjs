@@ -98,6 +98,14 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   }
   return converted;
  }
+ // A save from a window that still holds the linking value of a project whose file is a container by now (a conversion already happened):
+ // the registry gets the container's own value, and nothing is written over it.
+ async function asContainer(workspace){
+  const file=workspace?.file;
+  if(typeof file!=='string'||!path.isAbsolute(file)||workspace.id==='default'||workspace.container||!/\.(nmpr|wmpr)$/i.test(file))return null;
+  if(await nmproject.sniff(file)!=='container')return null;
+  return require('./workspaces.cjs').readProject(file,{id:workspace.id});
+ }
  // A note in a project, found by its id (the id inside a notemind:<id> link), for links that should resolve inside the project first.
  async function resolveNote(id){
   if(typeof id!=='string'||!nmproject.isUuid(id))return null;
@@ -107,5 +115,5 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   }
   return null;
  }
- return {convert,resolveNote};
+ return {convert,asContainer,resolveNote};
 };

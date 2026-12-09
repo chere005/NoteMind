@@ -35,7 +35,9 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  ipcMain.handle('workspace-list',()=>outputWrite(()=>registry.migrate()));
  ipcMain.handle('workspace-put',(event,workspace,remove)=>outputWrite(async()=>{
   // The first save of a linking project writes the section 8.2 container instead (one full rewrite).
-  const owner={owner:event?.sender?.id},items=await registry.put(workspace,remove,owner);
+  const owner={owner:event?.sender?.id},held=!remove&&projectIpc?await projectIpc.asContainer(workspace):null;
+  if(held)return registry.put(held,false,owner);
+  const items=await registry.put(workspace,remove,owner);
   if(remove||!projectIpc)return items;
   const registered=items.find(item=>item.id===workspace.id),converted=registered?.file?await projectIpc.convert({id:registered.id,file:registered.file,readOnly:registered.readOnly,container:registered.container}):null;
   return converted?registry.put(converted,false,owner):items;
