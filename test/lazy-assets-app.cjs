@@ -17,6 +17,7 @@ delete process.env.NOTEMIND_UPDATE_API;
 delete process.env.NOTEMIND_PAD_OWNER;
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
+if (process.env.NOTEMIND_LAZY_THEME) require('electron').nativeTheme.themeSource = process.env.NOTEMIND_LAZY_THEME;
 
 const file = path.join(root, 'Many pictures.nm');
 const shots = process.env.NOTEMIND_LAZY_SHOTS || '';
@@ -62,14 +63,14 @@ const png = (width, height, seed) => {
         const first = (await loaded()).length, readsFirst = new Set(report.reads).size;
         check(first >= 1 && first <= 14, 'only the pictures near the viewport are displayed on opening (' + first + ' of 30)');
         check(readsFirst >= 1 && readsFirst <= 14, 'only those pictures were read from the file (' + readsFirst + ' of 30)');
-        await shot('top');
+        await shot('top-' + (process.env.NOTEMIND_LAZY_THEME || 'light'));
         await scrollTo(0.55);
         await until('more pictures to load after scrolling', async () => new Set(report.reads).size > readsFirst);
         await pause(900);
         const after = new Set(report.reads).size;
         check(after > readsFirst && after < 30, 'scrolling loads more pictures (' + readsFirst + ' then ' + after + ' of 30)');
         check((await loaded()).some(name => Number(name.match(/pic(\d+)/)[1]) > 10), 'pictures at the new position are displayed');
-        await shot('middle');
+        await shot('middle-' + (process.env.NOTEMIND_LAZY_THEME || 'light'));
         await js(() => { rich.focus(); document.execCommand('insertText', false, ' EDITED'); });
         await js(() => NoteMindNotes.flush({requireDurable: true}));
         await js(() => document.getElementById('save').click());
