@@ -20,7 +20,7 @@
 
   const folderKey = 'notemind.openFolders', expanded = new Set(), contents = new Map();
 
-  let roots = [], activePath = null, search = '', generation = 0, searchResults = [], menu = null, dragging = null;
+  let roots = [], activePath = null, search = '', generation = 0, searchResults = [], menu = null, dragging = null, renderAfterDrag = false;
   const notepadDragType='application/x-notemind-notepad';
 
   let deletedPaths=[];let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
@@ -281,6 +281,7 @@
   }
   function endDrag(){
     dragging=null;clearDropTargets();
+    if(renderAfterDrag){renderAfterDrag=false;queueMicrotask(render);}
     for(const node of tree.querySelectorAll('.dragging-row,.drag-strip'))node.classList.contains('drag-strip')?node.remove():node.classList.remove('dragging-row');
   }
   // While a result row is dragged, the folders it can go into are shown as a compact strip above the results.
@@ -449,6 +450,8 @@
   function addRow(depth,folder){const create=document.createElement('button');create.className='add-row';create.title='Create a Notepad'+(folder?' in this folder':'');create.style.paddingLeft=(8+depth*16)+'px';create.innerHTML=iconMarkup('plus',14)+'New Notepad';create.onclick=()=>folder?window.dispatchEvent(new CustomEvent('notemind-new-in-folder',{detail:{folder}})):byId('new').click();tree.append(create);}
 
   function render() {
+    // A redraw while a row is being dragged would replace the rows under the pointer: it waits for the drop or the end of the drag.
+    if(dragging){renderAfterDrag=true;return;}
     const focused=document.activeElement;
     const entry=focused?.matches('#sidebarTree .tree-row')?focused.dataset:null;
     renderRows();

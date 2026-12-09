@@ -8,7 +8,7 @@
 .tree-row.drop-target{background:color-mix(in srgb,var(--wm-accent) 30%,transparent);outline:1px solid var(--wm-accent)}
 .sidebar.drop-target{box-shadow:inset 0 0 0 2px var(--wm-accent)}
 .tree-row.drop-before{box-shadow:inset 0 2px var(--wm-accent)}.tree-row.drop-after{box-shadow:inset 0 -2px var(--wm-accent)}
-.tree-row.dragging-row{opacity:.45}#sidebarTree.drop-root{box-shadow:inset 0 -3px var(--wm-accent)}
+.tree-row.dragging-row{opacity:.45}#sidebarTree.drop-root{box-shadow:inset 0 0 0 2px var(--wm-accent)}
 .drag-strip{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px 8px;margin-bottom:4px;background:var(--wm-sidebar);border-bottom:1px solid var(--wm-rule)}
 .drag-strip .strip-title{flex:none;color:var(--wm-muted);font-size:11px;margin-right:2px}
 .drag-strip .strip-chip{max-width:100%;min-width:0;padding:3px 8px;border:1px solid var(--wm-rule);border-radius:10px;background:var(--wm-page);color:var(--wm-text);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

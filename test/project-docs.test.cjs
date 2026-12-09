@@ -18,4 +18,6 @@ test('the Quick Reference says how a project file takes notes in', () => {
   const text = read('src/quick-reference.cjs');
   assert.match(text, /Import Files and Import Folder/);
   assert.match(text, /Export as \.nm/);
+  assert.match(text, /drag a result onto a group/);
+  assert.match(text, /Move Up and Move Down/);
 });

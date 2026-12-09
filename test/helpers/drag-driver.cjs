@@ -42,6 +42,7 @@ function dragDriver({dbg, js}) {
     const seen = {marks: await marks()};
     if (hold) await hold();
     if (release) await send('drop', target);
+    else await send('dragCancel', target).catch(() => {});
     await mouse('mouseReleased', target.x, target.y);
     return seen;
   }
