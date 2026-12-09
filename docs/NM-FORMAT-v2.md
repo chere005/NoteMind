@@ -126,9 +126,12 @@ A reader that had to scan MUST still treat the document as valid and MUST NOT mo
 
 ## 3. Markdown: base dialect
 
-`document.md` is UTF-8. A writer MUST preserve a leading byte order mark and the file's line endings. The base dialect is CommonMark as parsed by markdown-it with these settings, which a conforming reader MUST match:
+This section is the base for both modes: a NoteMind document (`document.md` in a `.nm` or in a project note) and a standalone Markdown file (§8.1). The extensions of §4 apply to NoteMind documents only; §8.1 lists the few that Markdown mode shares.
+
+The text is UTF-8. A writer MUST preserve a leading byte order mark and the file's line endings. The base dialect is CommonMark as parsed by markdown-it with these settings, which a conforming reader MUST match:
 
 * GFM tables and GFM strikethrough (`~~text~~`) are on.
+* GFM footnotes are on: a reference `[^label]` and a definition `[^label]: text` at the start of a line, continued by indented lines. A reference without a definition is literal text. Notes are numbered in order of first reference and listed at the end of the rendered document; the source keeps references and definitions where they were written. (The inline form `^[text]` is an extension, §4.11.)
 * Bare URLs are autolinked (linkify).
 * Raw HTML is **off**: HTML is shown as text, with the exceptions of §4.10 (`<u>`) and §4.14 (`<br>`).
 * A single newline is a soft break; typographic replacement is off.
@@ -138,7 +141,7 @@ A writer that regenerates Markdown from a rendered tree writes ATX headings, fen
 
 ## 4. Markdown: NoteMind extensions
 
-This is the complete list. A writer emits an extension only when there is something to say. For each: syntax, semantics, defaults and limits, preservation, and what a plain Markdown reader shows. Reading is lenient and writing canonical: where a section lists several accepted spellings, a reader MUST accept all of them and a writer MUST emit the one marked as written, leaving text it did not change exactly as it was.
+This is the complete list. The extensions are available in NoteMind documents only; in Markdown mode (§8.1) they are neither interpreted nor offered, except §4.9, §4.12 and §4.14, which are GitHub Flavored Markdown, and §4.10, which is rendered but not offered. A writer emits an extension only when there is something to say. For each: syntax, semantics, defaults and limits, preservation, and what a plain Markdown reader shows. Reading is lenient and writing canonical: where a section lists several accepted spellings, a reader MUST accept all of them and a writer MUST emit the one marked as written, leaving text it did not change exactly as it was.
 
 | § | Extension | Form |
 | --- | --- | --- |
@@ -175,7 +178,7 @@ NoteMind's keys, written in this order ahead of other keys when new:
 
 | Key | Value | Read | Written |
 | --- | --- | --- | --- |
-| `notemind-id` | non-empty scalar | In a `.nm` it is kept as written and ignored: the manifest `id` is the identity. In a Markdown document it is the identity (§8.1) | Never added to a `.nm`; in a Markdown document per §8.1 |
+| `notemind-id` | non-empty scalar | Kept as written and ignored: the manifest `id` is the identity. It is read only when a version 1 Markdown document is converted to a note (§8.1) | Never written |
 | `tags` | list of strings | Flow list `[a, "b, c"]`, block list, or one comma-separated scalar | Flow list; omitted when empty |
 | `pinned` | boolean | `true`/`yes`/`on`, `false`/`no`/`off`, case-insensitive, unquoted | `pinned: true` only when pinned |
 | `collapsed` | list of strings | Folded headings, each `<heading text>#<occurrence>` (0-based) | Flow list; omitted when empty |
@@ -280,7 +283,7 @@ Degradation: a plain reader shows an ordinary link followed by the literal block
 doc-link = "[" title "](notemind:" id ")"
 ```
 
-`id` is the target's identity: a `.nm`'s manifest `id`, or a Markdown document's id (§8.1). Resolution is local only: the application looks the id up among the files it knows on this machine, which are the documents in its library folder and its recently opened files. An unresolved link is kept as written and shown as unavailable. Degradation: a link with an unknown scheme.
+`id` is the target's manifest `id`. A standalone Markdown file has no id and cannot be a target (§8.1). Resolution is local only: the application looks the id up among the files it knows on this machine, which are the documents in its library folder and its recently opened files. An unresolved link is kept as written and shown as unavailable. Degradation: a link with an unknown scheme.
 
 ### 4.8 Highlight
 
@@ -408,7 +411,7 @@ The design is modeled on ScrollMind's `.sm` (application id, `user_version`, one
 | `PRAGMA user_version` | `1` (the schema version) |
 | `PRAGMA page_size` | `4096` |
 | `PRAGMA encoding` | `UTF-8` |
-| `PRAGMA journal_mode` | `DELETE` at rest (in the archive, and in a Markdown document's folder): no `-wal`, `-shm` or `-journal` companion exists. WAL only in a working copy (§7) |
+| `PRAGMA journal_mode` | `DELETE` at rest (in the archive): no `-wal`, `-shm` or `-journal` companion exists. WAL only in a working copy (§7) |
 | `PRAGMA auto_vacuum` | `NONE` |
 
 The copy at rest MUST be a self-contained, checkpointed database; a writer SHOULD produce it with `VACUUM INTO` or the backup API so it carries no free pages. The schema MUST contain only the tables and indexes below: no views, triggers, virtual tables or `WITHOUT ROWID` tables, so that a small read-only b-tree reader (as ScrollMind's `sm-file.mjs`) can read it without SQLite. A drawing that has no ink and no page properties to keep MAY have no database; a reader treats a missing entry as an empty drawing (§4.4).
@@ -494,7 +497,7 @@ Per page: at most 2,000,000 strokes and 2,000,000 points. Per `pdf` database: at
 
 1. Every `strokes.page_id` names a `pages` row. Writers MUST maintain this themselves; they MUST NOT rely on foreign-key enforcement being on.
 2. `meta.kind` is present. `pane` implies exactly one page with `page = 0` and no `source_hash` or `page_count`; `pdf` implies a 64-digit `source_hash`, a `page_count`, and pages within `1..page_count`.
-3. A non-NULL `pages.backdrop` names an existing `img/` entry (in a Markdown document, a path relative to the companion folder, §8.1).
+3. A non-NULL `pages.backdrop` names an existing `img/` entry of the same document.
 4. **Dangling reference** (Markdown `ink=<ink-id>` with no `strokes/<ink-id>.sqlite`): legal; see §4.4.
 5. **Orphan** (a `strokes/` entry that no `ink=` in `document.md` names): legal. A reader MUST ignore it. A writer MUST keep orphans on an ordinary save, so that cutting a drawing's line in the Markdown source and pasting it back loses nothing, and removes them only on an explicit cleanup.
 6. A database violating invariants 1 or 2 or the numeric constraints of §5.3–§5.5 makes that one drawing unreadable (preview shown, entry preserved, no editing); it does not make the document unreadable.
@@ -521,9 +524,11 @@ A writer MUST NOT write version 1. A version 1 file is opened as it is and conve
 
 Conversion is one-way: a version 1 application refuses a version 2 file by its manifest version.
 
+A version 1 Markdown document (`.md` with a `<name>.assets/` companion) is not converted in place: it opens in Markdown mode and its companion is left untouched; steps 2, 4 and 5 are applied only when the user converts it to a note (§8.1 rule 6).
+
 ## 7. Working copy
 
-A document is never edited in place. This section is normative for an application that edits `.nm` files (and, through §8.1, Markdown documents), because the format's safety (the file under the document's name always contains a complete, valid archive) depends on it.
+A document is never edited in place. This section is normative for an application that edits `.nm` files and projects (§8.2); standalone Markdown files are written directly and have no working copy (§8.1). It is normative because the format's safety (the file under the document's name always contains a complete, valid archive) depends on it.
 
 ### 7.1 Working folder
 
@@ -623,25 +628,53 @@ On recovery SQLite replays each WAL by itself when the database is opened, so st
 
 ## 8. Related files outside the container
 
-### 8.1 Markdown documents (`<name>.md` + `<name>.assets/`)
+### 8.1 Markdown mode (standalone `.md` and `.markdown` files)
 
-A plain Markdown document uses the dialect of §3–§4 unchanged and keeps its files in a companion folder beside it, laid out like the inside of a `.nm`:
+NoteMind is also a standard Markdown viewer and editor. The mode is decided by the file type alone:
 
-| Path | Contents |
+| File | Mode |
 | --- | --- |
-| `<name>.md` | The document text (what `document.md` is in a `.nm`) |
-| `<name>.assets/img/…` | Pictures, drawing previews, backdrops |
-| `<name>.assets/assets/…` | Other attached files |
-| `<name>.assets/strokes/<ink-id>.sqlite` | One database per inked drawing or PDF, exactly as §5 |
-| `<name>.assets/notemind.json` | Optional: `{ "format": "notemind", "version": 2, "id": …, "created": … }` |
+| `.nm`, or a note inside a `.wmpr` | **NoteMind document**: §3 and every extension of §4 |
+| a standalone `.md` or `.markdown` | **Markdown mode**: this section. Only what standard Markdown supports is available |
 
-* Destinations are relative to the `.md`: `![Alt](<name>.assets/img/photo.png)`, `[Report.pdf](<name>.assets/assets/report.pdf)`, written percent-encoded or in `<…>` when the name needs it. `ink=<ink-id>` names `<name>.assets/strokes/<ink-id>.sqlite`. The names below the companion folder follow `stroke-name` and `folder-name` (§2.1). `pages.backdrop` is relative to the companion folder (`img/…`). The companion folder is created only when there is something to put in it.
-* Identity: front matter `notemind-id` when present, otherwise `notemind.json`'s `id`. NoteMind writes `notemind-id` when the front matter already has it or NoteMind writes another of its keys; a plain file it only edited stays plain, with its identity in `notemind.json`. `notemind.json` holds nothing a person set and no caches; deleting it loses only the identity of a file without `notemind-id`. The duplicate-id rule of §2.3 applies.
-* **Working copy.** A Markdown document is edited through a working folder too (§7.1, §7.2, §7.4 apply): it holds the text being edited and a copy of each stroke database that is opened, in WAL mode. A SQLite database is never opened in place in the companion folder, which may be watched by a sync or backup program. `working.json`'s `source` stamps the `.md` (`path`, `size`, `mtimeMs`, and `sha256` of its bytes in place of `directory`) and carries `files`, a map from each companion file the working copy read or wrote to its `size` and `mtimeMs`.
-* **Packing** uses the triggers of §7.3 and writes only what changed, one file at a time, each by write-to-temporary in the same folder, flush, and rename: first each changed stroke database (a `VACUUM INTO` snapshot, `journal_mode=DELETE`), then changed previews and new pictures or attachments, and `<name>.md` last. Before replacing a file the application checks it against its stamp; a file changed by something else is not overwritten without asking. There is no append mode and no compaction. The files cannot be replaced in one atomic step; the dangling-reference and orphan rules (§5.6) make every intermediate state valid, and writing the text last means it never names a file that is not yet there.
-* At rest the companion folder contains no `-wal`, `-shm`, `-journal` or temporary files.
-* The limits of §2.5 apply to the corresponding files (without the archive-file limit). Import reads only local files inside the Markdown file's own directory, resolves real paths, and never downloads remote content.
-* Conversion from version 1 on first save: the original `.md` and its `notemind.json` go into version history first; files directly in `<name>.assets/` move into `img/` or `assets/` by the rule of §2.6 and their destinations are rewritten; `<picture>.json` stroke files and PDF ink files become stroke databases as in §6 steps 4–5 and are deleted; `notemind.json` is rewritten to the four members above. A version 1 `notemind.json` without `"markdownMetadata": 1` means the front matter is read but a `{…}` after a picture or link is text, and its metadata comes from that file.
+In Markdown mode the file is the whole document. NoteMind writes nothing but that file (and the image files the user inserts, rule 3): no stroke databases, no `notemind.json`, no identity, no attributes, no front-matter keys of its own.
+
+**Dialect.** CommonMark plus GitHub Flavored Markdown, as §3 defines the base (the same parser settings, including raw HTML off). What an editor offers and a reader renders:
+
+| Available in Markdown mode | Source |
+| --- | --- |
+| Headings, paragraphs, emphasis, lists, block quotes, code spans, fenced and indented code, links, images, rules, hard breaks | CommonMark |
+| Tables, strikethrough `~~text~~`, autolinked URLs | GFM |
+| Task items `- [ ]` / `- [x]` (§4.9) | GFM |
+| Footnotes `[^label]` with `[^label]: text` definitions (§3) | GFM |
+| Alerts `> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION` (§4.12) | GitHub; any other reader shows an ordinary block quote |
+| `<br>` as a line break (§4.14) | HTML that Markdown passes through; the only way to break a line inside a table cell |
+| YAML front matter | Shown as a metadata block and editable as text; never interpreted, never rewritten |
+
+| Not available in Markdown mode | An existing occurrence is shown as |
+| --- | --- |
+| Drawings and ink (§4.4), PDF ink (§4.6) | the picture or link, followed by the literal `{…}` text |
+| Attribute blocks, picture width, attachment title (§4.2, §4.3, §4.5) | literal `{…}` text; a picture has its natural size |
+| Graphic blocks and timelines (§4.15, §4.16) | an ordinary code block |
+| Highlight `==text==` (§4.8) | literal `==text==` |
+| Inline footnote `^[text]` (§4.11) | literal text |
+| Page break `\newpage` (§4.13) | literal text |
+| Underline `<u>` (§4.10) | underlined, because it is plain HTML that Markdown passes through; no command inserts it |
+| `notemind:` links (§4.7) | an ordinary link; none are inserted, and a `.md` has no id to link to |
+| NoteMind's front-matter keys `tags`, `pinned`, `collapsed`, `quickReference`, `notemind-id` (§4.1) | front matter like any other; not read as settings and never written |
+
+Alerts are counted as standard because GitHub documents and renders them and every other reader degrades them to a quote; highlight, inline footnotes, `\newpage` and attribute blocks belong to Pandoc or other dialects and are not rendered by GitHub, so they are out. Underline is rendered but not offered: showing existing HTML is what a Markdown viewer does, while a command for it would write HTML into a Markdown file.
+
+**Rules.**
+
+1. **Nothing is rewritten.** Any construct in the file, available or not, is preserved byte for byte unless the user edits that text; the byte order mark and line endings are preserved (§3). The literal-brace escape of §4.2 is not applied. A reader MUST NOT interpret a NoteMind extension in Markdown mode, and an editor MUST NOT offer a command that would write one.
+2. **Saving** is a direct atomic write of the text: a temporary file in the same folder, flush, rename. There is no working copy (§7), no packing and no companion metadata. Before replacing the file the application checks that it is still the file it read (size, modification time, content hash) and does not overwrite an outside change without asking. An application MAY keep an unsaved-changes draft in its own local data directory for crash recovery, never beside the file.
+3. **Pictures and links** are ordinary destinations relative to the `.md`, pointing at files the user has. A relative link to another `.md` opens that file. A picture inserted or pasted in the editor is saved as an ordinary image file in a folder `<name>.assets/` beside the `.md` and linked relatively; that folder contains only such files. Remote content is not fetched when a file is opened.
+4. **Local state.** Pin, folded headings, scroll position and the like MAY be kept by the application in its own data directory, keyed by the file's path. They are never written into the file. Tags are a NoteMind-document feature.
+5. **Existing version 1 companions.** A `.md` written by an older NoteMind may have `<name>.assets/` with `notemind.json`, drawing previews (`.svg`) and stroke files (`.svg.json`, `pdf-ink-….json`). In Markdown mode these are left untouched and are not read: previews show as the plain pictures they are, attributes in the text show as literal text, and the ink is not editable. On opening such a file the application SHOULD offer the conversion below once.
+6. **Convert to NoteMind note** (Save as `.nm`) is what unlocks the extensions. It writes a new `.nm` and leaves the `.md` and its companion folder exactly as they are. The text becomes `document.md`; local pictures it references are copied into `img/` and their destinations rewritten; other local links are left as written. A version 1 companion is converted as in §6: metadata from `notemind.json` is merged as that section describes (a `notemind.json` without `"markdownMetadata": 1` means front matter is read but `{…}` blocks are text), stroke files become stroke databases (§6 steps 4–5), and the note's id is the front matter's `notemind-id`, else `notemind.json`'s `id`, else new. Extension syntax already in the text becomes live in the note.
+7. A `.md` taken into a project becomes a note in the same way (§8.2).
+8. The size limit is that of `document.md` (§2.5). Text and Python files remain plain UTF-8 text.
 
 ### 8.2 Project file, `.wmpr` (container, version 3)
 
@@ -734,7 +767,7 @@ The file limit is twice the content limit, as in §2.5, and leaves a quarter of 
 **Migration.** A version 1 or 2 JSON `.wmpr`, and a version 1 workspace `.wm` (§6 step 6), open as they are and are converted on the first save; the conversion is a full rewrite. Before it, the original JSON file (or the `.wm`) MUST go into version history. A workspace `.wm` is not replaced: the new `.wmpr` is written beside it.
 
 1. Every linked file and every file under a linked folder, except those `excluded`, is **copied** in; the originals are left where they are, untouched, and are no longer part of the project. The application MUST tell the user this once, at conversion.
-2. A `.nm` or `.wm` note becomes `notes/<id>/` (converted per §6 if version 1). A Markdown document (`.md`, with its `<name>.assets/` folder if any, §8.1) also becomes a note: its text becomes `document.md` with destinations into the companion folder rewritten to the note's own `img/…` and `assets/…`, and its stroke databases move to `strokes/`. Every other file goes to `files/`.
+2. A `.nm` or `.wm` note becomes `notes/<id>/` (converted per §6 if version 1). A Markdown file (`.md` or `.markdown`, with a version 1 `<name>.assets/` companion if it has one) also becomes a note, by the conversion of §8.1 rule 6: its text becomes `document.md`, pictures are copied into the note's `img/` with destinations rewritten, and version 1 stroke files become stroke databases. Every other file goes to `files/`.
 3. Folders become groups; the sidebar order, folded state and hidden sections the application held for the project become the order of `items`, `collapsed` and `hidden`. Duplicate note ids are resolved as for importing several notes.
 4. Files inside the project file's own folder and files outside it are treated alike. Before copying, the application totals what would be taken in. If that exceeds the limits above it MUST NOT convert as it stands; if it exceeds 500 MiB or 5,000 files it MUST ask first. In both cases the user chooses which links to take in; each link left out is recorded in `external` as it was written, so nothing is silently forgotten.
 5. A JSON project whose `version` is above 2 is not converted and stays read-only.
@@ -764,7 +797,7 @@ Version history and Recently Deleted are application state, not part of a docume
 5. Never place stroke data in `document.md`, and never write version 1 attributes (`strokes=`, JSON `ink=`), sidecar stroke files, or any sync or cloud identifier.
 6. Keep `id` and `created` across saves (except the duplicate-id rule, §2.3), and change a file only by full rewrite or by append in the order of §7.3.
 
-**A conforming editor** (an application that opens documents for editing) MUST additionally follow §7 for `.nm` files, §8.1 for Markdown documents and §8.2 for projects, and put a version 1 original into version history before converting it (§6).
+**A conforming editor** (an application that opens documents for editing) MUST additionally follow §7 for `.nm` files, §8.2 for projects and §8.1 for standalone Markdown files (in which it MUST NOT interpret, offer or write NoteMind extensions), and put a version 1 original into version history before converting it (§6).
 
 **A writer SHOULD** order the central directory per §2.1(5) and regenerate a drawing's preview whenever its strokes change. **A writer MAY** remove unused entries and orphans on an explicit cleanup.
 
@@ -783,7 +816,7 @@ A plain Markdown reader is not a conforming reader; the "degradation" notes in �
 | Duplicate ids | When two files share an id, the copy seen later is given a new id at its next pack (§2.3) |
 | Version 1 files | `.nm` v1, `.wm` and manifest-less drafts open as they are and are converted in place on first save; the version 1 original goes into version history first (§6) |
 | Projects | A `.wmpr` is one ZIP container holding all of the project's notes and files, flattened under `notes/<note-id>/` and `files/<file-id>/`, with `project.json` for the tree; same append saves and lazy working copy as a `.nm`. Linking-JSON projects and workspace `.wm` files are converted on first save, originals into version history (§8.2) |
-| Markdown documents | Same layout inside `<name>.assets/`, with `strokes/<ink-id>.sqlite`; edited through the working copy, each database written back by atomic rename (§8.1) |
+| Markdown mode | A standalone `.md`/`.markdown` is edited as standard Markdown only: CommonMark + GFM (tables, task items, strikethrough, autolinks, footnotes, alerts), front matter kept verbatim. No NoteMind extensions, no ink, no companion metadata, direct atomic save. "Convert to NoteMind note" writes a `.nm` and leaves the `.md` as it is; a `.md` taken into a project becomes a note (§8.1) |
 | Point precision | Exact binary64 only; no compact format (§5.4) |
 | Backdrops | `img/` entries referenced from `pages.backdrop` (§5.3) |
 | Orphan ink | Kept until an explicit cleanup (§5.6) |
@@ -808,5 +841,7 @@ A plain Markdown reader is not a conforming reader; the "degradation" notes in �
 7. Version 1 PDF ink references carried an undocumented `generation`; it is dropped with `revision` (§6 step 5).
 8. `NMGFX3` and stroke kinds existed only as a plan (`docs/STROKE-KIND-PLAN.md`); `strokes.tool` takes their place (§5.3). A version 1 file never contains `NMGFX3`.
 9. ScrollMind stores points as JSON text; the binary point layout here is NoteMind's own `NMGFX2` (§5.4).
+
+**New work, not in the version 1 code.** GFM footnotes (`[^label]`, §3) are not parsed today; only the inline form is. Markdown mode (§8.1) as a restricted mode does not exist today: the code reads and writes NoteMind attributes, front-matter keys, `notemind.json` and stroke sidecars for `.md` files.
 
 **Known bug to fix in the implementation.** The version 1 code removes an attribute-shaped block after a link that is not an attachment (`[a](https://example.com){title="x"}`) on read and does not write it back. §4.2 requires such a block to be preserved as text.
