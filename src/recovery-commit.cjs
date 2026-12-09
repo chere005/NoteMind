@@ -4,9 +4,10 @@ const {readLimited}=require('./read-limited.cjs');
 async function readCommitted(file,revision,hooks){
  if(typeof file!=='string'||!path.isAbsolute(file)||typeof revision!=='string'||!/^[a-f0-9]{64}$/.test(revision))throw Error('Invalid recovery commit receipt.');
  const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.txt','.py'].includes(ext))throw Error('Invalid recovery commit file.');
+ if(['.nm','.wm'].includes(ext)){const nm=require('./nm-document.cjs');if(await nm.kind(file)==='v2'){const current=await require('./nm-revision.cjs').nmRevision(file);if(!current||current.sha256!==revision)return null;const {id,created,text,meta,assets}=await nm.read(file,{assets:'inline'});return {id,created,text,meta,assets};}}
  const bytes=await readLimited(file,200*1024*1024,'Open Notepads up to 200 MB.');
  if(createHash('sha256').update(bytes).digest('hex')!==revision)return null;
- if(['.nm','.wm'].includes(ext)){const nm=require('./nm-document.cjs');if(await nm.kind(file)==='v2'){const {id,created,text,meta,assets}=await nm.read(file);return {id,created,text,meta,assets};}const {files,kind,...doc}=require('./notepad-format.cjs').decode(bytes,hooks);return doc;}
+ if(['.nm','.wm'].includes(ext)){const nm=require('./nm-document.cjs');if(await nm.kind(file)==='v2'){const {id,created,text,meta,assets}=await nm.read(file,{assets:'inline'});return {id,created,text,meta,assets};}const {files,kind,...doc}=require('./notepad-format.cjs').decode(bytes,hooks);return doc;}
  if(ext==='.md')return require('./markdown-files.cjs').read(file,bytes.toString('utf8'));
  return {text:bytes.toString('utf8'),assets:{}};
 }

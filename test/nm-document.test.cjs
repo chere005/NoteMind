@@ -15,7 +15,7 @@ test('a version 1 archive converts to version 2 on first write and reads back un
  assert.equal(await nmdoc.kind(file),'v2');assert.equal(fs.existsSync(path.join(work,'doc-v1')),false,'the working folder is deleted after a clean close');
  const a=await zip.openArchive(file);const names=a.entries.map(e=>e.name);await a.close();
  assert.ok(names.some(n=>/^strokes\/[\w-]+\.sqlite$/.test(n)));assert.ok(names.includes('img/p.png'));assert.ok(names.includes('assets/s.txt'));assert.ok(!names.some(n=>n.endsWith('.json')&&n!=='manifest.json'),'no sidecars in version 2');
- const back=await nmdoc.read(file);
+ const back=await nmdoc.read(file,{assets:'inline'});
  assert.equal(back.id,'doc-v1');const ink=back.meta.graphicsPanes['assets/d.svg'].ink;assert.match(ink,/^[0-9a-f-]{36}$/);assert.ok(names.includes('strokes/'+ink+'.sqlite'));
  const a2=await zip.openArchive(file),md=(await zip.readEntry(a2,a2.byName.get('document.md'))).toString();await a2.close();
  assert.ok(md.includes('![Drawing](img/d.svg){.drawing ink='+ink+'}'));assert.ok(md.includes('[Spec](assets/s.txt)\\{title="Spec sheet"}'),'literal text that looks like an attribute block is escaped');assert.doesNotMatch(md,/strokes=/);
@@ -26,18 +26,18 @@ test('a version 1 archive converts to version 2 on first write and reads back un
  assert.equal(Buffer.from(back.assets['assets/p.png'],'base64').equals(png),true);
  // a second write of the same document changes nothing but may append; the content survives
  const again=await nmdoc.write({...back,id:'doc-v1'},file,{workRoot:work});assert.ok(['none','append'].includes(again.mode));
- const twice=await nmdoc.read(file);assert.equal(twice.text,back.text);assert.deepEqual(Object.keys(twice.assets).sort(),Object.keys(back.assets).sort());
+ const twice=await nmdoc.read(file,{assets:'inline'});assert.equal(twice.text,back.text);assert.deepEqual(Object.keys(twice.assets).sort(),Object.keys(back.assets).sort());
 });
 test('an unchanged document is not rewritten; a text edit appends only the text',async()=>{
  const dir=temp(),file=path.join(dir,'N.nm'),work=path.join(dir,'open'),doc={...v1doc(),id:'doc-2'};
  await nmdoc.write(doc,file,{workRoot:work});const first=fs.readFileSync(file);
- const back=await nmdoc.read(file),same=await nmdoc.write({...back,id:'doc-2'},file,{workRoot:work});assert.equal(same.mode,'none');assert.ok(fs.readFileSync(file).equals(first));
+ const back=await nmdoc.read(file,{assets:'inline'}),same=await nmdoc.write({...back,id:'doc-2'},file,{workRoot:work});assert.equal(same.mode,'none');assert.ok(fs.readFileSync(file).equals(first));
  const edited=await nmdoc.write({...back,id:'doc-2',text:back.text+'\nmore\n'},file,{workRoot:work});assert.equal(edited.mode,'append');assert.deepEqual(edited.changed,['document.md']);
  assert.ok(fs.readFileSync(file).subarray(0,first.length).equals(first));
 });
 test('a deleted attachment disappears from the file',async()=>{
  const dir=temp(),file=path.join(dir,'N.nm'),work=path.join(dir,'open'),doc={...v1doc(),id:'doc-3'};
- await nmdoc.write(doc,file,{workRoot:work});const back=await nmdoc.read(file);
+ await nmdoc.write(doc,file,{workRoot:work});const back=await nmdoc.read(file,{assets:'inline'});
  delete back.assets['assets/s.txt'];back.text=back.text.replace(/\[Spec\].*\n/,'');
  await nmdoc.write({...back,id:'doc-3'},file,{workRoot:work});const a=await zip.openArchive(file);assert.equal(a.byName.has('assets/s.txt'),false);await a.close();
 });
@@ -50,11 +50,11 @@ test('the pack interval setting defaults to 5 minutes, persists and rejects othe
 });
 test('Compact rewrites an appended file as one generation with the same content',async()=>{
  const dir=temp(),file=path.join(dir,'N.nm'),work=path.join(dir,'open'),doc={...v1doc(),id:'doc-4'};
- await nmdoc.write(doc,file,{workRoot:work});let back=await nmdoc.read(file);
+ await nmdoc.write(doc,file,{workRoot:work});let back=await nmdoc.read(file,{assets:'inline'});
  for(let i=0;i<3;i++){back={...back,id:'doc-4',text:back.text+'\nline '+i+'\n'};await nmdoc.write(back,file,{workRoot:work});}
  const pack=require('../src/nm-pack.cjs'),before=await pack.deadSpace(file);assert.ok(before.dead>0);
  const result=await nmdoc.compact(file,{workRoot:work});assert.ok(result.after<result.before);
- assert.ok((await pack.deadSpace(file)).dead<20);const again=await nmdoc.read(file);assert.equal(again.text,back.text);assert.deepEqual(Object.keys(again.assets).sort(),Object.keys(back.assets).sort());
+ assert.ok((await pack.deadSpace(file)).dead<20);const again=await nmdoc.read(file,{assets:'inline'});assert.equal(again.text,back.text);assert.deepEqual(Object.keys(again.assets).sort(),Object.keys(back.assets).sort());
  assert.equal(fs.existsSync(path.join(work,'doc-4')),false);
 });
 test('PDF ink in a version 1 file becomes one stroke database per PDF and reads back as ink pages',async()=>{
@@ -65,7 +65,7 @@ test('PDF ink in a version 1 file becomes one stroke database per PDF and reads 
  await nmdoc.write(doc,file,{workRoot:work});
  const a=await zip.openArchive(file),names=a.entries.map(e=>e.name);await a.close();
  assert.equal(names.filter(n=>n.startsWith('strokes/')).length,1);assert.ok(names.includes('assets/report.pdf'));assert.ok(!names.includes('assets/pdf-ink-1.json'));
- const back=await nmdoc.read(file),info=back.meta.attachments['assets/report.pdf'];
+ const back=await nmdoc.read(file,{assets:'inline'}),info=back.meta.attachments['assets/report.pdf'];
  assert.equal(info.reference.sourceHash,hash);assert.deepEqual(Object.keys(info.reference.pages),['2']);
  const sheet=graphics.decode(Buffer.from(back.assets[info.reference.pages[2].asset],'base64'));
  assert.equal(sheet.strokes[0].colorHex,'#AA00bb');assert.equal(sheet.paper.pdfReference.page,2);assert.equal(sheet.paper.pdfReference.aspect,.75);
@@ -76,9 +76,9 @@ test('a .wm archive converts in place; an ink-less draft without a manifest id s
  const dir=temp(),file=path.join(dir,'Old.wm'),work=path.join(dir,'open');
  fs.writeFileSync(file,format.encode({id:'doc-wm',text:'old\n',assets:{},meta:{}}));
  const loaded=format.decode(fs.readFileSync(file));await nmdoc.write({...loaded},file,{workRoot:work});
- assert.equal(await nmdoc.kind(file),'v2');assert.equal((await nmdoc.read(file)).id,'doc-wm');
+ assert.equal(await nmdoc.kind(file),'v2');assert.equal((await nmdoc.read(file,{assets:'inline'})).id,'doc-wm');
  const bare=path.join(dir,'Bare.nm');await nmdoc.write({text:'no id\n',assets:{},meta:{}},bare,{workRoot:work});
- assert.match((await nmdoc.read(bare)).id,/^[0-9a-f-]{36}$/);
+ assert.match((await nmdoc.read(bare,{assets:'inline'})).id,/^[0-9a-f-]{36}$/);
 });
 test('the v1 original is kept in version history before the first conversion (Before save snapshot)',async()=>{
  const {NotesStore}=require('../src/notes-store.cjs'),root=temp(),store=new NotesStore(root),dir=temp(),file=path.join(dir,'H.nm');

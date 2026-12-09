@@ -4,6 +4,6 @@ const format=require('../src/notepad-format.cjs'),nmdoc=require('../src/nm-docum
 async function decodeAny(bytes){
  try{return format.decode(bytes);}catch{}
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nm-decode-')),file=path.join(dir,'x.nm');
- try{fs.writeFileSync(file,bytes);return await nmdoc.read(file);}finally{fs.rmSync(dir,{recursive:true,force:true});}
+ try{fs.writeFileSync(file,bytes);return await nmdoc.read(file,{assets:'inline'});}finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 module.exports={decodeAny};

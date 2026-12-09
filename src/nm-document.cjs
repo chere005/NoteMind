@@ -10,20 +10,45 @@ async function kind(file){
  try{const entry=archive.byName.get('manifest.json');if(!entry)return 'v1';const manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));return manifest.version===2?'v2':'v1';}catch{return 'v1';}finally{await archive.close();}
 }
 const bytesOf=value=>typeof value==='string'?Buffer.from(value,'base64'):value instanceof Uint8Array?Buffer.from(value.buffer,value.byteOffset,value.byteLength):null;
-// File -> memory. Pictures and attachments become base64 assets named assets/…; ink becomes sidecar assets.
-async function read(file,{directory=require('node:os').tmpdir()}={}){
- const archive=await zip.openArchive(file,{legacy:false});
+// File -> memory. assets:'lazy' (default) reads only manifest, document.md and what drawings need (their databases, read-only and
+// straight from the archive, never unpacked): pictures and attachments are listed in `lazy` ({memory name: {entry, bytes}}) and
+// read on demand (readAsset / streamAsset), ink sidecars are in `sidecars` (Map name -> Buffer). assets:'inline' also returns
+// every picture and attachment as base64 in `assets` (what version 1 readers and tests expect).
+async function read(file,{directory=require('node:os').tmpdir(),assets:mode='lazy',archive:given,documentText}={}){
+ const archive=given||await zip.openArchive(file,{legacy:false});
  try{
   const manifest=JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8'));
   if(manifest.version!==2)throw Error('This is not a version 2 NoteMind file.');
-  const text=(await zip.readEntry(archive,archive.byName.get('document.md'))).toString('utf8');
+  const text=typeof documentText==='string'?documentText:(await zip.readEntry(archive,archive.byName.get('document.md'))).toString('utf8');
   const entryNames=archive.entries.map(entry=>entry.name).filter(name=>name.startsWith('img/')||name.startsWith('assets/'));
-  const preload=new Map();for(const entry of archive.entries)if(entry.name!=='manifest.json'&&entry.name!=='document.md')preload.set(entry.name,await zip.readEntry(archive,archive.byName.get(entry.name)));
-  const result=compat.readV2({text,entryNames,getDatabase:id=>preload.get(compat.strokeEntryName(id))||null,readEntry:name=>preload.get(name)||null,directory});
+  const load=name=>{const entry=archive.byName.get(name);return entry?zip.readEntrySync(file,entry):null;};
+  const result=compat.readV2({text,entryNames,getDatabase:id=>load(compat.strokeEntryName(id)),readEntry:load,directory});
+  const orphans=archive.entries.map(entry=>entry.name).filter(name=>name.startsWith('strokes/'));
+  const base={id:manifest.id,created:manifest.created,text:result.text,meta:result.meta,problems:result.problems,orphans};
+  if(mode==='lazy'){
+   const lazy={};for(const [from,to] of result.names)lazy[to]={entry:from,bytes:archive.byName.get(from).size};
+   return {...base,assets:{},lazy,sidecars:result.sidecars,names:result.names};
+  }
   const assets={};
-  for(const [from,to] of result.names)assets[to]=preload.get(from).toString('base64');
+  for(const [from,to] of result.names)assets[to]=(await zip.readEntry(archive,archive.byName.get(from))).toString('base64');
   for(const [name,data] of result.sidecars)assets[name]=data.toString('base64');
-  return {id:manifest.id,created:manifest.created,text:result.text,meta:result.meta,assets,problems:result.problems,orphans:[...preload.keys()].filter(name=>name.startsWith('strokes/'))};
+  return {...base,assets};
+ }finally{if(!given)await archive.close();}
+}
+// One picture or attachment: the whole entry, or a byte range of it (a stored entry is read by offset).
+async function readAsset(file,entryName,{archive:given}={}){
+ const archive=given||await zip.openArchive(file,{legacy:false});
+ try{const entry=archive.byName.get(entryName);return entry?await zip.readEntry(archive,entry):null;}finally{if(!given)await archive.close();}
+}
+async function readAssetRange(file,entryName,offset,length){
+ const archive=await zip.openArchive(file,{legacy:false});
+ try{
+  const entry=archive.byName.get(entryName);if(!entry||!(entry.name.startsWith('img/')||entry.name.startsWith('assets/')))return null;
+  offset=Math.max(0,Math.min(offset,entry.size));length=Math.max(0,Math.min(length,entry.size-offset));
+  if(entry.method===0)return length?await archive.source.read(entry.dataStart+offset,length):Buffer.alloc(0);
+  const parts=[];let at=0;
+  for await(const piece of zip.streamEntry(archive,entry)){const end=at+piece.length;if(end>offset&&at<offset+length)parts.push(piece.subarray(Math.max(0,offset-at),Math.min(piece.length,offset+length-at)));at=end;if(at>=offset+length)break;}
+  return Buffer.concat(parts);
  }finally{await archive.close();}
 }
 // Memory -> file. Builds the working folder content, then packs (append or compaction). `workRoot` holds <manifest id>/ folders.
@@ -88,7 +113,7 @@ async function settle(entry,action,{hooks={}}={}){
  if(action==='discard'||entry.status==='clean'){await fsp.rm(entry.folder,{recursive:true,force:true});return {action:'discard'};}
  if(action!=='pack'||entry.status==='unreadable')throw Error('Choose Pack or Discard.');
  const lock=working.acquireLock(entry.folder);if(!lock.acquired)throw Error('This document is open.');
- try{await pack.pack({folder:entry.folder,target:entry.target,overwrite:entry.status!=='newer',hooks});}finally{working.releaseLock(entry.folder,lock.record);}
+ try{await pack.pack({folder:entry.folder,target:entry.target,removedNames:new Set(entry.state?.removed||[]),overwrite:entry.status!=='newer',hooks});}finally{working.releaseLock(entry.folder,lock.record);}
  await fsp.rm(entry.folder,{recursive:true,force:true});return {action:'pack'};
 }
 // <userData>/open (NOTEMIND_DATA overrides userData), or a temporary folder where Electron is not available.
@@ -97,4 +122,4 @@ function defaultWorkRoot(){
  try{const {app}=require('electron');if(app&&typeof app.getPath==='function')return path.join(app.getPath('userData'),'open');}catch{}
  return path.join(require('node:os').tmpdir(),'notemind-open');
 }
-module.exports={kind,read,write,compact,scan,settle,sha,defaultWorkRoot};
+module.exports={kind,read,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultWorkRoot};

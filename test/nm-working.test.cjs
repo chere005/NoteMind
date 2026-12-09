@@ -23,7 +23,7 @@ test('a crashed save is found by scan, classified, and either packed or discarde
  const folder=await make('w1');
  let found=await nmdoc.scan(root);assert.equal(found.length,1);assert.equal(found[0].status,'newer');
  const live=working.acquireLock(folder);assert.deepEqual(await nmdoc.scan(root,{alive:()=>true}),[],'a folder held by this process is not offered');working.releaseLock(folder,live.record);
- await nmdoc.settle(found[0],'pack');assert.equal((await nmdoc.read(file)).text,'two\n');assert.equal(fs.existsSync(folder),false);
+ await nmdoc.settle(found[0],'pack');assert.equal((await nmdoc.read(file,{assets:'inline'})).text,'two\n');assert.equal(fs.existsSync(folder),false);
  // the file changed behind the working copy: both
  const f2=await make('w1');fs.appendFileSync(file,'x');
  found=await nmdoc.scan(root);assert.equal(found[0].status,'both');
@@ -35,10 +35,10 @@ test('a crashed save is found by scan, classified, and either packed or discarde
  await nmdoc.write({id:'w2',text:'four\n',assets:{},meta:{}},file,{workRoot:root});const f4=await make('w2');
  await assert.rejects(pack.pack({folder:f4,target:file,hooks:{after:async s=>{if(s==='entries-written')throw Error('crash');}}}),/crash/);
  fs.rmSync(f3,{recursive:true,force:true});
- found=await nmdoc.scan(root);assert.equal(found[0].status,'newer');await nmdoc.settle(found[0],'pack');assert.equal((await nmdoc.read(file)).text,'two\n');
+ found=await nmdoc.scan(root);assert.equal(found[0].status,'newer');await nmdoc.settle(found[0],'pack');assert.equal((await nmdoc.read(file,{assets:'inline'})).text,'two\n');
 });
 test('opening or scanning never modifies a file that is only viewed',async()=>{
  const dir=temp(),file=path.join(dir,'N.nm'),root=path.join(dir,'open');await nmdoc.write({id:'v1',text:'x\n',assets:{},meta:{}},file,{workRoot:root});
- const before=fs.readFileSync(file),mtime=fs.statSync(file).mtimeMs;await nmdoc.read(file);await nmdoc.scan(root);
+ const before=fs.readFileSync(file),mtime=fs.statSync(file).mtimeMs;await nmdoc.read(file,{assets:'inline'});await nmdoc.scan(root);
  assert.ok(fs.readFileSync(file).equals(before));assert.equal(fs.statSync(file).mtimeMs,mtime);
 });

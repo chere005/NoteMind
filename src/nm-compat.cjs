@@ -36,7 +36,9 @@ function openBytes(bytes,{directory=os.tmpdir()}={}){
 // ---------- memory -> file ----------
 // doc: {text, meta, assets}; readSidecar(name) -> Buffer for a sidecar/ink-page asset (or null). Throws if ink cannot be converted
 // without loss: the caller leaves the original untouched (section 6).
-function planEncode(doc,{readSidecar,directory}={}){
+// unchanged(name) says that a sidecar / ink-page asset is exactly what was read from the file: its database is then neither
+// rebuilt nor written (the entry stays as it is), and the sidecar is not stored as an asset.
+function planEncode(doc,{readSidecar,directory,unchanged=()=>false}={}){
  const assetNames=Object.keys(doc.assets||{}),have=new Set(assetNames),meta=structuredClone(doc.meta||{});
  const databases=new Map(),backdrops=new Map(),consumed=new Set(),usedIds=new Set(),problems=[];
  meta.graphicsPanes&&typeof meta.graphicsPanes==='object'||(meta.graphicsPanes={});
@@ -45,6 +47,7 @@ function planEncode(doc,{readSidecar,directory}={}){
  for(const name of assetNames)if(name.endsWith('.json')&&have.has(name.slice(0,-5)))keys.add(name.slice(0,-5));
  for(const key of keys){
   const sidecar=key+'.json';if(!have.has(sidecar))continue;
+  if(unchanged(sidecar)){consumed.add(sidecar);const kept=meta.graphicsPanes[key];if(kept&&typeof kept==='object')delete kept.strokes;continue;}
   const bytes=readSidecar(sidecar);if(!bytes)continue;
   let sheet;try{sheet=graphics.decode(bytes);}catch(error){if(meta.graphicsPanes[key])throw Error('The drawing '+key+' could not be converted: '+error.message);continue;}
   const pane=meta.graphicsPanes[key]&&typeof meta.graphicsPanes[key]==='object'?meta.graphicsPanes[key]:(meta.graphicsPanes[key]={version:1});
@@ -54,6 +57,8 @@ function planEncode(doc,{readSidecar,directory}={}){
  // PDF ink pages (version 1 ink files named by the reference).
  for(const [key,info] of Object.entries(meta.attachments||{})){
   const reference=info&&info.reference;if(!reference||typeof reference!=='object')continue;
+  const pageAssets=Object.values(reference.pages||{}).map(entry=>entry&&entry.asset);
+  if(pageAssets.length&&ink.validInkId(reference.id)&&pageAssets.every(asset=>have.has(asset)&&unchanged(asset))){for(const asset of pageAssets)consumed.add(asset);continue;}
   if(!/^[a-f0-9]{64}$/i.test(reference.sourceHash||''))throw Error('The PDF ink reference for '+key+' has no valid source hash.');
   const sourceHash=reference.sourceHash.toLowerCase(),pages=[];let max=1;
   for(const [number,entry] of Object.entries(reference.pages||{})){

@@ -21,6 +21,33 @@ const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'
  restoreDeleted:id=>notesStore.restoreDeleted(id)
 });
 const fileOperationRequests=new(require('./file-operation-requests.cjs').FileOperationRequests)();
+// Open .nm files are working copies held for the whole session (docs/NM-FORMAT-v2.md section 7).
+const nmFiles=require('./nm-open-files.cjs');
+{
+ const originalSettings=notesStore.settings.bind(notesStore);
+ notesStore.settings=async patch=>{const value=await originalSettings(patch);if(value?.packMinutes)nmFiles.setPackMinutes(value.packMinutes);return value;};
+ void notesStore.settings().catch(()=>{});
+ const logLine=message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});};
+ nmFiles.configure({
+  dialog,getWindow:()=>win&&!win.isDestroyed()&&win.isVisible()?win:null,log:logLine,
+  sessions:{
+   onReport:({kind,file,error})=>{logLine('NoteMind file '+kind+': '+(file||'')+' '+(error?.message||error));if(kind==='quit-kept')console.error(error?.message||error);},
+   // A target that changed behind the working copy's back: overwrite, save the working copy as another file, or discard it.
+   resolveConflict:async(session,error)=>{
+    const parent=win&&!win.isDestroyed()&&win.isVisible()?win:null,name=path.basename(session.file),missing=error.reason==='missing';
+    const options={type:'warning',title:'File Changed Outside NoteMind',message:'"'+name+'" '+(missing?'is no longer at this location.':'was changed outside NoteMind.'),detail:'Overwrite replaces the file with your version. Save As Another File keeps both. Discard Mine drops the unsaved changes.',buttons:['Overwrite','Save As Another File…','Discard Mine','Decide Later'],defaultId:1,cancelId:3,noLink:true};
+    const choice=parent?await dialog.showMessageBox(parent,options):await dialog.showMessageBox(options);
+    if(choice.response===0)return {action:'overwrite'};
+    if(choice.response===2)return {action:'discard'};
+    if(choice.response===1){const ext=path.extname(session.file)||'.nm',picked=await dialog.showSaveDialog(parent,{title:'Save Working Copy',defaultPath:path.join(path.dirname(session.file),path.basename(session.file,ext)+' (my version)'+ext),filters:[{name:'NoteMind',extensions:['nm']}]});if(!picked.canceled&&picked.filePath)return {action:'saveAs',file:picked.filePath};}
+    return {action:'wait'};
+   },
+  },
+ });
+ const sessions=nmFiles.sessions();
+ sessions.onPacked=session=>{void require('./file-stamp.cjs').readFileStamp(session.file).then(stamp=>{const revision=session.revision;if(stamp&&revision)require('./file-revision-cache.cjs').shared.remember(session.file,revision,stamp);}).catch(()=>{});};
+ require('./file-revision-cache.cjs').shared.setResolver((file,expected)=>sessions.revisionCheck(file,expected));
+}
 let win, padController;
 const projectHome=process.env.NOTEMIND_HOME||app.getPath('userData'),projectService=require('./projects.cjs')(projectHome,process.env.NOTEMIND_WORKSPACES||path.join(projectHome,'workspaces'),path.join(process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_HOME?projectHome:app.getPath('documents'),'NoteMind Projects'));
 const quitNotice=process.platform==='darwin'?require('./workspace-quit.cjs').workspaceQuit({root:projectService.root,home:projectHome,launchedAt:process.env.NOTEMIND_WORKSPACE_STARTED,onQuit:()=>app.quit(),onError:()=>console.error('Could not check for a project quit request.')}):null;
@@ -90,6 +117,13 @@ app.on('notemind-quit-failed',(label,error)=>{
 
 const closeFlush=new(require('./close-flush-watchdog.cjs').CloseFlushWatchdog)({onTimeout:()=>sheetSaveFailed('The save request timed out.'),onCancel:({owner,requestId})=>{if(!owner.isDestroyed())owner.send('sheets:flush-cancel',{requestId});}});
 app.on('will-quit',()=>closeFlush.dispose());
+// Quit packs every open .nm (docs/NM-FORMAT-v2.md section 7.3). closeAll has its own deadline and never rejects: a document whose final
+// pack cannot finish in time keeps its working folder (recovery picks it up at the next start) and is reported, so Quit cannot hang on it.
+let nmQuitReady=false,nmQuitWaiting=null;
+app.on('will-quit',event=>{
+ if(nmQuitReady)return;event?.preventDefault?.();if(nmQuitWaiting)return;
+ nmQuitWaiting=Promise.resolve().then(()=>nmFiles.sessions().closeAll()).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
+});
 app.on('quit',()=>quitNotice?.stop());
 // Command-Q asks Electron to close every window, including document workers.
 // Start with the workspace so its save can still use those workers.
@@ -323,6 +357,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   win.webContents.on('did-finish-load', () => { rendererRecovering = false; if (pendingDocument) { win.show();win.focus();welcome.dispose();win.webContents.send('file:open-request', path.resolve(pendingDocument)); pendingDocument = null; } else if(guidePending){guidePending=false;win.show();win.focus();win.webContents.send('menu:command','welcomeNote');} else if(showWelcomeAtStart)welcome.show(); });
 
   win.on('closed',()=>{padController?.dispose();padController=null;void Promise.resolve(documentIO.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('Document cleanup failed during close:',error);});void Promise.resolve(pdfReferences.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('PDF cleanup failed during close:',error);});welcome.dispose();app.quit();});
+  // Section 7.4: working copies left by a crash (or a quit that could not finish) are offered once the window is up.
+  win.webContents.once('did-finish-load',()=>{void nmFiles.recoverer().startup().catch(error=>console.error('Recovery:',error.message));});
   win.loadFile(path.join(__dirname, 'index.html'));
 
   pen = require('./pen-bundle.cjs').startPenSubsystem({ app, screen, ipc: ipcMain, powerMonitor, window: () => win, e2e: false, env: process.env, platform: process.platform, penHelper: process.platform === 'darwin' ? path.join(__dirname, 'helpers', 'wm-pen') : null, displayHelper: process.platform === 'darwin' ? path.join(__dirname, 'helpers', 'wm-pen-display') : null, onDisplayStatus:status=>{const request=inputMonitoring.onStatus(status);if(request)void request.then(result=>{if(result.access==='granted')pen?.displayRetry?.();});}, displayTarget:()=>{if(!padController?.captureEligible()||!win||win.isDestroyed())return null;const {bounds,rotation}=padController.state();return bounds?{id:win.id,rotation,bounds}:null;}, log: line => console.log(line) });
@@ -397,10 +433,15 @@ async function openPath(file, recover = true) {
   if (!['.nm', '.wm', '.md', '.txt', '.py'].includes(ext)) throw Error('Unsupported file type.');
 
   if(['.nm','.wm'].includes(ext)&&await require('./nm-document.cjs').kind(file)==='v2'){
-    const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file),revision=await require('./source-file-revision.cjs').sourceFileRevision(file),parsed=await require('./nm-document.cjs').read(file);
-    const after=await stamps.readFileStamp(file);if(!stamps.sameFileStamp(before,after))throw Error('The file changed while it was being opened. Open it again to load the newer version.');
-    const opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision:revision.sha256});
-    require('./file-revision-cache.cjs').shared.remember(file,revision.sha256,after);opened.externalRevisionChecked=revision.sha256;
+    // Section 7.4: whatever an earlier run left behind for this file is settled first. Section 7.1: only manifest.json and
+    // document.md are unpacked; pictures and attachments are read from the .nm and handed over as raw descriptors.
+    await require('./nm-open-files.cjs').recoverer().beforeOpen(file);
+    const codec=require('./archive-codec.cjs'),scoped=typeof codec.hasRawAssetScope==='function'&&codec.hasRawAssetScope();
+    const adopt=scoped?async({bytes,read})=>bytes>0?codec.importRawAssetBytes(await read()):'':null;
+    const {doc:parsed,revision}=await require('./nm-open-files.cjs').sessions().openDocument(file,{fresh:!recover,adopt});
+    const fileStamp=await require('./file-stamp.cjs').readFileStamp(file);
+    const opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision});
+    if(fileStamp)require('./file-revision-cache.cjs').shared.remember(file,revision,fileStamp);opened.externalRevisionChecked=revision;
     if(recoveryToReload){const clean=await notesStore.draft({...opened,dirty:false,visual:recoveryToReload.visual});opened.recoveryId=clean.recoveryId;opened.visual=recoveryToReload.visual;opened.externalRevisionReloaded=true;}
     return opened;
   }
@@ -639,6 +680,7 @@ ipcMain.handle('copy-png', (_, base64) => { const image = nativeImage.createFrom
 const documentWrites=new Map();
 async function settleDocumentWrites(source){const key=keyPath(source);await Promise.allSettled([...documentWrites.entries()].filter(([file])=>file===key||file.startsWith(key+path.sep)).map(([,pending])=>pending));}
 async function saveDocument(doc,saveAs=false,automatic=false){
+ const previousPath=doc.path;
  let file=saveAs?null:doc.path;
  if(automatic&&!file)throw Error('Choose a file before saving.');
  if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:doc.path||(doc.initialFolder?path.join(doc.initialFolder,suggested):suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md']},{name:'Python',extensions:['py']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
@@ -648,16 +690,26 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.txt','.py'].includes(ext))throw Error('Choose a .nm, .md, .txt, or .py file.');
   if((doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
   if(!['.nm','.wm','.md'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
-  const archive=['.nm','.wm'].includes(ext);let previous=null,expected;
-  if(archive)expected=await require('./source-file-revision.cjs').sourceFileRevision(file);
+  const archive=['.nm','.wm'].includes(ext);let previous=null,expected,held=null;
+  // A .nm is judged by the section 7.2 stamp (size, time, central-directory hash), never by a hash of the whole file; a file this
+  // process holds open is judged by its working copy, which packs only if the file is still what it last saw.
+  if(archive){held=saveAs?null:require('./nm-open-files.cjs').sessions().get(file);expected=await require('./nm-revision.cjs').fileRevision(file);if(held&&expected&&!expected.nm)held=null;}
   else{try{previous=await fs.readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}expected=previous?{sha256:digest(previous),bytes:previous.length}:null;}
-  if(!saveAs&&doc.revision&&(!expected||expected.sha256!==doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
+  if(!saveAs&&!held&&doc.revision&&(!expected||expected.sha256!==doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
   const originalId=doc.id;doc=await notesStore.register({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(originalId&&doc.id!==originalId){delete doc.recoveryId;doc=require('./pdf-reference-reconcile.cjs').remapOwner(doc,originalId);}
-  if(expected){if(archive||ext==='.md'){try{await notesStore.versionFromFile(file,doc,expected,'Before save');}catch(error){if(!(archive&&await require('./nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
+  if(expected&&!expected.nm){if(archive||ext==='.md'){try{await notesStore.versionFromFile(file,doc,expected,'Before save');}catch(error){if(!(archive&&await require('./nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(ext==='.md')doc=await require('./markdown-files.cjs').prepare(doc,file,{metadata:false});
   if(['.nm','.wm'].includes(ext))doc=await require('./markdown-files.cjs').canonicalAsync(doc);
   let bytes,revision,prepared,committed=false,failure;const saveWarnings=[];try{
-   const codec=require('./archive-codec.cjs');if(archive){await require('./nm-document.cjs').write(doc,file,{workRoot:require('./nm-document.cjs').defaultWorkRoot()});revision=(await require('./source-file-revision.cjs').sourceFileRevision(file)).sha256;if(notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}}else if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=Buffer.from(ext==='.md'?require('./markdown-files.cjs').fileText(doc):doc.text);revision=digest(bytes);}
+   const codec=require('./archive-codec.cjs');if(archive){const nmdoc=require('./nm-document.cjs'),stamps=require('./nm-revision.cjs');let deferred=false;
+    if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
+    else{
+     const raw=require('./archive-codec.cjs'),saved=await require('./nm-open-files.cjs').sessions().save(doc,file,{pack:!automatic,replaceAll:saveAs&&!!expected,readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)});
+     if(saved.packed?.discarded)throw Error(saved.packed.file?'The file changed outside NoteMind, so your version was saved as "'+path.basename(saved.packed.file)+'" instead.':'The file changed outside NoteMind and your unsaved changes were discarded. Reload it to continue.');
+     revision=saved.revision||(await stamps.fileRevision(file))?.sha256||doc.revision;deferred=!!automatic&&!saved.packed;   // autosave leaves the pack to the timers
+    }
+    if(saveAs)await require('./nm-open-files.cjs').releaseAfterSaveAs(previousPath,file);   // the document now belongs to the new file
+    if(!deferred&&revision&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}}else if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=Buffer.from(ext==='.md'?require('./markdown-files.cjs').fileText(doc):doc.text);revision=digest(bytes);}
    if(!archive&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
    try{if(archive){}else if(prepared){const receipt=await require('./prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected,{afterCommit:ext==='.md'?()=>require('./markdown-files.cjs').writeMetadata(doc,file):undefined});committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
    if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);if(stamp)require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
@@ -670,6 +722,10 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 ipcMain.handle('save',(_,doc,saveAs)=>fileOperationRequests.run(()=>saveDocument(doc,saveAs)));
+// The renderer closed a document: its working copy gets its final pack and is deleted (kept, and the error raised, if that fails).
+ipcMain.handle('document-closed',(_,file)=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid file');const session=nmFiles.sessions().get(file);return session?fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});await session.close();return true;}):false;});
+// A picture or attachment of an open .nm by byte range, read from the file itself (never unpacked): name is the document's own asset name.
+ipcMain.handle('nm-asset-read',async(_,file,name,offset=0,length=262144)=>{if(typeof file!=='string'||!path.isAbsolute(file)||typeof name!=='string'||!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(length)||length<0||length>1048576)throw Error('Invalid asset read.');const session=nmFiles.sessions().get(file);if(!session)return null;const bytes=await session.readAssetRange(name,offset,length);return bytes&&new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.byteLength);});
 ipcMain.handle('compact-file',async()=>{
  const picked=await dialog.showOpenDialog(win,{title:'Compact File',filters:[{name:'NoteMind files',extensions:['nm']}],properties:['openFile']});
  if(picked.canceled||!picked.filePaths[0])return null;

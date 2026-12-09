@@ -1,0 +1,343 @@
+'use strict';
+// Open .nm documents as working copies held for a whole editing session (docs/NM-FORMAT-v2.md section 7).
+//
+// Opening unpacks only manifest.json and document.md into <userData>/open/<id>/, takes the folder's lock and keeps it until the
+// document is closed. Edits are written into the folder; stroke databases appear in it only when a drawing's strokes change,
+// and pictures and attachments are read from the .nm by offset (never unpacked to be shown). The folder is packed back (an
+// append of the entries whose content changed) 30 s after the last change, every `packMinutes` while there are unpacked
+// changes, on explicit Save, on closing the document and on quit. A document that was only viewed is never packed. A clean
+// close deletes the folder; a close or quit that cannot finish keeps it for recovery (section 7.4).
+const fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),nmdoc=require('./nm-document.cjs'),nmrevision=require('./nm-revision.cjs');
+const DEBOUNCE_MS=30*1000,QUIT_DEADLINE_MS=20*1000,CHUNK=512*1024;
+const keyOf=file=>{const resolved=path.resolve(file);return process.platform==='win32'||process.platform==='darwin'?resolved.toLowerCase():resolved;};
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const isRaw=value=>!!value&&typeof value==='object'&&typeof value.rawAssetToken==='string'&&!ArrayBuffer.isView(value);
+// What identifies a value in the document model without reading it: a raw descriptor by its token, a string by its digest.
+const fingerprint=value=>isRaw(value)?'raw:'+value.rawAssetToken:typeof value==='string'?'b64:'+sha(value):ArrayBuffer.isView(value)?'bin:'+sha(Buffer.from(value.buffer,value.byteOffset,value.byteLength)):'none:'+randomUUID();
+const later=working.later;
+const unlinkQuiet=file=>fsp.rm(file,{force:true}).catch(()=>{});
+const defaultReadRaw=(descriptor,{offset,length})=>require('./archive-codec.cjs').readRawAsset(descriptor,{offset,length});
+const copyOwned=async(source,target)=>{await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.copyFile(source,target);};
+
+// ---------- a working copy that is exported as a document of its own (keep both, save-as after a conflict, orphans) ----------
+// The folder's entries plus every other live entry of the source .nm (when it still exists), under a new identity.
+async function exportWorkingCopy({folder,state,target,removed=[]}){
+ const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
+ try{
+  const id=randomUUID(),copy=async name=>{const from=path.join(folder,...name.split('/'));if(fs.existsSync(from))await copyOwned(from,path.join(temp,...name.split('/')));};
+  const walk=async relative=>{let items=[];try{items=await fsp.readdir(path.join(folder,relative),{withFileTypes:true});}catch{return;}for(const item of items){const name=relative?relative+'/'+item.name:item.name;if(item.isDirectory()){if(['img','assets','strokes'].includes(name.split('/')[0]))await walk(name);}else if(item.isFile()&&zip.nameAllowed(name))await copy(name);}};
+  await walk('');
+  let manifest={format:'notemind',version:2,created:new Date().toISOString()};
+  try{manifest={...manifest,...JSON.parse(fs.readFileSync(path.join(folder,'manifest.json'),'utf8'))};}catch{}
+  manifest.id=id;await fsp.writeFile(path.join(temp,'manifest.json'),JSON.stringify(manifest));
+  if(!fs.existsSync(path.join(temp,'document.md')))await fsp.writeFile(path.join(temp,'document.md'),'');
+  const source=state?.source?.path;
+  if(source&&fs.existsSync(source)){
+   let archive;try{archive=await zip.openArchive(source,{legacy:false});}catch{archive=null;}
+   if(archive){try{for(const entry of archive.entries){if(entry.name==='manifest.json'||entry.name==='document.md'||removed.includes(entry.name)||fs.existsSync(path.join(temp,...entry.name.split('/'))))continue;await pack.materialize(source,temp,entry.name);}}finally{await archive.close();}}
+  }
+  let file=target;
+  for(let n=2;fs.existsSync(file);n++){const ext=path.extname(target);file=target.slice(0,target.length-ext.length)+' '+n+ext;}
+  await working.writeState(temp,{...working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}}),changed:new Date().toISOString()});
+  await fsp.mkdir(path.dirname(file),{recursive:true});
+  await pack.pack({folder:temp,target:file});
+  return file;
+ }finally{await fsp.rm(temp,{recursive:true,force:true}).catch(()=>{});}
+}
+
+class Session{
+ constructor(manager,{file,folder,lock,manifest,readOnly=false,exists}){
+  Object.assign(this,{manager,file,key:keyOf(file),folder,lock,manifest,readOnly,exists,closed:false,closing:null,blocked:false,keepFolder:false,tail:Promise.resolve(),debounce:null,interval:null});
+  this.served=new Map();this.known=new Map();this.removed=new Set();this.dirty=new Set();this.revisions=new Set();this.issued=new Map();this.lastError=null;this.asking=null;
+ }
+ get state(){return working.readState(this.folder);}
+ get id(){return this.manifest.id;}
+ get hasUnpacked(){const state=this.state;return !!state&&(later(state.changed,state.packed)||!!state.packing);}
+ // The revision of the .nm as this working copy last saw it (section 7.2 stamp), never a hash of the file.
+ get revision(){const source=this.state?.source;return source&&source.size!==null?nmrevision.revisionOfStamp(source):null;}
+ owns(revision){return !!revision&&this.revisions.has(revision);}
+ enqueue(run){const next=this.tail.then(run,run);this.tail=next.then(()=>{},()=>{});return next;}
+ noteRevision(){const revision=this.revision;if(revision)this.revisions.add(revision);return revision;}
+ // ----- reading -----
+ // The document in the in-memory shape {id,created,text,meta,assets}. Pictures and attachments are read from the .nm only when
+ // `adopt` (or this method's own base64 fallback) asks for them; ink sidecars come from the drawings' databases read straight
+ // from the archive, so nothing is materialised in the working folder.
+ async document({adopt,adoptSidecar}={}){
+  const text=fs.readFileSync(path.join(this.folder,'document.md'),'utf8');
+  if(!this.exists){return {id:this.manifest.id,created:this.manifest.created,text,meta:{},assets:{},problems:[],orphans:[]};}
+  const archive=await zip.openArchive(this.file,{legacy:false});
+  try{
+   const read=await nmdoc.read(this.file,{assets:'lazy',archive,documentText:text});
+   const assets={};this.served.clear();this.known.clear();this.issued.clear();
+   for(const [name,{entry,bytes}] of Object.entries(read.lazy)){
+    this.known.set(name,entry);
+    const load=async()=>zip.readEntry(archive,archive.byName.get(entry));
+    const value=adopt?await adopt({name,entry,bytes,read:load}):(await load()).toString('base64');
+    assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);
+   }
+   for(const [name,data] of read.sidecars){const value=adoptSidecar?await adoptSidecar({name,bytes:data.length,read:async()=>data}):data.toString('base64');assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);}
+   return {id:this.manifest.id,created:this.manifest.created,text:read.text,meta:read.meta,assets,problems:read.problems,orphans:read.orphans};
+  }finally{await archive.close();}
+ }
+ // A picture or attachment by byte range, straight from the .nm (a stored entry is a byte range at a known offset).
+ async readAssetRange(name,offset=0,length=CHUNK){
+  const entry=this.known.get(name)||(name.startsWith('img/')||name.startsWith('assets/')?name:null);
+  if(!entry)return null;
+  const local=path.join(this.folder,...entry.split('/'));
+  if(fs.existsSync(local)){const handle=await fsp.open(local,'r');try{const {size}=await handle.stat(),count=Math.max(0,Math.min(length,size-offset)),buffer=Buffer.alloc(count);if(count)await handle.read(buffer,0,count,offset);return buffer;}finally{await handle.close();}}
+  if(!this.exists)return null;
+  return nmdoc.readAssetRange(this.file,entry,offset,length);
+ }
+ // ----- writing into the working folder -----
+ async bytesOf(value,{readRaw=defaultReadRaw}={}){
+  if(typeof value==='string')return Buffer.from(value,'base64');
+  if(ArrayBuffer.isView(value))return Buffer.from(value.buffer,value.byteOffset,value.byteLength);
+  if(isRaw(value)){const parts=[];for(let offset=0;offset<value.bytes;){const piece=await readRaw(value,{offset,length:Math.min(CHUNK,value.bytes-offset)});if(!piece.byteLength)throw Error('The attachment ended early.');parts.push(Buffer.from(piece.buffer,piece.byteOffset,piece.byteLength));offset+=piece.byteLength;}return Buffer.concat(parts);}
+  return null;
+ }
+ // Large raw descriptors are streamed into the folder in bounded pieces, never held whole.
+ async streamTo(target,value,{readRaw=defaultReadRaw}={}){
+  await fsp.mkdir(path.dirname(target),{recursive:true});
+  const temp=target+'.'+randomUUID().slice(0,8)+'.part',handle=await fsp.open(temp,'w');let written=0;
+  try{
+   for(let offset=0;offset<value.bytes;){const piece=await readRaw(value,{offset,length:Math.min(CHUNK,value.bytes-offset)});if(!piece.byteLength)throw Error('The attachment ended early.');await handle.write(piece,0,piece.byteLength,written);written+=piece.byteLength;offset+=piece.byteLength;}
+   if(written!==value.bytes)throw Error('The attachment changed while it was being saved.');
+   await handle.sync();await handle.close();await working.renameWithRetry(temp,target);
+  }catch(error){await handle.close().catch(()=>{});await unlinkQuiet(temp);throw error;}
+ }
+ // Make the folder hold `doc`. Only what differs is written; returns {changed}. `replaceAll` (Save As over an existing file)
+ // removes every entry of the old file the document does not have.
+ applyDocument(doc,options={}){return this.enqueue(()=>this.applyNow(doc,options));}
+ async applyNow(doc,{readRaw=defaultReadRaw,replaceAll=false}={}){
+  if(this.closed)throw Error('This document is closed.');
+  if(this.readOnly)throw Error('This document is open in another NoteMind window.');
+  const assets=doc.assets||{},folder=this.folder;
+  // Ink sidecars that changed are read whole (they are the drawing); the rest never leave the model.
+  const unchanged=name=>this.served.has(name)&&assets[name]!==undefined&&this.served.get(name)===fingerprint(assets[name]);
+  const candidates=new Set(Object.keys(assets).filter(name=>name.endsWith('.json')));
+  for(const info of Object.values(doc.meta?.attachments||{}))for(const page of Object.values(info?.reference?.pages||{}))if(page&&typeof page.asset==='string')candidates.add(page.asset);
+  const sidecars=new Map();
+  for(const name of candidates)if(assets[name]!==undefined&&!unchanged(name)){const bytes=await this.bytesOf(assets[name],{readRaw});if(bytes)sidecars.set(name,bytes);}
+  const plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged});
+  let changed=false;
+  const put=async(name,data)=>{const target=path.join(folder,...name.split('/'));await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.writeFile(target,data);this.dirty.add(name);changed=true;};
+  // document.md
+  const textBytes=Buffer.from(plan.text,'utf8'),documentFile=path.join(folder,'document.md');let existing=null;try{existing=fs.readFileSync(documentFile);}catch{}
+  if(!existing||!existing.equals(textBytes)){await working.atomicWrite(documentFile,textBytes);this.dirty.add('document.md');changed=true;}
+  // manifest.json: the identity is the document's (a copy made outside NoteMind gets a new one here, section 2.3)
+  const id=String(doc.id||this.manifest.id);
+  if(id!==this.manifest.id||!fs.existsSync(path.join(folder,'manifest.json'))){this.manifest={...this.manifest,id};await working.atomicWrite(path.join(folder,'manifest.json'),JSON.stringify(this.manifest));this.manager.rename(this,id);this.dirty.add('manifest.json');changed=true;}
+  // pictures and attachments
+  const nextKnown=new Map(),removed=new Set(this.removed);
+  for(const [name,target] of plan.names){
+   const value=assets[name],print=fingerprint(value),previous=this.known.get(name),was=this.served.get(name);
+   if(was===print&&previous===target){nextKnown.set(name,target);continue;}
+   if(was===print&&previous){   // the same bytes under another name (a picture became a link or the reverse)
+    const from=path.join(folder,...previous.split('/')),to=path.join(folder,...target.split('/'));
+    if(fs.existsSync(from))await copyOwned(from,to);else if(this.exists){await fsp.mkdir(path.dirname(to),{recursive:true});await fsp.writeFile(to,await nmdoc.readAsset(this.file,previous));}
+    this.dirty.add(target);removed.add(previous);changed=true;nextKnown.set(name,target);continue;
+   }
+   if(isRaw(value))await this.streamTo(path.join(folder,...target.split('/')),value,{readRaw});else{const data=await this.bytesOf(value,{readRaw});if(!data)throw Error('Asset '+name+' is not available.');await put(target,data);}
+   this.dirty.add(target);changed=true;if(previous&&previous!==target)removed.add(previous);
+   nextKnown.set(name,target);
+  }
+  for(const [name,data] of plan.backdrops)await put(name,data);
+  for(const [inkId,data] of plan.databases)await put(compat.strokeEntryName(inkId),data);
+  // what the model no longer has
+  const targets=new Set(nextKnown.values());
+  for(const [name,target] of this.known)if(!nextKnown.has(name)&&!targets.has(target)){removed.add(target);changed=true;}
+  if(replaceAll&&this.exists){
+   const archive=await zip.openArchive(this.file,{legacy:false});
+   try{const keep=new Set([...targets,...plan.backdrops.keys(),...[...plan.databases.keys()].map(compat.strokeEntryName),'manifest.json','document.md']);for(const entry of archive.entries)if(!keep.has(entry.name)){removed.add(entry.name);changed=true;}}finally{await archive.close();}
+  }
+  for(const name of targets)removed.delete(name);
+  for(const name of removed)if(!this.removed.has(name)){const local=path.join(folder,...name.split('/'));if(fs.existsSync(local)&&!this.exists)await unlinkQuiet(local);}
+  // remember what the document now is, so the next save writes only what differs
+  for(const name of Object.keys(assets)){if(plan.names.has(name)||plan.consumed.has(name))this.served.set(name,fingerprint(assets[name]));}
+  for(const name of [...this.served.keys()])if(!(name in assets))this.served.delete(name);
+  this.known=nextKnown;
+  if(removed.size!==this.removed.size||[...removed].some(name=>!this.removed.has(name)))changed=true;
+  this.removed=removed;
+  if(changed)await this.markChanged();
+  return {changed,problems:plan.problems};
+ }
+ async markChanged(){
+  const state=this.state;if(!state)throw Error('The working copy is unreadable.');
+  let at=this.manager.now();if(state.packed&&!(at.getTime()>Date.parse(state.packed)))at=new Date(Date.parse(state.packed)+1);
+  await working.writeState(this.folder,{...state,id:this.manifest.id,changed:at.toISOString(),removed:[...this.removed]});
+  this.schedule();
+ }
+ // ----- timers (section 7.3) -----
+ schedule(){
+  const manager=this.manager;if(this.closed||this.readOnly)return;
+  this.blocked=false;
+  if(this.debounce)manager.clearTimer(this.debounce);
+  this.debounce=manager.setTimer(()=>this.timedPack('debounce'),manager.debounceMs);this.debounce?.unref?.();
+  if(!this.interval){this.interval=manager.setTimer(()=>this.timedPack('interval'),Math.max(1,manager.packMinutes())*60*1000);this.interval?.unref?.();}
+ }
+ clearTimers(){const manager=this.manager;if(this.debounce)manager.clearTimer(this.debounce);if(this.interval)manager.clearTimer(this.interval);this.debounce=this.interval=null;}
+ timedPack(reason){
+  this.clearTimers();if(this.closed||this.blocked)return Promise.resolve(null);
+  return this.pack({reason}).catch(error=>{this.lastError=error;this.manager.report('pack',this,error);if(!this.closed&&!this.blocked&&error.code!=='TARGET_CHANGED')this.schedule();return null;});
+ }
+ // ----- packing -----
+ // Pack the unpacked changes into the .nm. Skipped when nothing changed since the last pack (a document that was only viewed is
+ // never rewritten). A target that changed behind this working copy's back is put to the user (section 7.3 step 1).
+ pack({reason='save',interactive=true,overwrite=false}={}){return this.enqueue(()=>this.packNow({reason,interactive,overwrite}));}
+ async packNow({reason,interactive,overwrite}){
+  if(this.closed&&reason!=='close')return {mode:'none',skipped:true};
+  if(this.readOnly)return {mode:'none',skipped:true};
+  const state=this.state;if(!state)throw Error('The working copy is unreadable.');
+  if(!overwrite&&!later(state.changed,state.packed)&&!state.packing)return {mode:'none',skipped:true};
+  this.clearTimers();
+  let result;
+  try{
+   result=await this.manager.packImpl({folder:this.folder,target:this.file,removedNames:this.removed,dirty:this.dirty,overwrite,hooks:this.manager.hooks});
+  }catch(error){
+   if(error.code!=='TARGET_CHANGED')throw error;
+   this.blocked=true;this.lastError=error;
+   if(!interactive||!this.manager.resolveConflict)throw error;
+   const choice=await (this.asking||=Promise.resolve(this.manager.resolveConflict(this,error)).finally(()=>{this.asking=null;}));
+   if(choice?.action==='overwrite'){this.blocked=false;return this.packNow({reason,interactive:false,overwrite:true});}
+   if(choice?.action==='saveAs'&&choice.file){const saved=await exportWorkingCopy({folder:this.folder,state:this.state,target:choice.file,removed:[...this.removed]});await this.discardNow();return {mode:'saved-as',file:saved,discarded:true};}
+   if(choice?.action==='discard'){await this.discardNow();return {mode:'discarded',discarded:true};}
+   throw error;   // 'wait': the folder stays and nothing is written
+  }
+  this.blocked=false;this.removed=new Set();this.dirty=new Set();this.exists=true;
+  const kept=this.state;if(kept?.removed?.length)await working.writeState(this.folder,{...kept,removed:[]});
+  await this.releaseUnpacked();
+  this.noteRevision();this.manager.packed(this,result);
+  return result;
+ }
+ // Entries that are now in the .nm leave the folder: it holds only what is being edited (section 7.1).
+ async releaseUnpacked(){
+  for(const dir of ['strokes','img','assets'])await fsp.rm(path.join(this.folder,dir),{recursive:true,force:true}).catch(()=>{});
+  try{const index=pack.readIndex(this.folder);for(const name of Object.keys(index))if(!['manifest.json','document.md'].includes(name))delete index[name];await pack.writeIndex(this.folder,index);}catch{}
+ }
+ // A read-only session (another process owns the folder) never touches the folder or its lock.
+ async discardNow(){this.clearTimers();this.closed=true;if(!this.readOnly){working.releaseLock(this.folder,this.lock?.record);await fsp.rm(this.folder,{recursive:true,force:true}).catch(()=>{});}this.manager.forget(this);}
+ // ----- closing -----
+ // Final pack, then the folder is deleted. If the pack cannot finish the error is raised and the folder is KEPT for recovery.
+ close({discard=false,interactive=true}={}){
+  if(this.closing)return this.closing;
+  const run=async()=>{
+   this.clearTimers();
+   if(this.readOnly||discard){await this.discardNow();return {closed:true,discarded:discard};}
+   try{
+    const result=await this.packNow({reason:'close',interactive,overwrite:false});
+    if(result?.discarded)return {closed:true,...result};
+    this.closed=true;
+    if(this.keepFolder)return {closed:true,kept:true,reason:'The quit deadline passed.'};
+    working.releaseLock(this.folder,this.lock?.record);
+    await fsp.rm(this.folder,{recursive:true,force:true});
+    this.manager.forget(this);
+    return {closed:true,...result};
+   }catch(error){
+    this.closed=true;this.keepFolder=true;this.lastError=error;
+    working.releaseLock(this.folder,this.lock?.record);this.manager.forget(this);
+    throw error;
+   }
+  };
+  this.closing=this.enqueue(run);return this.closing;
+ }
+}
+
+class NmSessions{
+ constructor({workRoot=nmdoc.defaultWorkRoot(),packMinutes=()=>5,debounceMs=DEBOUNCE_MS,setTimer=setTimeout,clearTimer=clearTimeout,now=()=>new Date(),packImpl=pack.pack,hooks={},resolveConflict=null,onReport=null,tempDirectory=os.tmpdir()}={}){
+  Object.assign(this,{workRoot,packMinutes,debounceMs,setTimer,clearTimer,now,packImpl,hooks,resolveConflict,onReport,tempDirectory});
+  this.sessions=new Map();this.opening=new Map();this.ids=new Map();
+ }
+ get(file){const session=this.sessions.get(keyOf(file));return session&&!session.closed?session:null;}
+ list(){return [...this.sessions.values()].filter(session=>!session.closed);}
+ report(kind,session,error){try{this.onReport?.({kind,file:session?.file,error});}catch{}}
+ packed(session,result){this.onPacked?.(session,result);}
+ forget(session){if(this.sessions.get(session.key)===session)this.sessions.delete(session.key);if(this.ids.get(session.manifest.id)?.key===session.key)this.ids.delete(session.manifest.id);}
+ rename(session,id){if(this.ids.get(session.manifest.id)?.key===session.key)this.ids.delete(session.manifest.id);this.ids.set(id,{key:session.key,file:session.file});}
+ // Open (or join) the working copy of `file`. A new path starts an empty document that exists only once it is first packed.
+ open(file,options={}){
+  const key=keyOf(file),pending=(this.opening.get(key)||Promise.resolve()).catch(()=>{}).then(()=>this.openNow(file,options));
+  this.opening.set(key,pending);return pending.finally(()=>{if(this.opening.get(key)===pending)this.opening.delete(key);});
+ }
+ async openNow(file,{fresh=false,create=false}={}){
+  file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
+  if(existing&&!existing.closed){if(!fresh)return existing;await existing.close({discard:true});}
+  const exists=fs.existsSync(file);
+  if(!exists&&!create)throw Object.assign(Error('The file does not exist.'),{code:'ENOENT'});
+  let manifest={format:'notemind',version:2,id:randomUUID(),created:this.now().toISOString()};
+  if(exists){
+   const archive=await zip.openArchive(file,{legacy:false});
+   try{const entry=archive.byName.get('manifest.json');if(!entry)throw Error('This is not a version 2 NoteMind file.');manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));if(manifest.version!==2)throw Error('This is not a version 2 NoteMind file.');}finally{await archive.close();}
+  }
+  // Section 2.3: a copy made outside NoteMind keeps its id; the copy known later gets a new one at its next pack.
+  const first=this.ids.get(manifest.id);let renewed=false;
+  if(first&&first.key!==key&&fs.existsSync(first.file)){manifest={...manifest,id:randomUUID()};renewed=true;}
+  const {folder,fresh:isFresh}=working.allocateFolder(this.workRoot,manifest.id,file);
+  if(!isFresh)await this.settleLeftover(folder,file);
+  const lock=working.acquireLock(folder);
+  if(!lock.acquired){
+   // Another process owns the working copy: this one reads the file and cannot edit it.
+   const session=new Session(this,{file,folder,lock:null,manifest,readOnly:true,exists});this.sessions.set(key,session);return session;
+  }
+  try{
+   await fsp.mkdir(folder,{recursive:true});
+   if(exists){await pack.unpack(file,folder);if(renewed)await working.atomicWrite(path.join(folder,'manifest.json'),JSON.stringify(manifest));}
+   else{await fsp.writeFile(path.join(folder,'manifest.json'),JSON.stringify(manifest));await fsp.writeFile(path.join(folder,'document.md'),'');}
+   const source=exists?await working.takeStamp(file):{path:file,size:null,mtimeMs:null,directory:null};
+   await working.writeState(folder,{...working.newState({id:manifest.id,source,now:this.now()}),removed:[]});
+  }catch(error){working.releaseLock(folder,lock.record);await fsp.rm(folder,{recursive:true,force:true}).catch(()=>{});throw error;}
+  const session=new Session(this,{file,folder,lock,manifest,exists});
+  if(renewed)session.renewed=true;
+  session.noteRevision();this.sessions.set(key,session);this.ids.set(manifest.id,{key,file});
+  return session;
+ }
+ // A folder that is still there for this file when it is opened: clean ones are deleted, anything with unsaved changes is
+ // moved aside (never deleted) so that recovery can still offer it.
+ async settleLeftover(folder,file){
+  const state=working.readState(folder);
+  if(!state){const names=fs.readdirSync(folder);if(names.length){await fsp.rename(folder,folder+'.aside-'+Date.now());await fsp.mkdir(folder,{recursive:true});}return;}
+  const owner=working.lockOwner(folder);if(owner&&(owner.live&&!owner.self))return;   // a live owner: acquireLock decides
+  const exists=fs.existsSync(file);let matches=false;if(exists&&state.source.size!==null)matches=await working.matchesStamp(file,state.source,{packing:state.packing});
+  const status=working.classify({state,matches,exists});
+  if(status==='clean'){await fsp.rm(folder,{recursive:true,force:true});await fsp.mkdir(folder,{recursive:true});return;}
+  await fsp.rename(folder,folder+'.aside-'+Date.now());await fsp.mkdir(folder,{recursive:true});
+ }
+ // Open the document in the in-memory shape; see Session.document.
+ async openDocument(file,{fresh=false,adopt,adoptSidecar}={}){
+  const session=await this.open(file,{fresh}),doc=await session.document({adopt,adoptSidecar});
+  return {session,doc,revision:session.revision};
+ }
+ // Apply a document to the file's working copy; `pack` packs now (explicit Save), otherwise the timers do (autosave).
+ async save(doc,file,{pack:packNow=false,readRaw,replaceAll=false,interactive=true}={}){
+  const session=await this.open(file,{create:true});
+  const applied=await session.applyDocument(doc,{readRaw,replaceAll});
+  let packed=null;
+  if(packNow)packed=await session.pack({reason:'save',interactive});
+  return {session,applied,packed,revision:session.revision};
+ }
+ // The revision cache's view of an open file (section 7.2): the working copy's own stamp decides, never a hash of the file.
+ async revisionCheck(file,expected){
+  const session=this.get(file);if(!session||session.readOnly)return null;
+  const state=session.state;if(!state||state.source.size===null)return null;
+  let matches=false;try{matches=await working.matchesStamp(file,state.source,{packing:state.packing});}catch{return null;}
+  if(!matches)return null;
+  const current=session.revision;
+  if(expected&&!session.owns(expected))return null;
+  return {revision:current,stamp:null,changed:false};
+ }
+ // Quit: every session is packed and closed. A session that cannot finish in time keeps its folder and is reported.
+ async closeAll({deadlineMs=QUIT_DEADLINE_MS}={}){
+  const sessions=this.list(),report={closed:[],kept:[]};
+  if(!sessions.length)return report;
+  let timer;const expired=new Promise(resolve=>{timer=this.setTimer(()=>resolve('deadline'),deadlineMs);timer?.unref?.();});
+  const finished=new Set();
+  const jobs=sessions.map(session=>session.close({interactive:false}).then(result=>{finished.add(session);if(result?.kept)report.kept.push({file:session.file,folder:session.folder,error:result.reason});else report.closed.push(session.file);},error=>{finished.add(session);report.kept.push({file:session.file,folder:session.folder,error:error.message||String(error)});}));
+  const outcome=await Promise.race([Promise.all(jobs).then(()=>'done'),expired]);
+  this.clearTimer(timer);
+  if(outcome==='deadline')for(const session of sessions)if(!finished.has(session)){session.keepFolder=true;session.clearTimers();report.kept.push({file:session.file,folder:session.folder,error:'Saving did not finish in time; the working copy was kept.'});}
+  if(report.kept.length)this.report('quit-kept',null,Object.assign(Error('Some documents could not be saved before quitting: '+report.kept.map(item=>item.file).join(', ')),{report}));
+  return report;
+ }
+ dispose(){for(const session of this.sessions.values())session.clearTimers();}
+}
+module.exports={NmSessions,Session,exportWorkingCopy,fingerprint,isRaw,keyOf,DEBOUNCE_MS,QUIT_DEADLINE_MS};

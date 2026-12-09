@@ -2,7 +2,7 @@
 // ZIP primitives for NoteMind version 2 archives (docs/NM-FORMAT-v2.md sections 2.1 to 2.7): locating the authoritative
 // central directory (also after an interrupted append), reading verified entries, and writing local headers, central
 // directories and EOCD records for both full rewrites and appends.
-const fsp=require('node:fs/promises'),zlib=require('node:zlib'),{createHash}=require('node:crypto');
+const fs=require('node:fs'),fsp=require('node:fs/promises'),zlib=require('node:zlib'),{createHash}=require('node:crypto');
 const SIG_LOCAL=0x04034b50,SIG_CENTRAL=0x02014b50,SIG_EOCD=0x06054b50;
 const LIMITS={entries:9999,document:50*1024*1024,asset:50*1024*1024,strokes:150*1024*1024,contents:199*1024*1024,file:400*1024*1024,manifest:64*1024};
 const INK_ID=/^[A-Za-z0-9_-]{1,64}$/;
@@ -119,6 +119,43 @@ async function readEntry(archive,entry){
  if(data.length!==entry.size||data.length>limit||crc32(data)!==entry.crc)throw bad('The archive entry '+entry.name+' is damaged.');
  return data;
 }
+// The same verified read, synchronously from a file path (used where the in-memory model needs a few entries at once).
+function readEntrySync(file,entry){
+ const fd=fs.openSync(file,'r');
+ try{
+  const fill=(length,position)=>{const buffer=Buffer.allocUnsafe(length);let at=0;while(at<length){const n=fs.readSync(fd,buffer,at,length-at,position+at);if(!n)throw bad('The archive is shorter than it says.');at+=n;}return buffer;};
+  const header=fill(30,entry.offset);if(header.readUInt32LE(0)!==SIG_LOCAL)throw bad('The archive entry '+entry.name+' is damaged.');
+  const limit=limitFor(entry.name),raw=fill(entry.csize,entry.dataStart);let data;
+  if(entry.method===0){if(entry.csize!==entry.size)throw bad('The archive entry '+entry.name+' is damaged.');data=raw;}
+  else{try{data=zlib.inflateRawSync(raw,{maxOutputLength:Math.min(limit,entry.size)+1});}catch{throw bad('The archive entry '+entry.name+' is damaged.');}}
+  if(data.length!==entry.size||data.length>limit||crc32(data)!==entry.crc)throw bad('The archive entry '+entry.name+' is damaged.');
+  return data;
+ }finally{fs.closeSync(fd);}
+}
+// A byte range of an entry, in order and in bounded pieces: a stored entry is read by offset, a deflated one is inflated as a
+// stream. Size and CRC-32 are verified when the last piece has been produced; nothing larger than `chunk` is held at a time.
+async function* streamEntry(archive,entry,{chunk=256*1024}={}){
+ const header=await archive.source.read(entry.offset,30);
+ if(header.readUInt32LE(0)!==SIG_LOCAL)throw bad('The archive entry '+entry.name+' is damaged.');
+ let total=0,crc=0;const limit=limitFor(entry.name);
+ const emit=piece=>{total+=piece.length;if(total>limit||total>entry.size)throw bad('The archive entry '+entry.name+' is damaged.');crc=zlib.crc32(piece,crc)>>>0;return piece;};
+ if(entry.method===0){
+  for(let at=0;at<entry.csize;at+=chunk)yield emit(await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at)));
+ }else{
+  const inflate=zlib.createInflateRaw({chunkSize:chunk}),pending=[];let failure=null,ended=false,wake=null;
+  const notify=()=>{if(wake){const w=wake;wake=null;w();}};
+  inflate.on('data',piece=>{pending.push(piece);notify();});inflate.on('end',()=>{ended=true;notify();});inflate.on('error',error=>{failure=error;notify();});
+  const feed=(async()=>{try{for(let at=0;at<entry.csize;at+=chunk){const piece=await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at));if(!inflate.write(piece))await new Promise(resolve=>inflate.once('drain',resolve));}inflate.end();}catch(error){failure=error;inflate.destroy();notify();}})();
+  while(true){
+   while(pending.length)yield emit(pending.shift());
+   if(failure)throw bad('The archive entry '+entry.name+' is damaged.');
+   if(ended)break;
+   await new Promise(resolve=>{wake=resolve;if(pending.length||ended||failure)notify();});
+  }
+  await feed;
+ }
+ if(total!==entry.size||crc!==entry.crc)throw bad('The archive entry '+entry.name+' is damaged.');
+}
 // ---------- writing ----------
 const ALREADY_COMPRESSED=data=>
  (data[0]===0xff&&data[1]===0xd8&&data[2]===0xff)||data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||['GIF87a','GIF89a'].includes(data.subarray(0,6).toString('latin1'))||
@@ -157,4 +194,4 @@ function encodeEocd(count,directorySize,directoryOffset){
 // Bytes of live entries (local header and data) and the dead space of a file of `length` bytes with these live entries.
 const liveBytes=entries=>entries.reduce((total,entry)=>total+30+Buffer.byteLength(entry.name)+entry.csize,0);
 const candidateAt=(source,position)=>candidate(source,position);
-module.exports={candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,readEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};
+module.exports={candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};
