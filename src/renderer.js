@@ -55,7 +55,7 @@ function rememberCurrent() { if (!activeTab) return; doc.text = currentText(); s
 
 function activateTab(tab) { if (activeTab === tab) return; rememberCurrent(); activeTab = tab; doc = tab.doc; dirty = tab.dirty; visual = tab.visual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; $('status').textContent = 'Ready'; if (visual) visualAccess();(visual?rich:source).focus({preventScroll:true});updateTitle(); window.NoteMindNotes?.changedView(); }
 
-function addTab(next,options) { if(next?.__notemindAssetTokens?.transfer)return window.NoteMindDocumentSync.hydrate(next).then(loaded=>addTab(loaded,options));try{return addTabOwned(next,options);}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
+function addTab(next,options) { if(next?.__notemindAssetTokens?.transfer||next?.__notemindAssetTokens?.lazy)return window.NoteMindDocumentSync.hydrate(next).then(loaded=>addTab(loaded,options));try{return addTabOwned(next,options);}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
 function addTabOwned(next,{placeholder=false,historyView}={}) {
  const show=tab=>historyView&&!historyView.isCurrent()?false:activateTab(tab,{navigation:historyView?.navigation});
  const externalRevisionKept=next?.externalRevisionKept;

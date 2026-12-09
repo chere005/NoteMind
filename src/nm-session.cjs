@@ -12,9 +12,10 @@ const inkIds=require('./nm-ink.cjs'),zip=require('./nm-zip.cjs'),working=require
 const DEBOUNCE_MS=30*1000,QUIT_DEADLINE_MS=20*1000,CHUNK=512*1024;
 const keyOf=file=>{const resolved=path.resolve(file);return process.platform==='win32'||process.platform==='darwin'?resolved.toLowerCase():resolved;};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const lazyAssets=require('./lazy-assets.cjs');
 const isRaw=value=>!!value&&typeof value==='object'&&typeof value.rawAssetToken==='string'&&!ArrayBuffer.isView(value);
 // What identifies a value in the document model without reading it: a raw descriptor by its token, a string by its digest.
-const fingerprint=value=>isRaw(value)?'raw:'+value.rawAssetToken:typeof value==='string'?'b64:'+sha(value):ArrayBuffer.isView(value)?'bin:'+sha(Buffer.from(value.buffer,value.byteOffset,value.byteLength)):'none:'+randomUUID();
+const fingerprint=value=>isRaw(value)?'raw:'+value.rawAssetToken:lazyAssets.isLazy(value)?'lazy:'+value.key:typeof value==='string'?'b64:'+sha(value):ArrayBuffer.isView(value)?'bin:'+sha(Buffer.from(value.buffer,value.byteOffset,value.byteLength)):'none:'+randomUUID();
 const later=working.later;
 const unlinkQuiet=file=>fsp.rm(file,{force:true}).catch(()=>{});
 const defaultReadRaw=(descriptor,{offset,length})=>require('./archive-codec.cjs').readRawAsset(descriptor,{offset,length});
@@ -96,7 +97,7 @@ class Session{
    for(const [name,{entry,bytes}] of Object.entries(read.lazy)){
     this.known.set(name,entry);
     const load=async()=>zip.readEntry(archive,archive.byName.get(entry));
-    const value=adopt?await adopt({name,entry,bytes,read:load}):(await load()).toString('base64');
+    const value=adopt?await adopt({name,entry,bytes,read:load,describe:()=>lazyAssets.describe({file:this.file,prefix:this.prefix,archive,name,entryName:entry})}):(await load()).toString('base64');
     assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);
    }
    for(const [name,data] of read.sidecars){const value=adoptSidecar?await adoptSidecar({name,bytes:data.length,read:async()=>data}):data.toString('base64');assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);}
@@ -145,10 +146,22 @@ class Session{
   if(typeof value==='string')return Buffer.from(value,'base64');
   if(ArrayBuffer.isView(value))return Buffer.from(value.buffer,value.byteOffset,value.byteLength);
   if(isRaw(value))return nmdoc.valueBytes(value,{readRaw});
+  if(lazyAssets.isLazy(value))return lazyAssets.readAll(value);
   return null;
  }
  // Large raw descriptors are streamed into the folder in bounded pieces, never held whole.
- streamTo(target,value,{readRaw=defaultReadRaw}={}){return nmdoc.streamRaw(target,value,{readRaw});}
+ streamTo(target,value,{readRaw=defaultReadRaw}={}){
+  if(!lazyAssets.isLazy(value))return nmdoc.streamRaw(target,value,{readRaw});
+  // A picture that was listed but never read: copied from the file in bounded pieces (a moved or copied picture, a Save As).
+  return (async()=>{
+   await fsp.mkdir(path.dirname(target),{recursive:true});
+   const temp=target+'.'+randomUUID().slice(0,8)+'.part',handle=await fsp.open(temp,'w');let written=0;
+   try{for await(const piece of lazyAssets.stream(value)){await handle.write(piece,0,piece.byteLength,written);written+=piece.byteLength;}
+    if(written!==value.bytes)throw Error('The attachment changed while it was being saved.');
+    await handle.sync();await handle.close();await working.renameWithRetry(temp,target);
+   }catch(error){await handle.close().catch(()=>{});await fsp.rm(temp,{force:true}).catch(()=>{});throw error;}
+  })();
+ }
  // Make the folder hold `doc`. Only what differs is written; returns {changed}. `replaceAll` (Save As over an existing file)
  // removes every entry of the old file the document does not have.
  applyDocument(doc,options={}){return this.enqueue(()=>this.applyNow(doc,options));}
@@ -187,7 +200,7 @@ class Session{
     if(fs.existsSync(from))await copyOwned(from,to);else if(this.exists){await fsp.mkdir(path.dirname(to),{recursive:true});await fsp.writeFile(to,await nmdoc.readAsset(this.file,previous,{prefix:this.prefix}));}
     this.dirty.add(target);removed.add(previous);changed=true;nextKnown.set(name,target);continue;
    }
-   if(isRaw(value))await this.streamTo(path.join(folder,...target.split('/')),value,{readRaw});else{const data=await this.bytesOf(value,{readRaw});if(!data)throw Error('Asset '+name+' is not available.');await put(target,data);}
+   if(isRaw(value)||lazyAssets.isLazy(value))await this.streamTo(path.join(folder,...target.split('/')),value,{readRaw});else{const data=await this.bytesOf(value,{readRaw});if(!data)throw Error('Asset '+name+' is not available.');await put(target,data);}
    this.dirty.add(target);changed=true;if(previous&&previous!==target)removed.add(previous);
    nextKnown.set(name,target);
   }

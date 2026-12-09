@@ -19,7 +19,7 @@
   let next,clean;
   try{
    next=await window.notemind.openFreshPath(file);
-   if(next?.__notemindAssetTokens?.transfer)next=await window.NoteMindDocumentSync.hydrate(next);
+   if(next?.__notemindAssetTokens?.transfer||next?.__notemindAssetTokens?.lazy)next=await window.NoteMindDocumentSync.hydrate(next);
    const fresh=window.NoteMindDocumentSync?.seed(next)||next;delete fresh.externalRevisionChecked;delete fresh.externalRevisionReloaded;delete fresh.externalCheckHandled;
    if(!fresh||fresh.workspace||fresh.preview||typeof fresh.text!=='string'||!fresh.assets)throw Error('The newer file could not be loaded.');
    if(!tabs.includes(tab)||tab.doc!==document||(tab.editVersion||0)!==edit)return false;

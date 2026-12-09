@@ -119,7 +119,7 @@
     let next;
     try{
      next=await window.NoteMindNotes.api.resolve(entry.noteId);
-     if(next?.__notemindAssetTokens?.transfer)next=await sync.hydrate(next);
+     if(next?.__notemindAssetTokens?.transfer||next?.__notemindAssetTokens?.lazy)next=await sync.hydrate(next);
     }catch(error){
      if(!isCurrent())return false;
      discard(from,entry);

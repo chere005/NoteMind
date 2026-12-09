@@ -1,6 +1,6 @@
 // Capability ownership is independent of the evictable archive cache. A returned
 // document owns a provisional hold until the renderer acknowledges its live union.
-const {randomUUID}=require('node:crypto');
+const {randomUUID,createHash}=require('node:crypto'),lazyAssets=require('./lazy-assets.cjs');
 const {isMarkedAsUntransferable}=require('node:worker_threads');
 const CHUNK=196608,MAX_BYTES=150*1024*1024,TOKEN=/^[a-f0-9-]{36}$/i;
 const token=value=>typeof value==='string'&&TOKEN.test(value);
@@ -16,11 +16,11 @@ class DocumentAssetReferences{
  state(owner){valid(owner);if(this.closed.has(owner))throw abort();let state=this.owners.get(owner);if(!state){state={owner,entries:new Map(),sources:new Map(),holds:new Map(),retained:new Set(),tail:Promise.resolve(),requestIds:new Map(),closed:false};this.owners.set(owner,state);}return state;}
  serial(state,run){const result=state.tail.then(run);state.tail=result.then(()=>{},()=>{});return result;}
  check(state){valid(state.owner);if(state.closed)throw abort();}
- async removeUnused(state){for(const[id,entry]of state.entries){if(entry.pins||entry.holds||state.retained.has(id))continue;const source=entry.source;if(source.users===1)await this.files.remove(source.record);state.entries.delete(id);if(!--source.users)state.sources.delete(source.key);}}
+ async removeUnused(state){for(const[id,entry]of state.entries){if(entry.pins||entry.holds||state.retained.has(id))continue;if(entry.lazy){state.entries.delete(id);continue;}const source=entry.source;if(source.users===1)await this.files.remove(source.record);state.entries.delete(id);if(!--source.users)state.sources.delete(source.key);}}
  adopt(owner,items,{info,chunks}={}){
   const state=this.state(owner);return this.serial(state,async()=>{this.check(state);const added=[],pinned=[],infos={};let published=false;
    try{for(const item of items){this.check(state);if(!token(item.id)||typeof item.name!=='string')throw Error('Invalid immutable document asset.');const facts=await info(item);this.check(state);if(!Number.isSafeInteger(facts?.bytes)||facts.bytes<0||facts.bytes>MAX_BYTES||typeof facts.sha256!=='string'||!/^[a-f0-9]{64}$/.test(facts.sha256))throw Error('Invalid immutable asset facts.');let entry=state.entries.get(item.id);
-     if(entry){if(entry.facts.bytes!==facts.bytes||entry.facts.sha256!==facts.sha256)throw Error('An asset capability cannot be rebound.');}
+     if(entry){if(entry.facts.bytes!==facts.bytes||!entry.lazy&&entry.facts.sha256!==facts.sha256)throw Error('An asset capability cannot be rebound.');}   // a lazy entry's digest is an identity of its place in the file, not of its bytes
      else{if(state.entries.size>=this.maxEntries)throw Error('Too many immutable document assets.');const key=facts.sha256+':'+facts.bytes;let source=state.sources.get(key);if(!source){const record=await this.files.publish(facts,chunks(item),{check:()=>this.check(state)});source={key,record,users:0};state.sources.set(key,source);}
       let extra;try{extra=await this.inspect(source.record,item.name);this.check(state);}catch(error){if(!source.users){await this.files.remove(source.record);state.sources.delete(key);}throw error;}entry={id:item.id,source,facts:Object.freeze({kind:'notemind-asset-reference-v1',id:item.id,bytes:facts.bytes,chars:4*Math.ceil(facts.bytes/3),sha256:facts.sha256,mime:extra.mime||'',binaryGraphics:extra.binaryGraphics===true,...(extra.width&&extra.height?{width:extra.width,height:extra.height}:{})}),pins:0,holds:0};source.users++;state.entries.set(item.id,entry);added.push(entry);}
      entry.pins++;pinned.push(entry);infos[item.id]=entry.facts;
@@ -28,6 +28,13 @@ class DocumentAssetReferences{
     this.check(state);const hold=this.uuid(),entries=[...new Set(pinned)];for(const entry of entries)entry.holds++;state.holds.set(hold,entries);published=true;return{version:1,hold,infos};
    }finally{for(const entry of pinned)entry.pins--;if(!published){for(const entry of added)state.retained.delete(entry.id);await this.removeUnused(state);}}
   });
+ }
+ // A picture or attachment that is still inside the .nm: a reference whose bytes are streamed from the file when read, never copied.
+ registerLazy(owner,id,asset){
+  const state=this.state(owner);if(!token(id)||!lazyAssets.isLazy(asset)||asset.bytes>MAX_BYTES)throw Error('Invalid lazy document asset.');
+  const old=state.entries.get(id);if(old)return old.facts;if(state.entries.size>=this.maxEntries)throw Error('Too many immutable document assets.');
+  const facts=Object.freeze({kind:'notemind-asset-reference-v1',id,bytes:asset.bytes,chars:asset.chars,sha256:createHash('sha256').update('notemind-lazy-asset:'+asset.key).digest('hex'),mime:asset.mime||'',binaryGraphics:asset.binaryGraphics===true,...(asset.width&&asset.height?{width:asset.width,height:asset.height}:{})});
+  state.entries.set(id,{id,source:null,lazy:asset,facts,pins:0,holds:0});return facts;
  }
  retain(owner,ids){if(!Array.isArray(ids)||ids.length>this.maxEntries||ids.some(id=>!token(id)))return Promise.reject(Error('Invalid retained document capabilities.'));const state=this.state(owner);return this.serial(state,async()=>{this.check(state);state.retained=new Set(ids);await this.removeUnused(state);});}
  hold(owner,ids){const state=this.state(owner);return this.serial(state,()=>{this.check(state);const entries=[...new Set(ids)].map(id=>{const entry=state.entries.get(id);if(!entry)throw Error('This immutable document source is unavailable.');return entry;});if(!entries.length)return null;const hold=this.uuid();for(const entry of entries)entry.holds++;state.holds.set(hold,entries);return hold;});}
@@ -49,9 +56,9 @@ class DocumentAssetReferences{
   await this.rollbackRestore(rawOwner);pending={owner,uploads:new Map(),tokens:new Set(),working:null};this.restoreRollbacks.set(rawOwner,pending);let lease,result,failure;
   try{lease=await this.raw.preflightRawAssets([],{owner:rawOwner});if(lease.missing?.length)throw Error('Could not prepare immutable document sources.');result=await lease.run(async()=>{
    pending.working=await this.raw.acquireScopedRawWorking(3*CHUNK,{preserve:true});const restored=new Map();for(const entry of entries){this.check(this.state(owner));const opened=await this.raw.beginRawAsset({owner:rawOwner,bytes:entry.facts.bytes,chars:entry.facts.chars});pending.uploads.set(opened.upload,opened.epoch);let offset=0;
-    for await(const part of this.files.read(entry.source.record,{check:()=>this.check(this.state(owner))})){await this.raw.appendRawAsset(opened.upload,part,{owner:rawOwner,epoch:opened.epoch,offset});offset+=part.byteLength;}
+    for await(const part of entry.lazy?lazyAssets.stream(entry.lazy):this.files.read(entry.source.record,{check:()=>this.check(this.state(owner))})){await this.raw.appendRawAsset(opened.upload,part,{owner:rawOwner,epoch:opened.epoch,offset});offset+=part.byteLength;}
     const descriptor=await this.raw.finishRawAsset(opened.upload,{owner:rawOwner,epoch:opened.epoch});pending.uploads.delete(opened.upload);if(!token(descriptor?.rawAssetToken))throw Error('Invalid restored document asset.');pending.tokens.add(descriptor.rawAssetToken);
-    if(descriptor.bytes!==entry.facts.bytes||descriptor.chars!==entry.facts.chars)throw Error('Immutable document source changed.');const info=await this.raw.rawAssetInfo(descriptor);if(info.sha256!==entry.facts.sha256)throw Error('Immutable document source digest changed.');restored.set(entry.id,descriptor);
+    if(descriptor.bytes!==entry.facts.bytes||descriptor.chars!==entry.facts.chars)throw Error('Immutable document source changed.');const info=await this.raw.rawAssetInfo(descriptor);if(!entry.lazy&&info.sha256!==entry.facts.sha256)throw Error('Immutable document source digest changed.');restored.set(entry.id,descriptor);
    }return restored;
   });}catch(error){failure=error;}
   try{await pending.working?.();pending.working=null;}catch(error){if(failure)failure.restoreWorkingError=error.message;else failure=error;}
@@ -64,7 +71,7 @@ class DocumentAssetReferences{
  async open(owner,id,{requestId,mode='stream',rawOwner,receiverBytes}={}){
   if(!(token(id)||id===null&&mode==='materialize'&&Number.isSafeInteger(receiverBytes)&&receiverBytes>=0&&receiverBytes<=MAX_BYTES)||!token(requestId)||!['stream','materialize'].includes(mode))throw Error('Invalid immutable asset read.');const state=this.state(owner);let job,initialized;const ready=new Promise(resolve=>initialized=resolve);
   await this.serial(state,()=>{this.check(state);if(this.requests.size>=this.maxReaders||state.requestIds.has(requestId))throw Error('Document asset readers are busy.');const entry=id===null?{facts:{bytes:receiverBytes,chars:4*Math.ceil(receiverBytes/3)},pins:0}:state.entries.get(id);if(!entry)throw Error('This immutable document source is unavailable.');entry.pins++;job={owner,state,entry,requestId,mode,cancelled:false,controller:new AbortController(),ready,receiverReceipt:mode==='materialize'?this.uuid():null,pid:owner.getOSProcessId?.(),chunks:new Map(),offset:0,ended:false,inFlight:null,closing:null};this.requests.set(job,job);state.requestIds.set(requestId,job);});
-  try{job.lease=await this.raw.preflightRawAssets([],{owner:rawOwner});await job.lease.run(async()=>{const bytes=Math.max(1,(mode==='materialize'?job.entry.facts.bytes:0)+3*CHUNK);if(typeof this.raw.acquireScopedRawReceiver!=='function')throw Error('Receiver accounting is unavailable.');job.working=await this.raw.acquireScopedRawReceiver(bytes);});if(job.cancelled||state.closed)throw abort();if(job.entry.source)job.iterator=this.files.read(job.entry.source.record,{signal:job.controller.signal})[Symbol.asyncIterator]();job.handle=this.uuid();this.readers.set(job.handle,job);return{kind:id===null?'notemind-asset-receiver-v1':'notemind-asset-reference-read-v1',token:id,transfer:job.handle,bytes:job.entry.facts.bytes,chars:job.entry.facts.chars,...(job.receiverReceipt?{receiverReceipt:job.receiverReceipt}:{})};
+  try{job.lease=await this.raw.preflightRawAssets([],{owner:rawOwner});await job.lease.run(async()=>{const bytes=Math.max(1,(mode==='materialize'?job.entry.facts.bytes:0)+3*CHUNK);if(typeof this.raw.acquireScopedRawReceiver!=='function')throw Error('Receiver accounting is unavailable.');job.working=await this.raw.acquireScopedRawReceiver(bytes);});if(job.cancelled||state.closed)throw abort();if(job.entry.lazy)job.iterator=lazyAssets.stream(job.entry.lazy,{signal:job.controller.signal})[Symbol.asyncIterator]();else if(job.entry.source)job.iterator=this.files.read(job.entry.source.record,{signal:job.controller.signal})[Symbol.asyncIterator]();job.handle=this.uuid();this.readers.set(job.handle,job);return{kind:id===null?'notemind-asset-receiver-v1':'notemind-asset-reference-read-v1',token:id,transfer:job.handle,bytes:job.entry.facts.bytes,chars:job.entry.facts.chars,...(job.receiverReceipt?{receiverReceipt:job.receiverReceipt}:{})};
   }catch(error){initialized();await this.cleanup(job,{receiverReleased:true});throw error;}finally{initialized();}
  }
  openReceiver(owner,bytes,options){return this.open(owner,null,{...options,mode:'materialize',receiverBytes:bytes});}

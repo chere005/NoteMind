@@ -1,0 +1,69 @@
+const{test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),native=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm'),{randomUUID,createHash}=require('node:crypto'),{EventEmitter}=require('node:events');
+const{ArchiveCodec}=require('../src/archive-codec.cjs'),{DocumentAssetSessions}=require('../src/document-asset-sessions.cjs'),{createAssetSourceFiles}=require('../src/document-asset-source-files.cjs'),installIPC=require('../src/document-asset-ipc.cjs'),sync=require('../src/document-sync.js'),references=require('../src/document-asset-reference.js'),uploads=require('../src/document-asset-upload.js');
+const nmdoc=require('../src/nm-document.cjs'),graphics=require('../src/graphics-pane.js'),{NmSessions}=require('../src/nm-session.cjs'),lazyAssets=require('../src/lazy-assets.cjs'),zip=require('../src/nm-zip.cjs'),{randomBytes}=require('node:crypto');
+const tick=()=>new Promise(setImmediate),sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-lazy-source-')),codec=new ArchiveCodec(),files=createAssetSourceFiles({tempRoot:root,availableBytes:async()=>8*1024**3}),owner=Object.assign(new EventEmitter(),{isDestroyed:()=>false,getOSProcessId:()=>process.pid}),server=new DocumentAssetSessions({raw:codec,referenceFiles:files}),handlers=new Map(),api={},bridge={},main=[],preload=[],world=[];
+ assert.equal(typeof codec.acquireScopedRawReceiver,'function','use the real production receiver owner');
+ installIPC({handle:(name,fn)=>handlers.set(name,fn)},server);let operation;handlers.set('document-call',({sender},packet)=>server.run(sender,packet,async doc=>{if(operation)return operation(doc,packet);for(const descriptor of Object.values(doc.assets))await codec.withRawAssetBytes(descriptor,bytes=>assert.equal(sha(bytes),expectedSHA));return{...doc,meta:{saved:true}};}));
+ const invoke=async(channel,...args)=>{const result=await handlers.get(channel)({sender:owner},...args);if(channel==='document-asset-read'&&result?.kind)main.push(result);const cloned=structuredClone(result);if(channel==='document-asset-read'&&cloned?.kind)preload.push(cloned);return cloned;};
+ vm.runInNewContext(native.readFileSync(require.resolve('../src/preload.cjs'),'utf8'),{require:()=>({contextBridge:{exposeInMainWorld:(name,value)=>{if(name==='notemind'){bridge.documentCall=async packet=>structuredClone(await value.documentCall(structuredClone(packet)));for(const[key,fn]of Object.entries(value.documentAssets))api[key]=async(...args)=>{const reply=structuredClone(await fn(...structuredClone(args)));if(key==='read'&&reply?.kind)world.push(reply);return reply;};}}},ipcRenderer:{invoke},webFrame:{},webUtils:{}}),process:{platform:'darwin'},setTimeout,clearTimeout,addEventListener:()=>{}});
+ const client=sync.create({uuid:randomUUID,references,lazyAssets:true,transfer:uploads.create(api,{uuid:randomUUID,yieldTask:tick}),retain:ids=>server.retain(owner,ids),invoke:packet=>bridge.documentCall(packet)});
+
+ const source=Uint8Array.from({length:3},()=>0),expectedSHA=sha(source);
+ t.after(async()=>{await server.dispose();await files.dispose();codec.dispose();await fs.rm(root,{recursive:true,force:true});});
+ return{codec,files,owner,server,client,main,preload,world,setOperation:run=>operation=run};
+}
+
+const b64=v=>Buffer.from(v).toString('base64');
+const pngOf=(w,h,fill)=>{const zlib=require('node:zlib'),crc=zip.crc32||(()=>0);const chunk=(type,data)=>{const len=Buffer.alloc(4);len.writeUInt32BE(data.length);const body=Buffer.concat([Buffer.from(type),data]),c=Buffer.alloc(4);c.writeUInt32BE(zlib.crc32(body)>>>0);return Buffer.concat([len,body,c]);};const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(w,0);ihdr.writeUInt32BE(h,4);ihdr[8]=8;ihdr[9]=0;const raw=Buffer.alloc((w+1)*h,fill);for(let y=0;y<h;y++)raw[y*(w+1)]=0;return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',zlib.deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);};
+async function noteFile(count=6){
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nm-lazy-')),file=path.join(dir,'Note.nm'),assets={},pictures=[];let text='# Note\n';
+ for(let n=0;n<count;n++){const png=pngOf(40+n,30+n,n*7),name='assets/p'+n+'.png';pictures.push(png);assets[name]=b64(png);text+='\n![P'+n+']('+name+')\n';}
+ const sheet={name:'D',aspect:1.5,paper:{kind:'ruled'},backdrop:null,strokes:[{colorHex:'#112233',width:2,points:[{x:.1,y:.2},{x:.3,y:.4}]}]};assets['assets/d.svg']=b64('<svg/>');assets['assets/d.svg.json']=b64(graphics.encode(sheet));text+='\n![D](assets/d.svg)\n';
+ assets['assets/r.txt']=b64('report '.repeat(300));text+='\n[Report](assets/r.txt)\n';
+ await nmdoc.write({id:'doc-lazy',text,meta:{graphicsPanes:{'assets/d.svg':{version:1}}},assets},file,{workRoot:path.join(dir,'seed')});
+ return {dir,file,pictures,root:path.join(dir,'open')};
+}
+const count=()=>{const c={streams:0};const original=lazyAssets.stream;lazyAssets.stream=function(...args){c.streams++;return original.apply(this,args);};c.restore=()=>{lazyAssets.stream=original;};return c;};
+const describeAdopt=({bytes,describe})=>bytes>0?describe():'';
+test('opening a note lists its pictures and attachments without reading any of them',async t=>{
+ const {file,root,pictures}=await noteFile(),sessions=new NmSessions({workRoot:root}),counter=count();t.after(()=>counter.restore());
+ const {session,doc}=await sessions.openDocument(file,{adopt:describeAdopt});
+ const names=Object.keys(doc.assets).filter(n=>!n.endsWith('.json'));assert.ok(names.includes('assets/p0.png')&&names.includes('assets/r.txt')&&names.includes('assets/d.svg'));
+ for(const name of names)assert.equal(lazyAssets.isLazy(doc.assets[name]),true,name);
+ const p3=doc.assets['assets/p3.png'];assert.equal(p3.bytes,pictures[3].length);assert.equal(p3.mime,'image/png');assert.deepEqual([p3.width,p3.height],[43,33]);
+ assert.equal(counter.streams,0,'no asset bytes were read');assert.equal(native.readdirSync(root).length>0,true);
+ await session.close({discard:true});
+});
+test('the renderer gets references: nothing is read until an asset is read, then only that asset, and the bytes are identical',async t=>{
+ const f=await fixture(t),{file,root,pictures}=await noteFile(30),sessions=new NmSessions({workRoot:root}),counter=count();t.after(()=>counter.restore());
+ const {doc}=await sessions.openDocument(file,{adopt:describeAdopt});
+ const loaded=await f.client.hydrate(await f.server.load(f.owner,()=>doc));
+ const names=Object.keys(loaded.assets).filter(n=>/p\d+\.png$/.test(n));assert.equal(names.length,30);
+ for(const name of names){assert.equal(f.client.isRef(loaded.assets[name]),true);assert.equal(f.client.info(loaded.assets,name).mime,'image/png');}
+ assert.equal(counter.streams,0,'opening read nothing');assert.equal(f.main.length,0);
+ const hash=createHash('sha256');for await(const chunk of f.client.readChunks(loaded.assets,'assets/p7.png'))hash.update(chunk);
+ assert.equal(hash.digest('hex'),sha(pictures[7]));assert.equal(counter.streams,1,'only the asset that was shown was read');
+ for await(const chunk of f.client.readChunks(loaded.assets,'assets/p21.png')){void chunk;}assert.equal(counter.streams,2);
+});
+test('every consumer that needs bytes gets the same bytes: an export-style operation, then Save As and Duplicate',async t=>{
+ const f=await fixture(t),{file,root,dir,pictures}=await noteFile(5),sessions=new NmSessions({workRoot:root});
+ const {session,doc}=await sessions.openDocument(file,{adopt:describeAdopt});
+ const loaded=await f.client.hydrate(await f.server.load(f.owner,()=>doc));
+ const expected=Object.fromEntries([...pictures.map((p,n)=>['assets/p'+n+'.png',p]),['assets/r.txt',Buffer.from('report '.repeat(300))]]);
+ f.setOperation(async source=>{for(const [name,bytes] of Object.entries(expected)){assert.ok(source.assets[name],name);await f.codec.withRawAssetBytes(source.assets[name],got=>assert.ok(Buffer.from(got).equals(bytes),name));}return source;});
+ await f.client.call('autosave',loaded);
+ // Save As: a document made of lazy pictures is written whole to the new file
+ const target=path.join(dir,'Copy.nm'),other=new NmSessions({workRoot:path.join(dir,'open2')});
+ await other.save({...doc,id:'copy-id'},target,{pack:true});
+ const copy=await nmdoc.read(target,{assets:'inline'});for(const [name,bytes] of Object.entries(expected))assert.ok(Buffer.from(copy.assets[name],'base64').equals(bytes),name);
+ // Save onto itself writes nothing new for an unchanged asset; Duplicate copies every entry byte for byte
+ const unchanged=await session.applyDocument(doc);assert.equal(unchanged.changed,false);
+ const duplicate=await nmdoc.duplicateBytes(file),dup=path.join(dir,'Dup.nm');native.writeFileSync(dup,duplicate);const again=await nmdoc.read(dup,{assets:'inline'});for(const [name,bytes] of Object.entries(expected))assert.ok(Buffer.from(again.assets[name],'base64').equals(bytes),name);
+ await session.close({discard:true});
+});
+test('a changed file is detected: a listed asset whose entry no longer has its CRC-32 is refused, never read as other bytes',async()=>{
+ const {file,root,dir}=await noteFile(2),sessions=new NmSessions({workRoot:root});const {doc,session}=await sessions.openDocument(file,{adopt:describeAdopt});
+ const stale={...doc.assets['assets/p0.png'],crc:(doc.assets['assets/p0.png'].crc+1)>>>0};
+ await assert.rejects(lazyAssets.readAll(stale),error=>error.code==='LAZY_ASSET_CHANGED');await session.close({discard:true});
+});

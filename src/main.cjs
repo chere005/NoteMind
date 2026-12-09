@@ -485,7 +485,7 @@ async function openPath(file, recover = true) {
     // document.md are unpacked; pictures and attachments are read from the .nm and handed over as raw descriptors.
     await require('./nm-open-files.cjs').recoverer().beforeOpen(file);
     const codec=require('./archive-codec.cjs'),scoped=typeof codec.hasRawAssetScope==='function'&&codec.hasRawAssetScope();
-    const adopt=scoped?async({bytes,read})=>bytes>0?codec.importRawAssetBytes(await read()):'':null;
+    const adopt=scoped?async({bytes,describe})=>bytes>0?describe():'':null;   // listed, not read: bytes come from the file when something needs them (lazy-assets.cjs)
     const {doc:parsed,revision}=await require('./nm-open-files.cjs').sessions().openDocument(file,{fresh:!recover,adopt});
     const fileStamp=await require('./file-stamp.cjs').readFileStamp(file);
     const opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision});

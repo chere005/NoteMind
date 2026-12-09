@@ -100,7 +100,7 @@
     for (const [img, entry] of bound) if (!images.has(img) || assetsFor()?.[img.dataset.asset] !== entry.data) { if (entry.visible?.has(img)) { entry.visible.delete(img); deactivate(img, entry); } bound.delete(img); }
     for (const img of images) if (!bound.has(img)) { const entry = currentEntry(img); if (entry) { bound.set(img, entry); setSize(img, entry); } }
     const viewport = options.viewport?.() || host.parentElement?.getBoundingClientRect() || { top: 0, bottom: typeof innerHeight === 'number' ? innerHeight : 800 };
-    const margin = options.margin ?? Math.min(800, Math.max(200, (viewport.bottom - viewport.top) / 2));
+    const margin = options.margin ?? Math.min(1200, Math.max(200, viewport.bottom - viewport.top))   // about one screen above and below;
     const wanted = [];
     for (const [img, entry] of bound) {
       const rect = img.getBoundingClientRect(), visible = !!pins.get(img) || !host.hidden && rect.width > 0 && rect.bottom >= viewport.top - margin && rect.top <= viewport.bottom + margin;
