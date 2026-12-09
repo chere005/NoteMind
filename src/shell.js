@@ -265,6 +265,40 @@
     sidebar.classList.remove('drop-target');
     for(const el of tree.querySelectorAll('.drop-target,.drop-before,.drop-after'))el.classList.remove('drop-target','drop-before','drop-after');
   }
+  // Move a dragged entry into a folder section: the file or folder itself moves on disk (the same move the drop on a folder always made).
+  async function moveInto(moving, folder) {
+    try {
+      const to = await window.notemind.moveEntry(moving.path, folder);
+      if (!to || samePath(to, moving.path)) return;
+      for (const workspace of workspaces) { workspace.folders = workspace.folders.map(path => movePath(path, moving.path, to)); workspace.files = (workspace.files || []).map(path => movePath(path, moving.path, to)); workspace.order = window.sidebarOrder.remap(workspace.order || {}, moving.path, to); }
+      roots = workspaces.find(w => w.id === workspaceId).folders;
+      const nextExpanded = [...expanded].map(path => movePath(path, moving.path, to)); expanded.clear(); nextExpanded.forEach(path => expanded.add(path)); expanded.add(folder);
+      contents.clear(); saveWorkspaces();
+      window.dispatchEvent(new CustomEvent('notemind-path-renamed', { detail: { from: moving.path, to } }));
+      await refresh();
+      byId('status').textContent = 'Moved ' + basename(to) + ' into ' + basename(folder) + '.';
+    } catch (error) { byId('status').textContent = error.message; }
+  }
+  function endDrag(){
+    dragging=null;clearDropTargets();
+    for(const node of tree.querySelectorAll('.dragging-row,.drag-strip'))node.classList.contains('drag-strip')?node.remove():node.classList.remove('dragging-row');
+  }
+  // While a result row is dragged, the folders it can go into are shown as a compact strip above the results.
+  function showFolderStrip(){
+    if(!dragging||!dragging.canMove||dragging.isRoot||tree.querySelector('.drag-strip'))return;
+    const folders=[...roots,...[...contents.entries()].flatMap(([,items])=>items.filter(i=>i.type==='directory').map(i=>i.path))].filter((path,at,all)=>all.findIndex(other=>samePath(other,path))===at);
+    const strip=document.createElement('div');strip.className='drag-strip';
+    const title=document.createElement('div');title.className='strip-title';title.textContent='Move into';strip.append(title);
+    for(const folder of folders){
+      if(samePath(parentOf(dragging.path),folder)||descendant(folder,dragging.path))continue;
+      const chip=document.createElement('div');chip.className='strip-chip';chip.textContent=basename(folder);chip.title=folder;chip.dataset.path=folder;
+      chip.addEventListener('dragover',event=>{if(!dragging?.canMove)return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';chip.classList.add('drop-target');});
+      chip.addEventListener('dragleave',()=>chip.classList.remove('drop-target'));
+      chip.addEventListener('drop',event=>{if(!dragging?.canMove)return;event.preventDefault();event.stopPropagation();const moving=dragging;endDrag();void moveInto(moving,folder);});
+      strip.append(chip);
+    }
+    if(strip.children.length>1)tree.prepend(strip);
+  }
   function projectCopyTarget(event){
     if(dragging||search||libraryFilter||!event.dataTransfer?.types.includes(notepadDragType))return null;
     const row=event.target.closest('.tree-row[data-path]'),rowFolder=row?.classList.contains('section-row')?row.dataset.path:null;
@@ -322,26 +356,37 @@
 
     else button.onclick = () => window.dispatchEvent(new CustomEvent('notemind-open-path', { detail: item.path }));
 
-    const canMove=!search&&!item.attached&&!item.library;
+    // Every row with a path can be dragged: a library note, an attached file or a search result as well as a folder's content.
+    const canMove=!currentProject().readOnly,kind=isRoot?'root':item.attached?'attached':(item.library||search)?'loose':'child';
     const canCopy=!directory&&/\.nm$/i.test(item.path)&&(roots.some(folder=>descendant(item.path,folder))||(currentProject().files||[]).some(file=>samePath(file,item.path)));
     if(canMove||canCopy){
       button.draggable=true;
       button.addEventListener('dragstart',event=>{
-        dragging={...item,isRoot,canMove};
+        dragging={...item,isRoot,canMove,kind};
+        setTimeout(()=>{button.classList.add('dragging-row');if(search)showFolderStrip();},0);
         event.dataTransfer.effectAllowed=canCopy?(canMove?'copyMove':'copy'):'move';
         event.dataTransfer.setData('text/plain',item.name);
         if(canCopy)event.dataTransfer.setData(notepadDragType,JSON.stringify({file:item.path,projectId:workspaceId}));
       });
-      button.addEventListener('dragend',()=>{dragging=null;clearDropTargets();});
+      button.addEventListener('dragend',endDrag);
     }
 
-    const intent = event => { if (!dragging?.canMove || item.attached || item.library || samePath(dragging.path,item.path) || search) return null; const rect = button.getBoundingClientRect(), fraction = (event.clientY - rect.top) / Math.max(1, rect.height); const siblings = (isRoot && dragging.isRoot) || (!isRoot && !dragging.isRoot && samePath(parentOf(item.path),parentOf(dragging.path))); if (siblings && (item.type !== 'directory' || dragging.isRoot || fraction < .25 || fraction > .75)) return fraction < .5 ? 'before' : 'after'; if (!dragging.isRoot && item.type === 'directory' && !descendant(item.path, dragging.path)) return 'inside'; return null; };
+    const intent = event => {
+      if (!dragging?.canMove || samePath(dragging.path,item.path)) return null;
+      const rect = button.getBoundingClientRect(), fraction = (event.clientY - rect.top) / Math.max(1, rect.height);
+      const manual = librarySettings.sort === 'manual';
+      // Reordering means something only among rows that really are siblings: folders of the project, attached files, or one folder's content.
+      const siblings = manual && !search && ((kind === 'root' && dragging.kind === 'root') || (kind === 'attached' && dragging.kind === 'attached') || (kind === 'child' && dragging.kind === 'child' && samePath(parentOf(item.path),parentOf(dragging.path))));
+      if (siblings && (item.type !== 'directory' || dragging.isRoot || fraction < .25 || fraction > .75)) return fraction < .5 ? 'before' : 'after';
+      if (!dragging.isRoot && item.type === 'directory' && !descendant(item.path, dragging.path) && !samePath(parentOf(dragging.path), item.path)) return 'inside';
+      return null;
+    };
 
     button.addEventListener('dragover', event => { const operation = intent(event); if (!operation) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; button.classList.remove('drop-target','drop-before','drop-after'); button.classList.add(operation === 'inside' ? 'drop-target' : operation === 'before' ? 'drop-before' : 'drop-after'); });
 
     button.addEventListener('dragleave', () => button.classList.remove('drop-target','drop-before','drop-after'));
 
-    button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); clearDropTargets(); dragging = null; try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } const to = await window.notemind.moveEntry(moving.path, item.path); if (!to || samePath(to, moving.path)) return; for (const workspace of workspaces) { workspace.folders = workspace.folders.map(path => movePath(path, moving.path, to)); workspace.order = window.sidebarOrder.remap(workspace.order || {}, moving.path, to); } roots = workspaces.find(w => w.id === workspaceId).folders; const nextExpanded = [...expanded].map(path => movePath(path, moving.path, to)); expanded.clear(); nextExpanded.forEach(path => expanded.add(path)); expanded.add(item.path); contents.clear(); saveWorkspaces(); window.dispatchEvent(new CustomEvent('notemind-path-renamed', { detail: { from: moving.path, to } })); await refresh(); } catch (error) { byId('status').textContent = error.message; } });
+    button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); endDrag(); try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else if (kind === 'attached') { const workspace = workspaces.find(w => w.id === workspaceId); workspace.files = window.sidebarOrder.reorder(workspace.files || [], moving.path, item.path, operation === 'after'); } else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } await moveInto(moving, item.path); } catch (error) { byId('status').textContent = error.message; } });
 
     if(!directory){
       paintTagDots(button,(item.meta||recordsByPath.get(notePathKey(physicalNotePath(item.path)))?.meta)?.tags);

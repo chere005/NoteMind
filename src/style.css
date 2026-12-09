@@ -8,6 +8,11 @@
 .tree-row.drop-target{background:color-mix(in srgb,var(--wm-accent) 30%,transparent);outline:1px solid var(--wm-accent)}
 .sidebar.drop-target{box-shadow:inset 0 0 0 2px var(--wm-accent)}
 .tree-row.drop-before{box-shadow:inset 0 2px var(--wm-accent)}.tree-row.drop-after{box-shadow:inset 0 -2px var(--wm-accent)}
+.tree-row.dragging-row{opacity:.45}#sidebarTree.drop-root{box-shadow:inset 0 -3px var(--wm-accent)}
+.drag-strip{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px 8px;margin-bottom:4px;background:var(--wm-sidebar);border-bottom:1px solid var(--wm-rule)}
+.drag-strip .strip-title{flex:none;color:var(--wm-muted);font-size:11px;margin-right:2px}
+.drag-strip .strip-chip{max-width:100%;min-width:0;padding:3px 8px;border:1px solid var(--wm-rule);border-radius:10px;background:var(--wm-page);color:var(--wm-text);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drag-strip .strip-chip.drop-target{background:color-mix(in srgb,var(--wm-accent) 30%,var(--wm-page));border-color:var(--wm-accent);outline:0}
 .tree-row.search-result{height:auto;min-height:42px;padding-top:5px;padding-bottom:5px;align-items:flex-start}.search-result .tree-name{white-space:normal;line-height:1.3}.search-result small{display:block;color:var(--wm-muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px}
 aside{width:460px;min-width:280px;max-width:75vw;background:#1e1e20;color:#e8e8ea;display:block;overflow:hidden;--wm-chrome:#1e1e20;--wm-page:#1e1e20;--wm-text:#e8e8ea;--wm-rule:#3b3b40;--bar-strip:#1e1e20;--bar-icon:#e8e8ea}#tablet-root,.tablet-pane{height:100%;display:flex;flex-direction:column;min-height:0}.tablet-header,.tablet-header span{flex:1;font-size:11px;color:#aaa}.tablet-stage{position:relative;flex:1;min-height:0}.tablet-footer{height:25px;min-height:25px;padding:5px 10px;color:#aaa;background:#1e1e20;font-size:11px}
 .tabs-row{overflow-x:auto;scrollbar-width:thin}.tabs-row>button{flex-shrink:0}.sidebar-actions button{white-space:nowrap}.shell-menu{max-height:calc(100vh - 16px);overflow:auto}

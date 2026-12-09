@@ -2,14 +2,18 @@
 // that collapse and hide, notes named by the project (or titled from their text), files, and any entries without an item last.
 // The shell hands over the tree element and a few helpers; every change goes through window.notemind.project.* to the main process.
 (function(){
- let showHidden=false,serial=0;
+ let showHidden=false,serial=0,drag=null,deferred=null;
+ const rowType='application/x-notemind-row';
  const api=()=>window.notemind.project;
  const el=(tag,className,text)=>{const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
+ const dnd=window.sidebarDrag,siblingsOf=new WeakMap();
  const sameAddr=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((n,i)=>n===b[i]);
  const groupsOf=(rows,prefix='')=>rows.flatMap(row=>row.type==='group'?[{addr:row.addr,label:prefix+row.name},...groupsOf(row.children,prefix+row.name+' / ')]:[]);
  const startsWith=(addr,base)=>base.length<=addr.length&&base.every((n,i)=>addr[i]===n);
 
  async function render(ctx){
+  // A redraw while a row is being dragged would replace the rows under the pointer: it waits for the drop or the end of the drag.
+  if(drag){deferred=ctx;return;}
   const {tree,project,query,showMenu,iconMarkup,say,askText,refresh}=ctx,mine=++serial,file=project.file;
   let data;
   try{data=query?await api().tree(file,query):await api().tree(file);}catch(error){if(mine===serial){tree.replaceChildren(el('div','empty-tree',error.message||'The project could not be read.'));}return;}
@@ -27,7 +31,8 @@
   const moveItems=row=>{
    if(readOnly||!row.addr)return row.orphan?[{label:'Add to Project',disabled:readOnly,run:()=>after(()=>api().adopt(file,row.type==='note'?'note':'file',row.type==='note'?row.id:row.file))}]:[];
    const targets=[{addr:[],label:'Project'},...groups].filter(g=>!(row.type==='group'&&startsWith(g.addr,row.addr)));
-   return targets.map(g=>({label:'Move to '+g.label,disabled:sameAddr(g.addr,row.addr.slice(0,-1)),run:()=>after(()=>api().move(file,row.addr,g.addr,null))}));
+   const list=siblingsOf.get(row)||[],step=direction=>{const plan=dnd.stepPlan(row.addr,direction,list.map(item=>({visible:!(item.hidden&&!showHidden)})));return {label:direction==='up'?'Move Up':'Move Down',disabled:!plan,run:()=>after(()=>api().move(file,row.addr,plan.parent,plan.index))};};
+   return [step('up'),step('down'),...targets.map(g=>({label:'Move to '+g.label,disabled:sameAddr(g.addr,row.addr.slice(0,-1)),run:()=>after(()=>api().move(file,row.addr,g.addr,null))}))];
   };
   const fileMenu=row=>[
    {label:'Open',disabled:row.missing,run:async()=>{const shown=await api().openFile(file,row.file);if(shown)window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:shown}));}},
@@ -51,8 +56,72 @@
    {label:'Import Files…',disabled:readOnly,run:()=>importFiles([],false)},{label:'Import Folder…',disabled:readOnly,run:()=>importFiles([],true)},'-',
    {label:showHidden?'Hide Hidden Items':'Show Hidden Items',run:()=>{showHidden=!showHidden;refresh();}}];
 
+  // ---- dragging rows (a note or file onto a group, between rows, a group onto a group, the empty area = the end of the project) ----
+  const endDrag=()=>{drag=null;document.querySelectorAll('.drag-strip').forEach(node=>node.remove());for(const node of document.querySelectorAll('.dragging-row'))node.classList.remove('dragging-row');clearMarks();if(deferred){const next=deferred;deferred=null;render(next);}};
+  const clearMarks=()=>{tree.classList.remove('drop-root');for(const node of tree.querySelectorAll('.drop-target,.drop-before,.drop-after'))node.classList.remove('drop-target','drop-before','drop-after');};
+  const internal=event=>!!drag&&drag.file===file&&!readOnly&&[...(event.dataTransfer?.types||[])].includes(rowType);
+  const performMove=(source,plan,where)=>after(async()=>{await api().move(file,source.addr,plan.parent,plan.index);say('Moved '+source.name+(where?' into '+where:'')+'.');});
+  const lastRoot=(data.rows||[]).filter(row=>!row.orphan).length-1;
+  const rootPlan=()=>drag&&!query&&!(drag.addr.length===1&&drag.addr[0]===lastRoot)?dnd.dropPlan(drag.addr,[],'end'):null;
+  const showStrip=async()=>{
+   let targets;try{const whole=await api().tree(file);targets=[{addr:[],label:'Project'},...groupsOf(whole.rows||[])];}catch{return;}
+   if(!drag||document.querySelector('.drag-strip'))return;
+   const strip=el('div','drag-strip');strip.append(el('div','strip-title','Move into'));
+   for(const target of targets){
+    const chip=el('div','strip-chip',target.label);chip.title=target.label;
+    const planFor=()=>drag?dnd.dropPlan(drag.addr,target.addr,target.addr.length?'inside':'end'):null;
+    chip.addEventListener('dragover',event=>{clearMarks();if(!internal(event)||!planFor())return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';chip.classList.add('drop-target');});
+    chip.addEventListener('dragleave',()=>chip.classList.remove('drop-target'));
+    chip.addEventListener('drop',event=>{if(!internal(event))return;const plan=planFor(),source=drag;event.preventDefault();event.stopPropagation();endDrag();if(plan)performMove(source,plan,target.label);});
+    strip.append(chip);
+   }
+   tree.prepend(strip);
+  };
+  const makeDraggable=(line,row)=>{
+   if(readOnly||!row.addr)return;
+   line.draggable=true;
+   line.addEventListener('dragstart',event=>{
+    drag={file,addr:row.addr,type:row.type,name:row.name};
+    event.dataTransfer.effectAllowed='move';event.dataTransfer.setData(rowType,JSON.stringify({file,addr:row.addr}));event.dataTransfer.setData('text/plain',row.name);
+    setTimeout(()=>{line.classList.add('dragging-row');if(query)showStrip();},0);
+   });
+   line.addEventListener('dragend',endDrag);
+  };
+  const makeTarget=(line,row)=>{
+   if(readOnly||!row.addr||query)return;
+   const isGroup=row.type==='group',planFor=event=>{
+    if(!internal(event))return null;
+    const box=line.getBoundingClientRect(),position=dnd.zone(isGroup,row.collapsed,(event.clientY-box.top)/Math.max(1,box.height)),plan=dnd.dropPlan(drag.addr,row.addr,position);
+    return plan&&{plan,position};
+   };
+   line.addEventListener('dragover',event=>{
+    if(!internal(event))return;
+    event.stopPropagation();clearMarks();
+    const found=planFor(event);if(!found)return;
+    event.preventDefault();event.dataTransfer.dropEffect='move';
+    line.classList.add(found.position==='inside'?'drop-target':found.position==='before'?'drop-before':'drop-after');
+   });
+   line.addEventListener('drop',event=>{
+    if(!internal(event))return;
+    event.stopPropagation();const found=planFor(event),source=drag;event.preventDefault();endDrag();
+    if(found)performMove(source,found.plan,found.position==='inside'?row.name:'');
+   });
+  };
+  tree.ondragover=event=>{
+   if(!internal(event)||event.target.closest('.project-row,.drag-strip'))return;
+   clearMarks();if(!rootPlan())return;
+   event.preventDefault();event.dataTransfer.dropEffect='move';tree.classList.add('drop-root');
+  };
+  tree.ondragleave=event=>{if(!tree.contains(event.relatedTarget))clearMarks();};
+  tree.ondrop=event=>{
+   if(!internal(event)||event.target.closest('.project-row,.drag-strip'))return;
+   const plan=rootPlan(),source=drag;event.preventDefault();endDrag();
+   if(plan)performMove(source,plan,'the project');
+  };
+
   const frag=document.createDocumentFragment();
-  const build=(row,depth)=>{
+  const build=(row,depth,list)=>{
+   if(list)siblingsOf.set(row,list);
    if(row.hidden&&!showHidden&&!row.orphan)return;
    const line=el('div','tree-row project-row'+(row.type==='group'?' section-row':'')+(row.hidden?' hidden-item':'')+(row.missing?' missing-item':'')+(row.orphan?' orphan-item':''));
    line.tabIndex=0;line.setAttribute('role','treeitem');line.style.paddingLeft=(8+depth*14)+'px';line.dataset.projectItem=row.type;
@@ -65,8 +134,9 @@
    if(row.type==='group'){
     line.onclick=()=>{if(!readOnly)after(()=>api().collapse(file,row.addr,!row.collapsed));};
     line.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showMenu(groupMenu(row),e.clientX,e.clientY);};
+    makeDraggable(line,row);makeTarget(line,row);
     frag.append(line);
-    if(!row.collapsed)for(const child of row.children)build(child,depth+1);
+    if(!row.collapsed)for(const child of row.children)build(child,depth+1,row.children);
     return;
    }
    if(row.type==='note'){
@@ -77,15 +147,16 @@
     line.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showMenu(fileMenu(row),e.clientX,e.clientY);};
    }
    line.onkeydown=e=>{if(e.key==='Enter')line.click();};
+   makeDraggable(line,row);makeTarget(line,row);
    frag.append(line);
   };
   if(query){
    if(!data.hits.length)frag.append(el('div','empty-tree','No matching notes.'));
-   for(const hit of data.hits){const line=el('div','tree-row project-row');line.tabIndex=0;line.dataset.path=hit.path;line.dataset.noteId=hit.id;line.append(el('span','name',hit.name));line.title=hit.snippet||'';line.onclick=()=>window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:hit.path}));frag.append(line);}
+   for(const hit of data.hits){const line=el('div','tree-row project-row');makeDraggable(line,hit);line.tabIndex=0;line.dataset.path=hit.path;line.dataset.noteId=hit.id;line.append(el('span','name',hit.name));line.title=hit.snippet||'';line.onclick=()=>window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:hit.path}));frag.append(line);}
   }else{
    const items=data.rows||[],inTree=items.filter(row=>!row.orphan),orphans=items.filter(row=>row.orphan);
    if(!inTree.length&&!orphans.length){const empty=el('div','sidebar-empty');empty.append(el('div','title','No notes yet'),el('div','detail','Use + above for a new note, or import notes and files from the project menu.'));frag.append(empty);}
-   for(const row of inTree)build(row,0);
+   for(const row of inTree)build(row,0,inTree);
    for(const row of orphans)build(row,0);
    if(data.newer)frag.append(el('div','empty-tree','Read only: written by a newer NoteMind.'));
    else if(data.readOnly)frag.append(el('div','empty-tree','Read only: this project is open in another window.'));
