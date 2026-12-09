@@ -2,7 +2,7 @@
 // NoteMind stroke database (docs/NM-FORMAT-v2.md section 5): strokes/<ink-id>.sqlite holds the pen strokes of ONE drawing
 // (or of one inked PDF). The id is the file name, not stored inside.
 // Points are exact binary64 blobs; committed strokes are immutable, so an edit deletes a row and inserts another.
-const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
 const {DatabaseSync,backup:sqliteBackup}=require('node:sqlite');
 const APPLICATION_ID=0x4E4D494B,USER_VERSION=1,PAGE_SIZE=4096;
 const MAX_STROKES_PER_PAGE=2000000,MAX_POINTS_PER_PAGE=2000000,MAX_PDF_PAGES=10000,MAX_JSON_BYTES=16*1024,MAX_DB_BYTES=150*1024*1024;
@@ -285,7 +285,71 @@ function restHeader(file){
  for(const suffix of ['-wal','-shm','-journal'])fs.rmSync(file+suffix,{force:true});
  return file;
 }
+// ---------- per-stroke update (section 5.3: rows are immutable; an edit deletes the row and inserts another) ----------
+// Bring the single-page `pane` database at `file` to `drawing` by deleting the strokes that are gone and inserting the new ones,
+// keeping every unchanged row (id and points untouched). The database is verified on opening (section 5.7) and must be a plain
+// version 1 pane with only page 0 and only known point formats; otherwise nothing is changed and `null` is returned, and the
+// caller rebuilds the whole database. Returns {inserted, deleted, renumbered, vacuumed} when applied.
+function updateDatabase(file,drawing){
+ if(!drawing||drawing.kind!=='pane'||(drawing.pages||[]).length!==1||drawing.pages[0].page!==0)return null;
+ let handle;try{handle=openDatabase(file,{readOnly:false,wal:false,quick:true});}catch{return null;}
+ try{
+  if(handle.getMeta('kind')!=='pane')return null;
+  const pages=handle.prepare('SELECT * FROM pages').all();if(pages.length>1||pages.some(page=>page.page!==0))return null;
+  if(handle.prepare('SELECT COUNT(*) AS n FROM strokes WHERE page_id NOT IN (SELECT id FROM pages)').get().n)return null;
+  if(handle.prepare('SELECT COUNT(*) AS n FROM strokes WHERE format NOT IN (1,2)').get().n)return null;
+  checkHeader(drawing);const page=drawing.pages[0];checkPage(drawing,page);
+  const wanted=(page.strokes||[]).filter(stroke=>!stroke.unknown).map(stroke=>encodeStroke(stroke));
+  if(wanted.length>MAX_STROKES_PER_PAGE||wanted.reduce((sum,row)=>sum+row.point_count,0)>MAX_POINTS_PER_PAGE)return null;
+  const digest=row=>row.tool+'|'+row.color+'|'+row.width+'|'+row.format+'|'+row.point_count+'|'+createHash('sha256').update(row.points).digest('hex');
+  const rows=pages.length?handle.prepare('SELECT id,order_index,tool,color,width,format,point_count,points FROM strokes WHERE page_id=? ORDER BY order_index').all(pages[0].id):[];
+  const pool=new Map();for(const row of rows){const key=digest(row);(pool.get(key)||pool.set(key,[]).get(key)).push(row);}
+  const plan=wanted.map(row=>{const queue=pool.get(digest(row));return queue&&queue.length?{keep:queue.shift()}:{insert:row};});
+  const removed=[...pool.values()].flat();
+  return handle.transaction(()=>{
+   let pageId=pages.length?pages[0].id:null;const e=page.extent,paper=jsonText(page.paper===undefined?'{}':page.paper,'paper')??'{}';
+   if(pageId===null)pageId=Number(handle.prepare('INSERT INTO pages(page,aspect,extent_x,extent_y,extent_w,extent_h,paper,backdrop) VALUES(?,?,?,?,?,?,?,?)').run(0,page.aspect,e?e.x:null,e?e.y:null,e?e.width:null,e?e.height:null,paper,page.backdrop??null).lastInsertRowid);
+   else{const old=pages[0];if(old.aspect!==page.aspect||old.paper!==paper||(old.backdrop??null)!==(page.backdrop??null)||(old.extent_x??null)!==(e?e.x:null)||(old.extent_y??null)!==(e?e.y:null)||(old.extent_w??null)!==(e?e.width:null)||(old.extent_h??null)!==(e?e.height:null))handle.prepare('UPDATE pages SET aspect=?,extent_x=?,extent_y=?,extent_w=?,extent_h=?,paper=?,backdrop=? WHERE id=?').run(page.aspect,e?e.x:null,e?e.y:null,e?e.width:null,e?e.height:null,paper,page.backdrop??null,pageId);}
+   const metaWanted=metaRows(drawing);
+   for(const key of OWN_META)if(!(key in metaWanted))handle.prepare('DELETE FROM meta WHERE key=?').run(key);
+   for(const [key,value] of Object.entries(metaWanted)){const old=handle.prepare('SELECT value FROM meta WHERE key=?').get(key);if(!old||old.value!==value)handle.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value);}
+   for(const row of removed)handle.prepare('DELETE FROM strokes WHERE id=?').run(row.id);
+   // Retained rows keep their order_index when their relative order is unchanged and the new rows fit in the gaps between them
+   // (gaps are allowed); otherwise the page is renumbered 0..n-1 in two passes (park on negative values, then place).
+   const keptOrder=plan.filter(item=>item.keep).map(item=>item.keep.order_index);
+   let increasing=keptOrder.every((value,index)=>index===0||value>keptOrder[index-1]);
+   const assigned=new Array(plan.length);
+   if(increasing){
+    let at=0;
+    while(at<plan.length&&increasing){
+     if(plan[at].keep){assigned[at]=plan[at].keep.order_index;at++;continue;}
+     let end=at;while(end<plan.length&&!plan[end].keep)end++;
+     const low=at===0?-1:assigned[at-1],high=end===plan.length?Infinity:plan[end].keep.order_index;
+     if(high-low-1<end-at){increasing=false;break;}
+     for(let i=at;i<end;i++)assigned[i]=low+1+(i-at);
+     at=end;
+    }
+   }
+   let renumbered=false;
+   if(!increasing){
+    renumbered=true;
+    const park=handle.prepare('UPDATE strokes SET order_index=? WHERE id=?');let i=0;
+    for(const item of plan)if(item.keep)park.run(-1-(i++),item.keep.id);
+    plan.forEach((item,index)=>{assigned[index]=index;});
+    const place=handle.prepare('UPDATE strokes SET order_index=? WHERE id=?');
+    plan.forEach((item,index)=>{if(item.keep)place.run(index,item.keep.id);});
+   }
+   let inserted=0;plan.forEach((item,index)=>{if(item.insert){handle.insertRow(pageId,assigned[index],item.insert);inserted++;}});
+   return {inserted,deleted:removed.length,renumbered};
+  });
+ }catch(error){if(error instanceof StrokeDbError||/SQLITE|constraint|database/i.test(error.message))return null;throw error;}
+ finally{
+  try{const free=Number(handle.db.prepare('PRAGMA freelist_count').get().freelist_count),total=Number(handle.db.prepare('PRAGMA page_count').get().page_count);if(free>=16&&free*4>total)handle.db.exec('VACUUM');}catch{}
+  handle.close({atRest:false});
+  for(const suffix of ['-wal','-shm','-journal'])fs.rmSync(file+suffix,{force:true});
+ }
+}
 // Validate a database file on disk without keeping it open (section 5.7): throws a StrokeDbError.
 function verifyFile(file){const db=openDatabase(file,{readOnly:true});try{return db.problems();}finally{db.close({atRest:false});}}
 const newInkId=()=>randomUUID();
-module.exports={APPLICATION_ID,USER_VERSION,PAGE_SIZE,DDL,COLUMNS,INK_ID,StrokeDb,StrokeDbError,createDatabase,openDatabase,verifyFile,verifyOpen,encodeStroke,decodePoints,boundsOf,newInkId,restHeader,MAX_DB_BYTES};
+module.exports={APPLICATION_ID,USER_VERSION,PAGE_SIZE,DDL,COLUMNS,INK_ID,StrokeDb,StrokeDbError,createDatabase,openDatabase,updateDatabase,verifyFile,verifyOpen,encodeStroke,decodePoints,boundsOf,newInkId,restHeader,MAX_DB_BYTES};

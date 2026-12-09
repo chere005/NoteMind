@@ -104,6 +104,13 @@ class Session{
   }finally{await archive.close();}
  }
  async readText(){return fs.readFileSync(path.join(this.folder,'document.md'),'utf8');}
+ // A drawing's stroke database from the archive into the working folder (first time its strokes are needed, section 7.1).
+ async materializeInk(id){
+  if(!this.exists)return null;
+  const name=compat.strokeEntryName(id),target=path.join(this.folder,...name.split('/'));if(fs.existsSync(target))return target;
+  const archive=await this.openArchive();
+  try{const entry=archive.byName.get(name);if(!entry)return null;const data=await zip.readEntry(archive,entry);await fsp.mkdir(path.dirname(target),{recursive:true});await working.atomicWrite(target,data);return target;}finally{await archive.close();}
+ }
  // A picture or attachment by byte range, straight from the .nm (a stored entry is a byte range at a known offset).
  async readAssetRange(name,offset=0,length=CHUNK){
   const entry=this.known.get(name)||(name.startsWith('img/')||name.startsWith('assets/')?name:null);
@@ -156,7 +163,11 @@ class Session{
   for(const info of Object.values(doc.meta?.attachments||{}))for(const page of Object.values(info?.reference?.pages||{}))if(page&&typeof page.asset==='string')candidates.add(page.asset);
   const sidecars=new Map();
   for(const name of candidates)if(assets[name]!==undefined&&!unchanged(name)){const bytes=await this.bytesOf(assets[name],{readRaw});if(bytes)sidecars.set(name,bytes);}
-  const plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged});
+  // A changed drawing whose database is in the file is updated stroke by stroke in the working folder (section 7.1: it is unpacked
+  // the first time its strokes are needed); a missing or damaged database is rebuilt whole.
+  const strokeFile=id=>path.join(folder,'strokes',id+'.sqlite');
+  for(const name of sidecars.keys()){if(!name.endsWith('.json'))continue;const key=name.slice(0,-5),id=this.inks.get(key)||doc.meta?.graphicsPanes?.[key]?.ink;if(inkIds.validInkId(id)&&!fs.existsSync(strokeFile(id)))await this.materializeInk(id);}
+  const plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,deltaBase:id=>fs.existsSync(strokeFile(id))?strokeFile(id):null});
   this.rememberInks(plan.meta,plan.names);
   let changed=false;
   const put=async(name,data)=>{const target=path.join(folder,...name.split('/'));await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.writeFile(target,data);this.dirty.add(name);changed=true;};
@@ -182,6 +193,11 @@ class Session{
   }
   for(const [name,data] of plan.backdrops)await put(name,data);
   for(const [inkId,data] of plan.databases)await put(compat.strokeEntryName(inkId),data);
+  for(const [inkId,{file,pane}] of plan.deltas){
+   const before=fs.readFileSync(file);
+   if(require('./strokes-db.cjs').updateDatabase(file,pane)){if(!before.equals(fs.readFileSync(file))){this.dirty.add(compat.strokeEntryName(inkId));changed=true;}}
+   else await put(compat.strokeEntryName(inkId),compat.buildDatabase(pane,{directory:this.manager.tempDirectory}));
+  }
   // what the model no longer has
   const targets=new Set(nextKnown.values());
   for(const [name,target] of this.known)if(!nextKnown.has(name)&&!targets.has(target)){removed.add(target);changed=true;}

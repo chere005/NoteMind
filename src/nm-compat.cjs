@@ -38,9 +38,9 @@ function openBytes(bytes,{directory=os.tmpdir()}={}){
 // without loss: the caller leaves the original untouched (section 6).
 // unchanged(name) says that a sidecar / ink-page asset is exactly what was read from the file: its database is then neither
 // rebuilt nor written (the entry stays as it is), and the sidecar is not stored as an asset.
-function planEncode(doc,{readSidecar,directory,unchanged=()=>false}={}){
+function planEncode(doc,{readSidecar,directory,unchanged=()=>false,deltaBase=()=>null}={}){
  const assetNames=Object.keys(doc.assets||{}),have=new Set(assetNames),meta=structuredClone(doc.meta||{});
- const databases=new Map(),backdrops=new Map(),consumed=new Set(),usedIds=new Set(),problems=[];
+ const databases=new Map(),deltas=new Map(),backdrops=new Map(),consumed=new Set(),usedIds=new Set(),problems=[];
  meta.graphicsPanes&&typeof meta.graphicsPanes==='object'||(meta.graphicsPanes={});
  // Drawings: a pane (a .drawing picture) or any picture with an adjacent sheet that reads as one.
  const keys=new Set(Object.keys(meta.graphicsPanes));
@@ -52,7 +52,9 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false}={}){
   let sheet;try{sheet=graphics.decode(bytes);}catch(error){if(meta.graphicsPanes[key])throw Error('The drawing '+key+' could not be converted: '+error.message);continue;}
   const pane=meta.graphicsPanes[key]&&typeof meta.graphicsPanes[key]==='object'?meta.graphicsPanes[key]:(meta.graphicsPanes[key]={version:1});
   let id=ink.validInkId(pane.ink)?pane.ink:ink.newInkId();while(usedIds.has(id))id=ink.newInkId();usedIds.add(id);pane.ink=id;delete pane.strokes;
-  databases.set(id,buildDatabase(ink.sheetToPane(sheet,{backdrops}),{directory}));consumed.add(sidecar);
+  const paneDrawing=ink.sheetToPane(sheet,{backdrops}),base=deltaBase(id);
+  // With a database already in the working folder only the changed strokes are written to it (applied by the caller after the plan succeeds).
+  if(base)deltas.set(id,{file:base,pane:{generator:'NoteMind',...paneDrawing}});else databases.set(id,buildDatabase(paneDrawing,{directory}));consumed.add(sidecar);
  }
  // PDF ink pages (version 1 ink files named by the reference).
  for(const [key,info] of Object.entries(meta.attachments||{})){
@@ -92,7 +94,7 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false}={}){
  for(const key of ['graphicsPanes'])if(!Object.keys(remapped[key]||{}).length)delete remapped[key];
  const entryNames=[...archiveNames.values(),...backdrops.keys()];
  const fileText=metadata.serialize(text,remapped,{assetNames:entryNames,v2:true}).text;
- return {text:fileText,names:archiveNames,consumed,databases,backdrops,problems,meta:remapped};
+ return {text:fileText,names:archiveNames,consumed,databases,deltas,backdrops,problems,meta:remapped};
 }
 // ---------- file -> memory ----------
 // text: document.md; entries: archive asset entry names (img/, assets/); databases: Map(ink id -> bytes) lazily via getDatabase(id).
