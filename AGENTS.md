@@ -17,40 +17,30 @@ The shared `dtp` and `tdtp` definitions, authorization, and installed result app
 
 ## .nm files: structure and editing in place
 
-Full rules: `docs/NM-FORMAT-v2.md` (version 2). This is the short form for inspecting or changing a `.nm` by hand.
+Rules: `docs/NM-FORMAT-v2.md` (section numbers below). Short form for inspecting or changing a file by hand.
 
-**Inside** (a ZIP, §1–§2):
+**Inside a `.nm`** (a ZIP, §2): `manifest.json` (`format`, `version` 2, `id`, `created`); `document.md` (Markdown + extensions, §3–§4); `img/…` (pictures, drawing previews, backdrops); `assets/…` (anything attached as a link); `strokes/<uuid>.sqlite` (one database per drawing or inked PDF, §5).
 
-- `manifest.json`: `format`, `version` (2), `id`, `created`. Nothing else (§2.3).
-- `document.md`: the text, Markdown plus the extensions below (§3–§4).
-- `img/…`: pictures, drawing previews (SVG), drawing backdrops. `assets/…`: everything attached as a link (§2.6).
-- `strokes/<uuid>.sqlite`: one SQLite database per drawing and per inked PDF (§5).
+**References.** `![Drawing](img/x.svg){.drawing ink=<uuid>}` and `[Report.pdf](assets/report.pdf){ink=<uuid>}` name `strokes/<uuid>.sqlite` (the id is only the file name). `pages.backdrop` names an `img/` entry. `ink=` without a file is an empty drawing; a file without `ink=` is an orphan, kept until an explicit cleanup (§5.6).
 
-**References.** `![Drawing](img/x.svg){.drawing ink=<uuid>}` and `[Report.pdf](assets/report.pdf){ink=<uuid>}` name `strokes/<uuid>.sqlite`; the uuid is the file name, not stored inside the database. `pages.backdrop` in a database names an `img/` entry. An `ink=` with no file is an empty drawing; a file with no `ink=` is an orphan and is kept until an explicit cleanup (§5.6).
+**Extensions** (§4.x): 1 front matter (`tags`, `pinned`, `collapsed`, `quickReference`; other keys verbatim) · 2 `{…}` attribute block after a picture or link, literal one written `\{…}` · 3 `{width=320}` · 4 `{.drawing ink=<uuid> docked=false ink-only=true}` · 5 `{title="…"}` · 6 `{ink=<uuid>}` on a PDF link · 7 `[T](notemind:<id>)` · 8 `==highlight==` · 9 `- [ ]` / `- [x]` · 10 `<u>…</u>` · 11 `^[inline footnote]` · 12 `> [!NOTE]` (TIP, IMPORTANT, WARNING, CAUTION) · 13 `\newpage` · 14 `<br>` · 15 graphic fences with `width: N` · 16 ```` ```timeline ````.
 
-**Markdown extensions** (§4, section number first):
+**Standalone `.md` / `.markdown` = Markdown mode (§8.1).** CommonMark + GFM only (tables, task items, strikethrough, autolinks, `[^1]` footnotes, alerts, `<br>`), front matter verbatim. No extension is interpreted, offered or written; nothing is rewritten; saving is an atomic write of the text; no `notemind.json` or stroke files. A version 1 `<name>.assets/` is left untouched. "Convert to NoteMind note" writes a `.nm` and leaves the `.md` alone.
 
-- 4.1 front matter: `---` block with `tags`, `pinned`, `collapsed`, `quickReference`; other keys kept verbatim.
-- 4.2 attribute block `{…}` directly after a picture or link; a literal one is written `\{…}`.
-- 4.3 `{width=320}` on a picture (16–8192). 4.4 `{.drawing ink=<uuid> docked=false ink-only=true}`.
-- 4.5 `{title="…"}` on an attachment link. 4.6 `{ink=<uuid>}` on a PDF link.
-- 4.7 `[Title](notemind:<id>)`. 4.8 `==highlight==`. 4.9 `- [ ]` / `- [x]`. 4.10 `<u>underline</u>`.
-- 4.11 `^[inline footnote]`. 4.12 `> [!NOTE]` (TIP, IMPORTANT, WARNING, CAUTION). 4.13 `\newpage`. 4.14 `<br>`.
-- 4.15 graphic fences with optional `width: N`; 4.16 ```` ```timeline ```` is the only kind.
+**Projects, `.wmpr` (§8.2).** One ZIP, notes flattened: `project.json` (`notemind-project`, version 3, `id`, `created`, `items` = tree of `note` / `file` / `group` with `name`, `hidden`, `collapsed`), `notes/<note-id>/…` (exactly the inside of a `.nm`; manifest `id` = folder name), `files/<file-id>/<name>`. Starts with `PK`: container; starts with `{`: old linking JSON, converted on first save. Renaming and reordering change only `project.json`. Limits: 65,535 entries, 1.5 GiB content, 3 GiB file.
 
-**Before touching a file: close it in NoteMind.** While a document is open NoteMind edits a working copy in `<userData>/open/<manifest id>/` (userData: `%APPDATA%\NoteMind`, `~/Library/Application Support/NoteMind`, or `NOTEMIND_DATA`) with a lock file and `working.json`, and packs it back into the `.nm` (§7). That folder holds only what is being edited (`document.md`, the stroke databases of drawings that were opened, newly added files); pictures and attachments are read straight from the `.nm` and are not there. If that folder exists for your file, NoteMind has it open or crashed with unsaved changes; do not edit the `.nm` behind it.
+**Close the file in NoteMind first.** An open document has a working copy in `<userData>/open/<id>/` (`%APPDATA%\NoteMind`, `~/Library/Application Support/NoteMind`, or `NOTEMIND_DATA`) with `working.lock` and `working.json`, holding only what is being edited (§7). If that folder exists, the file is open or has unsaved changes from a crash: do not edit the file behind it.
 
-**Unpack, edit, repack** (a full rewrite, always valid; work on a copy):
+**Unpack, edit, repack** (full rewrite; work on a copy):
 
 ```sh
-# Windows (PowerShell or cmd: tar is C:\Windows\System32\tar.exe, bsdtar, and reads ZIP;
-# in Git Bash call that path, Git's own GNU tar cannot) and macOS
+# Windows: C:\Windows\System32\tar.exe (bsdtar, reads ZIP; Git Bash's own tar cannot). macOS: tar or unzip.
 mkdir work
-tar -xf Note.nm -C work          # macOS also: unzip Note.nm -d work
-tar -tvf Note.nm                 # list; macOS also: unzip -lv Note.nm
+tar -xf Note.nm -C work
+tar -tvf Note.nm
 ```
 
-Both tools read the last central directory, so they see the current state of a file NoteMind has appended to (§2.7). Repack with these rules (§2.1): `manifest.json` first, `document.md` second, both deflated; `strokes/` and `img/` stored (method 0); no directory entries; no `-wal`/`-shm`/`-journal` files; no ZIP64, no encryption, no archive comment; write to a temporary name and rename. `Compress-Archive` and Finder's Compress break these rules. Save this as `pack-nm.cjs` outside the repo (Node 22+, both platforms):
+Both read the last central directory, so they see the current state of an appended file (§2.7). Repack rules (§2.1): `manifest.json` then `document.md`, both deflated; `strokes/` and `img/` stored; no directory entries, `-wal`/`-shm`/`-journal` files, ZIP64, encryption or archive comment; write to a temporary name and rename. `Compress-Archive` and Finder's Compress break them. Save as `pack-nm.cjs` outside the repo (Node 22+):
 
 ```js
 // node pack-nm.cjs <folder> <out.nm>
@@ -73,11 +63,11 @@ end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(names.length, 8); end.writeU
 fs.writeFileSync(out + '.tmp', Buffer.concat([...parts, cd, end])); fs.renameSync(out + '.tmp', out);
 ```
 
-`node pack-nm.cjs work Note.nm`, then check with `tar -tvf Note.nm` (or `unzip -tq Note.nm`). The script skips names the format does not allow, so `working.json` and WAL files never get in.
+`node pack-nm.cjs work Note.nm`, then `tar -tvf Note.nm`. Names the format does not allow are skipped. For a `.wmpr`, extend the filter to `project.json`, `notes/<uuid>/…`, `files/<uuid>/<name>`, list `project.json` first, and deflate it and each note's `manifest.json` and `document.md`.
 
-**Changing one entry by append** is what NoteMind's own pack does (§2.7, §7.3): after the existing end-of-central-directory record, write the new entry (local header and data), flush, then a complete new central directory (every live entry once, the replaced one at its new offset) and a 22-byte EOCD with no comment, flush. Nothing before the old end is touched; the old copy becomes dead space until NoteMind compacts at 50 % dead space. By hand, prefer the full rewrite above.
+**Append** (what NoteMind's own pack does, §2.7, §7.3): after the existing end record write the changed entries, flush, then a complete new central directory and a 22-byte end record without comment, flush. Old copies become dead space until compaction at 50 %. By hand, use the full rewrite.
 
-**Editing strokes** with any SQLite tool, on the unpacked `strokes/<uuid>.sqlite` (§5):
+**Strokes** (§5), on the unpacked database:
 
 ```sh
 # macOS
@@ -86,16 +76,11 @@ sqlite3 work/strokes/<uuid>.sqlite "PRAGMA application_id; PRAGMA user_version; 
 node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1]);db.exec('PRAGMA foreign_keys=ON');console.log(db.prepare('SELECT page_id,count(*) strokes,sum(point_count) points FROM strokes GROUP BY page_id').all());db.exec('PRAGMA journal_mode=DELETE; VACUUM');db.close()" work/strokes/<uuid>.sqlite
 ```
 
-- Keep `application_id` = `0x4E4D494B` (1313687883), `user_version` = 1, `page_size` = 4096, and exactly the tables `meta`, `pages`, `strokes` and the index `strokes_order` (§5.1–§5.2). No views, triggers or extra tables.
-- Leave the file in `journal_mode=DELETE` and `VACUUM` it before packing; never pack a `-wal` or `-shm` file.
-- Run `PRAGMA foreign_keys=ON` in your session, or delete a page's strokes yourself: it is off by default and the format does not rely on it (§5.6).
-- `order_index` is the z-order and is unique per page; gaps are fine. To insert between two strokes use a free number, or renumber in two passes (the unique index rejects a transient duplicate).
-- `color` is `#rrggbb` with the letter case as captured; do not normalise it, stroke fingerprints cover it (§5.3).
-- Committed strokes are immutable: to change one, delete the row and insert a new row; do not update `points` in place. `points` is little-endian float64 `x, y` (`format` 1) or `x, y, pressure` (`format` 2), `length(points)` = 16 or 24 × `point_count`, and `x0..y1` are the bounds of the points (§5.4).
-- `meta.kind` (`"pane"` or `"pdf"`, JSON-quoted) must stay; a pane has exactly page 0 (§5.3, §5.6).
+- Keep `application_id` 0x4E4D494B, `user_version` 1, `page_size` 4096, and exactly the tables `meta`, `pages`, `strokes` and the index `strokes_order`.
+- End in `journal_mode=DELETE`, `VACUUM`, and never pack a `-wal` or `-shm` file.
+- `PRAGMA foreign_keys=ON` in your session, or delete a page's strokes yourself: the format does not rely on it.
+- `order_index` is the z-order, unique per page, gaps allowed; renumber in two passes.
+- `color` keeps its letter case. Strokes are immutable: delete and insert, never update `points` (little-endian float64 `x, y` for `format` 1, `x, y, pressure` for 2; `x0..y1` are the points' bounds).
+- `meta.kind` (`"pane"` or `"pdf"`, JSON-quoted) stays; a pane has exactly page 0.
 
-**Standalone `.md` / `.markdown` files are Markdown mode (§8.1), not NoteMind documents.** Only standard Markdown applies: CommonMark plus GFM (tables, task items, strikethrough, autolinks, `[^1]` footnotes, `> [!NOTE]` alerts, `<br>`), front matter kept verbatim. None of the extensions above are interpreted, offered or written there (a timeline fence is a code block, `{…}` is text), nothing in the file is rewritten, saving is a plain atomic write of the text, and NoteMind creates no `notemind.json` or stroke files. A version 1 `<name>.assets/` with `notemind.json` and `.svg.json` strokes is left untouched. Extensions exist only after "Convert to NoteMind note", which writes a `.nm` and leaves the `.md` alone; a `.md` taken into a project becomes a note.
-
-**Projects (`.wmpr`).** A project is the same kind of ZIP, holding many notes flattened, not nested (§8.2): `project.json` (format `notemind-project`, version 3, `id`, `created`, and `items`, the sidebar tree of notes, files and groups with `name`, `hidden`, `collapsed`), `notes/<note-id>/…` (each note laid out exactly like the inside of a `.nm`, its manifest `id` equal to the folder name) and `files/<file-id>/<name>` (any other file). A file starting with `PK` is a container; one starting with `{` is an old linking-JSON project, converted on first save. Renaming or reordering touches only `project.json`. Everything above applies: close the project first (its working copy is `<userData>/open/<project id>/`, holding only the notes open right now; a note's folder is removed as soon as the note is closed), unpack with `tar -xf`, edit, and repack with the same rules. `pack-nm.cjs` as written refuses project names: for a project, allow `project.json`, `notes/<uuid>/…` and `files/<uuid>/<name>` in its filter, list `project.json` first, and deflate `project.json` and each note's `manifest.json` and `document.md`. Limits: 65,535 entries, 1.5 GiB of content, 3 GiB file, no ZIP64. Do not add a note's entries without adding its item to `project.json` (it would only show up at the end of the list), and do not change a note's folder name without changing its manifest `id` and every `notemind:` link to it.
-
-**Do not:** change or drop the manifest `id` (it is what `notemind:` links and the working copy key on); edit a `.nm` while it is open in NoteMind; rename a `strokes/` file without changing its `ink=` (or the reverse); delete an `img/` file a `pages.backdrop` names; put stroke data, `strokes=` or JSON `ink='{…}'` (version 1 forms) into `document.md`; add files outside the five names above; hand-edit `document.md` with an editor that changes its line endings or strips its byte order mark.
+**Do not:** change or drop a manifest `id`; edit a file that is open; rename a `strokes/` file without its `ink=` (or the reverse); delete an `img/` file a `backdrop` names; put stroke data, `strokes=` or JSON `ink='{…}'` into `document.md`; add entries outside the allowed names; change `document.md`'s line endings or byte order mark; in a project, add a note without its `project.json` item or rename a note folder without its manifest `id` and every `notemind:` link to it.
