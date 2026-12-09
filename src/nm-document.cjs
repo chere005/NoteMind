@@ -1,0 +1,100 @@
+'use strict';
+// Reading and writing a version 2 .nm as a document in NoteMind's in-memory shape ({text, meta, assets}), through a working
+// folder (docs/NM-FORMAT-v2.md sections 6 and 7). Version 1 files are read by the older codec and converted by write().
+const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),sdb=require('./strokes-db.cjs');
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+// 'v2' | 'v1' | null (not an archive we can read)
+async function kind(file){
+ let archive;try{archive=await zip.openArchive(file);}catch{return null;}
+ try{const entry=archive.byName.get('manifest.json');if(!entry)return 'v1';const manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));return manifest.version===2?'v2':'v1';}catch{return 'v1';}finally{await archive.close();}
+}
+const bytesOf=value=>typeof value==='string'?Buffer.from(value,'base64'):value instanceof Uint8Array?Buffer.from(value.buffer,value.byteOffset,value.byteLength):null;
+// File -> memory. Pictures and attachments become base64 assets named assets/…; ink becomes sidecar assets.
+async function read(file,{directory=require('node:os').tmpdir()}={}){
+ const archive=await zip.openArchive(file,{legacy:false});
+ try{
+  const manifest=JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8'));
+  if(manifest.version!==2)throw Error('This is not a version 2 NoteMind file.');
+  const text=(await zip.readEntry(archive,archive.byName.get('document.md'))).toString('utf8');
+  const entryNames=archive.entries.map(entry=>entry.name).filter(name=>name.startsWith('img/')||name.startsWith('assets/'));
+  const preload=new Map();for(const entry of archive.entries)if(entry.name!=='manifest.json'&&entry.name!=='document.md')preload.set(entry.name,await zip.readEntry(archive,archive.byName.get(entry.name)));
+  const result=compat.readV2({text,entryNames,getDatabase:id=>preload.get(compat.strokeEntryName(id))||null,readEntry:name=>preload.get(name)||null,directory});
+  const assets={};
+  for(const [from,to] of result.names)assets[to]=preload.get(from).toString('base64');
+  for(const [name,data] of result.sidecars)assets[name]=data.toString('base64');
+  return {id:manifest.id,created:manifest.created,text:result.text,meta:result.meta,assets,problems:result.problems,orphans:[...preload.keys()].filter(name=>name.startsWith('strokes/'))};
+ }finally{await archive.close();}
+}
+// Memory -> file. Builds the working folder content, then packs (append or compaction). `workRoot` holds <manifest id>/ folders.
+async function write(doc,file,{workRoot,directory=require('node:os').tmpdir(),hooks={},overwrite=false}={}){
+ const sidecars=name=>{const value=doc.assets?.[name];return value===undefined?null:bytesOf(value);};
+ const plan=compat.planEncode(doc,{readSidecar:sidecars,directory});
+ const id=String(doc.id||randomUUID()),created=doc.created||new Date().toISOString();
+ const {folder}=working.allocateFolder(workRoot,id,file);
+ const lock=working.acquireLock(folder);
+ if(!lock.acquired)throw Error('This document is being saved by another window.');
+ try{
+  await fsp.rm(path.join(folder,'strokes'),{recursive:true,force:true});await fsp.rm(path.join(folder,'img'),{recursive:true,force:true});await fsp.rm(path.join(folder,'assets'),{recursive:true,force:true});
+  const put=async(name,data)=>{const target=path.join(folder,...name.split('/'));await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.writeFile(target,data);};
+  await put('manifest.json',JSON.stringify({format:'notemind',version:2,id,created}));
+  await put('document.md',plan.text);
+  for(const [from,to] of plan.names){const data=bytesOf(doc.assets[from]);if(!data)throw Error('Asset '+from+' is not available.');await put(to,data);}
+  for(const [name,data] of plan.backdrops)await put(name,data);
+  for(const [inkId,data] of plan.databases)await put(compat.strokeEntryName(inkId),data);
+  let state=working.readState(folder);
+  const exists=fs.existsSync(file);
+  if(!state){state=working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}});}
+  if(exists&&!overwrite){try{state={...state,source:await working.takeStamp(file)};}catch{state={...state,source:{path:file,size:null,mtimeMs:null,directory:null}};}}
+  await working.writeState(folder,{...state,changed:new Date().toISOString()});
+  // Everything not in the document is removed from the file as well.
+  let removedNames=new Set();
+  try{const archive=await zip.openArchive(file);try{for(const entry of archive.entries)removedNames.add(entry.name);}finally{await archive.close();}}catch{}
+  const result=await pack.pack({folder,target:file,removedNames,overwrite:overwrite||(exists&&!state.source.directory),hooks});
+  await fsp.rm(folder,{recursive:true,force:true});   // a clean close deletes the working folder
+  return {...result,problems:plan.problems};
+ }finally{working.releaseLock(folder,lock.record);}
+}
+// Compact command: rewrite a version 2 file as one generation without dead space (section 2.7). Returns the sizes before and after.
+async function compact(file,{workRoot=defaultWorkRoot()}={}){
+ if(await kind(file)!=='v2')throw Error('Only a version 2 NoteMind file can be compacted.');
+ const before=fs.statSync(file).size;
+ const archive=await zip.openArchive(file,{legacy:false});let id;try{id=JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8')).id;}finally{await archive.close();}
+ const {folder}=working.allocateFolder(workRoot,id,file),lock=working.acquireLock(folder);
+ if(!lock.acquired)throw Error('This document is open; close it first.');
+ try{
+  await pack.unpack(file,folder);
+  await working.writeState(folder,{...working.newState({id,source:await working.takeStamp(file)}),changed:new Date().toISOString()});
+  await pack.pack({folder,target:file,forceCompact:true});
+ }finally{working.releaseLock(folder,lock.record);await fsp.rm(folder,{recursive:true,force:true});}
+ return {before,after:fs.statSync(file).size};
+}
+// Section 7.4: every working folder left behind (a crash, or a close that could not finish), classified. Folders whose lock is held
+// by a live process are skipped. status: clean | newer (the file is as this copy last saw it; pack it) | both (the file changed
+// as well; the user chooses) | orphan (the file is gone) | unreadable.
+async function scan(workRoot=defaultWorkRoot(),{alive}={}){
+ const found=[];
+ for(const item of working.listWorking(workRoot)){
+  const owner=working.lockOwner(item.folder,alive?{alive}:{});
+  if(owner&&(owner.live||owner.self))continue;
+  const state=item.state,target=state?.source?.path,exists=!!target&&fs.existsSync(target);
+  let matches=false;if(state&&exists&&state.source.size!==null)matches=await working.matchesStamp(target,state.source,{packing:state.packing});else if(state&&exists)matches=false;
+  found.push({folder:item.folder,state,target,status:working.classify({state,matches,exists})});
+ }
+ return found;
+}
+// Settle one scanned folder: 'pack' writes the unsaved changes into the file (overwriting a changed file when status is both), 'discard' deletes the folder.
+async function settle(entry,action,{hooks={}}={}){
+ if(action==='discard'||entry.status==='clean'){await fsp.rm(entry.folder,{recursive:true,force:true});return {action:'discard'};}
+ if(action!=='pack'||entry.status==='unreadable')throw Error('Choose Pack or Discard.');
+ const lock=working.acquireLock(entry.folder);if(!lock.acquired)throw Error('This document is open.');
+ try{await pack.pack({folder:entry.folder,target:entry.target,overwrite:entry.status!=='newer',hooks});}finally{working.releaseLock(entry.folder,lock.record);}
+ await fsp.rm(entry.folder,{recursive:true,force:true});return {action:'pack'};
+}
+// <userData>/open (NOTEMIND_DATA overrides userData), or a temporary folder where Electron is not available.
+function defaultWorkRoot(){
+ if(process.env.NOTEMIND_DATA)return path.join(process.env.NOTEMIND_DATA,'open');
+ try{const {app}=require('electron');if(app&&typeof app.getPath==='function')return path.join(app.getPath('userData'),'open');}catch{}
+ return path.join(require('node:os').tmpdir(),'notemind-open');
+}
+module.exports={kind,read,write,compact,scan,settle,sha,defaultWorkRoot};

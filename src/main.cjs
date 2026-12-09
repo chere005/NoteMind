@@ -396,6 +396,14 @@ async function openPath(file, recover = true) {
   if(['.docx','.pdf','.png','.jpg','.jpeg','.webp','.gif','.bmp','.svg','.avif'].includes(ext))return {preview:{path:file,name:path.basename(file)}};
   if (!['.nm', '.wm', '.md', '.txt', '.py'].includes(ext)) throw Error('Unsupported file type.');
 
+  if(['.nm','.wm'].includes(ext)&&await require('./nm-document.cjs').kind(file)==='v2'){
+    const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file),revision=await require('./source-file-revision.cjs').sourceFileRevision(file),parsed=await require('./nm-document.cjs').read(file);
+    const after=await stamps.readFileStamp(file);if(!stamps.sameFileStamp(before,after))throw Error('The file changed while it was being opened. Open it again to load the newer version.');
+    const opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision:revision.sha256});
+    require('./file-revision-cache.cjs').shared.remember(file,revision.sha256,after);opened.externalRevisionChecked=revision.sha256;
+    if(recoveryToReload){const clean=await notesStore.draft({...opened,dirty:false,visual:recoveryToReload.visual});opened.recoveryId=clean.recoveryId;opened.visual=recoveryToReload.visual;opened.externalRevisionReloaded=true;}
+    return opened;
+  }
   if(['.nm','.wm'].includes(ext)){
     const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file);
     const codec=require('./archive-codec.cjs'),inspected=await codec.inspectFile(file,{files:false}),parsed=inspected.doc,issued=new Set(inspected.issuedRawTokens||[]),release=async()=>{if(codec.hasRawAssetScope?.()){const descriptors=[...new Map(Object.values(parsed.assets).filter(value=>issued.has(value?.rawAssetToken)).map(value=>[value.rawAssetToken,value])).values()];if(descriptors.length)await codec.releaseScopedRawAssets(descriptors);}};
@@ -645,15 +653,15 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   else{try{previous=await fs.readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}expected=previous?{sha256:digest(previous),bytes:previous.length}:null;}
   if(!saveAs&&doc.revision&&(!expected||expected.sha256!==doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
   const originalId=doc.id;doc=await notesStore.register({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(originalId&&doc.id!==originalId){delete doc.recoveryId;doc=require('./pdf-reference-reconcile.cjs').remapOwner(doc,originalId);}
-  if(expected){if(archive||ext==='.md')await notesStore.versionFromFile(file,doc,expected,'Before save');else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
+  if(expected){if(archive||ext==='.md'){try{await notesStore.versionFromFile(file,doc,expected,'Before save');}catch(error){if(!(archive&&await require('./nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(ext==='.md')doc=await require('./markdown-files.cjs').prepare(doc,file,{metadata:false});
   if(['.nm','.wm'].includes(ext))doc=await require('./markdown-files.cjs').canonicalAsync(doc);
   let bytes,revision,prepared,committed=false,failure;const saveWarnings=[];try{
-   const codec=require('./archive-codec.cjs');if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=Buffer.from(ext==='.md'?require('./markdown-files.cjs').fileText(doc):doc.text);revision=digest(bytes);}
-   if(notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
-   try{if(prepared){const receipt=await require('./prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected,{afterCommit:ext==='.md'?()=>require('./markdown-files.cjs').writeMetadata(doc,file):undefined});committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
+   const codec=require('./archive-codec.cjs');if(archive){await require('./nm-document.cjs').write(doc,file,{workRoot:require('./nm-document.cjs').defaultWorkRoot()});revision=(await require('./source-file-revision.cjs').sourceFileRevision(file)).sha256;if(notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}}else if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=Buffer.from(ext==='.md'?require('./markdown-files.cjs').fileText(doc):doc.text);revision=digest(bytes);}
+   if(!archive&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
+   try{if(archive){}else if(prepared){const receipt=await require('./prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected,{afterCommit:ext==='.md'?()=>require('./markdown-files.cjs').writeMetadata(doc,file):undefined});committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
    if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);if(stamp)require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
-  }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive)require('./archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
+  }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('./archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}
@@ -662,6 +670,12 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 ipcMain.handle('save',(_,doc,saveAs)=>fileOperationRequests.run(()=>saveDocument(doc,saveAs)));
+ipcMain.handle('compact-file',async()=>{
+ const picked=await dialog.showOpenDialog(win,{title:'Compact File',filters:[{name:'NoteMind files',extensions:['nm']}],properties:['openFile']});
+ if(picked.canceled||!picked.filePaths[0])return null;
+ const file=picked.filePaths[0];
+ return fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});return require('./nm-document.cjs').compact(file);});
+});
 
 const imagePickerIPC=require('./image-picker-ipc.cjs').installImagePicker(ipcMain,{scope:(event,run)=>notesIPC.scope(event,run),services:{storage:require('./archive-codec.cjs'),documentIO,dialog,getWin:()=>win,tempRoot:app.getPath('temp')}});
 

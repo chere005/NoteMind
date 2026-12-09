@@ -37,7 +37,7 @@ The app logo lives in `assets/logo.svg`. The build renders its master PNG and pl
 
 ## Documents
 
-New Notepads and drawings use `.nm`; existing `.wm` archives still open. `.nm` Notepads are versioned ZIP files containing `manifest.json`, `document.md`, and an `assets/` directory. Every attachment has a size and SHA-256 checksum. Editable drawings keep stroke data alongside their images. Saved drawings use `.nm` too, distinguished by their manifest; projects use `.wmpr`. See [FORMAT.md](FORMAT.md).
+New Notepads and drawings use `.nm`; existing `.wm` and version 1 `.nm` files still open and convert to version 2 the first time they are saved. A version 2 `.nm` is a ZIP with `manifest.json`, `document.md`, pictures in `img/`, attachments in `assets/`, and one SQLite database per drawing or inked PDF in `strokes/`. Saving packs through a working folder under the data folder (`open/`) and appends only what changed; Library, Compact File… rewrites a file without its dead space. Projects use `.wmpr`. The format is specified in [docs/NM-FORMAT-v2.md](docs/NM-FORMAT-v2.md); [FORMAT.md](FORMAT.md) points there.
 
 NoteMind stores everything locally: Notepads are plain files in the Documents/NoteMind folder (or wherever you save them). It has no cloud sync and no account sign-in.
 

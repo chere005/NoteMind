@@ -15,6 +15,7 @@ const encodeUrl=require('mdurl').encode;
 const normalizeTags=list=>[...new Set((Array.isArray(list)?list:[]).map(tag=>String(tag).trim().replace(/^#/,'').slice(0,60)).filter(Boolean))].slice(0,100);
 const unescapeLabel=label=>String(label).replace(/\\([!-/:-@[-`{-~])/g,'$1');
 const escapeLabel=title=>String(title).replace(/[\\[\]]/g,'\\$&');
+const INK_ID=/^[A-Za-z0-9_-]{1,64}$/;
 const MIN_WIDTH=16,MAX_WIDTH=8192;
 const has=(object,key)=>!!object&&Object.prototype.hasOwnProperty.call(object,key);
 const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
@@ -137,20 +138,22 @@ function imageAttributes(content){
   else if(token.type==='class'&&token.name==='ink-only')out.inkOnly=true;
   else if(token.type==='pair'&&token.name==='width'){const width=widthOf(token.value);if(!width)return null;out.width=width;}
   else if(token.type==='pair'&&token.name==='strokes'){if(!token.value)return null;out.strokes=token.value;}
+  else if(token.type==='pair'&&token.name==='ink'){if(!INK_ID.test(token.value))return null;out.ink=token.value;}
   else if(token.type==='pair'&&token.name==='docked'){if(!['true','false'].includes(token.value))return null;out.docked=token.value==='true';}
   else if(token.type==='pair'&&token.name==='ink-only'){if(token.value!=='true')return null;out.inkOnly=true;}
   else if(token.type==='flag'&&token.name==='ink-only')out.inkOnly=true;
   else return null;
  }
- if(!out.drawing&&(out.strokes!==undefined||out.docked!==undefined||out.inkOnly))return null;
+ if(!out.drawing&&(out.strokes!==undefined||out.ink!==undefined||out.docked!==undefined||out.inkOnly))return null;
  return out;
 }
 function linkAttributes(content){
  const tokens=parseAttributes(content);if(!tokens||!tokens.length)return null;
- const out={};
+ const out={},seen=new Set();
  for(const token of tokens){
-  if(token.type!=='pair'||Object.hasOwn(out,token.name==='ink'?'reference':token.name))return null;
-  if(token.name==='ink'){let reference;try{reference=JSON.parse(token.value);}catch{return null;}if(!reference||typeof reference!=='object'||Array.isArray(reference))return null;out.reference=reference;}
+  if(token.type!=='pair'||seen.has(token.name))return null;seen.add(token.name);
+  // Version 2 names the ink by id (ink=<uuid>); version 1 put the whole JSON reference there.
+  if(token.name==='ink'){if(token.value.startsWith('{')){let reference;try{reference=JSON.parse(token.value);}catch{return null;}if(!reference||typeof reference!=='object'||Array.isArray(reference))return null;out.reference=reference;}else if(INK_ID.test(token.value))out.inkId=token.value;else return null;}
   else if(token.name==='title'){if(!token.value)return null;out.title=token.value;}
   else return null;
  }
@@ -179,6 +182,15 @@ function destination(s,i){
  if(s[at]==='"'||s[at]==="'"||s[at]==='('){const close=s[at]==='('?')':s[at];at++;while(at<s.length&&s[at]!==close){if(s[at]==='\\')at++;at++;}if(at>=s.length)return null;at++;while(s[at]===' '||s[at]==='\t'||s[at]==='\n')at++;}
  if(s[at]!==')')return null;
  return {dest:dest.replace(/\\([!-/:-@[-`{-~])/g,'$1'),end:at+1};
+}
+// Section 4.2 rule 3: a {...} block after a link is metadata only when the destination resolves to an entry of the document.
+// Reading knows the entry names; writing knows them or the attachments the cache records. Without either, the destination's
+// own shape decides (img/..., assets/..., a companion folder), never a URL. A block that is not metadata stays text, untouched.
+const entryShaped=dest=>{const d=decode(dest);return !/^[a-z][a-z0-9+.-]*:/i.test(d)&&/(?:^|\/)(?:img|assets)\/[^/]|\.assets\/[^/]/.test(d);};
+function linkIsEntry(dest,context){
+ if(context.names){for(const form of aliases(dest))if(context.names.has(form))return true;}
+ if(context.known){for(const form of aliases(dest))if(context.known(form))return true;}
+ return context.names?false:entryShaped(dest);
 }
 // Reference definitions (`[p]: assets/p.png`) outside code, keyed as CommonMark matches them.
 const refKey=label=>String(label).trim().replace(/\s+/g,' ').toLowerCase();
@@ -216,14 +228,14 @@ function scanInline(s,mode,visit,added,context){
     out+=s.slice(i,open+1)+inner+s.slice(close,target.end);i=target.end;
     let extra='';
     if(mode==='read'){
-     const block=context.attributes?attributeBlock(i,s,image):null;
+     const lifts=image||linkIsEntry(target.dest,context),block=context.attributes&&lifts?attributeBlock(i,s,image):null;
      visit({image,dest:target.dest,label,attributes:block?.attributes||null});
      if(block)i+=block.length;
      // A literal {…} that would read as metadata is written as \{…} and read back as {…}.
-     else if(context.attributes&&s[i]==='\\'&&attributeBlock(i+1,s,image))i++;
+     else if(context.attributes&&lifts&&s[i]==='\\'&&attributeBlock(i+1,s,image))i++;
     }else{
      extra=visit({image,dest:target.dest,label})||'';
-     if(attributeBlock(i,s,image))extra+='\\';
+     if((image||linkIsEntry(target.dest,context))&&attributeBlock(i,s,image))extra+='\\';
     }
     if(extra&&added)added.push(extra);out+=extra;continue;
    }
@@ -233,9 +245,9 @@ function scanInline(s,mode,visit,added,context){
  return out;
 }
 const fence=/^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?[ \t]*(`{3,}|~{3,})/,listItem=/^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/,indent=/^(?: {4}|\t)/;
-function scanBody(body,mode,visit,added,{attributes=true}={}){
+function scanBody(body,mode,visit,added,{attributes=true,names=null,known=null}={}){
  // Fenced code and indented code pass through untouched; everything else is scanned a paragraph at a time.
- let out='',chunk='',open=null,code=false,list=false,blank=true;const context={attributes,defs:definitions(body)};
+ let out='',chunk='',open=null,code=false,list=false,blank=true;const context={attributes,defs:definitions(body),names,known};
  const flush=()=>{if(chunk){out+=scanInline(chunk,mode,visit,added,context);chunk='';}};
  for(const row of lines(body)){
   const raw=body.slice(row.start,row.end),line=row.text;
@@ -289,7 +301,7 @@ function parse(source,{assetNames,frontMatter=true,attributes=true}={}){
    if(!attributes)return;
    if(attributes.width&&!has(imageWidths,key))imageWidths[key]=attributes.width;
    if(attributes.drawing&&!has(graphicsPanes,key)){
-    const pane={version:1,...(attributes.inkOnly?{inkOnly:true}:{}),...(typeof attributes.docked==='boolean'?{docked:attributes.docked}:{})};
+    const pane={version:1,...(attributes.ink?{ink:attributes.ink}:{}),...(attributes.inkOnly?{inkOnly:true}:{}),...(typeof attributes.docked==='boolean'?{docked:attributes.docked}:{})};
     // NoteMind reads strokes from the picture's name + .json; any other reference is kept as written, never replaced.
     if(attributes.strokes&&!aliases(dest).some(form=>[attributes.strokes,decode(attributes.strokes)].includes(form+'.json')))pane.strokes=attributes.strokes;
     graphicsPanes[key]=pane;
@@ -299,21 +311,22 @@ function parse(source,{assetNames,frontMatter=true,attributes=true}={}){
    if(entry.title===undefined){entry.title=unescapeLabel(label);if(attributes?.title)entry.titleAttribute=attributes.title;}
    if(names&&names.has(key))entry.asset=true;
    if(attributes?.reference&&!entry.reference)entry.reference=attributes.reference;
+   if(attributes?.inkId&&!entry.inkId)entry.inkId=attributes.inkId;
   }
- },null,{attributes});
+ },null,{attributes,names});
  if(Object.keys(imageWidths).length)meta.imageWidths=imageWidths;
  if(Object.keys(graphicsPanes).length)meta.graphicsPanes=graphicsPanes;
  return {text,meta,id,links:attachments,frontMatter:!!block};
 }
 // The {…} attributes a body gets on saving, and which values found a place.
-function writeBody(text,widths,panes,attachments,added){
+function writeBody(text,widths,panes,attachments,added,assetNames,v2=false){
  const placed={widths:new Set(),panes:new Set(),references:new Set(),linked:new Set()};
  // The first form present holds the value; every form present is placed, so an older alias never lingers in the cache.
  const lookup=(object,dest,done)=>{let found=null;for(const form of aliases(dest))if(has(object,form)){if(found===null)found=form;done?.add(form);}return found;};
  const body=scanBody(text,'write',({image,dest,label})=>{
   if(image){
    const paneKey=lookup(panes,dest),pane=paneKey!==null?panes[paneKey]:null,tokens=[];
-   if(pane&&pane.version===1&&Object.keys(pane).every(key=>['version','inkOnly','docked','strokes'].includes(key))&&(pane.strokes===undefined||typeof pane.strokes==='string'&&pane.strokes)){lookup(panes,dest,placed.panes);tokens.push('.drawing','strokes='+attributeValue(pane.strokes??dest+'.json'));if(typeof pane.docked==='boolean')tokens.push('docked='+pane.docked);if(pane.inkOnly===true)tokens.push('ink-only=true');}
+   if(pane&&pane.version===1&&Object.keys(pane).every(key=>(v2?['version','inkOnly','docked','ink']:['version','inkOnly','docked','strokes']).includes(key))&&(pane.strokes===undefined||typeof pane.strokes==='string'&&pane.strokes)&&(pane.ink===undefined||v2&&INK_ID.test(pane.ink))&&!(!v2&&pane.ink!==undefined)){lookup(panes,dest,placed.panes);tokens.push('.drawing');if(v2){if(pane.ink)tokens.push('ink='+attributeValue(pane.ink));}else tokens.push('strokes='+attributeValue(pane.strokes??dest+'.json'));if(typeof pane.docked==='boolean')tokens.push('docked='+pane.docked);if(pane.inkOnly===true)tokens.push('ink-only=true');}
    const widthKey=lookup(widths,dest),width=widthKey!==null?imageWidth(widths[widthKey]):null;
    if(width){tokens.push('width='+width);lookup(widths,dest,placed.widths);}
    return tokens.length?'{'+tokens.join(' ')+'}':'';
@@ -323,9 +336,11 @@ function writeBody(text,widths,panes,attachments,added){
   // The link text is the title; one that differs from it (an older title with brackets, say) is kept as an attribute.
   if(typeof info?.title==='string'&&info.title&&info.title!==unescapeLabel(label))tokens.push('title="'+info.title.replace(/[\\"]/g,'\\$&')+'"');
   const reference=info?.reference;
-  if(reference&&typeof reference==='object'){lookup(attachments,dest,placed.references);tokens.push("ink='"+JSON.stringify(reference).replace(/[\\']/g,'\\$&')+"'");}
+  if(!v2){if(reference&&typeof reference==='object'){lookup(attachments,dest,placed.references);tokens.push("ink='"+JSON.stringify(reference).replace(/[\']/g,'\$&')+"'");}}
+  else{const inkId=typeof info?.reference?.id==='string'&&INK_ID.test(info.reference.id)?info.reference.id:typeof info?.inkId==='string'&&INK_ID.test(info.inkId)?info.inkId:null;
+  if(inkId){lookup(attachments,dest,placed.references);tokens.push('ink='+attributeValue(inkId));}}
   return tokens.length?'{'+tokens.join(' ')+'}':'';
- },added);
+ },added,{names:assetNames?new Set(assetNames):null,known:form=>has(attachments,form)});
  return {body,placed};
 }
 // What saving adds to a piece of Markdown (the PDF import budget counts pages without re-reading the whole note).
@@ -333,13 +348,13 @@ function additions(text,meta={}){const added=[],object=key=>meta&&meta[key]&&typ
 // In-memory {text, meta} → {text: file text, cache: the meta that is not the person's (rebuildable caches, unplaced values)}.
 // `id` is a Markdown Notepad's identity: written when its front matter already has one or NoteMind writes a key of its own,
 // so a plain file stays plain. Without `id` (an .nm, whose identity is its manifest) a `notemind-id` line is kept as it is.
-function serialize(text,meta={},{id}={}){
+function serialize(text,meta={},{id,assetNames,v2=false}={}){
  text=String(text??'');meta=meta&&typeof meta==='object'?meta:{};
  const cache=clone(meta)||{};for(const key of USER_KEYS)delete cache[key];
  // An explicit "none" (no tags, not pinned, nothing folded) carries no value; the cache keeps it so a file reads back exactly.
  if(Array.isArray(meta.tags)&&!meta.tags.length)cache.tags=[];if(meta.pinned===false)cache.pinned=false;if(Array.isArray(meta.collapsed)&&!meta.collapsed.length)cache.collapsed=[];
  const widths=meta.imageWidths&&typeof meta.imageWidths==='object'?meta.imageWidths:{},panes=meta.graphicsPanes&&typeof meta.graphicsPanes==='object'?meta.graphicsPanes:{},attachments=meta.attachments&&typeof meta.attachments==='object'?meta.attachments:{};
- const {body,placed}=writeBody(text,widths,panes,attachments);
+ const {body,placed}=writeBody(text,widths,panes,attachments,undefined,assetNames,v2);
  // Anything that found no place in the Markdown stays in the cache, so nothing is ever dropped.
  const rest=(object,done)=>{const out={};for(const [key,value] of Object.entries(object||{}))if(!done.has(key))out[key]=clone(value);return Object.keys(out).length?out:null;};
  const restWidths=rest(widths,placed.widths),restPanes=rest(panes,placed.panes);if(restWidths)cache.imageWidths=restWidths;if(restPanes)cache.graphicsPanes=restPanes;
@@ -393,9 +408,10 @@ function merge(legacy,parsed){
  for(const [key,link] of Object.entries(parsed.links||{})){
   const current=attachments&&has(attachments,key)&&attachments[key]&&typeof attachments[key]==='object'?attachments[key]:null;
   // Every linked asset gets an entry, so its title (the link text) survives even when no cache entry was kept.
-  if(!current&&!link.reference&&!link.asset)continue;
+  if(!current&&!link.reference&&!link.asset&&!link.inkId)continue;
   const entry={...(current||{})};
   if(link.reference)entry.reference=clone(link.reference);
+  if(link.inkId)entry.inkId=link.inkId;
   // A title attribute wins; then an older NoteMind's stored title (its link text lost any brackets); then the link text.
   const title=link.titleAttribute||(typeof current?.title==='string'&&current.title?current.title:link.title);
   if(typeof title==='string'&&title)entry.title=title;

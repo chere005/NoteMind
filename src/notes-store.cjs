@@ -21,7 +21,8 @@ function tagColorsOf(index) {
  if(!colors||typeof colors!=='object'||Array.isArray(colors))return {};
  return Object.fromEntries(Object.entries(colors).filter(([,color])=>validTagColor(color)));
 }
-const librarySettings=index=>({sort:index.sort,smartFolders:index.smartFolders,tagCatalog:tagCatalogOf(index),tagColors:tagColorsOf(index)});
+const PACK_MINUTES=[1,2,3,5,10,15,30,60],packMinutesOf=index=>PACK_MINUTES.includes(index.packMinutes)?index.packMinutes:5;
+const librarySettings=index=>({packMinutes:packMinutesOf(index),sort:index.sort,smartFolders:index.smartFolders,tagCatalog:tagCatalogOf(index),tagColors:tagColorsOf(index)});
 function editTagCatalog(index,{name,previous}) {
  const catalog=tagCatalogOf(index);
  const label=typeof name==='string'?name.trim().replace(/^#/,'').trim():'';
@@ -141,7 +142,7 @@ class NotesStore {
  }
  async settings(patch) {
   if(!patch)return librarySettings(await this.readIndex());
-  return this.transaction(index=>{if(patch.sort && ['manual','title','modified','created'].includes(patch.sort)) index.sort=patch.sort; if(patch.folder){const f=patch.folder;if(typeof f.name!=='string'||!f.name.trim()) throw Error('Give the smart folder a name.'); const entry={id:f.id || randomUUID(),name:f.name.trim().slice(0,80),tags:metadata({tags:f.tags}).tags,query:String(f.query || '').slice(0,200),pinned:!!f.pinned,attachments:!!f.attachments,checklists:!!f.checklists,days:[0,1,7,30,90].includes(+f.days)?+f.days:0};index.smartFolders=index.smartFolders.filter(x=>x.id!==entry.id).concat(entry);} if(patch.remove) index.smartFolders=index.smartFolders.filter(f=>f.id!==patch.remove);
+  return this.transaction(index=>{if(patch.packMinutes!==undefined){if(!PACK_MINUTES.includes(patch.packMinutes))throw Error('Choose 1, 2, 3, 5, 10, 15, 30 or 60 minutes.');index.packMinutes=patch.packMinutes;}if(patch.sort && ['manual','title','modified','created'].includes(patch.sort)) index.sort=patch.sort; if(patch.folder){const f=patch.folder;if(typeof f.name!=='string'||!f.name.trim()) throw Error('Give the smart folder a name.'); const entry={id:f.id || randomUUID(),name:f.name.trim().slice(0,80),tags:metadata({tags:f.tags}).tags,query:String(f.query || '').slice(0,200),pinned:!!f.pinned,attachments:!!f.attachments,checklists:!!f.checklists,days:[0,1,7,30,90].includes(+f.days)?+f.days:0};index.smartFolders=index.smartFolders.filter(x=>x.id!==entry.id).concat(entry);} if(patch.remove) index.smartFolders=index.smartFolders.filter(f=>f.id!==patch.remove);
    if(patch.tag)editTagCatalog(index,patch.tag);
    if(patch.tagColor)editTagColor(index,patch.tagColor);
    return librarySettings(index);
