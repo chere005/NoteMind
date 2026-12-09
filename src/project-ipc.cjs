@@ -25,7 +25,13 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
  handle('project-collapse',async(_,file,addr,value)=>(await open(file)).setCollapsed(address(addr),!!value));
  handle('project-hide',async(_,file,addr,value)=>(await open(file)).setHidden(address(addr),!!value));
  handle('project-move',async(_,file,addr,parent=[],index=null)=>(await open(file)).moveItem(address(addr),address(parent),Number.isSafeInteger(index)?index:null));
- handle('project-adopt',async(_,file,kind,key)=>(await open(file)).adopt(kind==='note'?'note':'file',String(key)));
+ handle('project-adopt',async(_,file,kind,key)=>{
+  const project=await open(file),note=kind==='note';key=String(key);
+  if(note?!nmproject.isUuid(key):!nmproject.isFileRef(key))throw Error('That is not an item of this project.');
+  const catalog=await project.catalogNow();
+  if(note?!catalog.notes.has(key):!catalog.files.has(key))throw Error('That is not an item of this project.');
+  return project.adopt(note?'note':'file',key);
+ });
  handle('project-delete-item',async(_,file,addr,label)=>{
   const choice=await ask({type:'warning',title:'Delete from Project',message:'Delete '+(label?'"'+String(label)+'"':'this item')+' from the project?',detail:'The item and its content are removed from the project file the next time it is saved. This cannot be undone.',buttons:['Delete','Cancel'],defaultId:1,cancelId:1,noLink:true});
   if(choice.response!==0)return null;
@@ -48,23 +54,33 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   const picked=await dialog.showSaveDialog(host()||undefined,{title:'Export Note',defaultPath:String(name||'Note').replace(/[\\/:*?"<>|]/g,'-')+'.nm',filters:[{name:'NoteMind note',extensions:['nm']}]});
   if(picked.canceled||!picked.filePath)return null;
   const target=picked.filePath.toLowerCase().endsWith('.nm')?picked.filePath:picked.filePath+'.nm';
-  try{await fs.rm(target,{force:true});}catch{}
   return (await open(file)).exportNote(String(id),target);
  });
- handle('project-open-file',async(_,file,ref)=>(await open(file)).openFile(String(ref)));
+ handle('project-open-file',async(_,file,ref)=>{
+  const project=await open(file);ref=String(ref);
+  if(!nmproject.isFileRef(ref)||!(await project.catalogNow()).files.has(ref))throw Error('That is not a file of this project.');
+  return project.openFile(ref);
+ });
  handle('project-export-file',async(_,file,ref,name)=>{
   const picked=await dialog.showSaveDialog(host()||undefined,{title:'Export File',defaultPath:String(name||'File')});
   if(picked.canceled||!picked.filePath)return null;
-  try{await fs.rm(picked.filePath,{force:true});}catch{}
   return (await open(file)).exportFile(String(ref),picked.filePath);
  });
 
  // The first save of a linking project (JSON, version 1-2) is one full rewrite into the container. Returns the registry value of the
  // converted project, or null when the file is not a linking project (or the user chose not to convert).
  async function convert(workspace){
+  // Only the id and file path of the renderer's value are used, and the project is read again from disk: what is converted is
+  // the file's own content, never links a renderer supplied.
   const file=workspace?.file;
-  if(!file||workspace.id==='default'||workspace.readOnly||workspace.container)return null;
+  if(typeof file!=='string'||!path.isAbsolute(file)||!/\.(nmpr|wmpr)$/i.test(file)||workspace.id==='default'||workspace.readOnly||workspace.container)return null;
   if(await nmproject.sniff(file)!=='json')return null;
+  const workspaces=require('./workspaces.cjs');
+  let disk;try{disk=await workspaces.readProject(file,{id:workspace.id});}catch{return null;}
+  if(disk.container||disk.readOnly)return null;
+  workspace=disk;
+  // Open documents that are linked into the project: their working copies are packed so the copy taken in is what the user sees.
+  for(const session of nmFiles.sessions().list()){try{if(!session.readOnly)await session.pack({reason:'convert',interactive:true});}catch{}}
   const choose=async links=>{
    const lines=links.map((link,n)=>(n+1)+'. '+link.written+'  ('+Math.round(link.bytes/1048576)+' MiB, '+link.count+' files)');
    const choice=await ask({type:'question',title:'Large Project',message:'This project is large. Take in all linked files and folders?',detail:'Linked files and folders are copied into the project file.\n\n'+lines.slice(0,12).join('\n')+(lines.length>12?'\n…':'')+'\n\nLinks you leave out stay where they are and are kept in the project as external links.',buttons:['Take In All','Leave Out Links Over 500 MiB','Cancel'],defaultId:0,cancelId:2,noLink:true});
@@ -75,7 +91,7 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   let summary;
   try{summary=await migrate.convertProject({...workspace,file},{choose});}
   catch(error){if(error.code==='MIGRATION_CANCELLED')return null;throw error;}
-  const converted=await require('./workspaces.cjs').readProject(file,workspace);
+  const converted=await workspaces.readProject(file,workspace);
   const moved=summary.notes+summary.files;
   if(moved||workspace.folders?.length||workspace.files?.length){
    void ask({type:'info',title:'Project Converted',message:'This project now holds its notes in one file.',detail:'Linked notes and files were copied into the project. The original files are no longer part of the project and were not changed.'+(summary.skipped.length?'\n\nLeft out: '+summary.skipped.map(item=>path.basename(item.path)).slice(0,8).join(', '):''),buttons:['OK'],noLink:true}).catch(()=>{});

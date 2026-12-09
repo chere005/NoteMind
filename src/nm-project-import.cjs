@@ -67,14 +67,48 @@ async function assignIds(sources,{taken=new Set()}={}){
 const linkMap=assigned=>new Map(assigned.filter(item=>item.replaced&&item.oldId).map(item=>[item.oldId,item.id]));
 // One source's entries under `notes/<id>/`: {raw:Map(name -> {method,crc,csize,size,read()}), data:Map(name -> Buffer)}. The source
 // is read again, entry by entry, only when its bytes are written.
+// `notes/<uuid>/` adds 43 bytes to a name and an entry name may be 255 bytes: an inner name over 212 bytes is renamed when document.md
+// names it (assets/ and img/ only), and the references follow. A name that cannot be shortened that way makes the note unfit.
+const INNER_MAX=255-43;
+const shortName=(name,taken)=>{
+ const slash=name.indexOf('/'),dir=name.slice(0,slash+1),base=name.slice(slash+1),dot=base.lastIndexOf('.'),ext=dot>0&&Buffer.byteLength(base.slice(dot))<=16?base.slice(dot):'';
+ const digest=require('node:crypto').createHash('sha1').update(name).digest('hex').slice(0,10);
+ let stem=base.slice(0,dot>0&&ext?dot:base.length);
+ while(Buffer.byteLength(dir+stem+'-'+digest+ext)>INNER_MAX-8)stem=stem.slice(0,-1);
+ let candidate=dir+stem+'-'+digest+ext;for(let n=2;taken.has(candidate);n++)candidate=dir+stem+'-'+digest+n+ext;
+ return candidate;
+};
+async function planRenames(archive,text){
+ const renames=new Map(),taken=new Set(archive.entries.map(entry=>entry.name)),unfit=[];
+ for(const entry of archive.entries){
+  if(Buffer.byteLength(entry.name)<=INNER_MAX)continue;
+  const named=/^(assets|img)\//.test(entry.name)&&text&&(text.includes(entry.name)||text.includes(encodeURI(entry.name)));
+  if(!named){unfit.push(entry.name);continue;}
+  const next=shortName(entry.name,taken);taken.add(next);renames.set(entry.name,next);
+ }
+ return {renames,unfit};
+}
+const applyRenames=(text,renames)=>{for(const [from,to] of renames)text=text.split(from).join(to).split(encodeURI(from)).join(encodeURI(to));return text;};
+// Whether a `.nm` can live in a project (every entry name fits, after renaming long asset names).
+async function fits(file){
+ const archive=await zip.openArchive(file,{legacy:false});
+ try{
+  if(!archive.entries.some(entry=>Buffer.byteLength(entry.name)>INNER_MAX))return true;
+  const doc=archive.byName.get('document.md'),text=doc?(await zip.readEntry(archive,doc)).toString('utf8'):'';
+  return (await planRenames(archive,text)).unfit.length===0;
+ }finally{await archive.close();}
+}
 async function entriesFor(item,map){
  const prefix='notes/'+item.id+'/',raw=new Map(),data=new Map(),archive=await zip.openArchive(item.path,{legacy:false});
  try{
+  const docEntry=archive.byName.get('document.md'),docText=docEntry?(await zip.readEntry(archive,docEntry)).toString('utf8'):'';
+  const {renames,unfit}=await planRenames(archive,docText);
+  if(unfit.length)throw Object.assign(Error('A name inside this note is too long for a project: '+unfit[0].slice(0,60)+'…'),{code:'NAME_TOO_LONG'});
   for(const entry of archive.entries){
-   const name=prefix+entry.name;
+   const name=prefix+(renames.get(entry.name)||entry.name);
    if(entry.name==='manifest.json'&&item.replaced){data.set(name,Buffer.from(JSON.stringify({...item.manifest,id:item.id})));continue;}
-   if(entry.name==='document.md'&&map.size){
-    const text=(await zip.readEntry(archive,entry)).toString('utf8'),next=rewriteLinks(text,map);
+   if(entry.name==='document.md'&&(map.size||renames.size)){
+    const text=docText,next=applyRenames(map.size?rewriteLinks(text,map):text,renames);
     if(next!==text){data.set(name,Buffer.from(next,'utf8'));continue;}
    }
    const source=entry.name;
@@ -101,6 +135,16 @@ async function exportNoteBytes(archive,id){
  return Buffer.concat([...parts,...dir.parts,zip.encodeEocd(directory.length,dir.size,at)]);
 }
 // Write `bytes` to `target` through a temporary file in the same folder (flushed, then renamed); an existing target is not replaced.
+// Replace (or create) `target` atomically: the bytes go to a temporary file beside it, which is renamed over it. The old file stays
+// whole if anything fails before the rename.
+async function writeReplacing(target,bytes){
+ const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
+ await fsp.mkdir(path.dirname(target),{recursive:true});
+ try{
+  const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
+  await fsp.rename(temp,target);
+ }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
+}
 async function writeNew(target,bytes){
  const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
  await fsp.mkdir(path.dirname(target),{recursive:true});
@@ -133,4 +177,4 @@ async function collect(paths,{excluded=()=>false,order=()=>null}={}){
  }
  return plan;
 }
-module.exports={safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};
+module.exports={fits,writeReplacing,safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};

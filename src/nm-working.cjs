@@ -115,4 +115,21 @@ function classify({state,matches,exists}){
  if(!exists)return 'orphan';
  return matches?'newer':'both';
 }
-module.exports={setAside,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,renameWithRetry,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+// Files of a project opened in another application live as files/<id>/open/<name>; open.json records them ({ref:name}) so a crash
+// recovery or an export can fold their edits back in (section 8.2, working copy 2).
+const OPEN_NAME='open.json';
+function readOpenFiles(folder){try{const value=JSON.parse(fs.readFileSync(path.join(folder,OPEN_NAME),'utf8'));return value&&typeof value==='object'&&!Array.isArray(value)?value:{};}catch{return {};}}
+async function writeOpenFiles(folder,map){if(!Object.keys(map).length){await fsp.rm(path.join(folder,OPEN_NAME),{force:true});return;}await atomicWrite(path.join(folder,OPEN_NAME),JSON.stringify(map));}
+// Copy every recorded open file whose copy differs from the held entry back over it.
+async function foldOpenFiles(folder){
+ const folded=[];
+ for(const [ref,name] of Object.entries(readOpenFiles(folder))){
+  if(typeof name!=='string'||!/^[^/\\]+\/[^/\\]+$/.test(ref)||ref.split('/').some(part=>part==='..'||part==='.')||/[\\/]/.test(name)||name==='..'||name==='.')continue;
+  const [id,segment]=ref.split('/'),shown=path.join(folder,'files',id,'open',name),held=path.join(folder,'files',id,segment);
+  let bytes;try{bytes=await fsp.readFile(shown);}catch{continue;}
+  let same=false;try{same=bytes.equals(await fsp.readFile(held));}catch{}
+  if(!same){await fsp.mkdir(path.dirname(held),{recursive:true});await fsp.writeFile(held,bytes);folded.push(ref);}
+ }
+ return folded;
+}
+module.exports={readOpenFiles,writeOpenFiles,foldOpenFiles,setAside,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,renameWithRetry,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};

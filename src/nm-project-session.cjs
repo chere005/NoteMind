@@ -167,14 +167,20 @@ class ProjectSession extends Session{
  openFile(ref){
   return this.enqueue(async()=>{
    this.assertWritableOrOpen();
+   if(!nmproject.isFileRef(ref))throw Error('That is not a file of this project.');
+   // Already open: the copy the user may have edited is read back first and kept, never copied over.
+   const held=this.openFiles.get(ref);if(held){await this.refreshOpenFiles();return held.shown;}
    const [id,segment]=ref.split('/'),dir=path.join(this.folder,'files',id),file=path.join(dir,segment),name=this.nameOfFile(ref);
    const shown=path.join(dir,'open',name);
    if(!fs.existsSync(file)){await pack.materialize(this.file,this.folder,'files/'+ref);}
    await fsp.mkdir(path.dirname(shown),{recursive:true});await fsp.copyFile(file,shown);
    const stat=await fsp.stat(shown);this.openFiles.set(ref,{file,shown,size:stat.size,mtimeMs:Math.floor(stat.mtimeMs)});
+   await this.recordOpenFiles();
    return shown;
   });
  }
+ // open.json in the working folder names the open files, so recovery and export can fold their edits back in.
+ recordOpenFiles(){const map={};for(const [ref,held] of this.openFiles)map[ref]=path.basename(held.shown);return working.writeOpenFiles(this.folder,map);}
  assertWritableOrOpen(){if(this.closed)throw Error('This project is closed.');}
  nameOfFile(ref){
   const find=items=>{for(const item of items||[]){if(nmproject.kindOf(item)==='group'){const found=find(item.items);if(found)return found;}else if(item.file===ref&&typeof item.name==='string')return item.name;}return null;};
@@ -191,9 +197,11 @@ class ProjectSession extends Session{
  }
  closeFile(ref){
   return this.enqueue(async()=>{
-   if(!this.openFiles.has(ref))return {closed:true};
+   if(!nmproject.isFileRef(ref)||!this.openFiles.has(ref))return {closed:true};
    await this.packNow({reason:'file',interactive:true,overwrite:false});
-   this.openFiles.delete(ref);await rmQuiet(path.join(this.folder,'files',ref.split('/')[0]));return {closed:true};
+   this.openFiles.delete(ref);await this.recordOpenFiles();
+   const dir=path.join(this.folder,'files',ref.split('/')[0]);if(path.dirname(dir)===path.join(this.folder,'files'))await rmQuiet(dir);
+   return {closed:true};
   });
  }
  // ----- packing -----
@@ -240,7 +248,7 @@ class ProjectSession extends Session{
   return this.enqueue(async()=>{
    this.assertWritable();
    const prepared=[],notes=entries.filter(entry=>entry.note),others=entries.filter(entry=>!entry.note);
-   let sources=null;const before=this.project;this.project=structuredClone(before);const made=[];
+   let sources=null,committed=false;const before=this.project;this.project=structuredClone(before);const made=[];
    try{
     for(const entry of notes)prepared.push({entry,...await imports.prepareNote(entry.path,{tempRoot:this.manager.tempDirectory})});
     const catalog=await this.catalogNow(),taken=new Set([...catalog.notes.keys(),...nmproject.references(this.project.items).notes,...this.notes.keys()]);
@@ -263,12 +271,14 @@ class ProjectSession extends Session{
      nmproject.addFile(this.project,ref,path.basename(entry.path),{parent:placeIn(entry)});
     }
     this.pendingRaw=raw;
-    await this.commit();
+    await this.commit();committed=true;
     await this.packNow({reason:'import',interactive:true,overwrite:false});
     return {notes:ids.map(item=>item.id),files:refs,replaced:sources.items.filter(item=>item.replaced).length};
    }catch(error){
     this.project=before;this.pendingRaw=null;
-    for(const name of made){await rmQuiet(inFolder(this.folder,name));}
+    for(const name of made){this.dirty.delete(name);await rmQuiet(inFolder(this.folder,name));}
+    // project.json on disk follows the restored tree when it had already been rewritten
+    if(committed)try{await this.commit();}catch{}
     for(const item of sources?.items||[])await rmQuiet(path.join(this.folder,'notes',item.id));
     throw error;
    }finally{await sources?.close();for(const item of prepared)await item.cleanup();}
@@ -284,13 +294,14 @@ class ProjectSession extends Session{
   id=String(id).toLowerCase();
   if(!this.readOnly){await this.enqueue(()=>this.packNow({reason:'export',interactive:true,overwrite:false}));}
   const bytes=await this.withContainer(container=>imports.exportNoteBytes(container.archive,id));
-  await imports.writeNew(target,bytes);return target;
+  await imports.writeReplacing(target,bytes);return target;
  }
  // A file of the project as it is under its item's name, to `target`.
  async exportFile(ref,target){
+  if(!nmproject.isFileRef(ref))throw Error('That is not a file of this project.');
   if(!this.readOnly)await this.enqueue(()=>this.packNow({reason:'export',interactive:true,overwrite:false}));
   const data=await this.withContainer(async container=>{const entry=container.archive.byName.get('files/'+ref);if(!entry)throw Error('That file is not in the project.');return zip.readEntry(container.archive,entry);});
-  await imports.writeNew(target,data);return target;
+  await imports.writeReplacing(target,data);return target;
  }
  // ----- closing -----
  close(options){
@@ -301,11 +312,14 @@ class ProjectSession extends Session{
 }
 // ---------- the open projects of this process ----------
 class ProjectSessions extends NmSessions{
+ // `beforeOpen(file)` settles what an earlier run left behind for this file (the recovery dialogs, as for a .nm).
+ constructor({beforeOpen=null,...options}={}){super(options);this.beforeOpen=beforeOpen;}
  // Open (or join) a project's working copy. A project that another process owns, or that was written by a newer NoteMind, is
  // read only: it is listed and its notes are shown, nothing is written.
  async openNow(file,{fresh=false}={}){
   file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
   if(existing&&!existing.closed){if(!fresh)return existing;await existing.close({discard:true});}
+  if(this.beforeOpen){try{await this.beforeOpen(file);}catch(error){this.onReport?.({kind:'recovery',file,error});}}   // a project another process owns stays open read only
   const container=await nmproject.readContainer(file);let project=container.project;const newer=container.readOnly;await container.archive.close();
   // Section 2.3: a copy of a project made outside NoteMind keeps its id; the copy opened later gets a new one at its next pack.
   const first=this.ids.get(project.id);let renewed=false;

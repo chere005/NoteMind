@@ -7,7 +7,7 @@ const configure=(next={})=>{options=next;shared=null;projects=null;recovery=null
 const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,...options.sessions});
 const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dialog:options.dialog,getWindow:options.getWindow,log:options.log,alive:options.alive});
 // The open projects (docs/NM-FORMAT-v2.md section 8.2) share the document sessions' options, timers and dialogs.
-const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,...options.sessions});
+const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,beforeOpen:file=>recoverer().beforeOpen(file),...options.sessions});
 const setPackMinutes=minutes=>{if(Number.isFinite(minutes)&&minutes>=1)packMinutes=minutes;};
 // After a successful Save As to another path the old path's working copy is closed without packing (its changes are in the new file).
 const releaseAfterSaveAs=async(oldPath,newPath)=>{if(typeof oldPath!=='string'||!oldPath||keyOf(oldPath)===keyOf(newPath))return false;const old=sessions().get(oldPath);if(!old)return false;await old.close({discard:true});return true;};

@@ -169,7 +169,10 @@ async function scan(workRoot=defaultWorkRoot(),{alive}={}){
  for(const item of working.listWorking(workRoot)){
   const owner=working.lockOwner(item.folder,alive?{alive}:{});
   if(owner&&(owner.live||owner.self))continue;
-  const state=item.state,target=state?.source?.path,exists=!!target&&fs.existsSync(target);
+  let state=item.state;
+  // A project's files that were open in another application: their edits are folded back in and count as unsaved changes.
+  if(state?.profile==='project'&&(await working.foldOpenFiles(item.folder)).length){state={...state,changed:new Date().toISOString()};try{await working.writeState(item.folder,state);}catch{}}
+  const target=state?.source?.path,exists=!!target&&fs.existsSync(target);
   let matches=false;if(state&&exists&&state.source.size!==null)matches=await working.matchesStamp(target,state.source,{packing:state.packing});else if(state&&exists)matches=false;
   found.push({folder:item.folder,state,target,status:working.classify({state,matches,exists})});
  }
@@ -180,7 +183,7 @@ async function settle(entry,action,{hooks={}}={}){
  if(action==='discard'||entry.status==='clean'){await fsp.rm(entry.folder,{recursive:true,force:true});return {action:'discard'};}
  if(action!=='pack'||entry.status==='unreadable')throw Error('Choose Pack or Discard.');
  const lock=working.acquireLock(entry.folder);if(!lock.acquired)throw Error('This document is open.');
- try{await pack.pack({folder:entry.folder,target:entry.target,removedNames:new Set(entry.state?.removed||[]),overwrite:entry.status!=='newer',hooks});}finally{working.releaseLock(entry.folder,lock.record);}
+ try{if(entry.state?.profile==='project')await working.foldOpenFiles(entry.folder);await pack.pack({folder:entry.folder,target:entry.target,removedNames:new Set(entry.state?.removed||[]),overwrite:entry.status!=='newer',hooks});}finally{working.releaseLock(entry.folder,lock.record);}
  await fsp.rm(entry.folder,{recursive:true,force:true});return {action:'pack'};
 }
 // <userData>/open (NOTEMIND_DATA overrides userData), or a temporary folder where Electron is not available.

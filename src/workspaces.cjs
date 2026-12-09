@@ -160,6 +160,7 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  const data=extension==='.nmpr'||extension==='.wmpr'?projects.write(writing):encode(workspace);
  let previous;try{previous=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}
  const before=previous?revisionOf(previous):null;
+ if(previous&&previous.length>1&&previous[0]===0x50&&previous[1]===0x4b&&(extension==='.nmpr'||extension==='.wmpr'))throw Error('This project is a container file; it is not written as a link list.');
  const revision=revisionOf(data);
  if(before===revision&&expectedRevision!==null){workspace.fileRevision={path:keyPath(target),hash:revision};if(workspace.file)workspace.file=file;return false;}
  if(expectedRevision===undefined&&workspace.fileRevision?.path===keyPath(target))expectedRevision=workspace.fileRevision.hash;

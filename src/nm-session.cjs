@@ -51,6 +51,7 @@ async function exportWorkingCopy({folder,state,target,removed=[]}){
 async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
  const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
  try{
+  await working.foldOpenFiles(folder);
   const id=randomUUID(),found=await pack.scanFolder(folder,'project');
   for(const [name,item] of found)await copyOwned(item.file,path.join(temp,...name.split('/')));
   const source=state?.source?.path;
@@ -185,7 +186,7 @@ class Session{
   const targets=new Set(nextKnown.values());
   for(const [name,target] of this.known)if(!nextKnown.has(name)&&!targets.has(target)){removed.add(target);changed=true;}
   if(replaceAll&&this.exists){
-   const archive=await zip.openArchive(this.file,{legacy:false});
+   const archive=await this.openArchive();   // a project's note sees only its own entries
    try{const keep=new Set([...targets,...plan.backdrops.keys(),...[...plan.databases.keys()].map(compat.strokeEntryName),'manifest.json','document.md']);for(const entry of archive.entries)if(!keep.has(entry.name)){removed.add(entry.name);changed=true;}}finally{await archive.close();}
   }
   for(const name of targets)removed.delete(name);

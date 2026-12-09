@@ -35,8 +35,10 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  ipcMain.handle('workspace-list',()=>outputWrite(()=>registry.migrate()));
  ipcMain.handle('workspace-put',(event,workspace,remove)=>outputWrite(async()=>{
   // The first save of a linking project writes the section 8.2 container instead (one full rewrite).
-  const converted=!remove&&projectIpc?await projectIpc.convert(workspace):null;
-  return registry.put(converted||workspace,remove,{owner:event?.sender?.id});
+  const owner={owner:event?.sender?.id},items=await registry.put(workspace,remove,owner);
+  if(remove||!projectIpc)return items;
+  const registered=items.find(item=>item.id===workspace.id),converted=registered?.file?await projectIpc.convert({id:registered.id,file:registered.file,readOnly:registered.readOnly,container:registered.container}):null;
+  return converted?registry.put(converted,false,owner):items;
  }));
  ipcMain.handle('workspace-save',(_,workspace)=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:(workspace.id==='default'?'Project':workspace.name)+'.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});if(result.canceled)return null;const file=result.filePath.toLowerCase().endsWith('.nmpr')?result.filePath:result.filePath+'.nmpr';const saved={...workspace,id:require('./workspaces.cjs').idFor(file),name:path.basename(file,'.nmpr'),file,readOnly:false};await registry.put(saved);await recents.remember(file,'project');return saved;}));
  ipcMain.handle('workspace-new',()=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:'Project.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});return result.canceled?null:projectService.create(result.filePath);}));

@@ -31,6 +31,8 @@ function parseProject(bytes){
 }
 const newProject=({id=randomUUID(),created=new Date().toISOString()}={})=>({format:FORMAT,version:VERSION,id,created,items:[]});
 const printProject=project=>Buffer.from(JSON.stringify(project,null,2),'utf8');
+// A file reference is <uuid>/<segment>: one level, never . or .. , no separators.
+const isFileRef=value=>typeof value==='string'&&/^[^/\\]+\/[^/\\]+$/.test(value)&&isUuid(value.split('/')[0])&&!['.','..'].includes(value.split('/')[1]);
 // An item's kind: exactly one of note, file, group (anything else is not shown and is kept as it is).
 function kindOf(item){
  if(!isRecord(item))return null;
@@ -239,4 +241,4 @@ async function writeNew(file,project=newProject()){
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
  return project;
 }
-module.exports={FORMAT,VERSION,ProjectError,isUuid,sniff,parseProject,newProject,printProject,kindOf,references,locate,addNote,addFile,addGroup,renameItem,removeItem,setCollapsed,setHidden,moveItem,addressOf,ensureGroups,adoptOrphans,catalog,readContainer,summarize,stripFrontMatter,listing,search,flatten,notePath,parseNotePath,writeNew,sameAddr};
+module.exports={isFileRef,FORMAT,VERSION,ProjectError,isUuid,sniff,parseProject,newProject,printProject,kindOf,references,locate,addNote,addFile,addGroup,renameItem,removeItem,setCollapsed,setHidden,moveItem,addressOf,ensureGroups,adoptOrphans,catalog,readContainer,summarize,stripFrontMatter,listing,search,flatten,notePath,parseNotePath,writeNew,sameAddr};

@@ -63,7 +63,12 @@ async function convertProject(project,{choose=null,backupRoot=require('./nm-docu
   }
   const prepared=[];
   for(const item of noteEntries){
-   try{const ready=await imports.prepareNote(item.entry.path,{tempRoot});cleanups.push(ready.cleanup);prepared.push({...item,file:ready.file});}
+   try{
+    const ready=await imports.prepareNote(item.entry.path,{tempRoot});cleanups.push(ready.cleanup);
+    // a note whose entry names cannot fit in a project is left out (and listed in external); the conversion goes on
+    if(!await imports.fits(ready.file)){skipped.push({path:item.entry.path,reason:'A name inside the note is too long for a project.'});external.push(projectfile.writtenPath(item.entry.path,file));continue;}
+    prepared.push({...item,file:ready.file});
+   }
    catch(error){skipped.push({path:item.entry.path,reason:error.message});external.push(projectfile.writtenPath(item.entry.path,file));}
   }
   const assigned=await imports.assignIds(prepared.map(item=>item.file)),map=imports.linkMap(assigned),raw=new Map(),placed=new Map();
