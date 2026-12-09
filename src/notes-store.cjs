@@ -265,7 +265,7 @@ class NotesStore {
  }
  async deletedPaths() {
   const paths=[...new Set((await this.deletedForSync()).map(item=>item.path))];
-  // Copies can reuse a deleted name while its ancestor still has a recovery or sync marker.
+  // Copies can reuse a deleted name while its ancestor still has a recovery marker.
   const missing=await Promise.all(paths.map(file=>fs.lstat(file).then(()=>false,error=>error.code==='ENOENT'||error.code==='ENOTDIR')));
   return paths.filter((_,index)=>missing[index]);
  }

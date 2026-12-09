@@ -286,15 +286,6 @@ const startupOpenRequests=[];
 const openRequestedFile=file=>window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:file}));
 window.notemind.onOpenRequest?.(file=>window.NoteMindNotes?.ready?openRequestedFile(file):startupOpenRequests.push(file));
 window.addEventListener('notes-ready',()=>{for(const file of startupOpenRequests.splice(0))openRequestedFile(file);});
-// iCloud sync (src/icloud-copy.cjs) rewrote a Notepad from iCloud Drive: a tab of it without unsaved edits shows the new
-// content, the way a renamed file's tab is refreshed in addTabOwned; a tab with edits keeps them (the sync kept the iCloud
-// version beside it instead, and the save guard refuses to write over a file that changed outside the window).
-async function reloadFromDisk(file){
- const tab=tabs.find(value=>value.doc.path&&notePathKey(value.doc.path)===notePathKey(file));
- if(!tab||tab.dirty||tab===activeTab&&dirty)return;
- return window.NoteMindNotes?.reloadFromDisk?.(tab,file,{origin:'icloud'});
-}
-window.notemind.sync?.onReplaced?.(file=>{void reloadFromDisk(file).catch(error=>console.warn('Could not reload '+file+' from iCloud Drive: '+(error?.message||error)));});
 
 window.addEventListener('notemind-new-in-folder', e => addTab({ path: null, text: '', assets: {}, initialFolder: e.detail.folder }));
 

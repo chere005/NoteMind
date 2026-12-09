@@ -26,7 +26,6 @@ fs.writeFileSync(path.join(root,'updates.json'),JSON.stringify({automatic:false}
 process.env.NOTEMIND_DATA=root;
 process.env.NOTEMIND_HOME=root;
 process.env.NOTEMIND_WORKSPACES=path.join(root,'workspaces');
-delete process.env.NOTEMIND_ICLOUD_DIR;
 delete process.env.NOTEMIND_UPDATE_API;
 app.setPath('documents',root);
 app.disableHardwareAcceleration();

@@ -8,40 +8,6 @@
 
   const tree = byId('sidebarTree'), sidebar = byId('sidebar'), pane = byId('pane'),rowActionProviders=new WeakMap();
 
-  const syncSymbols = {
-    synced: '<path d="m4 8 2.5 2.5L12 5"/>',
-    syncing: '<path d="M12.5 6A5 5 0 1 0 13 9M13 3v3H10"/>',
-    error: '<path d="M8 4v4m0 3v.2"/><circle cx="8" cy="8" r="6"/>',
-    copied: '<path d="M5 12h7a2.5 2.5 0 0 0 0-5h-.5A3.5 3.5 0 0 0 5 7a2.5 2.5 0 0 0 0 5Z"/>',
-    waiting: '<circle cx="8" cy="8" r="4.5"/><path d="M8 5.5V8l1.5 1"/>',
-    conflict: '<path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3m0 1.8v.2"/>'
-  };
-  let syncSnapshot;
-  /** Is this file in the NoteMind folder Sync with iCloud keeps (Mac and Windows ignore case)? */
-  function insideRoot(file,root){
-    if(!file||!root)return false;
-    const fold=value=>String(value).replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
-    return fold(file).startsWith(fold(root)+'/');
-  }
-  function syncState(row) {
-    const copy=syncSnapshot?.copy,cloud=syncSnapshot?.cloud;
-    const id=row.dataset.noteId,file=row.dataset.path;
-    if(file&&!/\.(nm|wm|md|txt|py)$/i.test(file))return null;
-    if(cloud?.signedIn){
-      // Sync with iCloud: saved Notepads in the NoteMind folder; unsaved ones and files elsewhere are not synced.
-      if(id||!insideRoot(file,cloud.root))return null;
-      const known=cloud.files[file]||Object.entries(cloud.files).find(([key])=>key.toLowerCase()===file.toLowerCase())?.[1];
-      if(known?.state==='error'||known?.state==='synced')return known;
-      return cloud.busy?{state:'syncing',message:'Sending to iCloud'}:{state:'waiting',message:cloud.schema?'Waiting until NoteMind\'s storage in iCloud is set up':'Waiting to sync with iCloud'};
-    }
-    if(!copy?.enabled)return null;
-    const local=id?copy.drafts[id]:copy.files[file];
-    if(local?.state==='error'||local?.state==='conflict')return local;
-    if(id&&copy.draftsFailed)return {state:'error',message:'Could not read drafts for iCloud sync'};
-    if(local?.state==='syncing'||(id&&copy.draftsPending))return {state:'syncing',message:'Updating the iCloud Drive copy'};
-    if(!local)return {state:'waiting',message:'Waiting for an iCloud Drive copy'};
-    return {state:'copied',message:'Copied to iCloud Drive.'};
-  }
   function titleLine(row) {
     const title=row.querySelector('.title');
     if(title.parentNode.classList.contains('note-title-line'))return title.parentNode;
@@ -51,31 +17,6 @@
     line.append(title);
     return line;
   }
-  function paintSync(row) {
-    const state=syncState(row);
-    let badge=row.querySelector('.note-sync');
-    if(!state){badge?.remove();row.removeAttribute('aria-description');return;}
-    if(!badge){
-      badge=document.createElement('span');
-      badge.className='note-sync';
-      badge.setAttribute('role','img');
-      titleLine(row).append(badge);
-    }
-    if(badge.dataset.state!==state.state)badge.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+syncSymbols[state.state]+'</svg>';
-    badge.dataset.state=state.state;
-    if(badge.dataset.tooltip!==state.message){
-      badge.dataset.tooltip=state.message;
-      badge.setAttribute('aria-label',state.message);
-      badge.title=state.message;
-      row.setAttribute('aria-description',state.message);
-    }
-  }
-  function updateSync(snapshot) {
-    syncSnapshot=snapshot;
-    for(const row of tree.querySelectorAll('.note-row'))paintSync(row);
-  }
-  window.notemind.sync?.status().then(updateSync).catch(()=>{});
-  window.notemind.sync?.onStatus(updateSync);
 
   const folderKey = 'notemind.openFolders', expanded = new Set(), contents = new Map();
 
@@ -150,7 +91,7 @@
     if(record.path){row({name:record.title,path:record.path,type:'file',library:true,excerpt:record.excerpt,meta:record.meta},0);return;}
     const item=document.createElement('div');item.className='tree-row note-row'+(search?' hit-row':'')+(record.id===activeNoteId?' open':'');item.tabIndex=0;item.dataset.noteId=record.id;item.setAttribute('role','treeitem');if(search)item.id='sidebar-hit-'+searchResults.indexOf(record);item.innerHTML=iconMarkup('doc',15,'row-icon')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';item.querySelector('.title').textContent=record.title;item.querySelector('.snippet').textContent=record.excerpt||'Unsaved Notepad';item.onclick=()=>window.NoteMindNotes.openRecord(record).catch(error=>byId('status').textContent=error.message);item.onkeydown=event=>{if(event.target===item&&(event.key==='Enter'||event.key===' ')){event.preventDefault();item.click();}};
     paintTagDots(item,(record.meta||recordsById.get(record.id)?.meta)?.tags);
-    rowControls(item,record.title,()=>draftActions(record));paintSync(item);tree.append(item);
+    rowControls(item,record.title,()=>draftActions(record));tree.append(item);
   }
   function orderItems(items){if(librarySettings.sort==='manual')return items;const record=item=>libraryRecords.find(r=>r.path&&samePath(r.path,item.path));return [...items].sort((a,b)=>a.type!==b.type?a.type==='directory'?-1:1:librarySettings.sort==='title'?a.name.localeCompare(b.name):(record(b)?.[librarySettings.sort==='created'?'created':'modified']||'').localeCompare(record(a)?.[librarySettings.sort==='created'?'created':'modified']||''));}
   function organizationMenu(){
@@ -395,7 +336,6 @@
 
     if(!directory){
       paintTagDots(button,(item.meta||recordsByPath.get(notePathKey(physicalNotePath(item.path)))?.meta)?.tags);
-      paintSync(button);
     }
     rowControls(button,item.name,()=>entryActions(item,isRoot));
     tree.append(button);

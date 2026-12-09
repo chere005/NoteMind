@@ -10,7 +10,7 @@
  function adoptDraft(tab,saved,{release=true}={}){try{for(const key of ['id','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];}finally{if(release)window.NoteMindDocumentSync?.releaseDocument?.(saved);}}
  function adoptCommitted(tab,error){const receipt=error?.committed;if(!receipt)return false;for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(receipt,key))tab.doc[key]=receipt[key];tab.dirty=true;if(tab===activeTab)dirty=true;tab.draftStamp=null;tab.saveError=error.message;updateTitle();return true}
  function snapshot(tab){if(tab===activeTab)rememberCurrent();return {...tab.doc,assets:window.NoteMindDocumentSync?.copyAssets(tab.doc.assets)||{...tab.doc.assets},meta:structuredClone(tab.doc.meta||{}),dirty:tab.dirty,visual:tab.visual};}
- async function reloadFromDisk(tab,file,{origin='disk'}={}){
+ async function reloadFromDisk(tab,file,{}={}){
   if(!tab||!tabs.includes(tab)||!tab.doc.path||notePathKey(tab.doc.path)!==notePathKey(file))return false;
   const document=tab.doc,edit=tab.editVersion||0;
   await serial(async()=>{if(tabs.includes(tab)&&tab.doc===document)await persist(tab,false,{requireDurable:true});});
@@ -28,7 +28,7 @@
    tab.hadImageAssets=Object.keys(tab.doc.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name));
    window.NoteMindHistory?.reset?.(tab);
    if(tab===activeTab){doc=tab.doc;dirty=false;refreshEditor();decorate();}
-   updateTitle();$('status').textContent=origin==='icloud'?'Updated from iCloud Drive':'Reloaded newer file from disk';
+   updateTitle();$('status').textContent='Reloaded newer file from disk';
    return true;
   }finally{window.NoteMindDocumentSync?.releaseDocument?.(clean);window.NoteMindDocumentSync?.releaseDocument?.(next);}
  }
