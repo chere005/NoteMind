@@ -57,10 +57,11 @@
    const line=el('div','tree-row project-row'+(row.type==='group'?' section-row':'')+(row.hidden?' hidden-item':'')+(row.missing?' missing-item':'')+(row.orphan?' orphan-item':''));
    line.tabIndex=0;line.setAttribute('role','treeitem');line.style.paddingLeft=(8+depth*14)+'px';line.dataset.projectItem=row.type;
    if(row.path)line.dataset.path=row.path;if(row.id)line.dataset.noteId=row.id;
-   const icon=row.type==='group'?(row.collapsed?'folder':'folder'):'file';
-   line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<span class="name"></span>';
+   const icon=row.type==='group'?'folder':'doc';
    const label=row.type==='group'?(row.collapsed?'▸ ':'▾ ')+row.name:row.missing?row.name+' (missing)':row.orphan?row.name+' (not in the project list)':row.name;
-   line.querySelector('.name').textContent=label;line.title=row.excerpt||row.name;
+   if(row.type==='group'){line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<span class="name"></span>';line.querySelector('.name').textContent=label;}
+   else{line.classList.add('note-row');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=label;line.querySelector('.snippet').textContent=row.excerpt||'';}
+   line.title=row.name;
    if(row.type==='group'){
     line.onclick=()=>{if(!readOnly)after(()=>api().collapse(file,row.addr,!row.collapsed));};
     line.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showMenu(groupMenu(row),e.clientX,e.clientY);};
@@ -90,6 +91,8 @@
    else if(data.readOnly)frag.append(el('div','empty-tree','Read only: this project is open in another window.'));
   }
   tree.replaceChildren(frag);
+  const count=document.getElementById('note-count'),notes=(function walk(rows){return rows.reduce((n,row)=>n+(row.type==='group'?walk(row.children||[]):row.type==='note'&&!row.missing?1:0),0);})(data.rows||[]);
+  if(count&&!query){count.textContent=String(notes);count.title=notes+(notes===1?' Notepad':' Notepads');count.setAttribute('aria-label',count.title);}
   tree.oncontextmenu=e=>{if(e.target===tree){e.preventDefault();showMenu(rootMenu(),e.clientX,e.clientY);}};
   window.NoteMindProjectTree.last={project:file,rows:data.rows||[],readOnly};
  }
