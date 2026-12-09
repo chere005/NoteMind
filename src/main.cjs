@@ -124,7 +124,7 @@ const instance = app.requestSingleInstanceLock();
 const closeOnly=process.argv.includes('--close-window');
 if (!instance||closeOnly) app.quit();
 
-const documentExtension = /\.(nm|wm|wmpr|md|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
+const documentExtension = /\.(nm|wm|wmpr|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
 const documentArg = args => args.slice(1).find(arg => !arg.startsWith('-') && documentExtension.test(arg));
 
 const firstDocument=documentArg(process.argv),startupFiles=firstDocument?[path.resolve(firstDocument)]:[];
@@ -247,6 +247,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {type:'separator'},
       {label:'Save',accelerator:'CmdOrCtrl+S',click:command('save')},
       {label:'Save As…',accelerator:'CmdOrCtrl+Shift+S',click:command('saveAs')},
+      {id:'convert-note',label:'Convert to NoteMind Note…',visible:false,click:command('convertToNote')},
       {id:'delete-note',label:'Delete Notepad…',enabled:win.canDelete!==false,accelerator:'CmdOrCtrl+Backspace',click:command('deleteNote')},
       {type:'separator'},
       {label:'Import',submenu:[{label:'Markdown as Notepad…',click:command('importMarkdown')},{label:'Word or PDF…',click:command('importDocument')},{label:'Read Text from Image…',click:command('readImage')}]},
@@ -301,8 +302,9 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
     {label:'Window',submenu:[{label:'Minimize',click:()=>win.minimize()},{label:'Zoom Window',click:()=>win.isMaximized()?win.unmaximize():win.maximize()},{type:'separator'},{label:'Move Tab Left',click:command('moveTabLeft')},{label:'Move Tab Right',click:command('moveTabRight')}]},
 
   ]));
-  buildMenu();updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
-  const refreshRecents=async()=>{const all=await projectService.recents.read();recentFiles.splice(0,recentFiles.length,...all.files.map(x=>x.path));recentProjects.splice(0,recentProjects.length,...all.projects.map(x=>x.path));buildMenu();};
+  rebuildMenu=()=>{buildMenu();applyMarkdownMenu();};
+  buildMenu();applyMarkdownMenu();updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
+  const refreshRecents=async()=>{const all=await projectService.recents.read();recentFiles.splice(0,recentFiles.length,...all.files.map(x=>x.path));recentProjects.splice(0,recentProjects.length,...all.projects.map(x=>x.path));rebuildMenu();};
   projectService.recents.onChange(refreshRecents);refreshRecents();
 
   const log = message => { void fs.appendFile(path.join(app.getPath('userData'), 'startup.log'), `${new Date().toISOString()} ${message}\n`).catch(() => {}); };
@@ -354,10 +356,35 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 app.on('activate',()=>{if(!startingUp&&!openingFiles&&win&&!win.isDestroyed()&&!win.isVisible())welcome.show();});
 app.on('window-all-closed', () => { globalShortcut.unregisterAll();pen?.dispose(); app.quit(); });
 
+// Markdown mode (docs/NM-FORMAT-v2.md §8.1): menu entries for NoteMind-only features are hidden while a standalone .md is active.
+let markdownMenu=false,rebuildMenu=()=>{};
+const MARKDOWN_HIDDEN_LABELS=new Set(['Highlight','Underline','Toggle Capture Pane','Capture','Drawing…']);
+function applyMarkdownMenu(){
+ const menu=Menu.getApplicationMenu();if(!menu)return;
+ const walk=(items,top)=>{for(const item of items){
+  if(item.id==='convert-note')item.visible=markdownMenu;
+  else if(top&&item.label==='Drawing')item.visible=!markdownMenu;
+  else if(!top&&MARKDOWN_HIDDEN_LABELS.has(item.label))item.visible=!markdownMenu;
+  if(item.submenu)walk(item.submenu.items,false);}};
+ walk(menu.items,true);
+}
+ipcMain.handle('document-mode',(event,on)=>{const window=BrowserWindow.fromWebContents(event.sender);if(!window||window!==win)return;if(markdownMenu!==!!on){markdownMenu=!!on;applyMarkdownMenu();}});
+ipcMain.handle('markdown-companion',(event,file)=>{if(typeof file!=='string'||!path.isAbsolute(file)||!/\.(md|markdown)$/i.test(file))return false;return require('./markdown-files.cjs').legacyCompanion(file);});
+// Convert to NoteMind note: a new .nm beside the .md, written by the version 2 writer; the .md and its folder stay as they are.
+ipcMain.handle('convert-markdown',(event,file)=>fileOperationRequests.run(async()=>{
+ if(typeof file!=='string'||!path.isAbsolute(file)||!/\.(md|markdown)$/i.test(file))throw Error('Choose a saved Markdown file.');
+ const suggested=path.join(path.dirname(file),path.basename(file,path.extname(file))+'.nm'),picked=await dialog.showSaveDialog(win,{title:'Convert to NoteMind Note',defaultPath:suggested,filters:[{name:'NoteMind note',extensions:['nm']}]});
+ if(picked.canceled||!picked.filePath)return null;
+ const target=physicalPath(/\.nm$/i.test(picked.filePath)?picked.filePath:picked.filePath+'.nm');
+ if(require('node:fs').existsSync(target))throw Error('A file named '+path.basename(target)+' already exists. Choose another name.');
+ const doc=await require('./markdown-files.cjs').noteFromMarkdown(file);
+ await require('./nm-document.cjs').write(doc,target,{workRoot:require('./nm-document.cjs').defaultWorkRoot()});
+ return target;
+}));
 ipcMain.handle('dirty', (event,value,canDelete) => {const window=BrowserWindow.fromWebContents(event.sender);if(!window)return;window.isDirty=value;if(typeof canDelete==='boolean'){window.canDelete=canDelete;if(window===win){const item=Menu.getApplicationMenu()?.getMenuItemById('delete-note');if(item)item.enabled=canDelete;}}});
 
 async function checkExternalFile(file,expected,ignoredRevision,parent){
- if(typeof file!=='string'||!path.isAbsolute(file)||!/[.](nm|wm|md|txt|py)$/i.test(file))throw Error('Choose a saved Notepad to check.');
+ if(typeof file!=='string'||!path.isAbsolute(file)||!/[.](nm|wm|md|markdown|txt|py)$/i.test(file))throw Error('Choose a saved Notepad to check.');
  await settleDocumentWrites(file);
  const current=await require('./file-revision-cache.cjs').shared.current(file,expected);
  if(!current.changed)return {action:'same',revision:current.revision};
@@ -375,7 +402,7 @@ async function openPath(file, recover = true) {
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
   const ext = path.extname(file).toLowerCase();
   let recoveryToReload=null;
-  if(recover&&['.nm','.wm','.md','.txt','.py'].includes(ext)){
+  if(recover&&['.nm','.wm','.md','.markdown','.txt','.py'].includes(ext)){
     const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));
     if(known){
       let kept;try{kept=await notesStore.loadDraft(known.id);}catch{}
@@ -394,7 +421,7 @@ async function openPath(file, recover = true) {
 
   if(ext==='.wmpr')return {workspace:await projectService.open(file)};
   if(['.docx','.pdf','.png','.jpg','.jpeg','.webp','.gif','.bmp','.svg','.avif'].includes(ext))return {preview:{path:file,name:path.basename(file)}};
-  if (!['.nm', '.wm', '.md', '.txt', '.py'].includes(ext)) throw Error('Unsupported file type.');
+  if (!['.nm', '.wm', '.md', '.markdown', '.txt', '.py'].includes(ext)) throw Error('Unsupported file type.');
 
   if(['.nm','.wm'].includes(ext)&&await require('./nm-document.cjs').kind(file)==='v2'){
     const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file),revision=await require('./source-file-revision.cjs').sourceFileRevision(file),parsed=await require('./nm-document.cjs').read(file);
@@ -423,8 +450,8 @@ async function openPath(file, recover = true) {
   const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file);
   const bytes=await require('./read-limited.cjs').readLimited(file,200*1024*1024,'Open Notepads up to 200 MB.');
   const after=await stamps.readFileStamp(file);if(!stamps.sameFileStamp(before,after))throw Error('The file changed while it was being opened. Open it again to load the newer version.');
-  const revision=digest(bytes),opened=ext==='.md'
-    ?await notesStore.register({...await require('./markdown-files.cjs').read(file,bytes.toString('utf8')),revision})
+  const revision=digest(bytes),opened=ext==='.md'||ext==='.markdown'
+    ?await notesStore.register({...await require('./markdown-files.cjs').readMode(file,bytes.toString('utf8')),revision})
     :await notesStore.register({path:file,text:bytes.toString('utf8'),assets:{},revision});
   require('./file-revision-cache.cjs').shared.remember(file,revision,after);
   opened.externalRevisionChecked=revision;
@@ -438,7 +465,7 @@ async function openPath(file, recover = true) {
 
 ipcMain.handle('open', async event => {
 
-  const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Documents', extensions: ['nm','wm', 'md', 'txt', 'py','docx','pdf','png','jpg','jpeg','webp','gif','bmp','svg','avif'] }] });
+  const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Documents', extensions: ['nm','wm', 'md', 'markdown', 'txt', 'py','docx','pdf','png','jpg','jpeg','webp','gif','bmp','svg','avif'] }] });
 
   if (result.canceled) return null;
   return notesIPC.scope(event,async()=>{const opened=await openPath(result.filePaths[0]);if(opened&&!opened.workspace)await projectService.recents.remember(result.filePaths[0],'file').catch(()=>{});return opened;});
@@ -459,7 +486,7 @@ ipcMain.handle('list-folder', async (_, folder) => {
 
   const entries = await fs.readdir(folder, { withFileTypes: true });
 
-  return entries.filter(e => !e.name.startsWith('.') && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
+  return entries.filter(e => !e.name.startsWith('.') && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
 
     .map(e => ({ name: e.name, path: path.join(folder, e.name), type: e.isDirectory() ? 'directory' : 'file' }))
 
@@ -485,7 +512,7 @@ ipcMain.handle('search-folder', async (_, folder, query) => {
 
       if (entry.isDirectory()) { pending.push(file); continue; }
 
-      if (!entry.isFile() || !/\.(nm|wm|md|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name)) continue;
+      if (!entry.isFile() || !/\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name)) continue;
 
       if (++seen > 5000) break;
 
@@ -493,7 +520,7 @@ ipcMain.handle('search-folder', async (_, folder, query) => {
 
         const stat = await fs.stat(file); if (stat.size > 10 * 1024 * 1024) continue;
 
-        const bytes = await fs.readFile(file); const raw = /\.(nm|wm)$/i.test(file) ? unpack(bytes)['document.md']?.toString('utf8') : bytes.toString('utf8'); const text = raw != null && /\.(nm|wm|md)$/i.test(file) ? require('./markdown-metadata.cjs').body(raw) : raw;
+        const bytes = await fs.readFile(file); const raw = /\.(nm|wm)$/i.test(file) ? unpack(bytes)['document.md']?.toString('utf8') : bytes.toString('utf8'); const text = raw != null && /\.(nm|wm)$/i.test(file) ? require('./markdown-metadata.cjs').body(raw) : raw;
 
         if (text == null) continue;
 
@@ -641,25 +668,25 @@ async function settleDocumentWrites(source){const key=keyPath(source);await Prom
 async function saveDocument(doc,saveAs=false,automatic=false){
  let file=saveAs?null:doc.path;
  if(automatic&&!file)throw Error('Choose a file before saving.');
- if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:doc.path||(doc.initialFolder?path.join(doc.initialFolder,suggested):suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md']},{name:'Python',extensions:['py']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
+ if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:doc.path||(doc.initialFolder?path.join(doc.initialFolder,suggested):suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md','markdown']},{name:'Python',extensions:['py']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
  file=physicalPath(file);
  const key=keyPath(file);
  const write=async()=>{
-  const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.txt','.py'].includes(ext))throw Error('Choose a .nm, .md, .txt, or .py file.');
+  const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.markdown','.txt','.py'].includes(ext))throw Error('Choose a .nm, .md, .txt, or .py file.');const isMd=ext==='.md'||ext==='.markdown',wasNote=!!doc.path&&!/\.(md|markdown)$/i.test(doc.path)||!doc.path;
   if((doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
-  if(!['.nm','.wm','.md'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
+  if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected;
   if(archive)expected=await require('./source-file-revision.cjs').sourceFileRevision(file);
   else{try{previous=await fs.readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}expected=previous?{sha256:digest(previous),bytes:previous.length}:null;}
   if(!saveAs&&doc.revision&&(!expected||expected.sha256!==doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
   const originalId=doc.id;doc=await notesStore.register({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(originalId&&doc.id!==originalId){delete doc.recoveryId;doc=require('./pdf-reference-reconcile.cjs').remapOwner(doc,originalId);}
-  if(expected){if(archive||ext==='.md'){try{await notesStore.versionFromFile(file,doc,expected,'Before save');}catch(error){if(!(archive&&await require('./nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
-  if(ext==='.md')doc=await require('./markdown-files.cjs').prepare(doc,file,{metadata:false});
+  if(expected){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected,'Before save');}catch(error){if(!(archive&&await require('./nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
+  if(isMd){if(wasNote)doc={...doc,text:require('./markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};doc=await require('./markdown-files.cjs').prepareMode(doc,file);}
   if(['.nm','.wm'].includes(ext))doc=await require('./markdown-files.cjs').canonicalAsync(doc);
   let bytes,revision,prepared,committed=false,failure;const saveWarnings=[];try{
-   const codec=require('./archive-codec.cjs');if(archive){await require('./nm-document.cjs').write(doc,file,{workRoot:require('./nm-document.cjs').defaultWorkRoot()});revision=(await require('./source-file-revision.cjs').sourceFileRevision(file)).sha256;if(notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}}else if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=Buffer.from(ext==='.md'?require('./markdown-files.cjs').fileText(doc):doc.text);revision=digest(bytes);}
+   const codec=require('./archive-codec.cjs');if(archive){await require('./nm-document.cjs').write(doc,file,{workRoot:require('./nm-document.cjs').defaultWorkRoot()});revision=(await require('./source-file-revision.cjs').sourceFileRevision(file)).sha256;if(notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}}else if(archive&&typeof codec.encodeFile==='function'){prepared=await require('./prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=isMd?require('./markdown-files.cjs').modeBytes(doc):Buffer.from(doc.text);revision=digest(bytes);}
    if(!archive&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
-   try{if(archive){}else if(prepared){const receipt=await require('./prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected,{afterCommit:ext==='.md'?()=>require('./markdown-files.cjs').writeMetadata(doc,file):undefined});committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
+   try{if(archive){}else if(prepared){const receipt=await require('./prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else if(isMd&&expected&&expected.sha256===revision&&expected.bytes===bytes.length){}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected);committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
    if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);if(stamp)require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
   }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('./archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;

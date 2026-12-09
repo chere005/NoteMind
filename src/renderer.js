@@ -46,7 +46,7 @@ let rememberedTabs='',tabSignature='',documentSignature='';
 function rememberTabs(){try{const next=JSON.stringify({paths:tabs.filter(t=>t.doc.path).map(t=>t.doc.path),active:doc.path});if(next!==rememberedTabs){localStorage.setItem('notemind.tabs',next);rememberedTabs=next;}}catch{}}
 
 function noteLabel(file){return file.split(/[\\/]/).pop().replace(/\.(nm|wm)$/i,'');}
-function updateTitle({assetsUnchanged=false}={}) { window.NoteMindDocumentSync?.retainMany(tabs.map(tab=>tab.doc.assets),{unchanged:assetsUnchanged}); NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets),{unchanged:assetsUnchanged}); rememberTabs(); const title = doc.path ? noteLabel(doc.path) : doc.title||'Untitled'; $('title').textContent = title + (dirty ? ' •' : ''); document.title = `${$('title').textContent} — NoteMind`; window.notemind.dirty(tabs.some(tab => tab.dirty),!activeTab.placeholder); const openFiles=JSON.stringify(tabs.filter(tab=>tab.doc.path&&!tab.placeholder).map(tab=>[tab.doc.path,!!tab.dirty]));if(openFiles!==updateTitle.openFiles){updateTitle.openFiles=openFiles;window.notemind.sync?.openFiles?.(JSON.parse(openFiles))?.catch?.(()=>{});} drawTabs(); const detail={path:doc.path,title,dirty,activeId:activeTab.id,noteId:activeTab.doc.id,drafts:tabs.filter(t=>!t.doc.path&&!t.placeholder).map(t=>({id:t.id,noteId:t.doc.id,title:t.doc.title||'Untitled',dirty:t.dirty}))},next=JSON.stringify(detail);if(next!==documentSignature){documentSignature=next;window.dispatchEvent(new CustomEvent('notemind-document',{detail}));} }
+function updateTitle({assetsUnchanged=false}={}) { window.NoteMindDocumentSync?.retainMany(tabs.map(tab=>tab.doc.assets),{unchanged:assetsUnchanged}); NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets),{unchanged:assetsUnchanged}); rememberTabs(); const title = doc.path ? noteLabel(doc.path) : doc.title||'Untitled'; $('title').textContent = title + (dirty ? ' •' : ''); document.title = `${$('title').textContent} — NoteMind`; window.notemind.dirty(tabs.some(tab => tab.dirty),!activeTab.placeholder);globalThis.applyMode?.(); const openFiles=JSON.stringify(tabs.filter(tab=>tab.doc.path&&!tab.placeholder).map(tab=>[tab.doc.path,!!tab.dirty]));if(openFiles!==updateTitle.openFiles){updateTitle.openFiles=openFiles;window.notemind.sync?.openFiles?.(JSON.parse(openFiles))?.catch?.(()=>{});} drawTabs(); const detail={path:doc.path,title,dirty,activeId:activeTab.id,noteId:activeTab.doc.id,drafts:tabs.filter(t=>!t.doc.path&&!t.placeholder).map(t=>({id:t.id,noteId:t.doc.id,title:t.doc.title||'Untitled',dirty:t.dirty}))},next=JSON.stringify(detail);if(next!==documentSignature){documentSignature=next;window.dispatchEvent(new CustomEvent('notemind-document',{detail}));} }
 
 function drawTabs() { const next=JSON.stringify([activeTab?.id,tabs.map(t=>[t.id,t.doc.path,t.doc.title,t.dirty])]);if(next===tabSignature)return;tabSignature=next;const container = $('documentTabs'),left=container.scrollLeft||0;container.replaceChildren(); for (const tab of tabs) { const wrap = document.createElement('div'); wrap.className = 'document-tab tab' + (tab === activeTab ? ' selected open' : ''); const button = document.createElement('button'); button.setAttribute('role','tab');button.tabIndex=tab===activeTab?0:-1; button.setAttribute('aria-selected',String(tab === activeTab)); button.title = tab.doc.path || 'Untitled'; button.textContent = (tab.doc.path ? noteLabel(tab.doc.path) : tab.doc.title||'Untitled') + (tab.dirty ? ' •' : ''); button.className='name';button.onclick = () => {activateTab(tab);(visual?rich:source).focus({preventScroll:true});};wrap.onauxclick=e=>{if(e.button===1){e.preventDefault();requestCloseTab(tab)}}; const close = document.createElement('button'); close.className = 'close-tab close';close.tabIndex=tab===activeTab?0:-1; close.title = 'Close '+(tab.doc.path?noteLabel(tab.doc.path):tab.doc.title||'Untitled')+(tab===activeTab?' ('+(/Mac/i.test(window.navigator?.userAgent||'')?'Cmd':'Ctrl')+'+W)':''); close.setAttribute('aria-label',`Close ${tab.doc.path?noteLabel(tab.doc.path):tab.doc.title||'Untitled'}${tab.dirty?' (unsaved changes)':''}`); close.innerHTML = '<svg class="wm-icon" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>';  close.onclick = () => requestCloseTab(tab); wrap.draggable=true;wrap.ondragstart=()=>{draggedTab=tab};wrap.ondragover=e=>e.preventDefault();wrap.ondrop=e=>{e.preventDefault();if(!draggedTab||draggedTab===tab)return;tabs.splice(tabs.indexOf(draggedTab),1);tabs.splice(tabs.indexOf(tab),0,draggedTab);draggedTab=null;updateTitle();};button.oncontextmenu=e=>{e.preventDefault();window.notemindMenu([{label:'Close Tab',run:()=>requestCloseTab(tab)},{label:'Close Other Tabs',run:async()=>{for(const t of [...tabs])if(t!==tab&&!await requestCloseTab(t))break;}},{label:'Move Left',run:()=>moveTab(tab,-1)},{label:'Move Right',run:()=>moveTab(tab,1)},...(tab.doc.path&&window.NoteMindSidebar?['-',...window.NoteMindSidebar.entryActions({path:tab.doc.path,name:tab.doc.path.split(/[\\/]/).pop(),type:'file'},false).filter(i=>i==='-'||i.label!=='Open')]:[])],e.clientX,e.clientY);};wrap.append(button,close); container.append(wrap); }container.scrollLeft=left;revealActiveTab();window.requestAnimationFrame?.(revealActiveTab); }
 function revealActiveTab(){const container=$('documentTabs'),selected=container.querySelector?.('.selected');if(!selected?.getBoundingClientRect)return;const item=selected.getBoundingClientRect(),view=container.getBoundingClientRect();if(item.left<view.left)container.scrollLeft-=view.left-item.left;else if(item.right>view.right)container.scrollLeft+=item.right-view.right;}
@@ -146,19 +146,27 @@ function escapeHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').r
 
 function assetUrl(name) { const data = doc.assets[name]; if (!data) return ''; const ext = name.split('.').pop().toLowerCase(); const mime = ({ svg:'image/svg+xml', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', gif:'image/gif', webp:'image/webp', bmp:'image/bmp', avif:'image/avif' })[ext]; return mime ? `data:${mime};base64,${data}` : ''; }
 
-function render(text,options={}) { NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));return NoteMindDocument.render(text,doc.assets,doc.meta,NoteMindImagePreviews.url,NoteMindImagePreviews.size,options); }
+// Markdown mode (docs/NM-FORMAT-v2.md §8.1): a standalone .md/.markdown is standard Markdown only and is saved without rewriting what was not edited.
+const markdownDoc=(value=doc)=>!!value?.path&&NoteMindDocument.markdownMode.isMarkdownPath(value.path);
+const MARKDOWN_BLOCKED=new Set(['fmtHighlight','fmtUnderline','newDrawing','attachFiles','attachments','scanPages','insertNoteLink','exportDrawing','paneToggle','cleanAssets','inputOff','cameraRefresh','penSettings','writingTools']);
+window.NoteMindMode={markdown:()=>markdownDoc(),of:markdownDoc};
+window.addEventListener('notemind-command',e=>{const id=String(e.detail);if(markdownDoc()&&(MARKDOWN_BLOCKED.has(id)||/^(pen|cameraAspect):/.test(id))){e.preventDefault();e.stopImmediatePropagation();$('status').textContent='Not available in a Markdown file. Use Convert to NoteMind Note for this.';}},true);
+function applyMode(){const on=!!globalThis.NoteMindMode?.markdown?.();if(on===applyMode.applied)return;applyMode.applied=on;document.body?.classList?.toggle('markdown-mode',on);window.notemind.documentMode?.(on);}
+function render(text,options={}) { NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));return NoteMindDocument.render(text,doc.assets,doc.meta,NoteMindImagePreviews.url,NoteMindImagePreviews.size,globalThis.NoteMindMode?.markdown?.()?{...options,markdownMode:true}:options); }
+function renderRich(){if(!globalThis.NoteMindMode?.markdown?.()){rich.__mdModel=null;return render(doc.text);}NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));const result=NoteMindDocument.markdownMode.render(doc.text,{assets:doc.assets,imageUrl:NoteMindImagePreviews.url,imageSize:NoteMindImagePreviews.size});rich.__mdModel=result.model;return result.html;}
 function visualAccess(){rich.contentEditable='true';$('toolbar').querySelectorAll('button').forEach(b=>b.disabled=false);return true;}
-function currentText(){return !visual?sourceBody():richChanged?NoteMindDocument.toMarkdown(rich.innerHTML):doc.text;}
+function currentText(){return !visual?sourceBody():richChanged?(globalThis.NoteMindMode?.markdown?.()&&rich.__mdModel?NoteMindDocument.markdownMode.serialize(rich,rich.__mdModel):NoteMindDocument.toMarkdown(rich.innerHTML)):doc.text;}
 // The Markdown source view shows the whole file text, front matter and {…} attributes included (FORMAT.md). doc.text stays the
 // body and doc.meta every value: reading the view parses it back, the Markdown winning, and the meta changes with the text.
 const SOURCE_KEYS=['tags','pinned','collapsed','quickReference','frontMatter','imageWidths','graphicsPanes','attachments'];let sourceShown=null;
-const sourceIdentity=()=>doc.path&&/\.md$/i.test(doc.path)?doc.id:undefined;
+const sourceIdentity=()=>doc.path&&/\.md$/i.test(doc.path)&&!globalThis.NoteMindMode?.markdown?.()?doc.id:undefined;
 function sourceSignature(meta,key){const value=meta?.[key];if(key!=='attachments')return JSON.stringify(value??null);const out={};for(const [name,info] of Object.entries(value||{}))out[name]=[info?.title,info?.reference];return JSON.stringify(out);}
 const sourceSignatures=meta=>Object.fromEntries(SOURCE_KEYS.map(key=>[key,sourceSignature(meta,key)]));
-function showSource(text=doc.text,{caret=null}={}){const codec=NoteMindDocument.metadata,options={id:sourceIdentity()};source.value=codec.sourceText(text,doc.meta,options);sourceShown={doc,value:source.value,text,signatures:sourceSignatures(doc.meta)};if(caret)source.setSelectionRange(codec.sourceOffset(text,doc.meta,options,caret[0]),codec.sourceOffset(text,doc.meta,options,caret[1]));}
-function sourceSelectionBody(){const codec=NoteMindDocument.metadata;return [codec.bodyOffset(source.value,source.selectionStart),codec.bodyOffset(source.value,source.selectionEnd)];}
+function showSource(text=doc.text,{caret=null}={}){if(globalThis.NoteMindMode?.markdown?.()){const view=NoteMindDocument.markdownMode.viewOf(text);source.value=view;sourceShown={doc,value:view,text,signatures:{}};if(caret)source.setSelectionRange(caret[0],caret[1]);return;}const codec=NoteMindDocument.metadata,options={id:sourceIdentity()};source.value=codec.sourceText(text,doc.meta,options);sourceShown={doc,value:source.value,text,signatures:sourceSignatures(doc.meta)};if(caret)source.setSelectionRange(codec.sourceOffset(text,doc.meta,options,caret[0]),codec.sourceOffset(text,doc.meta,options,caret[1]));}
+function sourceSelectionBody(){if(globalThis.NoteMindMode?.markdown?.())return [source.selectionStart,source.selectionEnd];const codec=NoteMindDocument.metadata;return [codec.bodyOffset(source.value,source.selectionStart),codec.bodyOffset(source.value,source.selectionEnd)];}
 function sourceBody(){
  const shown=sourceShown;if(!shown||shown.doc!==doc){showSource();return doc.text;}
+ if(globalThis.NoteMindMode?.markdown?.()){if(source.value===shown.value)return shown.text;const next=NoteMindDocument.markdownMode.fromView(shown.text,source.value);sourceShown={doc,value:source.value,text:next,signatures:{}};return next;}
  // Values changed elsewhere (Tags, folding, a resize, PDF ink) since the view was drawn win over the view's older copy.
  const external=SOURCE_KEYS.filter(key=>sourceSignature(doc.meta,key)!==shown.signatures[key]);
  if(source.value===shown.value){if(external.length)showSource(shown.text,{caret:sourceSelectionBody()});return shown.text;}
@@ -169,8 +177,8 @@ function sourceBody(){
  return next.text;
 }
 // Caret offsets between the source view and the body (insertions remember body offsets).
-function sourceToBody(offset){return visual?offset:NoteMindDocument.metadata.bodyOffset(source.value,offset);}
-function bodyToSource(offset){if(visual)return offset;const text=currentText();return NoteMindDocument.metadata.sourceOffset(text,doc.meta,{id:sourceIdentity()},offset);}
+function sourceToBody(offset){return visual||globalThis.NoteMindMode?.markdown?.()?offset:NoteMindDocument.metadata.bodyOffset(source.value,offset);}
+function bodyToSource(offset){if(visual||globalThis.NoteMindMode?.markdown?.())return offset;const text=currentText();return NoteMindDocument.metadata.sourceOffset(text,doc.meta,{id:sourceIdentity()},offset);}
 // The body was replaced at [start,end) by `length` characters (doc.text and doc.meta already updated): redraw, caret kept.
 function sourceReplaced(start,end,length){const shift=k=>k<=start?k:k>=end?k+length-(end-start):start+length,[a,b]=sourceSelectionBody();showSource(doc.text,{caret:[shift(a),shift(b)]});}
 function sourceCaret(tab=activeTab){const caret=sourceCarets.get(tab),owner=tab===activeTab?doc:tab?.doc;if(caret&&caret.document.deref()===owner&&caret.text===owner.text)return caret;sourceCarets.delete(tab);return null;}
@@ -178,7 +186,7 @@ function rememberSourceCaret(){if(activeTab)sourceCarets.set(activeTab,{document
 function refreshEditor({contentChanged=true}={}){
  // The inactive view is disposable; currentText() and doc.text own the text.
  const caret=sourceCaret(),sourceWasHidden=source.hidden;if(rich.hidden!==!visual)rich.hidden=!visual;if(source.hidden!==visual)source.hidden=visual;
- if(visual){if(source.textLength!==0)source.value='';if(contentChanged)rich.innerHTML=render(doc.text);}
+ if(visual){if(source.textLength!==0)source.value='';if(contentChanged){rich.innerHTML=typeof renderRich==="function"?renderRich():render(doc.text);const model=rich.__mdModel;if(model)(window.requestIdleCallback||setTimeout)(()=>{if(rich.__mdModel===model&&!richChanged)NoteMindDocument.markdownMode.baseline(rich,model);});}}
  else{if(rich.firstChild)rich.innerHTML='';if(contentChanged){showSource();if(sourceWasHidden&&caret)source.setSelectionRange(caret.start,caret.end,caret.direction);}}
  richChanged=false;if(contentChanged)window.NoteMindFooter?.update();
 }
@@ -280,7 +288,7 @@ $('closeOutput').onclick = () => $('output').hidden = true; $('paneToggle').oncl
 
 window.addEventListener('tablet-insert', e => {try{const {insertion,name,data,sheet,sidecar,sidecarChunks,inkOnly,docked,displayWidth}=e.detail,args=[name,data,sheet,sidecar,sidecarChunks];if(inkOnly===true||typeof docked==='boolean'||displayWidth!==undefined)args.push(null,inkOnly===true,docked,displayWidth);const ok=insertion?window.NoteMindNotes.insertAssetFor(insertion,...args):insertAsset(...args);if(ok===false)e.preventDefault();}catch(error){e.preventDefault();alert(error.message);}});
 
-window.addEventListener('notemind-open-path', e => action(async () => { const found = tabs.find(tab => tab.doc.path && notePathKey(tab.doc.path) === notePathKey(e.detail)); if (found) activateTab(found); else { const next = await window.notemind.openPath(e.detail); if (next?.workspace) await window.notemind.workspaceWindow(next.workspace); else { await addTab(next); window.notemind.remember?.(String(e.detail)).catch(() => {}); } } }));
+window.addEventListener('notemind-open-path', e => action(async () => { const found = tabs.find(tab => tab.doc.path && notePathKey(tab.doc.path) === notePathKey(e.detail)); if (found) activateTab(found); else { const next = await window.notemind.openPath(e.detail); if (next?.workspace) await window.notemind.workspaceWindow(next.workspace); else { await addTab(next); window.notemind.remember?.(String(e.detail)).catch(() => {}); offerConversion(next); } } }));
 
 const startupOpenRequests=[];
 const openRequestedFile=file=>window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:file}));
@@ -311,7 +319,7 @@ window.addEventListener('DOMContentLoaded',()=>window.NoteMindNotes.startup(star
 
 
 
-window.addEventListener('notemind-command',e=>{const id=e.detail;if(id==='closeTab')requestCloseTab(activeTab);if(id==='importMarkdown')action(async()=>{const next=await window.notemind.open();if(next){next.path=null;await addTab(next);markDirty();}});if(id==='pythonSetup')action(async()=>{const file=await window.notemind.pythonSelect();if(file)$('status').textContent='Python: '+file;});});
+window.addEventListener('notemind-command',e=>{const id=e.detail;if(id==='closeTab')requestCloseTab(activeTab);if(id==='importMarkdown')action(async()=>{const next=await window.notemind.open();if(next){if(next.path&&NoteMindDocument.markdownMode.isMarkdownPath(next.path)){const parsed=NoteMindDocument.metadata.parse(next.text,{assetNames:Object.keys(next.assets||{})});next.text=parsed.text;next.meta={...next.meta,...parsed.meta};}next.path=null;await addTab(next);markDirty();}});if(id==='pythonSetup')action(async()=>{const file=await window.notemind.pythonSelect();if(file)$('status').textContent='Python: '+file;});});
 
 document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229||!(e.ctrlKey||e.metaKey))return;if(e.key==='Tab'){e.preventDefault();activateTab(tabs[(tabs.indexOf(activeTab)+(e.shiftKey?tabs.length-1:1))%tabs.length]);}if(e.shiftKey&&e.key.toLowerCase()==='t'&&closedTabs.length){e.preventDefault();window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:closedTabs.pop()}));}});
 
@@ -330,6 +338,7 @@ rich.addEventListener('contextmenu',event=>{
    {label:`Actions for ${selection.length} selected pictures`});
   return;
  }
+ if(globalThis.NoteMindMode?.markdown?.()){window.notemindMenu([{label:'Read Text',run:()=>readDocumentImage(img)},{label:'Copy Image',run:()=>copyDocumentImage(img)}],x,y);return;}
  const items=[
   {label:'Resize, Rotate or Crop…',run:()=>picture.edit(img)},
   {label:'Display Size…',run:()=>picture.editSize(img)},
@@ -377,3 +386,20 @@ window.addEventListener('notemind-command',e=>{if(e.detail!=='newDrawing')return
  const target=window.NoteMindNotes?.captureInsertion?.(),inserted=target?window.NoteMindNotes.insertAssetFor(target,name,data,sheet):insertAsset(name,data,sheet);if(!inserted)return;
  await new Promise(r=>requestAnimationFrame(()=>r()));const img=[...rich.querySelectorAll('img[data-asset]')].find(n=>n.dataset.asset===name);if(img)await editGraphics(img);
 });});
+
+// Convert to NoteMind note (docs/NM-FORMAT-v2.md §8.1 rule 6): the .md and its folder stay as they are; the new .nm opens.
+async function convertToNote(tab=activeTab){
+ if(!markdownDoc(tab.doc))return false;
+ if(tab.dirty&&!await window.NoteMindNotes.saveTab(tab,false))return false;
+ const file=await window.notemind.convertMarkdownToNote(tab.doc.path);if(!file)return false;
+ window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:file}));return true;
+}
+window.addEventListener('notemind-command',e=>{if(e.detail==='convertToNote')action(()=>convertToNote());});
+// An older NoteMind's <name>.assets/notemind.json beside a .md: offered once per file, never read as metadata.
+function offerConversion(next){
+ const file=next?.path;if(!file||!markdownDoc(next))return;
+ let offered;try{offered=new Set(JSON.parse(localStorage.getItem('notemind.convertOffered')||'[]'));}catch{offered=new Set();}
+ const key=notePathKey(file);if(offered.has(key))return;
+ window.notemind.markdownCompanion?.(file).then(found=>{if(!found)return;offered.add(key);try{localStorage.setItem('notemind.convertOffered',JSON.stringify([...offered].slice(-500)));}catch{}
+  if(confirm('This Markdown file has drawings or settings saved by an older NoteMind. They are not shown or edited in a Markdown file.\n\nConvert it to a NoteMind note? The Markdown file and its folder stay as they are.')){const tab=tabs.find(t=>t.doc.path&&notePathKey(t.doc.path)===key);if(tab)action(()=>convertToNote(tab));}}).catch(()=>{});
+}

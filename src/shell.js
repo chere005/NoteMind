@@ -370,7 +370,7 @@
 
     ];
 
-    if(!directory&&/\.(nm|wm|md|txt|py)$/i.test(item.path))items.push(
+    if(!directory&&/\.(nm|wm|md|markdown|txt|py)$/i.test(item.path))items.push(
       {label:'Tags',submenu:window.NoteMindLibrary?.tagItems({...item,path:physicalNotePath(item.path)})||[]},
       {label:'Notepad Details…',run:()=>window.NoteMindLibrary.info({path:item.path})}
     );

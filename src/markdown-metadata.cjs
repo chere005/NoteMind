@@ -454,4 +454,4 @@ const sameMeta=(a,b)=>JSON.stringify(sorted(a??{}))===JSON.stringify(sorted(b??{
 const body=source=>parse(source).text;
 // Asset paths the Markdown itself references through metadata (drawing strokes, PDF ink pages).
 function referencedAssets(meta){const out=new Set();for(const info of Object.values(meta?.attachments||{}))for(const page of Object.values(info?.reference?.pages||{}))if(typeof page?.asset==='string')out.add(page.asset);return [...out];}
-module.exports={parse,serialize,additions,merge,read,withDefaults,body,referencedAssets,sourceText,fromSource,bodyOffset,sourceOffset,sameMeta,current,normalizeTags,escapeLabel,USER_KEYS,ID_KEY,MARKER,imageWidth};
+module.exports={frontMatterBlock,parse,serialize,additions,merge,read,withDefaults,body,referencedAssets,sourceText,fromSource,bodyOffset,sourceOffset,sameMeta,current,normalizeTags,escapeLabel,USER_KEYS,ID_KEY,MARKER,imageWidth};
