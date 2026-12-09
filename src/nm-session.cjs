@@ -287,7 +287,7 @@ class Session{
 }
 
 class NmSessions{
- constructor({workRoot=nmdoc.defaultWorkRoot(),packMinutes=()=>5,debounceMs=DEBOUNCE_MS,setTimer=setTimeout,clearTimer=clearTimeout,now=()=>new Date(),packImpl=pack.pack,hooks={},resolveConflict=null,onReport=null,tempDirectory=os.tmpdir()}={}){
+ constructor({workRoot=nmdoc.defaultWorkRoot(),packMinutes=()=>5,debounceMs=DEBOUNCE_MS,setTimer=setTimeout,clearTimer=clearTimeout,now=()=>new Date(),packImpl=require('./nm-pack-host.cjs').packInWorker,hooks={},resolveConflict=null,onReport=null,tempDirectory=os.tmpdir()}={}){
   Object.assign(this,{workRoot,packMinutes,debounceMs,setTimer,clearTimer,now,packImpl,hooks,resolveConflict,onReport,tempDirectory});
   this.sessions=new Map();this.opening=new Map();this.ids=new Map();
  }
