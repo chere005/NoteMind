@@ -37,7 +37,7 @@ function rewrite(md,text,mapping,remove=false){
   }
   for(const range of ranges){const first=anchors.find(a=>range.start>=a.start&&range.start<a.end),last=anchors.find(a=>range.end>a.start&&range.end<=a.end);if(!first||!last)continue;const start=starts[first.line]+first.indices[range.start-first.start],end=starts[last.line]+last.indices[range.end-last.start-1]+1;if(Number.isFinite(start)&&Number.isFinite(end))changes.push({...range,start,end});}
  }
- const unique=new Map(changes.map(range=>[range.start+':'+range.end,range]));let spans=[...unique.values()];if(remove){const merged=[];for(const range of spans.sort((a,b)=>a.start-b.start)){const previous=merged.at(-1);if(previous&&range.start<=previous.end)previous.end=Math.max(previous.end,range.end);else merged.push({...range});}spans=merged;}for(const {start,end,target}of spans.sort((a,b)=>b.start-a.start))text=text.slice(0,originalOffset(start))+target+text.slice(originalOffset(end));return text;
+ const unique=new Map(changes.map(range=>[range.start+':'+range.end,range]));let spans=[...unique.values()];if(remove){const merged=[];for(const range of spans.sort((a,b)=>a.start-b.start)){const previous=merged.at(-1);if(previous&&range.start<=previous.end)previous.end=Math.max(previous.end,range.end);else merged.push({...range});}spans=merged;}for(const {start,end,target}of spans.sort((a,b)=>b.start-a.start)){const from=originalOffset(start),to=originalOffset(end);text=text.slice(0,from)+(typeof target==='function'?target(text.slice(from,to)):target)+text.slice(to);}return text;
 }
 rewrite.remove=(md,text,name)=>rewrite(md,text,{[name]:''},true);
 return rewrite;

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const format = require('../src/notepad-format.cjs');
+const {decodeAny} = require('./nm-test-helpers.cjs');
 
 const root = path.resolve('test-results', 'paper-batch-' + Date.now());
 const data = path.join(root, 'data');
@@ -10,7 +11,6 @@ fs.mkdirSync(data, {recursive: true});
 process.env.NOTEMIND_DATA = data;
 process.env.NOTEMIND_HOME = data;
 delete process.env.NOTEMIND_UPDATE_API;
-delete process.env.NOTEMIND_ICLOUD_DIR;
 delete process.env.NOTEMIND_PAD_OWNER;
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
@@ -218,7 +218,7 @@ app.once('browser-window-created', (_, window) => {
       return sample && hasPaper(sample.paper) && matches(sample.marker, markers[index]) && condition(sample) && sample;
     });
     const save = () => js(() => window.NoteMindNotes.saveActive());
-    const archive = () => format.decode(fs.readFileSync(file));
+    const archive = () => decodeAny(fs.readFileSync(file));   // version 1 or 2: saving converts a version 1 file
     const reload = () => js(file => window.NoteMindNotes.reloadFromDisk(activeTab, file), file);
 
     try {
@@ -386,7 +386,7 @@ app.once('browser-window-created', (_, window) => {
       check(next[0] !== next[1] && matches(after, nextPlacement) && await js(() => currentText()) === nextText,
         'Apply replaces both selected scans in place and leaves their shared reference untouched');
       check(await save(), 'the adjusted batch saves to the existing Notepad');
-      const saved = archive();
+      const saved = (await archive());
       check(saved.text === nextText && saved.assets[red.asset] === assets[red.asset] &&
         next.every((asset, index) => saved.assets[asset] && saved.meta.imageWidths[asset] === pages[index].width && saved.meta.graphicsPanes[asset]?.docked),
         'the saved archive preserves both widths and docked metadata plus the exact bytes of the shared original');
@@ -407,8 +407,9 @@ app.once('browser-window-created', (_, window) => {
         window.dispatchEvent(new CustomEvent('notemind-command', {detail: 'undoText'}));
       });
       await until('one Undo to restore both original scans', async () => matches(await state(), before));
-      check(await save() && archive().text === note && next.every(asset => !archive().assets[asset]) &&
-        Object.entries(assets).every(([asset, png]) => archive().assets[asset] === png),
+      const undone = await save() && await archive();
+      check(undone && undone.text === note && next.every(asset => !undone.assets[asset]) &&
+        Object.entries(assets).every(([asset, png]) => undone.assets[asset] === png),
         'one Undo restores both source scans and removes both generated images from the saved archive');
       check(await reload() && matches(await state(), before), 'the restored Notepad reopens with all three pictures at their original sizes');
       report.ok = true;

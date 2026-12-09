@@ -91,7 +91,70 @@ async function prepare(doc,file,{metadata=true}={}){const assets={},dir=path.dir
  if(metadata)await writeMetadata(next,file);
  return next;
 }
-const markdown=file=>path.extname(file).toLowerCase()==='.md';
+// ---------- Markdown mode (docs/NM-FORMAT-v2.md §8.1) ----------
+// A standalone .md/.markdown is plain Markdown: the text is the document, byte for byte (byte order mark and line endings included);
+// no metadata is lifted out of it and nothing but the file and the pictures the person inserts is ever written.
+const markdown=file=>/\.(md|markdown)$/i.test(file);
+const imageUrls=text=>{const urls=new Set();for(const token of md.parse(text,{markdownMode:true}))for(const child of token.children||[])if(child.type==='image')urls.add(child.attrGet('src'));return [...urls];};
+const imageName=name=>/\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(name);
+async function readMode(file,text){
+ const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0;
+ for(const url of imageUrls(text)){
+  if(typeof url!=='string'||/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(url))continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
+  if(!imageName(decoded))continue;
+  try{
+   const requested=path.resolve(base,decoded),admitted=await require('./archive-version-source.cjs').linkedAssetPath(requested,{root:base});if(!admitted)continue;
+   const name='assets/linked'+path.extname(decoded).toLowerCase().replace(/[^.a-z0-9]/g,'');
+   if(admitted.bytes>ENTRY_BYTES||total+admitted.bytes>TOTAL_BYTES)continue;
+   if(scoped){const asset=await codec.importRawAssetFile(requested,{name,root:base});if(total+asset.bytes>TOTAL_BYTES)throw Error('This Notepad is too large. Use fewer or smaller images.');Object.defineProperty(assets,url,{value:asset,enumerable:true,writable:true,configurable:true});total+=asset.bytes;}
+   else{const bytes=await require('./read-limited.cjs').readLimited(admitted.file,ENTRY_BYTES,'Linked attachment is too large.');validateEntry(name,bytes);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;}
+  }catch(error){if(scoped&&(!error.code||!['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code)))throw error;}
+ }
+ return {path:file,text,assets,mode:'markdown'};
+}
+const modeStem=file=>path.basename(file,path.extname(file));
+const modeFolder=file=>modeStem(file)+'.assets';
+// Does a version 1 companion (<name>.assets/notemind.json) sit beside the file? It is never read as metadata (§8.1 rule 5).
+async function legacyCompanion(file){
+ for(const folder of [modeFolder(file),sidecarFolder(file),legacyFolder(file)])try{if((await fs.stat(path.join(path.dirname(file),folder,'notemind.json'))).isFile())return true;}catch{}
+ return false;
+}
+const dataBytes=data=>typeof data==='string'?Buffer.from(data,'base64'):null;
+// Pictures the person inserted since the file was read (names that are not an existing identical file next to the .md) become ordinary
+// files in <name>.assets/ and their links are rewritten; everything else in the text is left exactly as it is.
+async function prepareMode(doc,file){
+ const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},fresh=[];
+ for(const [name,data] of Object.entries(doc.assets||{})){
+  if(name.endsWith('.json')||!imageName(name))continue;
+  let existing=false;
+  if(!/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(name)){let decoded=name;try{decoded=decodeURIComponent(name);}catch{}
+   try{const target=path.resolve(dir,decoded);if(path.relative(dir,target).startsWith('..')===false){const bytes=dataBytes(data);if(bytes?(await fs.readFile(target)).equals(bytes):await matchesAsset(target,data).then(()=>true,()=>false))existing=true;}}catch{}}
+  if(existing){assets[name]=data;continue;}
+  fresh.push(name);
+ }
+ let text=doc.text;
+ if(fresh.length){
+  await fs.mkdir(path.join(dir,folder),{recursive:true});
+  for(const name of fresh){
+   const data=doc.assets[name],hash=await assetHashAsync({[name]:data},name),target=folder+'/'+path.basename(name,path.extname(name)).replace(/[^\p{L}\p{N}_.-]/gu,'-').slice(0,40)+'-'+hash.slice(0,10)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'');
+   await writeAsset(path.join(dir,target),data);mapping[name]=encodeURI(target);assets[target]=data;
+  }
+  text=rewriteAll(text,mapping);
+ }
+ return {...doc,text,assets,mode:'markdown'};
+}
+const modeBytes=doc=>Buffer.from(doc.text,'utf8');
+// Convert to NoteMind note (§8.1 rule 6): the legacy reader supplies a version 1 companion's metadata and ink; the version 2 writer
+// does the rest. The .md and its folder are not touched.
+async function noteFromMarkdown(file){
+ const {readLimited}=require('./read-limited.cjs'),bytes=await readLimited(file,200*1024*1024,'The Markdown file is too large.'),doc=await read(file,bytes.toString('utf8')),meta=doc.meta||{},keep=new Set([...Object.keys(meta.attachments||{}),...Object.values(meta.attachments||{}).map(i=>i?.thumbnail).filter(Boolean)]);
+ // Local links to other files stay as written; only pictures, drawings, ink and what a version 1 companion folder holds are carried.
+ const folders=[modeFolder(file),sidecarFolder(file),legacyFolder(file)].map(folder=>folder+'/'),inside=name=>{let decoded=name;try{decoded=decodeURIComponent(name);}catch{}return folders.some(folder=>decoded.startsWith(folder));};
+ for(const name of Object.keys(doc.assets))if(!imageName(name)&&!name.endsWith('.json')&&!inside(name)&&!keep.has(name)){delete doc.assets[name];if(meta.attachments)delete meta.attachments[name];}
+ else if(!imageName(name)&&!name.endsWith('.json')&&!inside(name)&&keep.has(name)&&!meta.attachments?.[name]?.reference){delete doc.assets[name];delete meta.attachments[name];}
+ return canonicalAsync(doc);
+}
+
 async function scopedAssets(run){
  const codec=require('./archive-codec.cjs');if(codec.hasRawAssetScope())return run();
  const owner=crypto.randomUUID(),lease=await codec.preflightRawAssets([],{owner});let failed=false;
@@ -99,9 +162,9 @@ async function scopedAssets(run){
  finally{try{await lease.release();await codec.releaseRawAssets(owner);}catch(error){if(!failed&&!['ARCHIVE_RAW_LEASE_LOST','ARCHIVE_RAW_ASSET_MISSING'].includes(error.code))throw error;}}
 }
 async function absent(file){if(await readExisting(file)!==null)throw Object.assign(Error('An item already exists at '+file),{code:'EEXIST'});}
-async function writeDocument(doc,target){await absent(target);const prepared=await prepare(doc,target,{metadata:false});await replaceIfUnchanged(target,Buffer.from(fileText(prepared)),null,{afterCommit:()=>writeMetadata(prepared,target)});return prepared;}
 async function copyInScope(source,target,{duplicate=false,move=false}={}){
  if(duplicate&&/\.(nm|wm)$/i.test(source)&&/\.(nm|wm)$/i.test(target)){
+  if(await require('./nm-document.cjs').kind(source)==='v2'){await replaceIfUnchanged(target,await require('./nm-document.cjs').duplicateBytes(source,{id:crypto.randomUUID()}),null);return;}   // docs/NM-FORMAT-v2.md
   const bytes=await require('./read-limited.cjs').readLimited(source,200*1024*1024,'The Notepad is too large to duplicate.'),input=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength?bytes:Uint8Array.from(bytes),duplicated=await require('./archive-codec.cjs').duplicateArchiveOwned(input,{id:crypto.randomUUID()});
   await replaceIfUnchanged(target,duplicated,null);
   return;
@@ -110,16 +173,20 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   if(move){await absent(target);await fs.rename(source,target);}else await fs.cp(source,target,{recursive:true,force:false,errorOnExist:true});return;
  }
  return withFileLock(source,async()=>{
-  const sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await fs.readFile(source),doc=await read(source,bytes.toString('utf8'));
+  const sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await fs.readFile(source);
   const sameSource=stat=>stat.dev===sourceIdentity.dev&&stat.ino===sourceIdentity.ino&&stat.size===sourceIdentity.size&&stat.mtimeNs===sourceIdentity.mtimeNs&&stat.ctimeNs===sourceIdentity.ctimeNs;
   const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await fs.readFile(source))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
-  // A copy gets its own identity; a plain Markdown file with none stays plain (no front matter added).
-  if(duplicate&&doc.id)doc.id=crypto.randomUUID();
-  await absent(target);const prepared=await prepare(doc,target,{metadata:false});let publication;
+  // Markdown mode: the bytes move as they are. A <name>.assets folder beside the file follows it, and only the links into it are repointed.
+  await absent(target);let publication,out=bytes,companion=null;
+  {const from=path.join(path.dirname(source),modeFolder(source)),to=path.join(path.dirname(target),modeFolder(target));
+   if(from!==to&&await fs.stat(from).then(x=>x.isDirectory(),()=>false)&&await fs.stat(to).then(()=>false,()=>true)){
+    const text=bytes.toString('utf8'),mapping={};for(const url of references(text)){let decoded=url;try{decoded=decodeURIComponent(url);}catch{}if(decoded.startsWith(modeFolder(source)+'/'))mapping[url]=encodeURI(modeFolder(target)+decoded.slice(modeFolder(source).length));}
+    out=Buffer.from(Object.keys(mapping).length?rewriteAll(text,mapping):text);companion={from,to};}}
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&stat.ino===publication.ino&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('./source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   await checkSource();
-  await replaceIfUnchanged(target,Buffer.from(fileText(prepared)),null,{afterCommit:async receipt=>{publication=receipt;if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');await writeMetadata(prepared,target);}});
-  if(move){try{await checkSource();if(!await targetOwned())throw Error('The move destination changed outside NoteMind. Both files remain in place.');await checkSource();await fs.unlink(source);}catch(error){try{if(await targetOwned())await fs.unlink(target);}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}}
+  if(companion)await fs.cp(companion.from,companion.to,{recursive:true,force:false,errorOnExist:true});
+  await replaceIfUnchanged(target,out,null,{afterCommit:async receipt=>{publication=receipt;if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');}});
+  if(move){try{await checkSource();if(!await targetOwned())throw Error('The move destination changed outside NoteMind. Both files remain in place.');await checkSource();await fs.unlink(source);if(companion)await fs.rm(companion.from,{recursive:true,force:true});}catch(error){try{if(await targetOwned())await fs.unlink(target);}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}}
  });
 }
 // A raw copy remains compatible with old snapshots; the adjacent Notepad preserves editable assets.
@@ -128,7 +195,6 @@ async function captureInScope(source,saved){
   if(stat.isFile())await fs.copyFile(source,saved,require('node:fs').constants.COPYFILE_EXCL);else await fs.cp(source,saved,{recursive:true,force:false,errorOnExist:true});
   if(!stat.isFile())return;
   try{
-   if(markdown(source)){const bytes=await require('./read-limited.cjs').readLimited(saved,50*1024*1024,'The Markdown file is too large.'),doc=await read(source,bytes.toString('utf8'));await fs.mkdir(saved+'.notemind');await fs.writeFile(path.join(saved+'.notemind','document.nm'),await require('./archive-codec.cjs').encode(await canonicalAsync(doc)),{flag:'wx'});if(!doc.id)await fs.writeFile(path.join(saved+'.notemind','plain'),'',{flag:'wx'});}
    const revision=require('./source-file-revision.cjs').sourceFileRevision,options={maxBytes:Number.MAX_SAFE_INTEGER},copied=await revision(saved,options),current=await revision(source,options);
    if(!copied||!current||copied.bytes!==current.bytes||copied.sha256!==current.sha256)throw Error('The file changed while its recovery copy was being made. Try again.');
   }
@@ -136,15 +202,10 @@ async function captureInScope(source,saved){
  };
  return stat.isFile()?withFileLock(source,run):run();
 }
-async function restoreInScope(saved,target){
- let bytes;try{bytes=await require('./read-limited.cjs').readLimited(path.join(saved+'.notemind','document.nm'),200*1024*1024,'The recovery Notepad is too large.');}catch(error){if(error.code!=='ENOENT')throw error;}
- if(bytes&&markdown(target)){const input=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength?bytes:Uint8Array.from(bytes),doc=await require('./archive-codec.cjs').decodeOwned(input,{files:false});
-  // The recovery archive always carries an id; a Markdown file that had none comes back without front matter.
-  if(await fs.access(path.join(saved+'.notemind','plain')).then(()=>true,()=>false))delete doc.id;await writeDocument(doc,target);return;}
- await fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true});
-}
+// The raw copy taken by capture holds the exact bytes (old snapshots also carry a .notemind archive, which is no longer used).
+async function restoreInScope(saved,target){await fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true});}
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target)=>scopedAssets(()=>restoreInScope(saved,target));
-module.exports={read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,restore};
+module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,restore};
 module.exports.legacyFolder=legacyFolder;
 module.exports.remapMeta=remapMeta;
 module.exports.remapAttributes=remapAttributes;

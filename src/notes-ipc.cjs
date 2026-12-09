@@ -55,7 +55,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
      for(const entry of await fs.readdir(p,{withFileTypes:true}))if(!entry.name.startsWith('.'))pending.push(path.join(p,entry.name));
      continue;
     }
-    if(!/\.(nm|wm|md|txt|py)$/i.test(p)||stat.size>200*1024*1024)continue;
+    if(!/\.(nm|wm|md|markdown|txt|py)$/i.test(p)||stat.size>200*1024*1024)continue;
     seen++;
     try{
      const actual=await fs.realpath(p),key=keyPath(actual);

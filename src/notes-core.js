@@ -10,7 +10,7 @@
  function adoptDraft(tab,saved,{release=true}={}){try{for(const key of ['id','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];}finally{if(release)window.NoteMindDocumentSync?.releaseDocument?.(saved);}}
  function adoptCommitted(tab,error){const receipt=error?.committed;if(!receipt)return false;for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(receipt,key))tab.doc[key]=receipt[key];tab.dirty=true;if(tab===activeTab)dirty=true;tab.draftStamp=null;tab.saveError=error.message;updateTitle();return true}
  function snapshot(tab){if(tab===activeTab)rememberCurrent();return {...tab.doc,assets:window.NoteMindDocumentSync?.copyAssets(tab.doc.assets)||{...tab.doc.assets},meta:structuredClone(tab.doc.meta||{}),dirty:tab.dirty,visual:tab.visual};}
- async function reloadFromDisk(tab,file,{origin='disk'}={}){
+ async function reloadFromDisk(tab,file,{}={}){
   if(!tab||!tabs.includes(tab)||!tab.doc.path||notePathKey(tab.doc.path)!==notePathKey(file))return false;
   const document=tab.doc,edit=tab.editVersion||0;
   await serial(async()=>{if(tabs.includes(tab)&&tab.doc===document)await persist(tab,false,{requireDurable:true});});
@@ -28,7 +28,7 @@
    tab.hadImageAssets=Object.keys(tab.doc.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name));
    window.NoteMindHistory?.reset?.(tab);
    if(tab===activeTab){doc=tab.doc;dirty=false;refreshEditor();decorate();}
-   updateTitle();$('status').textContent=origin==='icloud'?'Updated from iCloud Drive':'Reloaded newer file from disk';
+   updateTitle();$('status').textContent='Reloaded newer file from disk';
    return true;
   }finally{window.NoteMindDocumentSync?.releaseDocument?.(clean);window.NoteMindDocumentSync?.releaseDocument?.(next);}
  }
@@ -40,7 +40,7 @@
  const draftCurrent=tab=>withDurable(tab,captureDurable(tab),value=>api.draft(value));
  function captureInsertion(){ensureActiveTab();const tab=activeTab;rememberCurrent();window.NoteMindHistory?.initialize(tab);let range=null;if(visual)try{const selected=getSelection();range=selected?.rangeCount&&rich.contains(selected.anchorNode)?selected.getRangeAt(0).cloneRange():carets.get(tab.id)?.cloneRange();}catch{}return {tab,text:tab.doc.text,start:visual?null:sourceToBody(source.selectionStart),end:visual?null:sourceToBody(source.selectionEnd),range};}
  function createImportTarget(value){if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.then==='function'||value.__notemindAssetTokens?.transfer||value.preview||value.workspace||value.path!=null||value.id!=null||value.recoveryId!=null||value.revision!=null||typeof value.text!=='string'||!value.assets||typeof value.assets!=='object'||Array.isArray(value.assets))throw Error('PDF import requires a new in-memory Notepad.');importTargetDepth++;try{addTab(value);return captureInsertion();}finally{importTargetDepth--;}}
- function insertionTab(target){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');if(tab.doc.path&&!/\.(nm|wm|md)$/i.test(tab.doc.path))throw Error('Save the original Notepad as a .nm or .md file before inserting graphics or attachments.');return tab;}
+ function insertionTab(target){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');if(tab.doc.path&&!/\.(nm|wm|md|markdown)$/i.test(tab.doc.path))throw Error('Save the original Notepad as a .nm or .md file before inserting graphics or attachments.');return tab;}
  function insertionState(target){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');return {tab,document:tab.doc,revision:tab.editVersion||0,text:tab===activeTab?currentText():tab.doc.text,assets:tab.doc.assets,meta:tab.doc.meta,visual:tab===activeTab?visual:tab.visual};}
  function restoreInsertion(target){const same=currentText()===target.text;if(visual){let range;if(same&&target.range&&rich.contains(target.range.startContainer))range=target.range.cloneRange();else{range=document.createRange();range.selectNodeContents(rich);range.collapse(false);}const reference=range.collapsed?(range.startContainer.nodeType===1?range.startContainer.closest?.('.notemind-footnote-ref'):range.startContainer.parentElement?.closest?.('.notemind-footnote-ref')):null;if(reference&&rich.contains(reference)){range.setStartAfter(reference);range.collapse(true);}carets.set(target.tab.id,range.cloneRange());return range;}const start=same&&target.start!==null?bodyToSource(target.start):source.value.length,end=same&&target.end!==null?bodyToSource(target.end):start;source.setSelectionRange(start,end);return null;}
  function insertTextFor(target,text,{focus=true}={}){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');if(tab===activeTab){const range=restoreInsertion(target),inserted=insertText(text,{focus,range});target.text=currentText();target.start=target.end=!visual?sourceToBody(source.selectionEnd):null;if(visual)target.range=inserted?.range?.cloneRange()||carets.get(tab.id)?.cloneRange()||null;else target.range=null;}
@@ -101,7 +101,7 @@
    if(startupRun&&!ready)await startupRun;
    for(;;){const generation=job.generation,reopened=job.reopened&&tabs.includes(tab),latest=reopened?captureDurable(tab):{...(job.saved||job.captured),dirty:tab.dirty};if(!reopened)window.NoteMindPDFReferences?.copyCapture(job.saved||job.captured,latest);for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(tab.doc,key))latest[key]=tab.doc[key];
     const held=pinDurable(latest);try{const preparedEdit=tab.editVersion||0,prepared=await prepareDurable(tab,held);if(generation!==job.generation)continue;if(!reopened||preparedEdit===(tab.editVersion||0)){tab.doc={...prepared};if(reopened&&tab===activeTab)doc=tab.doc;}const saved=assertDraftDurable(await api.draft(prepared));adoptDraft(tab,saved);if(generation!==job.generation)continue;job.persisted=true;
-    await session();if(generation===job.generation){if(!tabs.includes(tab))closedDrafts.set(tab,{document:tab.doc,stamp:closeStamp(tab)});return saved;}job.persisted=false;}finally{window.NoteMindDocumentSync?.releaseDocument?.(held);}
+    await session();if(generation===job.generation){if(!tabs.includes(tab)){closedDrafts.set(tab,{document:tab.doc,stamp:closeStamp(tab)});if(tab.doc.path&&/[.](nm|wm)$/i.test(tab.doc.path))void Promise.resolve(window.notemind.documentClosed?.(tab.doc.path)).catch(error=>{$('status').textContent='Could not finish saving '+tab.doc.path+': '+error.message;});}return saved;}job.persisted=false;}finally{window.NoteMindDocumentSync?.releaseDocument?.(held);}
    }
   }catch(error){tab.saveError=error.message;job.onFailure?.(error);throw error;}finally{closingDrafts.delete(tab);window.NoteMindDocumentSync?.releaseDocument?.(job.captured);window.NoteMindDocumentSync?.releaseDocument?.(job.saved);}});
   return job.promise;

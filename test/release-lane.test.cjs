@@ -103,21 +103,21 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
   fs.writeFileSync(path.join(installDestination, 'old'), 'old');
   fs.mkdirSync(path.join(root, 'docs'));
   if (baseline) fs.writeFileSync(path.join(root, 'docs', 'public-scan-baseline.json'), JSON.stringify(baseline));
-  const env = {NOTEMIND_PUBLIC_SCAN: __filename, NOTEMIND_MINDSUITE_RELEASE: __filename, NOTEMIND_HEAVY_LOCK_SCRIPT: __filename, NOTEMIND_CODESIGN_IDENTITY: 'Developer ID Application: Example Dev (TEAMID0000)', ...extraEnv};
+  const env = {NOTEMIND_PUBLIC_SCAN: __filename, NOTEMIND_HEAVY_LOCK_SCRIPT: __filename, NOTEMIND_CODESIGN_IDENTITY: 'Developer ID Application: Example Dev (TEAMID0000)', ...extraEnv};
   const run = (extra = {}) => release({root, sh, spawn, packageRelease, env, log: message => logs.push(message), options: {installDestination, ...options, ...extra}, platform: 'darwin', arch: 'arm64', now: () => state.clock, sleep: async ms => { state.clock += ms; }});
   return {root, calls, logs, state, run, installDestination, win, file};
 }
 const at = (calls, ...needle) => calls.findIndex(call => needle.every(part => call.some(value => String(value).includes(part))));
 const names2 = calls => calls.map(call => call.slice(0, 2).join(' '));
 
-test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows, verifies the draft, publishes, checks the feed, records and installs in that order', async () => {
+test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows, verifies the draft, publishes, checks the feed and installs in that order', async () => {
   const h = lane();
   const result = await h.run();
   assert.equal(result.tag, TAG);
   const order = [
     at(h.calls, 'bash', '-c', 'heavy_lock'), at(h.calls, 'packageRelease'), at(h.calls, 'git', 'tag', '-a'), at(h.calls, 'sh', '--expect-ref'),
     at(h.calls, 'git', 'push', 'main'), at(h.calls, 'git', 'push', TAG), at(h.calls, 'gh', 'release', 'create'), at(h.calls, 'gh', 'release', 'download'),
-    at(h.calls, 'gh', 'release', 'edit'), at(h.calls, 'gh', 'api', 'releases/latest'), at(h.calls, 'node', 'record', 'NoteMind', TAG), at(h.calls, 'osascript') >= 0 ? at(h.calls, 'osascript') : at(h.calls, 'ditto', '.installing'),
+    at(h.calls, 'gh', 'release', 'edit'), at(h.calls, 'gh', 'api', 'releases/latest'), at(h.calls, 'osascript') >= 0 ? at(h.calls, 'osascript') : at(h.calls, 'ditto', '.installing'),
   ];
   assert.ok(order.every(index => index >= 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps happen in order');
@@ -165,7 +165,6 @@ test('the release stays a draft when the Windows installer never arrives, and sa
   await assert.rejects(h.run(), error => error instanceof ReleaseError && error.code === 2 && /--resume/.test(error.message) && /windows-release\.yml/.test(error.message) && /latest\.yml/.test(error.message));
   assert.ok(!h.calls.some(call => call[0] === 'gh' && call[1] === 'release' && call[2] === 'edit'), 'never published');
   assert.equal(h.calls.filter(call => call[0] === 'gh' && call[1] === 'workflow').length, 1, 'the workflow is dispatched once when no run exists');
-  assert.ok(!h.calls.some(call => call[0] === 'node' && call.includes('record')));
 });
 
 test('a Windows installer that arrives late is waited for, not skipped', async () => {
@@ -182,7 +181,7 @@ test('--mac-only publishes without Windows files and does not check for them', a
   assert.ok(h.calls.some(call => call[0] === 'gh' && call[2] === 'edit'));
 });
 
-test('a file that differs from what was notarized is caught on the draft: nothing is published and MindSuite is not told', async () => {
+test('a file that differs from what was notarized is caught on the draft: nothing is published', async () => {
   for (const [options, pattern] of [
     [{publishedZip: Buffer.from('tampered')}, /differs from the file that was notarized/],
     [{sums: `${'0'.repeat(64)}  NoteMind-1.2.0-mac-arm64.zip\n`}, /does not list/],
@@ -195,7 +194,6 @@ test('a file that differs from what was notarized is caught on the draft: nothin
     const download = h.calls[at(h.calls, 'gh', 'release', 'download')];
     assert.ok(!fs.existsSync(path.dirname(download[download.indexOf('--dir') + 1])));
     assert.ok(h.state.draft.draft, 'still a draft');
-    assert.ok(!h.calls.some(call => call[0] === 'node' && call.includes('record')), JSON.stringify(Object.keys(options)));
     assert.ok(fs.existsSync(path.join(h.installDestination, 'old')), 'the installed app is untouched');
   }
 });
@@ -204,11 +202,9 @@ test('GitHub\'s latest-release feed is asked again after publishing, and a feed 
   const slow = lane({staleFeed: 3});
   await slow.run();
   assert.equal(slow.calls.filter(call => call[0] === 'gh' && call[1] === 'api' && call[2].endsWith('/releases/latest')).length, 4, 'three stale answers, then the right one');
-  assert.ok(slow.calls.some(call => call[0] === 'node' && call.includes('record')));
   const stuck = lane({apiLatest: 'v1.1.0', options: {feedAttempts: 3}});
   await assert.rejects(stuck.run(), error => error instanceof ReleaseError && /latest release is v1\.1\.0, not v1\.2\.0/.test(error.message) && /is published/.test(error.message) && /--resume/.test(error.message));
   assert.ok(stuck.calls.some(call => call[0] === 'gh' && call[2] === 'edit'), 'it was published, as the message says');
-  assert.ok(!stuck.calls.some(call => call[0] === 'node' && call.includes('record')));
 });
 
 test('a release is signed with the named identity only, and never with another team than the installed app', async () => {
@@ -266,7 +262,7 @@ test('--resume tops up a draft that lost files, and will not push main from a co
   assert.ok(!moved.calls.some(call => call[0] === 'git' && call[1] === 'push') && !moved.calls.some(call => call[0] === 'gh' && call[1] === 'release' && call[2] === 'create'));
 });
 
-test('--resume on a release that is already published checks, records and installs it without publishing again', async () => {
+test('--resume on a release that is already published checks and installs it without publishing again', async () => {
   const done = lane({apiLatest: TAG});
   done.state.tags.add(TAG); done.state.remoteTags.add(TAG);
   done.state.draft = {draft: false, assets: [done.file.zip, done.file.dmg, done.file.sums]};
@@ -274,7 +270,6 @@ test('--resume on a release that is already published checks, records and instal
   const result = await done.run({resume: true});
   assert.equal(result.tag, TAG);
   assert.ok(!done.calls.some(call => call[0] === 'gh' && call[1] === 'release' && (call[2] === 'edit' || call[2] === 'create')), 'not published or created again');
-  assert.ok(done.calls.some(call => call[0] === 'node' && call.includes('record')));
   assert.ok(!fs.existsSync(path.join(done.installDestination, 'old')), 'installed');
   assert.ok(!done.calls.some(call => call[0] === 'gh' && call[1] === 'run' || call[0] === 'gh' && call[1] === 'workflow'), 'no wait for Windows once it is public');
 });

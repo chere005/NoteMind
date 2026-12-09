@@ -2,6 +2,7 @@ const { app, dialog, nativeTheme } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const format = require('../src/notepad-format.cjs');
+const { decodeAny } = require('./nm-test-helpers.cjs');
 const graphics = require('../src/graphics-pane.js');
 
 const root = path.resolve('test-results', 'docked-drawing-' + Date.now());
@@ -103,17 +104,22 @@ app.on('browser-window-created', (_, window) => {
       if (!button || button.disabled) throw Error('Missing enabled control ' + selector);
       button.click();
     }, selector);
-    const archiveCell = file => {
-      const document = format.decode(fs.readFileSync(file));
+    const archiveCell = async file => {
+      const document = await decodeAny(fs.readFileSync(file));   // version 1 or 2: saving converts a version 1 file
       const images = [...document.text.matchAll(/!\[[^\]]*\]\((assets\/[^)]+)\)/g)].map(match => match[1]);
       if (images.length !== 1) return { document, images };
       const [name] = images;
       const sheet = document.assets[name + '.json'] ? graphics.decodeBase64(document.assets[name + '.json']) : null;
       return { document, images, name, sheet };
     };
-    const savedInk = count => until(count + ' strokes in the saved Notepad', () => {
-      const cell = archiveCell(noteFile);
-      return cell.sheet?.strokes.length === count ? cell : null;
+    // An open version 2 Notepad autosaves into its working copy and writes the file 30 s after the last change
+    // (docs/NM-FORMAT-v2.md 7.3); `save` asks for the explicit Save that writes it now, as a person would.
+    let lastSave = 0;
+    const savedInk = (count, { save = false } = {}) => until(count + ' strokes in the saved Notepad', async () => {
+      const cell = await archiveCell(noteFile);
+      if (cell.sheet?.strokes.length === count) return cell;
+      if (save && Date.now() - lastSave > 1000) { lastSave = Date.now(); await JS(() => window.NoteMindNotes.saveActive()); }
+      return null;
     });
     const sheetInk = count => until(count + ' strokes on the Wacom sheet', () => JS(async count => {
       const sheets = await window.notemind.loadSheets();
@@ -206,7 +212,7 @@ app.on('browser-window-created', (_, window) => {
       await drag(dockedSurface, 'mouse', [.25, .45], [.71, .59]);
       await click(drawControl);
       await waitForDrawingMode(false);
-      const mouseDrawing = await savedInk(4);
+      const mouseDrawing = await savedInk(4, { save: true });
       check(preserved(mouseDrawing) && slopeSign(mouseDrawing.sheet.strokes[3]) === 1 &&
         mouseDrawing.document.assets[mouseDrawing.name] !== direct.document.assets[direct.name],
         'Done Drawing closes the mouse surface and keeps its new stroke in the same docked cell');
@@ -275,8 +281,8 @@ app.on('browser-window-created', (_, window) => {
         return !cells[0]?.querySelector('[data-docked-surface]') &&
           !!cells[1]?.querySelector('[data-docked-surface]') && $('pane').hidden;
       }, pane), 'shared preview refresh keeps the direct drawing surface on the second occurrence');
-      await until('the updated shared drawing to reach disk', () => {
-        const shared = format.decode(fs.readFileSync(sharedFile));
+      await until('the updated shared drawing to reach disk', async () => {
+        const shared = await decodeAny(fs.readFileSync(sharedFile));
         const sidecar = shared.assets[sharedName + '.json'];
         return shared.text === sharedText.replaceAll(originalImage, sharedName) &&
           !!sidecar && graphics.decodeBase64(sidecar).strokes.length === 2;

@@ -1,0 +1,544 @@
+# NoteMind file format, version 2
+
+Normative definition of `.nm` documents, `.nmpr` projects and Markdown mode. Supersedes `FORMAT.md` (version 1). MUST, SHOULD and MAY are as in RFC 2119. Grammars are ABNF (RFC 5234); `WSP` is space or tab; `LF` ends a line (a preceding `CR` is accepted and preserved). A *reader* opens files, a *writer* produces them, an *editor* is an application that does both interactively.
+
+## 1. Overview
+
+A `.nm` is a ZIP archive: the Markdown text, its pictures and attachments, and one SQLite database per inked drawing. The text names ink by id and never contains stroke data. A save writes only what changed (§2.7, §7.3). Files are local; the format contains no sync or cloud identifier.
+
+## 2. Container
+
+### 2.1 ZIP rules
+
+1. Single-volume ZIP (APPNOTE 6.3). ZIP64, encryption, multi-disk and methods other than 0 (stored) and 8 (deflate) MUST NOT be used; a reader MUST reject them.
+2. A writer MUST store `strokes/` and `img/` entries and MUST deflate `manifest.json` and `document.md`. An `assets/` entry SHOULD be stored when already compressed and MAY be deflated otherwise. A reader MUST accept either method on any entry.
+3. Names are UTF-8 with `/` separators, at most 255 bytes, unique in the central directory (also under ASCII case folding), and MUST match:
+
+   ```abnf
+   entry-name  = "manifest.json" / "document.md" / stroke-name / folder-name
+   stroke-name = "strokes/" ink-id ".sqlite"                 ; ink-id: §4.4
+   folder-name = ("img/" / "assets/") segment *("/" segment)
+   segment     = 1*(ALPHA / DIGIT / "_" / "." / " " / "-")   ; not "." or ".."
+   ```
+
+   Directory entries MUST NOT be written; a reader ignores a zero-length entry whose name ends in `/`.
+4. A reader MUST reject an archive whose central directory lists any other name, a duplicate name, or lacks `manifest.json` or `document.md`.
+5. The central directory SHOULD list `manifest.json` first and `document.md` second; a full rewrite SHOULD write entries in the order manifest, document, `strokes/`, `img/`, `assets/`.
+6. A writer changes a file only by **full rewrite** (complete archive to a temporary file in the same folder, flush, rename over the target) or by **append** (§2.7, §7.3). At every instant the file contains a complete valid archive.
+
+### 2.2 Entries
+
+| Entry | Required | Contents |
+| --- | --- | --- |
+| `manifest.json` | yes | §2.3 |
+| `document.md` | yes | The text (§3, §4) |
+| `img/…` | no | Pictures, drawing previews, drawing backdrops |
+| `assets/…` | no | Every other attached file |
+| `strokes/<ink-id>.sqlite` | no | Ink of one drawing or one PDF (§5) |
+
+### 2.3 `manifest.json`
+
+```json
+{ "format": "notemind", "version": 2, "id": "3f2c9a7e-0d1b-4f5e-9c3a-6b2d8e1f4a70", "created": "2026-12-08T09:30:00.000Z" }
+```
+
+| Member | Rule |
+| --- | --- |
+| `format` | `"notemind"` |
+| `version` | `2`. A reader MUST reject any other value except `1` (§6) |
+| `id` | String, 1–1000 characters; writers generate a lowercase UUID v4. Kept across saves |
+| `created` | ISO 8601 UTC, kept across saves |
+
+UTF-8 JSON, at most 64 KiB. Unknown members MUST be preserved. The title is derived from the document body (front matter excluded); the modification time is the file's. Caches (attachment sizes, page counts, previews, search text) MUST NOT be stored in the file.
+
+**Duplicate ids.** When two files at different paths with the same `id` are open in one application instance, the one opened later MUST get a new `id` at its next pack. An application MAY detect duplicates more widely. A file that is only read is not modified.
+
+### 2.4 Integrity
+
+A reader MUST verify the CRC-32 and uncompressed size of every entry it reads against the central directory, and each stroke database per §5.7. There is no other checksum.
+
+### 2.5 Limits
+
+Entry limits apply to live entries (§2.7). A reader MUST enforce them while expanding and reject a file exceeding them; a writer MUST NOT exceed them.
+
+| Limit | Value |
+| --- | --- |
+| Live entries | 9,999 |
+| `manifest.json` | 64 KiB |
+| `document.md`; any `img/` or `assets/` entry | 50 MiB each |
+| Any `strokes/` entry | 150 MiB |
+| Sum of uncompressed live entries | 199 MiB |
+| File, including dead space | 400 MiB |
+
+### 2.6 Folder assignment
+
+A file referenced as a picture (`![…](…)`), a drawing preview and a backdrop go in `img/`; a file attached as a link goes in `assets/`. A reader resolves a destination to whichever entry the text names. A drawing's preview keeps one name for the life of the drawing. An entry referenced neither by `document.md` nor by a `pages.backdrop` is unused; a writer MAY remove unused entries only on an explicit cleanup.
+
+### 2.7 Appended archives
+
+An archive is one or more **generations**. An append adds the new and changed entries, then a new central directory (CD), then a new end record (EOCD), all after the previous EOCD; no earlier byte is modified. Superseded and removed entries and earlier CDs and EOCDs are **dead space**. The newest valid CD is **authoritative**; the end of its EOCD is the **valid end**.
+
+Writer, every generation: (1) the EOCD has no comment and is the last 22 bytes of the file; (2) the CD lists every live entry once with the absolute offset of its current local header and immediately precedes the EOCD; (3) a full rewrite starts at offset 0; (4) an append flushes entry data to disk before writing the CD and EOCD.
+
+Reader: test the last 22 bytes as an EOCD; if not valid, scan backwards to offset 0 for `50 4B 05 06`, testing each occurrence nearest the end first; the first valid one is authoritative and bytes after it are ignored; if none is valid, reject. A reader MUST read entries only through the authoritative CD, and MUST NOT modify a file because a scan was needed.
+
+An EOCD at offset *p* is valid when: disk numbers are 0, both entry counts are equal, comment length is 0; `CD offset + CD size = p`; the CD parses as exactly that many headers filling exactly its size; each header has an allowed method, no encryption flag, an allowed unrepeated name, and a local header with the local signature and the same name that lies (with its data) wholly before the CD and overlaps no other live entry; and the required entries are listed (`document.md`, plus `manifest.json` unless a version 1 draft, §6).
+
+## 3. Markdown: base dialect
+
+Applies to NoteMind documents and to Markdown mode (§8.1). Text is UTF-8; a writer MUST preserve a leading byte order mark and the file's line endings. The dialect is CommonMark (markdown-it) with:
+
+* GFM tables, strikethrough `~~text~~`, and autolinked bare URLs.
+* GFM footnotes: reference `[^label]`; definition `[^label]: text` at the start of a line, continued by indented lines. A reference without a definition is literal. Notes are numbered by first reference and rendered at the end; the source is unchanged.
+* Raw HTML off (shown as text), except `<u>` (§4.10) and `<br>` (§4.14).
+* A single newline is a soft break; no typographic replacement.
+* A destination matches an entry as written, percent-decoded, or percent-encoded as markdown-it normalizes it.
+
+A writer regenerating Markdown writes ATX headings, fenced code, `-` bullets, `*` emphasis, and backslash-escapes literal `<`, `>`, `~`. Fenced code, indented code and code spans are never read for extensions and never changed. Text the user did not edit MUST stay byte-identical.
+
+## 4. Markdown: NoteMind extensions
+
+Complete list. NoteMind documents only; in Markdown mode only §4.9, §4.12 and §4.14 apply, and §4.10 is rendered but not offered. A reader MUST accept every spelling listed; a writer MUST emit the one marked *written* and only for text it changes. Anything failing an extension's rules is ordinary Markdown and is preserved.
+
+### 4.1 Front matter
+
+```abnf
+front-matter = [BOM] "---" *WSP LF *fm-line ("---" / "...") *WSP [LF]     ; written: "---"
+fm-line      = blank / (*WSP "#" text) / key-line / continuation
+key-line     = key *WSP ":" [WSP value]        ; key plain, "double-quoted" or 'single-quoted'
+continuation = (WSP / "-" WSP) text            ; only after a key-line
+```
+
+Starts at the first byte. If a line fits no form, or a continuation precedes the first key, there is no front matter.
+
+| Key | Read | Written |
+| --- | --- | --- |
+| `tags` | Flow list, block list, or one comma-separated scalar | Flow list `[a, "b, c"]`; omitted when empty |
+| `pinned` | `true`/`yes`/`on`, `false`/`no`/`off`, unquoted, case-insensitive | `pinned: true`; omitted when false |
+| `collapsed` | List of `<heading text>#<occurrence>` (0-based) | Flow list; omitted when empty |
+| `quickReference` | Number or string | As read |
+| `notemind-id` | Ignored (the manifest `id` is the identity); read only by §8.1 rule 6 | Never |
+
+New keys are written first, in the order above. Tags are normalized for use (trimmed, one leading `#` removed, ≤ 60 characters, deduplicated, ≤ 100) without rewriting the line. A writer MUST keep verbatim and in place: other keys, comments, an unreadable value of a known key, a repeated known key (the first wins), and a known key whose value is unchanged. A string is written plain when it matches `^[\p{L}\p{N}_][\p{L}\p{N}_ ./+()-]*$`, has no trailing space and does not read as a YAML boolean, null, number or date; otherwise as a JSON string. A body that itself begins with a valid block is written after an empty `---`/`---` block; an existing empty block stays.
+
+### 4.2 Attribute blocks and literal braces
+
+```abnf
+attr-block = "{" *WSP attr *(1*WSP attr) *WSP "}"      ; one line, no "{" outside quotes
+attr       = "." 1*word / key / key "=" (bare / dq / sq)
+key        = (ALPHA / "_") *word
+word       = ALPHA / DIGIT / "_" / "-"
+bare       = 1*<any char but WSP, DQUOTE, "'", "{", "}">
+dq         = DQUOTE *(("\" CHAR) / <not DQUOTE, "\", LF>) DQUOTE       ; "\c" means c; sq likewise with "'"
+```
+
+A block is metadata only when (1) it directly follows the `)` of an inline picture or link, or the `]` of a reference-style picture whose definition exists; (2) every attribute is one §4.3–§4.6 allow there, none repeats, every value is valid; (3) for a link, the destination is an entry of the document. Any other block MUST be preserved byte for byte as text. Text that would qualify is written `\{…}` and read back as `{…}`. Written order: `.drawing`, `ink`, `docked`, `ink-only`, `width`; link: `title`, `ink`. A value is written bare when it matches `^[\w./%+-]+$`, else double-quoted with `\` and `"` escaped.
+
+### 4.3 Picture width
+
+`![Alt](img/photo.png){width=320}` — `width-attr = "width=" 1*5DIGIT ["px"]`; integer CSS pixels 16–8192 (otherwise not metadata); written without `px`; default natural width. Any picture.
+
+### 4.4 Drawing
+
+`![Drawing](img/7c1f.svg){.drawing ink=7c1f0b52-6e0a-4d6c-9a8e-2f4f8f1d3b10 docked=false ink-only=true width=640}`
+
+```abnf
+drawing-attrs = ".drawing" [ink-attr] [docked-attr] [ink-only-attr] [width-attr]    ; any order
+ink-attr      = "ink=" ink-id
+ink-id        = 1*64(ALPHA / DIGIT / "_" / "-")            ; names strokes/<ink-id>.sqlite
+docked-attr   = "docked=" ("true" / "false")
+ink-only-attr = "ink-only=true" / ".ink-only" / "ink-only" ; written: ink-only=true
+```
+
+* The picture is a rendered preview (SVG); the strokes are in `strokes/<ink-id>.sqlite`. The database is the truth; a writer regenerates the preview when strokes change.
+* `ink` absent or naming no entry: an empty ink layer over the picture; the value is kept as written.
+* `docked` default: true, or false when `ink-only` is set. `ink-only` (strokes shown without paper) default false.
+* `ink`, `docked`, `ink-only` without `.drawing`: not metadata.
+* The version 1 attribute `strokes=<value>` is accepted and ignored on read, never written.
+* Writers generate lowercase UUID v4 ids, unique in the document under ASCII case folding. Copying a drawing MUST copy its database under a new id. Two pictures naming one id are one drawing.
+
+### 4.5 Attachment title
+
+`[Report.pdf](assets/report.pdf)` — the link text is the title, with `[`, `]`, `\` backslash-escaped. `title-attr = "title=" (dq / sq)`, non-empty, is written only when the title differs from the unescaped link text, and wins on read.
+
+### 4.6 PDF ink
+
+`[Report.pdf](assets/report.pdf){ink=5b0e7c1a-9d2f-4a37-8c55-0a1b2c3d4e5f}` — `link-attrs = [title-attr] [ink-attr]`, at least one. `ink` names a stroke database of kind `pdf` (§5.3). If the attachment no longer hashes to its `source_hash`, a reader MUST keep the ink and SHOULD offer it as ink of an earlier version instead of painting it. The version 1 form `ink='<JSON object>'` is accepted and converted (§6).
+
+### 4.7 Document link
+
+`[Title](notemind:<id>)`, `<id>` a manifest `id`. Resolved locally: first a note of the same project (§8.2), then the library folder and recently opened files. An unresolved link is kept and shown as unavailable.
+
+### 4.8 Highlight
+
+`highlight = "==" 1*<any char but LF> "=="` — closed by the next `==` on the line; content is inline Markdown; rendered `<mark>`.
+
+### 4.9 Task item
+
+A list item whose first paragraph begins `[ ] `, `[x] ` or `[X] ` (trailing space required). Written `- [ ] ` / `- [x] `.
+
+### 4.10 Underline
+
+`<u>` inline `</u>`, tags case-insensitive, both in one inline run; an unclosed `<u>` is text.
+
+### 4.11 Inline footnote
+
+`footnote = "^[" 1*note-char "]"` — brackets nest, `\` escapes, content not blank and not scanned for footnotes. Numbered in document order; the rendered list is never written.
+
+### 4.12 Callout
+
+```abnf
+callout = ">" [SP] "[!" kind "]" *WSP [text] LF *(">" line LF)
+kind    = "NOTE" / "TIP" / "IMPORTANT" / "WARNING" / "CAUTION"     ; case-insensitive
+```
+
+The marker begins the block quote's first text. Written uppercase on its own line, then the quoted body.
+
+### 4.13 Page break
+
+`page-break = 0*3SP "\newpage" *WSP LF` — a block; written with a blank line before and after.
+
+### 4.14 Line break
+
+`<br>`, `<br/>`, `<br />` (case-insensitive) is a hard break anywhere inline; written `<br>`.
+
+### 4.15 Graphic block
+
+A closed fenced block whose info string's first word, lowercased, is a registered kind is drawn as that graphic; the source stays in the file. Registered kinds: `timeline`.
+
+* An unclosed graphic fence is ordinary code.
+* A writer keeps the info string and fence exactly, lengthening a backtick fence only when the body has a line starting with a fence that long.
+* `width-line = %i"width" *WSP ":" [WSP] 1*DIGIT [comment]` — unindented header line before the first body line; whole CSS pixels read clamped to 160–2400; default natural width. It is the layout frame for a kind that lays itself out (never below its narrowest layout); other kinds are scaled. A non-integer value is kept and reported as not shown. A writer changes only this line, inserts it after the kind's own header keys, and removes it on reset.
+* Lines a kind cannot read are not drawn, MUST be listed to the user, and MUST be kept.
+
+### 4.16 Timeline
+
+````markdown
+```timeline
+title: NoteMind
+layout: horizontal
+today: true
+- 2025-09-14 10:00: Launch       # a comment
+  note: Shipped 1.0
+  color: green
+- 2026-01 .. 2026-03: Beta
+```
+````
+
+```abnf
+timeline    = *header-line *entry
+header-line = key *WSP ":" [WSP] value [comment] LF          ; unindented, before the first entry
+entry       = "-" 1*WSP when *WSP [":" [WSP] title] [comment] LF *entry-line
+entry-line  = 1*WSP (key *WSP ":" [WSP] value / note-text) [comment] LF
+when        = date [*WSP ".." *WSP date]
+date        = 4DIGIT ["-" 1*2DIGIT ["-" 1*2DIGIT [(SP / "T") 1*2DIGIT ":" 2DIGIT]]]
+key         = ALPHA *(ALPHA / DIGIT / "_" / "-")             ; case-insensitive
+comment     = (start-of-line / 1*WSP) "#" (WSP text / end-of-line)     ; "\#" is a literal "#"
+```
+
+| Header key | Values | Default |
+| --- | --- | --- |
+| `title` | text | none |
+| `layout` | `horizontal`; anything else is `vertical` | `vertical` |
+| `scale` | `time`; anything else is `even` | `even` |
+| `today` | `true`/`yes`/`on`/`1`; anything else is false | `false` |
+| `width` | §4.15 | natural |
+
+| Entry key | Value |
+| --- | --- |
+| `note` | Second line of text; an indented line without a key continues it |
+| `color` (read also `colour`) | `blue`, `green`, `orange`, `red`, `purple`, `teal`, `gray`, or `#rrggbb` |
+| `icon` | First grapheme is drawn in place of the dot; the text is kept |
+
+Month 1–12, day valid for the month, hour 0–23, minute 0–59. New dates are written zero-padded; existing date text is kept. A range covers its whole last period and a reversed range is drawn in order. Entries are drawn and saved sorted by start (ties keep file order, a point before a range); an unreadable date is drawn last as written. An unindented `key: value` after the first entry is an unread line (§4.15). A rewrite keeps unknown keys, comments with their preceding spacing, and unread lines in place, and writes header keys in the order `title`, `layout`, `scale`, `today`, `width`, others.
+
+## 5. Stroke databases
+
+### 5.1 File
+
+`strokes/<ink-id>.sqlite` is a SQLite 3 database holding the ink of one drawing (§4.4) or one PDF (§4.6). The id is the file name only.
+
+| Property | Value |
+| --- | --- |
+| `application_id` | `0x4E4D494B` (`NMIK`) |
+| `user_version` | `1` |
+| `page_size` | `4096` |
+| `encoding` | `UTF-8` |
+| `auto_vacuum` | `NONE` |
+| `journal_mode` at rest | `DELETE`; no `-wal`, `-shm`, `-journal` file is ever packed |
+
+A packed database MUST be a self-contained consistent snapshot and SHOULD have no free pages (`VACUUM INTO` or the backup API). The schema MUST be exactly §5.2: no views, triggers, virtual or `WITHOUT ROWID` tables. A missing database is an empty drawing. A database is never used inside the archive; how the working copy (§7) holds it (WAL with per-stroke transactions, or rebuilt whole when its drawing changes) is the application's choice.
+
+### 5.2 Schema
+
+```sql
+PRAGMA application_id = 0x4E4D494B;
+PRAGMA user_version   = 1;
+
+CREATE TABLE meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL                 -- JSON
+);
+CREATE TABLE pages (
+  id       INTEGER PRIMARY KEY,
+  page     INTEGER NOT NULL UNIQUE,   -- pane: 0; pdf: 1-based page number
+  aspect   REAL    NOT NULL,          -- sheet width / height
+  extent_x REAL, extent_y REAL, extent_w REAL, extent_h REAL,   -- all NULL = unit sheet
+  paper    TEXT    NOT NULL DEFAULT '{}',   -- JSON object, preserved verbatim
+  backdrop TEXT                       -- img/ entry name, or NULL
+);
+CREATE TABLE strokes (
+  id          INTEGER PRIMARY KEY,
+  page_id     INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+  order_index INTEGER NOT NULL,       -- z-order, painted ascending
+  tool        INTEGER NOT NULL DEFAULT 0,
+  color       TEXT    NOT NULL,       -- '#rrggbb', letter case as captured
+  width       REAL    NOT NULL,       -- > 0, thousandths of the sheet width
+  format      INTEGER NOT NULL,       -- §5.4
+  point_count INTEGER NOT NULL,
+  points      BLOB    NOT NULL,
+  x0 REAL NOT NULL, y0 REAL NOT NULL, x1 REAL NOT NULL, y1 REAL NOT NULL   -- bounds of the points
+);
+CREATE UNIQUE INDEX strokes_order ON strokes (page_id, order_index);
+```
+
+### 5.3 Semantics
+
+| `meta` key | JSON value | Required |
+| --- | --- | --- |
+| `kind` | `"pane"` (drawing) or `"pdf"` (ink on a PDF) | yes |
+| `name` | string | no (`""`) |
+| `source_hash` | lowercase hex SHA-256 of the PDF's bytes | `pdf` only |
+| `page_count` | 1–10000 | `pdf` only |
+| `extra` | object, preserved verbatim | no |
+| `generator` | string | no |
+
+Unknown `meta` keys MUST be preserved.
+
+| Column | Rule |
+| --- | --- |
+| `pages.page` | `pane`: exactly one page, 0. `pdf`: pages within 1..`page_count`; a page without ink has no row |
+| `pages.aspect` | `pane`: 0.1–10. `pdf`: > 0 and ≤ 1,000,000 |
+| extent | All NULL, or `x ≤ 0`, `y ≤ 0`, `w ≥ 1`, `h ≥ 1` and containing the unit square |
+| `pages.backdrop` | An existing `img/` entry of the same document: PNG, JPEG, WebP, GIF, BMP, AVIF or SVG |
+| `strokes.tool` | `0` pen, `1` marker, `2` fountain pen, `3` highlighter. Unknown: painted as pen, preserved |
+| `strokes.color` | Letter case MUST be preserved |
+| `order_index` | Unique per page, gaps allowed |
+| stroke rows | Immutable: an edit deletes the row and inserts a new one. `id` is stable for the row's life |
+| bounds | `x0 ≤ x1`, `y0 ≤ y1`, points only (not width). A cache: recomputed when inconsistent |
+
+### 5.4 Point encoding
+
+`x` is in units of the sheet's width and `y` of its height (the unit square is the sheet). Numbers are IEEE 754 binary64 little-endian, finite, with `n × 10000` finite; they are never rounded.
+
+| `format` | `points` | `length(points)` |
+| --- | --- | --- |
+| `1` | `point_count` × (`x`, `y`) | `16 × point_count` |
+| `2` | `point_count` × (`x`, `y`, `pressure`) | `24 × point_count` |
+
+A reader MUST NOT edit a page containing an unknown `format`, MUST preserve it, and SHOULD show the preview.
+
+### 5.5 Limits
+
+Per page 2,000,000 strokes and 2,000,000 points; per `pdf` database 10,000 pages; per database 150 MiB; each `meta` value and each `paper` value 16 KiB.
+
+### 5.6 Invariants
+
+1. Every `strokes.page_id` names a `pages` row. Writers MUST maintain this without relying on foreign-key enforcement.
+2. `meta.kind` exists; `pane` has no `source_hash` or `page_count`; `pdf` has both.
+3. A non-NULL `backdrop` names an existing `img/` entry.
+4. Dangling reference (`ink=<id>` without a database): legal (§4.4).
+5. Orphan (a database no `ink=` names): legal. A reader ignores it; a writer MUST keep it and MAY remove it only on an explicit cleanup.
+6. A database violating 1–2 or §5.3–§5.5 makes that drawing unreadable (preview shown, entry preserved, no editing), not the document.
+
+### 5.7 Opening and versioning
+
+A reader MUST open a database with extensions disabled and `trusted_schema=OFF`, then check in order: `application_id`; `user_version`; each table's columns exactly as §5.2 in order; `PRAGMA quick_check`. On failure that drawing is unreadable: the reader MUST still open everything else, tell the user, keep the entry byte for byte, and not replace it without the user's decision. A database with a higher `user_version` MUST NOT be written and MUST be preserved byte for byte. New `tool` values and `meta` keys do not raise `user_version`; a new `format`, column or table does.
+
+## 6. Reading version 1 and converting
+
+A reader MUST read a `.nm` with manifest `version: 1`, a `.wm`, and an archive with `document.md` and no manifest, by the rules of `FORMAT.md` (including a manifest `meta` without `"markdownMetadata": 1`: `document.md` is all body and its metadata comes from `meta`; where both hold a value the Markdown wins). A writer MUST NOT write version 1. Conversion happens at the first pack, which is a full rewrite; before it replaces the file the original MUST be put byte for byte into version history. If a step would lose ink, conversion MUST fail and leave the file untouched.
+
+1. **Manifest.** Keep `id` and `created` (generate for a draft); drop every other member.
+2. **Metadata.** Serialize front matter and attributes per §4.
+3. **Folders.** Each `assets/` entry referenced as a picture, and each drawing preview, moves to `img/` under the same remaining path (a new name on collision); destinations are rewritten in the spelling they used.
+4. **Drawings.** For each picture with `.drawing` or an adjacent `<picture>.json` entry (JSON `notemind-graphics` v1 or binary `NMGFX2`): create `strokes/<new UUID>.sqlite` with `kind` `"pane"`, `name`, and page 0 (`aspect`, `extent`, `paper`); write a `backdrop` data URL as an `img/` entry; insert one row per stroke in order (`order_index` = position, `tool` 0, `format` 2 with pressures else 1, points copied bit for bit, bounds computed). Replace `strokes=…` with `ink=<UUID>`, keeping `docked`, `ink-only`, `width`. Delete the `.json` entry.
+5. **PDF ink.** For each link with `ink='{"version":1,"id":…,"sourceHash":…,"pages":{…}}'` (or the same object in `meta.attachments[…].reference`): create a `pdf` database whose id is the reference's `id` if that is an unused lowercase UUID, else a new one, with `source_hash` and `page_count`. For each `pages[n].asset`: take `aspect` from the file's `paper.pdfReference` (not the sheet's), verify its `sourceHash` and `page`, insert page `n` and its strokes as in step 4. Replace the attribute with `ink=<id>`; drop `revision` and `generation`; delete the ink entries.
+6. **Kinds.** A `drawing` archive converts by steps 3–4 and `drawing.json` is dropped. A `workspace` archive becomes a project (§8.2). `recovery.json` is dropped.
+7. **Extension.** A `.wm` is saved as a `.nm` beside it and left in place.
+
+A version 1 Markdown document (`.md` with a `<name>.assets/` companion) is not converted in place (§8.1 rules 5–6).
+
+## 7. Working copy
+
+Normative for editors of `.nm` files and projects. Standalone Markdown files have no working copy (§8.1).
+
+### 7.1 Working folder
+
+1. Opening `X.nm` creates `<userData>/open/<manifest id>/` (numeric suffix when taken by a working copy of another file), never beside the document or inside the user's document folders.
+2. It holds `working.json` (§7.2), the lock file `working.lock`, and only the entries being edited, in the archive's layout: `manifest.json` and `document.md` when the document is opened; `strokes/<ink-id>.sqlite` when that drawing is first edited or its strokes are first needed; a picture, backdrop or attachment only while it is new or replaced and not yet packed. Existing `img/` and `assets/` entries MUST NOT be unpacked to be shown; they are read from the archive through the CD. Entries not in the folder are **pass-through**: a pack copies their CD records and never reads their data. Read handles MUST be closed before a compaction's rename and the CD re-read after it. A version 1 file is converted (§6) into a complete working folder when opened for editing.
+3. Files in the folder are replaced by write-to-temporary and rename. Any other application-private file in the folder is never packed.
+4. The lock names the owning process. A second open of the same document MUST join the owner or be read-only; it MUST NOT create a second working copy.
+
+### 7.2 `working.json`
+
+```json
+{ "format": "notemind-working", "version": 1, "id": "<manifest id>",
+  "source": { "path": "C:/…/X.nm", "size": 1048576, "mtimeMs": 1796722200000, "directory": "<hex SHA-256 of the authoritative CD>" },
+  "unpacked": "<ISO time>", "changed": "<ISO time or null>", "packed": "<ISO time or null>",
+  "packing": { "from": 1048576 } }
+```
+
+| Member | Meaning |
+| --- | --- |
+| `source` | The **stamp** of the file, taken at open and after every successful pack; `size` is its length (`null` for a file not yet written) |
+| `changed`, `packed` | Time of the last change in the working copy; of the last successful pack |
+| `packing` | Present only during an append; `from` is the length the append started at (= `source.size`) |
+
+A file **matches** the stamp when its length equals `source.size` and the CD ending 22 bytes before that length hashes to `source.directory` (equal path, size and `mtimeMs` MAY be taken as a match without hashing). While `packing` is present it matches when its length is ≥ `from` and a valid EOCD ends exactly at `from` with that CD.
+
+### 7.3 Packing
+
+Triggers: 30 s after the last change (each change restarts the wait); every *N* minutes while there are unpacked changes (setting, default 5); explicit Save; closing the document; application exit. Timed packs MUST NOT block input. A pack is skipped when `changed` is not later than `packed`.
+
+1. **Check.** If the target does not match `source`, the pack MUST NOT write to it; the editor asks the user (overwrite by full rewrite, save the working copy under another name, or discard it).
+2. **Snapshot.** The change set is, against the authoritative CD: new entries, entries whose content differs (size and CRC-32), entries to remove. Text and each changed database are taken as of one moment; the preview of each drawing whose strokes changed is regenerated and joins the set. Unchanged databases are not read. An empty set writes nothing.
+3. **Choose** compaction if a condition below holds, else append.
+4. Write `packing: {from: <file length>}` to `working.json` and flush. If `packing` was already present, first truncate the target to `from` and flush.
+5. Append a local header and data for each new or changed entry, starting at the end of the file.
+6. Flush the file.
+7. Append the new CD (unchanged entries at their existing offsets, removed entries omitted, order per §2.1(5)) and EOCD (§2.7).
+8. Flush the file.
+9. Update `source` and `packed`, remove `packing`.
+
+**Compaction** writes a single-generation archive containing all live entries by full rewrite (§2.1(6)), flushes the directory where the platform allows, then performs step 9. A pack MUST be a compaction when: the target does not exist or is not version 2; the target violates the writer rules of §2.7; after the append, dead space (file length minus live entries' headers and data, the authoritative CD and its EOCD) would exceed 50 % of the file length; after the append, the file would exceed its limit (§2.5); or the user requests Compact or a cleanup.
+
+On any failure the target keeps its previous valid end, the working folder is kept, and the pack is retried at the next trigger. A failure on close MUST be reported and MUST NOT delete the working folder.
+
+### 7.4 Close and recovery
+
+After a clean close the working folder is deleted. On opening a `.nm`, a working folder with the same `id` and `source.path` and no live owner is settled:
+
+| Working copy | File | Action |
+| --- | --- | --- |
+| `changed` null or not later than `packed`; no `packing` | any | Delete the folder; open the file |
+| `changed` later than `packed`, or `packing` | matches `source` | MUST offer the working copy as recovery; MAY use it without asking |
+| same | does not match | MUST ask; MUST be able to keep both. Neither is discarded silently |
+| same | missing | Offer the working copy as a recovered document (also at startup) |
+| `working.json` unreadable | any | Open the file; keep the folder aside |
+
+## 8. Related formats
+
+### 8.1 Markdown mode (standalone `.md` and `.markdown`)
+
+A `.nm` or a project note is a NoteMind document (§3 + §4). A standalone `.md` or `.markdown` file is in Markdown mode: the file is the whole document and only the following is available.
+
+| Available (rendered and offered) | Not available (preserved; shown as) |
+| --- | --- |
+| CommonMark | Drawings, PDF ink (§4.4, §4.6): the picture or link, then literal `{…}` |
+| GFM tables, strikethrough, autolinks | Attribute blocks, picture width, attachment title (§4.2, §4.3, §4.5): literal `{…}` |
+| Task items (§4.9) | Graphic blocks, timelines (§4.15, §4.16): a code block |
+| Footnotes `[^label]` (§3) | Highlight (§4.8), inline footnote (§4.11), page break (§4.13): literal text |
+| Alerts `> [!NOTE]` … (§4.12) | Underline (§4.10): rendered, not offered |
+| `<br>` (§4.14) | `notemind:` links (§4.7): an ordinary link; none inserted; a `.md` has no id |
+| YAML front matter: shown as a block, editable as text | NoteMind's front-matter keys (§4.1): not read as settings, never written |
+
+1. Nothing is rewritten: every construct is preserved byte for byte unless the user edits that text; the escape of §4.2 is not applied. A reader MUST NOT interpret, and an editor MUST NOT offer or write, a NoteMind extension.
+2. Saving is a direct atomic write of the text (temporary file in the same folder, flush, rename), after checking the file is still the one read (size, modification time, content hash); an outside change is not overwritten without asking. No working copy, stroke database, identity or companion metadata is written. A crash-recovery draft MAY be kept in the application's data directory.
+3. Pictures and links are destinations relative to the file. A relative link to another Markdown file opens it. A picture inserted or pasted is saved as an image file in `<name>.assets/` beside the file and linked relatively. Remote content is not fetched on open.
+4. The title is the body's (front matter excluded). Pin and folded headings are application state keyed by the file's path, never written into the file. Tags are not available.
+5. A version 1 companion (`<name>.assets/` with `notemind.json`, `.svg` previews, `.svg.json` and `pdf-ink-….json` stroke files) is left untouched and not read; previews show as plain pictures. The editor SHOULD offer rule 6 once on opening such a file.
+6. **Convert to NoteMind note** writes a new `.nm` and leaves the `.md` and its folder unchanged. The text becomes `document.md`; local pictures it references are copied into `img/` and their destinations rewritten; other links are left as written. A version 1 companion is converted per §6 (a `notemind.json` without `"markdownMetadata": 1`: front matter is read, `{…}` blocks are text, metadata comes from that file); the id is the front matter's `notemind-id`, else `notemind.json`'s `id`, else new.
+7. A Markdown file taken into a project becomes a note by rule 6 (§8.2).
+8. The size limit is that of `document.md` (§2.5).
+
+### 8.2 Project, `.nmpr` (container, version 3; planned, not yet written: today a project is the JSON version 2 file in FORMAT.md)
+
+A project is one ZIP holding its notes and files. First bytes `50 4B 03 04`: container. First non-whitespace byte (after an optional BOM) `{`: a version 1–2 JSON project (see Migration). Otherwise not a project.
+
+```abnf
+project-entry = "project.json" / note-entry / file-entry
+note-entry    = "notes/" note-id "/" ("manifest.json" / "document.md" / stroke-name / folder-name)
+file-entry    = "files/" file-id "/" segment
+note-id       = <lowercase UUID v4, equal to "id" in that note's manifest.json>
+file-id       = <lowercase UUID v4>
+```
+
+Each `notes/<note-id>/` is laid out and governed exactly as the inside of a `.nm` (§2–§5); destinations in its `document.md` are relative to that prefix. §2.1 applies with `project-entry` as the grammar, and §2.7 with `project.json` as the required entry. `project.json` is deflated and SHOULD be listed first; a `files/` entry follows the `assets/` compression rule.
+
+**`project.json`** — UTF-8 JSON, at most 4 MiB; unknown members at every level MUST be preserved.
+
+```json
+{ "format": "notemind-project", "version": 3, "id": "<uuid>", "created": "<ISO time>",
+  "items": [
+    { "note": "<note-id>", "name": "Meeting notes" },
+    { "group": "Research", "collapsed": false, "items": [
+      { "file": "<file-id>/analysis.py", "name": "analysis.py", "hidden": true } ] } ],
+  "external": [] }
+```
+
+| Member | Rule |
+| --- | --- |
+| `format`, `version` | `"notemind-project"`, `3`. A higher version is opened read-only and never written |
+| `id`, `created` | As §2.3. The project's name is the file's name |
+| `items` | The tree in display order. Each item is exactly one of `note` (a note-id), `file` (a file-entry without `files/`), `group` (a name, with `items`) |
+| `name` | Display name of a note or file; renaming changes only this |
+| `hidden` | Optional, any item: not shown |
+| `collapsed` | Optional, group: folded |
+| `external` | Optional: links a converted project did not take in; shown as not included, never read |
+
+Each note and file appears in at most one item. A note or file with entries but no item is shown at the end of the root and gets an item at the next pack; an item without entries is shown as missing and preserved. Deleting a note removes its item and its entries from the next CD.
+
+| Limit | Value |
+| --- | --- |
+| Live entries | 65,535 |
+| One note | §2.5 and §5.5 applied to its entries |
+| One `files/` entry | 50 MiB |
+| `project.json` | 4 MiB |
+| Sum of uncompressed live entries | 1.5 GiB |
+| File, including dead space | 3 GiB |
+
+**Working copy.** §7 applies to the project file, with:
+
+1. Opening a project unpacks nothing: the CD and `project.json` are read from the container; `project.json` is written to the working folder only when it changes.
+2. The working folder `<userData>/open/<project id>/` holds only the notes and files open now: `notes/<note-id>/` with what §7.1(2) allows, `files/<file-id>/` for an open file. `working.json` stamps the `.nmpr`.
+3. Listings, names, titles, previews and search MUST use the CD and entries read directly from the container, never an unpacked note. Indexes and caches are application-side, keyed by project `id`, entry name, CRC-32 and size, and MUST NOT be stored in the container.
+4. One pack covers the project: the change set is computed over the unpacked prefixes and `project.json`; one CD and EOCD are written; §7.3 applies unchanged.
+5. A compaction due only to the 50 % rule SHOULD run in the background when the project is idle or closing and SHOULD copy pass-through entries as raw bytes; one required by the file limit MUST run before the append.
+6. One process owns an open project.
+7. Closing a note or file packs its changes and, on success, deletes its folder at once; on failure the folder stays and the failure is reported. Closing the project packs what is open and deletes the working folder. Recovery (§7.4) is per project.
+
+**Links.** `notemind:<id>` resolves to `notes/<id>/` in the same project first (§4.7).
+
+**Notes in and out** are byte copies of entry data (compressed bytes and CRC-32 reused; only names and headers rewritten).
+
+* Export note as `.nm`: a single-generation `.nm` from `notes/<note-id>/`, prefix removed, id kept.
+* Import `.nm` (also by dragging in): its live entries are appended under `notes/<id>/` with an item, in one pack; version 1 is converted first (§6). An id that is not a lowercase UUID or already exists is replaced by a new UUID and `manifest.json` rewritten.
+* Importing several notes at once: `notemind:` links inside the imported set that point at a replaced id are rewritten to the new id in the same pack; links of notes already in the project are unchanged.
+* Any other file is appended under a new `files/<file-id>/<its name>` and exported under its item's `name`.
+
+**Migration.** A version 1–2 JSON `.nmpr` (or older `.wmpr`, which is renamed to `.nmpr` on open) and a version 1 workspace `.wm` open as they are and are converted at the first save by full rewrite, after the original is put into version history; a workspace `.wm` is left in place and the `.nmpr` written beside it. A JSON project with `version` above 2 is not converted and is read-only.
+
+1. Every linked file and every file under a linked folder, except `excluded` ones, is copied in, whether inside or outside the project file's folder. Originals are left untouched and are no longer part of the project; the editor MUST say so once.
+2. A `.nm` or `.wm` becomes a note (§6 if version 1); a Markdown file becomes a note by §8.1 rule 6; every other file goes to `files/`.
+3. Folders become groups; the sidebar order, folded state and hidden sections become item order, `collapsed` and `hidden`. Duplicate ids are resolved as for importing several notes.
+4. If the total to copy exceeds the limits the editor MUST NOT convert as is; above 500 MiB or 5,000 files it MUST ask first. The user chooses which links to take in; each link left out is recorded in `external` as written.
+
+### 8.3 Other local files
+
+Version history, Recently Deleted, recovery drafts and caches are application state, not part of any document. `.txt` and `.py` files are plain UTF-8 text.
+
+## 9. Conformance
+
+**Reader MUST:** locate the authoritative CD and read only through it (§2.7); enforce §2.1, §2.4, §2.5 before using content and never write outside its extraction area; accept manifest versions 1 and 2 and reject others without modifying the file; parse per §3 and recognise every extension of §4 in every accepted spelling (NoteMind documents) or none of them (Markdown mode, §8.1); resolve `ink=<id>` per §5 and degrade per drawing (§5.6, §5.7); fetch no remote content on open; ignore unknown manifest members, front-matter keys and `meta` keys, orphans and dead space.
+
+**Writer MUST:** produce archives satisfying §2 in every generation and databases satisfying §5.1–§5.6; write nothing when nothing was edited, and leave every unedited entry's content byte-identical; preserve what §3–§5 mark as preserved; write canonical spellings only for text it changes; never put stroke data, version 1 attributes, sidecar stroke files, or sync or cloud identifiers into a file; keep `id` and `created` (except §2.3 duplicates); change files only per §2.1(6) and §7.3.
+
+**Editor MUST** additionally follow §7 (`.nm`), §8.2 (projects) and §8.1 (Markdown files), and put a version 1 original into version history before converting it (§6).
+
+A writer MAY remove unused entries and orphans only on an explicit cleanup.
+
+## 10. Notes
+
+* The version 1 reader removes an attribute-shaped block after a link that is not an attachment (`[a](https://example.com){title="x"}`) and does not write it back. §4.2 requires it to be preserved; a version 2 implementation MUST NOT have this defect.
+* A version 1 application rejects a version 2 `.nm` by its manifest version and a container `.nmpr` as not JSON.

@@ -2,6 +2,7 @@ const {app, dialog, nativeTheme} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const format = require('../src/notepad-format.cjs');
+const {decodeAny} = require('./nm-test-helpers.cjs');
 
 const root = path.resolve('test-results', 'paper-in-place-' + Date.now());
 fs.mkdirSync(root, {recursive: true});
@@ -77,7 +78,7 @@ app.once('browser-window-created', (_, window) => {
     const settings = '[data-paper-cleanup]';
     const preview = '[data-cleanup-preview]';
     const assetName = () => js(`document.querySelector(${JSON.stringify(wanted)})?.dataset.asset`);
-    const archive = () => format.decode(fs.readFileSync(file));
+    const archive = () => decodeAny(fs.readFileSync(file));   // version 1 or 2: saving converts a version 1 file
     const openSettings = () => js(`!!document.querySelector(${JSON.stringify(settings)})?.closest('dialog')?.open`);
     const focusImage = () => call(selector => {
       const image = document.querySelector(selector);
@@ -216,21 +217,21 @@ app.once('browser-window-created', (_, window) => {
       });
       await until('one-click cleanup to match the default preview', async () => JSON.stringify(await pixels(wanted)) === JSON.stringify(moderate));
       check(!await openSettings() && samePlacement(await picState(), quick) && await js('currentText()') === expectedText(quick), 'quick cleanup replaces only the clicked occurrence in its existing position and size');
-      check(await save() && archive().text === expectedText(quick) && archive().assets[original] === originalPng && !!archive().assets[quick], 'saving the quick cleanup retains the duplicate and stores the cleaned image');
-      const firstCleanup = archive().assets[quick];
+      check(await save() && (await archive()).text === expectedText(quick) && (await archive()).assets[original] === originalPng && !!(await archive()).assets[quick], 'saving the quick cleanup retains the duplicate and stores the cleaned image');
+      const firstCleanup = (await archive()).assets[quick];
       await choose('Clean Up Paper in Place');
       const cleanedAgain = await until('cleanup to replace the first cleaned asset', async () => {
         const name = await assetName();
         return name && name !== quick && name !== original && name;
       });
-      check(await save() && archive().text === expectedText(cleanedAgain) && archive().assets[original] === originalPng &&
-        archive().assets[cleanedAgain] && !archive().assets[quick], 'a second cleanup removes the unreferenced intermediate asset and retains the original duplicate');
+      check(await save() && (await archive()).text === expectedText(cleanedAgain) && (await archive()).assets[original] === originalPng &&
+        (await archive()).assets[cleanedAgain] && !(await archive()).assets[quick], 'a second cleanup removes the unreferenced intermediate asset and retains the original duplicate');
       await undo();
       await until('Undo to restore the first cleaned image', async () => await assetName() === quick);
-      check(await save() && archive().assets[quick] === firstCleanup && !archive().assets[cleanedAgain], 'one Undo restores the retired cleaned asset and its exact bytes');
+      check(await save() && (await archive()).assets[quick] === firstCleanup && !(await archive()).assets[cleanedAgain], 'one Undo restores the retired cleaned asset and its exact bytes');
       await undo();
       await until('Undo to restore the original image', async () => await assetName() === original);
-      check(await save() && archive().text === note && archive().assets[original] === originalPng && !archive().assets[quick], 'another Undo restores and saves the original scan pixels and position');
+      check(await save() && (await archive()).text === note && (await archive()).assets[original] === originalPng && !(await archive()).assets[quick], 'another Undo restores and saves the original scan pixels and position');
       check(await reload() && samePlacement(await picState(), original), 'reloading after Undo shows the two originals');
 
       await choose('Adjust Paper Cleanup…');
@@ -250,8 +251,8 @@ app.once('browser-window-created', (_, window) => {
         const name = await assetName();
         return name && name !== original && !await openSettings() && name;
       });
-      check(await save() && archive().text === expectedText(adjusted) && archive().meta.imageWidths[adjusted] === width &&
-        archive().assets[original] === originalPng && !!archive().assets[adjusted], 'Apply writes just the adjusted occurrence with its existing display size');
+      check(await save() && (await archive()).text === expectedText(adjusted) && (await archive()).meta.imageWidths[adjusted] === width &&
+        (await archive()).assets[original] === originalPng && !!(await archive()).assets[adjusted], 'Apply writes just the adjusted occurrence with its existing display size');
       check(await reload(), 'the adjusted note reopens from its saved archive');
       const reopenedPixels = await until('the reloaded adjusted image to decode', () => pixels(wanted));
       check(samePlacement(await picState(), adjusted) && samePixels(reopenedPixels, adjustedPixels), 'the saved and reloaded Cream image matches the preview');

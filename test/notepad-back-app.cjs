@@ -9,7 +9,6 @@ fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;
 process.env.NOTEMIND_HOME = data;
 delete process.env.NOTEMIND_UPDATE_API;
-delete process.env.NOTEMIND_ICLOUD_DIR;
 delete process.env.NOTEMIND_PAD_OWNER;
 app.setPath('documents', root);
 app.disableHardwareAcceleration();

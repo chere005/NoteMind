@@ -1,7 +1,7 @@
 // Hidden app check for saved Notepad duplication and Recently Deleted actions.
 const {app,nativeTheme,shell}=require('electron');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const format=require('../src/notepad-format.cjs');
+const format=require('../src/notepad-format.cjs'),{decodeAny}=require('./nm-test-helpers.cjs');
 
 const results=path.resolve('test-results');
 fs.mkdirSync(results,{recursive:true});
@@ -26,7 +26,6 @@ fs.writeFileSync(path.join(root,'updates.json'),JSON.stringify({automatic:false}
 process.env.NOTEMIND_DATA=root;
 process.env.NOTEMIND_HOME=root;
 process.env.NOTEMIND_WORKSPACES=path.join(root,'workspaces');
-delete process.env.NOTEMIND_ICLOUD_DIR;
 delete process.env.NOTEMIND_UPDATE_API;
 app.setPath('documents',root);
 app.disableHardwareAcceleration();
@@ -118,7 +117,7 @@ app.on('browser-window-created',(_,win)=>{
 
    await rowAction({path:original},'Duplicate');
    await wait(async()=>fs.existsSync(copy)&&await hasRow(copy)&&(await active()).path===copy,'first duplicate');
-   const first=format.decode(fs.readFileSync(copy));
+   const first=await decodeAny(fs.readFileSync(copy));
    check(first.id&&first.id!=='research-original'&&first.text===earlier&&first.assets[assetName]===asset,
     'the first duplicate contains the original writing and embedded asset under a new identity');
 
@@ -143,12 +142,12 @@ app.on('browser-window-created',(_,win)=>{
     source.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));
     await window.NoteMindNotes.saveActive();
    },revision);
-   const updatedSource=format.decode(fs.readFileSync(original));
+   const updatedSource=await decodeAny(fs.readFileSync(original));
    check(updatedSource.text.includes(revision),'the source edit is saved before the second duplication');
 
    await rowAction({path:original},'Duplicate');
    await wait(async()=>fs.existsSync(copy)&&await hasRow(copy)&&(await active()).path===copy,'same-path duplicate opens');
-   const second=format.decode(fs.readFileSync(copy)),selected=await active();
+   const second=await decodeAny(fs.readFileSync(copy)),selected=await active();
    check(second.id&&second.id!==first.id&&second.id!==updatedSource.id&&selected.id===second.id,
     'the second duplicate reuses the path and opens under its fresh file identity');
    check(second.text===updatedSource.text&&second.assets[assetName]===asset,
@@ -220,7 +219,7 @@ app.on('browser-window-created',(_,win)=>{
     const dialog=document.querySelector('dialog.recently-deleted[open]');
     return dialog?.querySelector('.notes-records').textContent.trim()==='No deleted items.'&&dialog.querySelector('[data-clear-deleted-all]').disabled;
    }),'empty Recently Deleted dialog');
-   check(fs.readdirSync(bin).length===3&&format.decode(fs.readFileSync(copy)).id===second.id&&fs.existsSync(original),
+   check(fs.readdirSync(bin).length===3&&(await decodeAny(fs.readFileSync(copy))).id===second.id&&fs.existsSync(original),
     'bulk Clear empties Recently Deleted without touching live Notepads or the OS Trash');
    await js(()=>document.querySelector('dialog.recently-deleted[open]').close());
    await openDeleted(0);

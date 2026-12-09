@@ -45,7 +45,6 @@ for (const [route, label] of Object.entries(cases)) {
     const env = {...process.env, NOTEMIND_PROJECT_LAUNCH_ROOT: root, NOTEMIND_PROJECT_LAUNCH_CAPTURE: route === 'finder' ? '1' : '0'};
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.NOTEMIND_UPDATE_API;
-    delete env.NOTEMIND_ICLOUD_DIR;
     delete env.NOTEMIND_PAD_OWNER;
     const argv = ['test/hidden-runner.cjs', 'launch-project', route];
     if (['argv', 'duplicate'].includes(route)) argv.push(launchFile);

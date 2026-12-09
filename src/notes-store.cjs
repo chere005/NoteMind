@@ -21,7 +21,8 @@ function tagColorsOf(index) {
  if(!colors||typeof colors!=='object'||Array.isArray(colors))return {};
  return Object.fromEntries(Object.entries(colors).filter(([,color])=>validTagColor(color)));
 }
-const librarySettings=index=>({sort:index.sort,smartFolders:index.smartFolders,tagCatalog:tagCatalogOf(index),tagColors:tagColorsOf(index)});
+const PACK_MINUTES=[1,2,3,5,10,15,30,60],packMinutesOf=index=>PACK_MINUTES.includes(index.packMinutes)?index.packMinutes:5;
+const librarySettings=index=>({packMinutes:packMinutesOf(index),sort:index.sort,smartFolders:index.smartFolders,tagCatalog:tagCatalogOf(index),tagColors:tagColorsOf(index)});
 function editTagCatalog(index,{name,previous}) {
  const catalog=tagCatalogOf(index);
  const label=typeof name==='string'?name.trim().replace(/^#/,'').trim():'';
@@ -116,7 +117,7 @@ class NotesStore {
    }else if(other&&doc.path&&!other.path&&options.adoptDraft!==true)id=randomUUID();
    else if(other?.path && doc.path && keyPath(other.path)!==keyPath(doc.path) && await fs.stat(other.path).catch(()=>null)) id=randomUUID();
    const previous=index.records[id] || {}, now=new Date().toISOString();
-   const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(doc.text);
+   const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(/\.(md|markdown)$/i.test(doc.path||'')?doc.text.slice(require('./markdown-mode-model.cjs').layout(doc.text).bodyStart):doc.text);
    const entry={...previous, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
    if(!doc.path)entry.recoveryRoot=this.recoveryRoot;index.records[id]=entry;
    // The library keeps a summary; the open document keeps every value (picture widths, drawing panes, front matter).
@@ -141,7 +142,7 @@ class NotesStore {
  }
  async settings(patch) {
   if(!patch)return librarySettings(await this.readIndex());
-  return this.transaction(index=>{if(patch.sort && ['manual','title','modified','created'].includes(patch.sort)) index.sort=patch.sort; if(patch.folder){const f=patch.folder;if(typeof f.name!=='string'||!f.name.trim()) throw Error('Give the smart folder a name.'); const entry={id:f.id || randomUUID(),name:f.name.trim().slice(0,80),tags:metadata({tags:f.tags}).tags,query:String(f.query || '').slice(0,200),pinned:!!f.pinned,attachments:!!f.attachments,checklists:!!f.checklists,days:[0,1,7,30,90].includes(+f.days)?+f.days:0};index.smartFolders=index.smartFolders.filter(x=>x.id!==entry.id).concat(entry);} if(patch.remove) index.smartFolders=index.smartFolders.filter(f=>f.id!==patch.remove);
+  return this.transaction(index=>{if(patch.packMinutes!==undefined){if(!PACK_MINUTES.includes(patch.packMinutes))throw Error('Choose 1, 2, 3, 5, 10, 15, 30 or 60 minutes.');index.packMinutes=patch.packMinutes;}if(patch.sort && ['manual','title','modified','created'].includes(patch.sort)) index.sort=patch.sort; if(patch.folder){const f=patch.folder;if(typeof f.name!=='string'||!f.name.trim()) throw Error('Give the smart folder a name.'); const entry={id:f.id || randomUUID(),name:f.name.trim().slice(0,80),tags:metadata({tags:f.tags}).tags,query:String(f.query || '').slice(0,200),pinned:!!f.pinned,attachments:!!f.attachments,checklists:!!f.checklists,days:[0,1,7,30,90].includes(+f.days)?+f.days:0};index.smartFolders=index.smartFolders.filter(x=>x.id!==entry.id).concat(entry);} if(patch.remove) index.smartFolders=index.smartFolders.filter(f=>f.id!==patch.remove);
    if(patch.tag)editTagCatalog(index,patch.tag);
    if(patch.tagColor)editTagColor(index,patch.tagColor);
    return librarySettings(index);
@@ -179,7 +180,7 @@ class NotesStore {
    const current=await fs.stat(file,{bigint:true});if(!probe.sourceIdentity||['dev','ino','size','mtimeNs','ctimeNs'].some(key=>String(current[key])!==String(probe.sourceIdentity[key])))continue;
    const result={...state,id,path:record?.path??state.path,dirty:!!state.dirty},receipt=state.pendingCommit;
    if(receipt?.path&&result.path&&keyPath(receipt.path)===keyPath(result.path)&&/^[a-f0-9]{64}$/.test(receipt.revision)){
-    try{const committed=await require('./source-file-revision.cjs').sourceFileRevision(receipt.path);if(committed?.sha256===receipt.revision)return {...result,dirty:false};}catch{}
+    try{const committed=await require('./nm-revision.cjs').fileRevision(receipt.path);if(committed?.sha256===receipt.revision)return {...result,dirty:false};}catch{}
    }
    return result;
   }catch(error){if(error.code==='ENOENT')return null;return {id,path:record?.path,dirty:true,unknown:true};}
@@ -223,7 +224,7 @@ class NotesStore {
  async versionFromFile(file,doc,expectedRevision,label='Before save') {
   if(!doc?.id)return;
   const noteId=doc.id,titleFallback=doc.title||'',expected=structuredClone(expectedRevision);
-  const publish=path.extname(file).toLowerCase()==='.md'?'publishMarkdownVersionFromFile':'publishVersionFromFile';
+  const publish=/\.(md|markdown)$/i.test(file)?'publishMarkdownVersionFromFile':'publishVersionFromFile';
   return this.queueVersion(noteId,label,options=>archiveCodec[publish](file,{...options,noteId,titleFallback,expectedRevision:expected}));
  }
  async queueVersion(noteId,label,publishVersion) {
@@ -265,7 +266,7 @@ class NotesStore {
  }
  async deletedPaths() {
   const paths=[...new Set((await this.deletedForSync()).map(item=>item.path))];
-  // Copies can reuse a deleted name while its ancestor still has a recovery or sync marker.
+  // Copies can reuse a deleted name while its ancestor still has a recovery marker.
   const missing=await Promise.all(paths.map(file=>fs.lstat(file).then(()=>false,error=>error.code==='ENOENT'||error.code==='ENOTDIR')));
   return paths.filter((_,index)=>missing[index]);
  }

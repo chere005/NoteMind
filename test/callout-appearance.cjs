@@ -8,7 +8,6 @@ fs.mkdirSync(root, { recursive: true });
 process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 process.env.NOTEMIND_WORKSPACES = path.join(root, 'workspaces');
-delete process.env.NOTEMIND_ICLOUD_DIR;
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
 

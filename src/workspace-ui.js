@@ -41,7 +41,10 @@
    }
   }));
  }
- function insertItems(insertion=null){
+ const MARKDOWN_HIDDEN=new Set(['Citation…','Footnote…','Annotate Selection…','Page Break','Attachment…','Scan Pages…','Timeline…','Link to Notepad…','Highlight','Attachments…']);
+ const plain=items=>window.NoteMindMode?.markdown()?items.filter(item=>!MARKDOWN_HIDDEN.has(item?.label)):items;
+ function insertItems(insertion=null){return plain(insertItemsAll(insertion));}
+ function insertItemsAll(insertion=null){
   const dates=dateItems(new Date(),insertion),date=dates.find(item=>item.checked);
   return [
    {label:'Citation…',run:()=>window.NoteMindReferences?.citation()},{label:'Footnote…',run:()=>window.NoteMindReferences?.footnote()},
@@ -53,7 +56,8 @@
    {label:'Timeline…',run:()=>window.NoteMindGraphicBlocks.create('timeline')},{label:'Link to Notepad…',icon:'link',run:()=>window.NoteMindLibrary.library({link:true,insertion})}
   ];
  }
- const formatItems=()=>[
+ const formatItems=()=>plain(formatItemsAll());
+ const formatItemsAll=()=>[
   {label:'Strikethrough',checked:visual&&rich.contains(getSelection()?.anchorNode)&&document.queryCommandState('strikeThrough'),run:()=>window.NoteMindFormat.commands.fmtStrike()},
   {label:'Inline Code',run:()=>window.NoteMindFormat.commands.fmtCode()},{label:'Highlight',run:()=>window.NoteMindWriting.format('highlight')},
   ...window.NoteMindFormat.linkItems(),
@@ -91,10 +95,10 @@
   event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?controls.length-1:(at+(event.key==='ArrowRight'?1:controls.length-1))%controls.length;controls[next]?.focus();
  };const dismiss=()=>doc.dispatchEvent(new doc.defaultView.Event('notemind-menu-dismiss'));doc.addEventListener('keydown',key);window.addEventListener('notemind-command',dismiss,true);return()=>{doc.removeEventListener('keydown',key);window.removeEventListener('notemind-command',dismiss,true)};}
  window.NoteMindToolbarKeys=installToolbarKeys;installToolbarKeys(document);
- window.NoteMindMenus={listItems,insertItems,dateItems,formatItems,noteItems:()=>[
+ window.NoteMindMenus={listItems,insertItems,dateItems,formatItems,noteItems:()=>plain([
   {label:'Save',hint:mod+'+S',onClick:()=>$('save').click()},{label:'Save As…',hint:mod+'+Shift+S',onClick:()=>$('saveAs').click()},
   {label:'Delete Notepad…',hint:mod+'+Backspace',danger:true,disabled:!!activeTab.placeholder,onClick:()=>command('deleteNote')},
   {label:'Export',submenu:[{label:'PDF…',onClick:()=>command('exportPDF')},{label:'Word…',onClick:()=>command('exportWord')}]},'-',
   {label:'Find in Notepad…',onClick:()=>command('findNote')},{label:'Tags and Pin…',onClick:()=>command('noteInfo')},{label:'Version History…',onClick:()=>command('versions')},{label:'Attachments…',onClick:()=>command('attachments')},
- ]};
+ ])};
 })();

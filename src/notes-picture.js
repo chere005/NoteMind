@@ -568,6 +568,7 @@
   const toggleModifier=e=>e.metaKey||(!mac&&e.ctrlKey);
   const modifiedClick=e=>!e.altKey&&e.pointerType!=='pen'&&(e.shiftKey||toggleModifier(e));
   rich.addEventListener('click',e=>{
+   if(window.NoteMindMode?.markdown()){clear();return;}
    if(e.button>0||e.defaultPrevented||mac&&e.ctrlKey)return;
    const img=imageAt(e.target);
    if(!img){clear();return;}
