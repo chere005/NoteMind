@@ -193,3 +193,8 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
 .tag-color-dialog input[type=color] { box-sizing: border-box; width: 72px; height: 32px; padding: 3px 5px; }
 .tag-color-dialog [data-tag-color-value]:focus-visible { outline: 2px solid var(--wm-accent); outline-offset: 2px; }
 .tag-color-dialog button:disabled { opacity: .5; }
+
+/* Markdown mode (docs/NM-FORMAT-v2.md §8.1): only standard Markdown is offered. */
+body.markdown-mode #pane,body.markdown-mode #paneResize,body.markdown-mode #capture-toggle,body.markdown-mode [data-format=fmtUnderline],body.markdown-mode #drawingButton,body.markdown-mode [data-writing=highlight],body.markdown-mode #writingTools{display:none!important}
+#rich .md-front-matter{margin:0 0 1.2em;padding:.6em .8em;border:1px solid var(--wm-rule);border-radius:6px;background:color-mix(in srgb,var(--wm-rule) 25%,transparent);font:.85em/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;color:var(--wm-muted)}
+#rich .footnotes{margin:2em 0 1em;font-size:.88em}#rich .footnotes-sep{margin:0 0 .6em}#rich .footnotes ol{padding-left:1.8em;margin:.4em 0}#rich .footnote-ref{font-size:.78em;vertical-align:super;line-height:0}#rich .footnote-ref a,#rich .footnote-backref{color:var(--wm-accent);text-decoration:none}

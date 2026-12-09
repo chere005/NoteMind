@@ -76,7 +76,7 @@ test('clearing all removes recovery copies and keeps only file and folder deleti
   const nested = await store.register({path: child, text: 'Supporting observations', assets: {}});
   const fileItem = await trash(store, markdown);
   const folderItem = await trash(store, folder);
-  await fs.access(path.join(fileItem.saved + '.notemind', 'document.nm'));
+  assert.equal(await fs.readFile(fileItem.saved, 'utf8'), '# Original field observations');// a Markdown file is kept as its exact bytes; no archive copy is made
   await fs.writeFile(markdown, '# A new file at the original path');
 
   const synced = [fileItem, folderItem].map(({path, deletedAt}) => ({path, deletedAt}));

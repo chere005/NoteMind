@@ -117,7 +117,7 @@ class NotesStore {
    }else if(other&&doc.path&&!other.path&&options.adoptDraft!==true)id=randomUUID();
    else if(other?.path && doc.path && keyPath(other.path)!==keyPath(doc.path) && await fs.stat(other.path).catch(()=>null)) id=randomUUID();
    const previous=index.records[id] || {}, now=new Date().toISOString();
-   const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(doc.text);
+   const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(/\.(md|markdown)$/i.test(doc.path||'')?doc.text.slice(require('./markdown-mode-model.cjs').layout(doc.text).bodyStart):doc.text);
    const entry={...previous, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
    if(!doc.path)entry.recoveryRoot=this.recoveryRoot;index.records[id]=entry;
    // The library keeps a summary; the open document keeps every value (picture widths, drawing panes, front matter).
@@ -224,7 +224,7 @@ class NotesStore {
  async versionFromFile(file,doc,expectedRevision,label='Before save') {
   if(!doc?.id)return;
   const noteId=doc.id,titleFallback=doc.title||'',expected=structuredClone(expectedRevision);
-  const publish=path.extname(file).toLowerCase()==='.md'?'publishMarkdownVersionFromFile':'publishVersionFromFile';
+  const publish=/\.(md|markdown)$/i.test(file)?'publishMarkdownVersionFromFile':'publishVersionFromFile';
   return this.queueVersion(noteId,label,options=>archiveCodec[publish](file,{...options,noteId,titleFallback,expectedRevision:expected}));
  }
  async queueVersion(noteId,label,publishVersion) {
