@@ -27,7 +27,7 @@ const requirementFor = team => `anchor apple generic and identifier "${BUNDLE_ID
 /** The team that signed the running app (its bundle, three levels above the executable); null when it carries none. */
 function ownTeam(execPath) {
   const bundle = path.resolve(execPath, '..', '..', '..');
-  const result = cp.spawnSync('/usr/bin/codesign', ['-dv', '--verbose=2', bundle], { encoding: 'utf8' });
+  const result = cp.spawnSync('/usr/bin/codesign', ['-dv', '--verbose=2', bundle], { windowsHide: true, encoding: 'utf8' });
   return /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(`${result.stdout || ''}${result.stderr || ''}`)?.[1] ?? null;
 }
 
@@ -128,7 +128,7 @@ const rejectionKey = (update, sumsText) => (update.sumsUrl && sumsText != null
 
 function defaultRun(command, args) {
   try {
-    return cp.execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10 * 60 * 1000 });
+    return cp.execFileSync(command, args, { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10 * 60 * 1000 });
   } catch (error) {
     // execFileSync's own message is just the command line; say how it ended and what it printed.
     const how = error.signal ? `signal ${error.signal}` : error.status != null ? `exit ${error.status}` : error.code || 'error';

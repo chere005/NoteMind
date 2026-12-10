@@ -48,7 +48,7 @@ for (const [route, label] of Object.entries(cases)) {
     delete env.NOTEMIND_PAD_OWNER;
     const argv = ['test/hidden-runner.cjs', 'launch-project', route];
     if (['argv', 'duplicate'].includes(route)) argv.push(launchFile);
-    const run = spawnSync(require('electron'), argv, {cwd: repo, env, encoding: 'utf8', timeout: 16000});
+    const run = spawnSync(require('electron'), argv, {windowsHide:true,cwd: repo, env, encoding: 'utf8', timeout: 16000});
     const parentFile = path.join(root, 'parent.json');
     assert.ok(fs.existsSync(parentFile), 'The launcher wrote no report: ' + (run.stderr || run.error || ''));
     const parent = read(parentFile);

@@ -3,7 +3,7 @@ const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:p
 const helper=process.env.NOTEMIND_NATIVE_PROCESS_HELPER;if(!helper)throw Error('An exact existing native-process helper is required.');
 const {NativeProcessWorker}=require(helper),{fileProcessClass}=require('./helpers/ocr-file-process.cjs'),FileProcessWorker=fileProcessClass(NativeProcessWorker),pinned=process.execPath;
 const out=path.resolve('test-results/performance-0.37'),directory=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-ocr-file-transport-')),rows=[],pids=new Set(),sources=[__filename,helper,require.resolve('./helpers/ocr-file-process.cjs'),require.resolve('./helpers/ocr-file-input.cjs'),require.resolve('./helpers/ocr-file-transport-child.cjs')],hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'),before=Object.fromEntries(sources.map(p=>[p,hash(p)]));let active=null,monitor=null,fatal=null;
-const rss=pid=>{try{return Number(execFileSync('/bin/ps',['-o','rss=','-p',String(pid)],{encoding:'utf8',stdio:['ignore','pipe','pipe']}))*1024;}catch(error){if(error.status===1)return 0;throw error;}};
+const rss=pid=>{try{return Number(execFileSync('/bin/ps',['-o','rss=','-p',String(pid)],{windowsHide:true,encoding:'utf8',stdio:['ignore','pipe','pipe']}))*1024;}catch(error){if(error.status===1)return 0;throw error;}};
 function sample(row){const parent=rss(process.pid),child=rss(row.pid),combined=parent+child+16*1024**2;row.samples.push({parent,child,combined,at:performance.now()});if(combined>1024**3){fatal=Error('Unchanged aggregate 1 GiB guard exceeded.');void active.terminate();}}
 async function round(mode,number){
  const Worker=mode==='file'?FileProcessWorker:NativeProcessWorker,row={mode,number,inputs:[],samples:[]};rows.push(row);

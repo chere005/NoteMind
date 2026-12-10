@@ -1,7 +1,7 @@
 // Runs production App, Surface and workers. Observation hooks expose existing
 // handlers; only external storage/media boundaries are disposable fixture APIs.
 const {app,BrowserWindow}=require('electron'),fs=require('node:fs'),fsp=fs.promises,path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict'),esbuild=require('esbuild'),{execFileSync}=require('node:child_process');
-const root=path.resolve(__dirname,'..'),directory=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-app-signature-')),output=path.join(root,'test-results/performance/app-signature-'+(process.env.NOTEMIND_SIGNATURE_ATTEMPT||'current')+'.json'),source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),count=Number(process.env.NOTEMIND_SIGNATURE_STROKES)||2000000;
+const root=path.resolve(__dirname,'..'),directory=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-app-signature-')),output=path.join(root,'test-results/performance/app-signature-'+(process.env.NOTEMIND_SIGNATURE_ATTEMPT||'current')+'.json'),source=execFileSync('git',['rev-parse','HEAD'],{windowsHide:true,cwd:root,encoding:'utf8'}).trim(),count=Number(process.env.NOTEMIND_SIGNATURE_STROKES)||2000000;
 app.setPath('userData',path.join(directory,'profile'));app.dock?.hide();app.on('window-all-closed',()=>{});for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 let win,finished=false,phase='setup',peak=0;const errors=[],results=[];
 require('./native-failure-exit.cjs').installNativeFailureExit({app,report:output,telemetry:{source,phase,results,errors}});

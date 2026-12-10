@@ -13,7 +13,7 @@ if (option('--probe-sheet')) {
   if (!driver.startsWith(repo + path.sep) || !/\.cjs$/.test(driver)) throw Error('Driver must be a CJS file within the explicit NoteMind checkout.');
   fs.mkdirSync(out, { recursive: true });
   process.env.NOTEMIND_STAGE_TRACE_ROOT = sourceRoot; process.env.NOTEMIND_STAGE_TRACE_OUT = out;
-  const head = require('node:child_process').execFileSync('git', ['-C', path.dirname(sourceRoot), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const head = require('node:child_process').execFileSync('git', ['-C', path.dirname(sourceRoot), 'rev-parse', 'HEAD'], { windowsHide: true, encoding: 'utf8' }).trim();
   process.env.NOTEMIND_STAGE_TRACE_HEAD = head;
   const helper = path.resolve(__dirname, '../test/helpers/pipeline-stage-metrics.cjs');
   fs.writeFileSync(path.join(out, 'observer-receipt.json'), JSON.stringify({ sourceRoot, sourceHead: head, driver, driverSHA: sha(fs.readFileSync(driver)), helper, helperSHA: sha(fs.readFileSync(helper)), runtime: process.versions, installedAppTouched: false, scope: 'Observed diagnostic; does not replace the existing uninstrumented acceptance driver or its guards.', unknownCoverage: true }, null, 2));
@@ -86,11 +86,11 @@ async function sheetProbe(count) {
   const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'notemind-stage-sheet-')), file = path.join(directory, 'sheets.json');
   const fixtureHelper = path.resolve(path.dirname(sourceRoot), 'test/helpers/sheet-native-fixture.cjs');
   const { SheetPersistence } = require(path.join(sourceRoot, 'ink', 'sheet-persistence.cjs')), { spawn, execFileSync } = require('node:child_process');
-  const pageId = '10000000-0000-0000-0000-000000000001', report = { schema: 'notemind-sheet-stage-probe-v1', count, shape: 'Exact existing sheet-native-fixture.cjs: repeated one-point#123456strokes at(.5,.5), distinct occurrence identities. Storage-only, not distinct-grid/App/paint acceptance.', sourceRoot, sourceHead: execFileSync('git', ['-C', path.dirname(sourceRoot), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), fixtureHelper: { file: fixtureHelper, sha256: sha(fs.readFileSync(fixtureHelper)) }, runtime: process.versions, guardBytes: 1024 ** 3, setupMs: 0, stages: [], peakSampledProcessRSS: 0, peakSampledOwnedRSS: 0, ok: false };
+  const pageId = '10000000-0000-0000-0000-000000000001', report = { schema: 'notemind-sheet-stage-probe-v1', count, shape: 'Exact existing sheet-native-fixture.cjs: repeated one-point#123456strokes at(.5,.5), distinct occurrence identities. Storage-only, not distinct-grid/App/paint acceptance.', sourceRoot, sourceHead: execFileSync('git', ['-C', path.dirname(sourceRoot), 'rev-parse', 'HEAD'], { windowsHide: true, encoding: 'utf8' }).trim(), fixtureHelper: { file: fixtureHelper, sha256: sha(fs.readFileSync(fixtureHelper)) }, runtime: process.versions, guardBytes: 1024 ** 3, setupMs: 0, stages: [], peakSampledProcessRSS: 0, peakSampledOwnedRSS: 0, ok: false };
   let service, fixtureChild, guardFailure, lastBeat = performance.now(), maxTimerGapMs = 0;
   const sample = () => {
     const rss = process.memoryUsage().rss; let childRSS = 0;
-    if (fixtureChild?.pid && fixtureChild.exitCode === null) try { childRSS = Number(execFileSync('/bin/ps', ['-o', 'rss=', '-p', String(fixtureChild.pid)], { encoding: 'utf8' }).trim()) * 1024; } catch (error) { if (error.status !== 1) guardFailure ||= Error('Owned fixture process could not be supervised.'); }
+    if (fixtureChild?.pid && fixtureChild.exitCode === null) try { childRSS = Number(execFileSync('/bin/ps', ['-o', 'rss=', '-p', String(fixtureChild.pid)], { windowsHide: true, encoding: 'utf8' }).trim()) * 1024; } catch (error) { if (error.status !== 1) guardFailure ||= Error('Owned fixture process could not be supervised.'); }
     const combined = rss + childRSS; report.peakSampledProcessRSS = Math.max(report.peakSampledProcessRSS, rss); report.peakSampledOwnedRSS = Math.max(report.peakSampledOwnedRSS, combined); maxTimerGapMs = Math.max(maxTimerGapMs, performance.now() - lastBeat); lastBeat = performance.now();
     if (combined > report.guardBytes) guardFailure ||= Error('Unchanged1GiB whole owned PID group RSS guard exceeded.');
     if (guardFailure) { fixtureChild?.kill('SIGTERM'); void service?.dispose().catch(() => {}); }
@@ -101,7 +101,7 @@ async function sheetProbe(count) {
     const setup = performance.now(), childEnvironment = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
     for (const name of ['NOTEMIND_STAGE_TRACE_ROOT', 'NOTEMIND_STAGE_TRACE_OUT', 'NOTEMIND_STAGE_TRACE_HEAD']) delete childEnvironment[name];
     report.expected = await new Promise((resolve, reject) => {
-      const child = fixtureChild = spawn(process.execPath, ['--max-old-space-size=224', fixtureHelper, file, String(count)], { env: childEnvironment, stdio: ['ignore', 'pipe', 'pipe'] }); let stdout = '', stderr = '';
+      const child = fixtureChild = spawn(process.execPath, ['--max-old-space-size=224', fixtureHelper, file, String(count)], { windowsHide: true, env: childEnvironment, stdio: ['ignore', 'pipe', 'pipe'] }); let stdout = '', stderr = '';
       report.fixtureProcess = { pid: child.pid, actualExit: false, sameOriginalHeapFlagMiB: 224 };
       child.stdout.on('data', bytes => { stdout += bytes; }); child.stderr.on('data', bytes => { stderr = (stderr + bytes).slice(-65536); });
       child.once('error', reject); child.once('exit', (code, signal) => { report.fixtureProcess.actualExit = true; report.fixtureProcess.code = code; report.fixtureProcess.signal = signal; fixtureChild = null; if (guardFailure) reject(guardFailure); else if (code) reject(Error('Original fixture failed: ' + stderr)); else try { resolve(JSON.parse(stdout.trim())); } catch (error) { reject(error); } });

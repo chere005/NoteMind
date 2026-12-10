@@ -15,7 +15,7 @@ app.setPath('userData', path.join(root, 'profile'));
 app.dock?.hide();
 app.on('window-all-closed', () => {});
 const output = process.env.NOTEMIND_ATTRIBUTION_REPORT || 'test-results/performance/ink-history-native-2m.json';
-const report = { source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), runtime: process.versions, count, mainHeapLimit: v8.getHeapStatistics().heap_size_limit, stages: [], samples: [], target: 1024 ** 3, passed: false };
+const report = { source: execFileSync('git', ['rev-parse', 'HEAD'], { windowsHide: true, encoding: 'utf8' }).trim(), runtime: process.versions, count, mainHeapLimit: v8.getHeapStatistics().heap_size_limit, stages: [], samples: [], target: 1024 ** 3, passed: false };
 let phase = 'fixture', window, sampling, timeout, closing = false, sourceOwnedBytes = 0;
 const workerSessions = new Map(), workerLifecycle = [];
 const prefix = graphics.encodeBytes({ name: 'Attribution', aspect: 1, strokes: [] });

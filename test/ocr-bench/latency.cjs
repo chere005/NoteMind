@@ -13,7 +13,7 @@ const out = path.join(work, 'core-runner.mjs');
 require('esbuild').buildSync({ entryPoints: [path.join(here, 'core-runner.ts')], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'error', external: ['onnxruntime-node', 'onnxruntime-web'] });
 const meta = JSON.parse(fs.readFileSync(path.join(here, 'corpus/cases.json'), 'utf8'));
 const file = id => fs.existsSync(path.join(here, 'corpus', id + '.png')) ? path.join(here, 'corpus', id + '.png') : path.join(work, 'inputs', id + '.png');
-const r = cp.spawnSync(electron, [out, JSON.stringify({ backend, threads, repeat, configs: [SHIPPED, over(FINAL)] }), ...meta.map(c => file(c.id))], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', maxBuffer: 1 << 28 });
+const r = cp.spawnSync(electron, [out, JSON.stringify({ backend, threads, repeat, configs: [SHIPPED, over(FINAL)] }), ...meta.map(c => file(c.id))], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', maxBuffer: 1 << 28 });
 if (r.status !== 0) throw Error(r.stderr);
 const rows = r.stdout.trim().split('\n').map(l => JSON.parse(l)).filter(x => x.file && x.run > 0);
 const median = v => { const s = [...v].sort((a, b) => a - b); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };

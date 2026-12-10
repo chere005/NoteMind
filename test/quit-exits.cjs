@@ -226,7 +226,7 @@ function startWorkspace() {
 async function runScenario(root, name, {home, peer, trigger, onReady} = {}) {
   const profile = fs.mkdtempSync(path.join(root, name + '-'));
   const shared = home || profile;
-  const child = spawn(process.execPath, [require.resolve('./hidden-runner.cjs'), 'quit-exits'], {
+  const child = spawn(process.execPath, [require.resolve('./hidden-runner.cjs'), 'quit-exits'], {windowsHide:true,
     env: {
       ...process.env,
       NOTEMIND_QUIT_SCENARIO: name,

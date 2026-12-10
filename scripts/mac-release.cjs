@@ -25,7 +25,7 @@ const STAPLE_TRIES = 5;
 const STAPLE_BACKOFF_MS = 8 * 1000;
 
 function makeTools({ exec = cp.execFileSync, env = process.env, log = console.log, sleep = pause } = {}) {
-  const run = (command, args, options = {}) => exec(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options });
+  const run = (command, args, options = {}) => exec(command, args, { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options });
   const profile = env.NOTEMIND_NOTARY_PROFILE?.trim() || DEFAULT_PROFILE;
   const credentials = ['--keychain-profile', profile];
 
@@ -81,7 +81,7 @@ function makeTools({ exec = cp.execFileSync, env = process.env, log = console.lo
   /** Gatekeeper's verdict on an app or a dmg; only a notarized Developer ID passes. spctl writes it to stderr. */
   function assessVerdict(file, kind, spawn = cp.spawnSync) {
     const args = kind === 'dmg' ? ['--assess', '--type', 'open', '--context', 'context:primary-signature', '-vv', file] : ['--assess', '--type', 'execute', '-vv', file];
-    const result = spawn('/usr/sbin/spctl', args, { encoding: 'utf8' });
+    const result = spawn('/usr/sbin/spctl', args, { windowsHide: true, encoding: 'utf8' });
     const said = `${text(result.stdout)}${text(result.stderr)}`;
     if (result.status !== 0 || !/source=Notarized Developer ID/.test(said)) throw Error(`Gatekeeper does not accept ${path.basename(file)} as a notarized Developer ID ${kind === 'dmg' ? 'disk image' : 'app'}: ${said.trim()}`);
     return said;

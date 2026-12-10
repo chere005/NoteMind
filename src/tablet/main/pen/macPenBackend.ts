@@ -72,7 +72,7 @@ export class MacPenBackend implements PenBackend {
   private generation = 0
 
   constructor(private readonly helper: string | null, private readonly now: () => number,
-              private readonly spawner: Spawner = (file) => spawn(file, [], { stdio: ["pipe", "pipe", "ignore"] })) {
+              private readonly spawner: Spawner = (file) => spawn(file, [], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] })) {
     this.core = new BackendCore("wintab-data", { now })
   }
 

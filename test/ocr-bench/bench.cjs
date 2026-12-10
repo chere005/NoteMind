@@ -95,7 +95,7 @@ function releaseSource(tag) {
   const out = path.join(work, 'app-' + tag)
   if (!fs.existsSync(path.join(out, 'src/ocr/ocr.cjs'))) {
     fs.mkdirSync(out, { recursive: true })
-    cp.execFileSync('/bin/sh', ['-c', 'git -C "$1" archive "$2" src | tar -x -C "$3"', 'export', path.resolve(here, '../..'), tag, out])
+    cp.execFileSync('/bin/sh', ['-c', 'git -C "$1" archive "$2" src | tar -x -C "$3"', 'export', path.resolve(here, '../..'), tag, out],{windowsHide:true})
   }
   return path.join(out, 'src')
 }
@@ -115,7 +115,7 @@ function run(name, files, repeat) {
   const { exe, args, env } = command(name, repeat);
   return new Promise((resolve, reject) => {
     const started = performance.now();
-    const child = cp.spawn(exe, [...args, ...files], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = cp.spawn(exe, [...args, ...files], { windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let buffer = '', err = '', first = null;
     const rows = [];
     child.stdout.on('data', chunk => {
@@ -145,7 +145,7 @@ function inputs(filter) {
     if (!fs.existsSync(png)) {
       // Photos are stored as JPEG; every engine reads the same ImageIO decode.
       file = path.join(decoded, c.id + '.png');
-      if (!fs.existsSync(file) || fs.statSync(file).mtimeMs < fs.statSync(jpg).mtimeMs) cp.execFileSync('sips', ['-s', 'format', 'png', jpg, '--out', file], { stdio: 'ignore' });
+      if (!fs.existsSync(file) || fs.statSync(file).mtimeMs < fs.statSync(jpg).mtimeMs) cp.execFileSync('sips', ['-s', 'format', 'png', jpg, '--out', file], { windowsHide: true, stdio: 'ignore' });
     }
     return { ...c, file, truth: fs.readFileSync(path.join(corpus, c.id + '.txt'), 'utf8') };
   });
@@ -273,7 +273,7 @@ async function main() {
     const s = summarise(result);
     if (!opt('--cases')) {
       saved.engines[name] = s;
-      saved.machine = `${require('node:os').cpus()[0].model}, ${Math.round(require('node:os').totalmem() / 2 ** 30)} GB, macOS ${cp.execFileSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).trim()}`;
+      saved.machine = `${require('node:os').cpus()[0].model}, ${Math.round(require('node:os').totalmem() / 2 ** 30)} GB, macOS ${cp.execFileSync('sw_vers', ['-productVersion'], { windowsHide: true, encoding: 'utf8' }).trim()}`;
       saved.updated = new Date().toISOString().slice(0, 10);
       fs.writeFileSync(resultsFile, JSON.stringify(saved, null, 1) + '\n');
     }

@@ -54,7 +54,7 @@ dialog.showSaveDialog = async () => { report.unexpectedDialogs.push('save dialog
         await js(text => { document.getElementById('new').click(); const rich = document.getElementById('rich'); rich.focus(); document.execCommand('insertText', false, text); }, text);
         await until('the draft row for ' + text.split('\n')[0], async () => (await drafts()).includes(text.split('\n')[0]));
       };
-      const documentText = file => cp.execFileSync(process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'tar', ['-xOf', file, 'document.md'], {encoding: 'utf8'});
+      const documentText = file => cp.execFileSync(process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'tar', ['-xOf', file, 'document.md'], {windowsHide:true,encoding: 'utf8'});
       try {
         await dbg.attach('1.3');
         await dbg.sendCommand('Input.setInterceptDrags', {enabled: true});

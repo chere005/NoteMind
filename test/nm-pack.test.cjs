@@ -29,8 +29,8 @@ test('standard readers list and extract the archive, appended or not (Windows ta
  const tar='C:\\Windows\\System32\\tar.exe';if(!fs.existsSync(tar))return t.skip('no tar.exe');
  const {root,folder,target}=await folderFor({'assets/r.txt':'one'});await pack.pack({folder,target});
  edit(folder,'# Changed\n');write(folder,'assets/r.txt','two two two');const r=await pack.pack({folder,target});assert.equal(r.mode,'append');
- const list=execFileSync(tar,['-tf',target]).toString().split(/\r?\n/).filter(Boolean).sort();assert.deepEqual(list,['assets/r.txt','document.md','manifest.json']);
- const out=path.join(root,'x');fs.mkdirSync(out);execFileSync(tar,['-xf',target,'-C',out]);
+ const list=execFileSync(tar,['-tf',target],{windowsHide:true}).toString().split(/\r?\n/).filter(Boolean).sort();assert.deepEqual(list,['assets/r.txt','document.md','manifest.json']);
+ const out=path.join(root,'x');fs.mkdirSync(out);execFileSync(tar,['-xf',target,'-C',out],{windowsHide:true});
  assert.equal(fs.readFileSync(path.join(out,'document.md'),'utf8'),'# Changed\n');assert.equal(fs.readFileSync(path.join(out,'assets','r.txt'),'utf8'),'two two two');
 });
 test('an append writes only what changed and never touches bytes before the old end',async()=>{

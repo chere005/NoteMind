@@ -6,14 +6,14 @@ const destination=path.join(os.homedir(),'Applications','NoteMind Preview.app');
 const staging=destination+'.installing';
 fs.mkdirSync(path.dirname(destination),{recursive:true});
 if(fs.existsSync(destination)){
- const id=cp.execFileSync('/usr/libexec/PlistBuddy',['-c','Print CFBundleIdentifier',path.join(destination,'Contents/Info.plist')],{encoding:'utf8'}).trim();
+ const id=cp.execFileSync('/usr/libexec/PlistBuddy',['-c','Print CFBundleIdentifier',path.join(destination,'Contents/Info.plist')],{windowsHide:true,encoding:'utf8'}).trim();
  if(id!=='com.seancheren.notemind.preview')throw Error('The Preview destination belongs to a different application.');
 }
 fs.rmSync(staging,{recursive:true,force:true});
-cp.execFileSync('/usr/bin/ditto',[source,staging]);
+cp.execFileSync('/usr/bin/ditto',[source,staging],{windowsHide:true});
 const plist=path.join(staging,'Contents/Info.plist'),appDir=path.join(staging,'Contents/Resources/app');
-for(const [key,value] of Object.entries({CFBundleName:'NoteMind Preview',CFBundleDisplayName:'NoteMind Preview',CFBundleIdentifier:'com.seancheren.notemind.preview'}))cp.execFileSync('/usr/bin/plutil',['-replace',key,'-string',value,plist]);
-for(const key of ['CFBundleDocumentTypes','UTExportedTypeDeclarations'])cp.execFileSync('/usr/bin/plutil',['-remove',key,plist]);
+for(const [key,value] of Object.entries({CFBundleName:'NoteMind Preview',CFBundleDisplayName:'NoteMind Preview',CFBundleIdentifier:'com.seancheren.notemind.preview'}))cp.execFileSync('/usr/bin/plutil',['-replace',key,'-string',value,plist],{windowsHide:true});
+for(const key of ['CFBundleDocumentTypes','UTExportedTypeDeclarations'])cp.execFileSync('/usr/bin/plutil',['-remove',key,plist],{windowsHide:true});
 const manifest=JSON.parse(fs.readFileSync(path.join(appDir,'package.json'),'utf8'));
 Object.assign(manifest,{name:'notemind-preview',productName:'NoteMind Preview',main:'preview.cjs'});
 fs.writeFileSync(path.join(appDir,'package.json'),JSON.stringify(manifest,null,2)+'\n');
