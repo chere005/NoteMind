@@ -10,6 +10,27 @@
     if (index < 0) return [...paths];
     result.splice(index + (after ? 1 : 0), 0, source); return result;
   }
+  // The top section of a linking project lists unsaved drafts and attached files as one list. A token is 'draft:<noteId>' or a file path;
+  // `natural` is the list as it comes (drafts, then attached files) and `stored` is workspace.topOrder. Stored entries that exist keep
+  // their order; a draft not stored yet goes on top, a file not stored yet goes after them. Stale tokens are ignored.
+  const isDraft = token => /^draft:/.test(token);
+  function arrange(natural, stored = []) {
+    const live = new Map(natural.map(token => [key(token), token])), seen = new Set(), ordered = [];
+    for (const token of stored) { const k = key(token); if (live.has(k) && !seen.has(k)) { seen.add(k); ordered.push(live.get(k)); } }
+    const rest = natural.filter(token => !seen.has(key(token)));
+    return [...rest.filter(isDraft), ...ordered, ...rest.filter(token => !isDraft(token))];
+  }
+  // `stored` without the tokens that are not in `live` any more (and without repeats).
+  function prune(stored, live) {
+    const keep = new Set(live.map(key)), seen = new Set();
+    return stored.filter(token => { const k = key(token); if (!keep.has(k) || seen.has(k)) return false; seen.add(k); return true; });
+  }
+  // `files` (a project's file list) with the files named in `order` put in that relative order, in the slots those files held.
+  function syncFiles(files, order) {
+    const have = new Map(files.map(file => [key(file), file])), queue = []; const seen = new Set();
+    for (const token of order) { const k = key(token); if (!isDraft(token) && have.has(k) && !seen.has(k)) { seen.add(k); queue.push(have.get(k)); } }
+    let next = 0; return files.map(file => seen.has(key(file)) ? queue[next++] : file);
+  }
   function remap(orders, from, to) {
     const source = key(from); const change = path => { const normal = key(path); return normal === source || normal.startsWith(source + '/') ? to + path.slice(from.length) : path; };
     return Object.fromEntries(Object.entries(orders).map(([parent, paths]) => [change(parent), paths.map(change)]));
@@ -28,5 +49,5 @@
     if (contentFolder && within(contentFolder, candidate) && !list.length) list.push(contentFolder);
     return list;
   }
-  return { sortItems, reorder, remap, sectionFor, swallowed };
+  return { sortItems, reorder, arrange, prune, syncFiles, isDraft, remap, sectionFor, swallowed };
 });

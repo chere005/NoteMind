@@ -28,3 +28,22 @@ test('swallowed lists project folders a picked folder would absorb',()=>{
  assert.deepEqual(swallowed('/home-a/Docs/P/A',['/home-a/Docs/P/A'],'/home-a/Docs/P'),[]);
  assert.deepEqual(swallowed('/home-a/New',['/home-a/Docs/P/A'],'/home-a/Docs/P'),[]);
 });
+
+test('the top list keeps stored order, puts new drafts on top and new files last, and ignores stale tokens', () => {
+  const { arrange, prune, syncFiles } = require('../src/renderer/sidebar-order.js');
+  const natural = ['draft:n2', 'draft:n1', 'C:\\A.nm', 'C:\\B.nm'];
+  assert.deepEqual(arrange(natural, []), natural);
+  assert.deepEqual(arrange(natural, ['c:\\b.NM', 'draft:n1', 'draft:gone', 'C:\\A.nm', 'draft:n1']), ['draft:n2', 'C:\\B.nm', 'draft:n1', 'C:\\A.nm']);
+  assert.deepEqual(arrange(['draft:n1', 'C:\\A.nm', 'C:\\New.nm'], ['C:\\A.nm', 'draft:n1']), ['C:\\A.nm', 'draft:n1', 'C:\\New.nm']);
+  assert.deepEqual(arrange(natural, ['nothing']), natural);
+});
+test('pruning drops tokens of things that are gone, case-insensitively, and repeats', () => {
+  const { prune } = require('../src/renderer/sidebar-order.js');
+  assert.deepEqual(prune(['draft:a', 'C:\\X.nm', 'c:\\x.nm', 'draft:b', 'C:\\Gone.nm'], ['draft:b', 'c:\\x.NM']), ['C:\\X.nm', 'draft:b']);
+  assert.deepEqual(prune([], ['draft:b']), []);
+});
+test('syncFiles puts the listed files in the new relative order within the slots they held', () => {
+  const { syncFiles } = require('../src/renderer/sidebar-order.js');
+  assert.deepEqual(syncFiles(['C:\\A', 'C:\\Hidden', 'C:\\B', 'C:\\C'], ['draft:x', 'c:\\c', 'C:\\A', 'C:\\B']), ['C:\\C', 'C:\\Hidden', 'C:\\A', 'C:\\B']);
+  assert.deepEqual(syncFiles(['C:\\A', 'C:\\B'], ['draft:x']), ['C:\\A', 'C:\\B']);
+});

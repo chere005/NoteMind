@@ -7,5 +7,5 @@ test('an unsaved Notepad drags onto a folder and is saved there without a dialog
   assert.ok(result, 'the check wrote no report: ' + (run.stderr || run.error || '').toString().slice(0, 600));
   assert.equal(result.ok, true, result.error + '\n' + JSON.stringify(result.state));
   assert.equal(run.status, 0);
-  assert.ok(result.checks.length >= 10);
+  assert.ok(result.checks.length >= 25);
 });
