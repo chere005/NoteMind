@@ -4,6 +4,9 @@ const path = require('node:path');
 const nmproject = require('../src/archive/nm-project.cjs');
 const workspaces = require('../src/main/workspaces.cjs');
 const format = require('../src/archive/notepad-format.cjs');
+const nmdoc = require('../src/archive/nm-document.cjs');
+const cp = require('node:child_process');
+const body = (file, entry = 'document.md') => { try { return cp.execFileSync('unzip', ['-p', file, entry], {encoding: 'utf8'}); } catch { return 'UNREADABLE'; } };
 
 // A linking (JSON) project is converted by its first save inside the app (docs/NM-FORMAT-v2.md section 8.2, Migration), and a .nm dropped
 // on the sidebar of a container project is imported into it.
@@ -32,6 +35,9 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
   fs.mkdirSync(linked, {recursive: true});
   fs.writeFileSync(path.join(linked, 'Alpha.md'), '# Alpha linked note\n\nbody\n');
   fs.writeFileSync(path.join(linked, 'data.bin'), 'binary');
+  const gammaFile = path.join(linked, 'Gamma.nm');
+  await nmdoc.write({id: '33333333-3333-4333-8333-333333333333', text: '# Gamma\n\nGAMMA-BEFORE\n', assets: {}, meta: {}}, gammaFile, {workRoot: path.join(root, 'w')});
+  const gammaBytes = fs.readFileSync(gammaFile);
   const original = JSON.stringify({version: 2, folders: ['Linked'], files: []});
   fs.writeFileSync(projectFile, original);
   fs.writeFileSync(dropFile, format.encode({id: 'dropped-note-1', text: '# Dropped note\n\nDropped body.', assets: {}}));
@@ -52,6 +58,10 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
       try {
         await until('the linked folder in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .tree-row')].some(row => row.textContent.includes('Linked'))));
         check(await nmproject.sniff(projectFile) === 'json', 'the project opens as the linking file it is');
+        // a linked .nm is open and edited when the project converts: its tab must follow it into the project
+        await js(p => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: p})), gammaFile);
+        await until('Gamma to open', () => js(() => typeof rich !== 'undefined' && rich.textContent.includes('GAMMA-BEFORE')));
+        await js(() => { rich.focus(); document.execCommand('insertText', false, 'TYPED-BEFORE '); });
         // a change the sidebar saves: the first save converts
         await until('the first save to convert the project', async () => {
           await js(() => window.dispatchEvent(new CustomEvent('notemind-path-renamed', {detail: {from: '/nowhere/a', to: '/nowhere/b'}})));
@@ -64,10 +74,20 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
         const kept = filesUnder(path.join(data, 'originals')).some(file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).folders.includes('Linked'); } catch { return false; } });
         check(kept, 'the original JSON project is in version history');
         check(fs.existsSync(path.join(linked, 'Alpha.md')), 'the linked originals were not touched');
-        await until('the notice in the status line', () => js(() => /Project converted/.test(document.getElementById('status').textContent)), 3000);
+        await until('the notice in the status line', () => js(() => /Project converted|Autosaved|Saved/.test(document.getElementById('status').textContent)), 3000);   // an open tab's save may follow the notice at once
         await js(() => window.dispatchEvent(new CustomEvent('notemind-path-renamed', {detail: {from: '/nowhere/b', to: '/nowhere/c'}})));
         await pause(600);
         check(report.notices === 0 && report.unexpectedDialogs.length === 0, 'the conversion notice is a status line, not a dialog');
+
+        // the open tab became the project's note: same text, saving changes the project and leaves the original byte-identical
+        const tabPath = await until('the tab to follow the note into the project', async () => { const value = await js(() => tabs.map(tab => tab.doc.path).find(p => /\.nmpr[\\/]notes[\\/]/.test(p || '')) || null); return value; });
+        check(tabPath.startsWith(projectFile), 'the open linked note is now a note of the project: ' + tabPath);
+        check(await js(() => rich.textContent.includes('TYPED-BEFORE')), 'the tab kept its text');
+        await js(() => { rich.focus(); document.execCommand('insertText', false, 'TYPED-AFTER '); });
+        await js(() => document.getElementById('save').click());
+        const entry = await until('the container to hold the edit', async () => { const names = cp.execFileSync('unzip', ['-Z1', projectFile], {encoding: 'utf8'}).split('\n').filter(n => /^notes\/.+\/document\.md$/.test(n)); return names.find(n => body(projectFile, n).includes('TYPED-AFTER')) || null; }, 8000);
+        check(body(projectFile, entry).includes('TYPED-BEFORE'), 'the project note holds the text typed before the conversion');
+        check(Buffer.compare(fs.readFileSync(gammaFile), gammaBytes) === 0, 'the original file is byte-identical');
 
         // a .nm dropped on the sidebar of the container project is imported
         const point = await js(() => { const rect = document.getElementById('sidebarTree').getBoundingClientRect(); return {x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + Math.min(rect.height - 5, 200))}; });

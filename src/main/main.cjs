@@ -66,7 +66,7 @@ const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openP
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 // Container projects (docs/NM-FORMAT-v2.md section 8.2): tree, edits, import and export, and the first-save conversion.
-const projectIpc=require('./project-ipc.cjs')({ipcMain,dialog,getWin:()=>win,nmFiles,projectService,run:job=>fileOperationRequests.run(job)});
+const projectIpc=require('./project-ipc.cjs')({ipcMain,dialog,getWin:()=>win,nmFiles,projectService,notesStore,run:job=>fileOperationRequests.run(job)});
 const features=require('./features.cjs')(() => win, projectService, projectIpc);
 
 let pen;
@@ -558,8 +558,9 @@ ipcMain.handle('open-file-change-check',async(event,file,expected,ignoredRevisio
 ipcMain.handle('choose-folder', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : result.filePaths[0]; });
 
 ipcMain.handle('list-folder', async (_, folder) => {
-
-  const entries = await fs.readdir(folder, { withFileTypes: true });
+  if(virtualNote(folder))return [];
+  // A folder that is gone or unreadable answers with one marker row instead of an error: the sidebar dims the folder and says so once.
+  let entries;try{entries = await fs.readdir(folder, { withFileTypes: true });}catch(error){if(['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code))return [{type:'unavailable',code:error.code,name:path.basename(folder),path:folder}];throw error;}
 
   return entries.filter(e => !e.name.startsWith('.') && !require('./app-state.cjs').strayTemp(e.name) && !(e.isDirectory() && require('./app-state.cjs').hiddenFolderName(e.name)) && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
 
@@ -570,6 +571,8 @@ ipcMain.handle('list-folder', async (_, folder) => {
 });
 
 ipcMain.handle('search-folder', async (_, folder, query) => {
+
+  if(virtualNote(folder))return [];
 
   if (typeof query !== 'string' || !query.trim()) return [];
 
@@ -641,6 +644,9 @@ ipcMain.handle('save-camera-pages',withSheetForeground(async(_,data)=>{if(!Array
 ipcMain.on('sheets:flush-progress',(event,packet)=>closeFlush.progress(event.sender,packet?.requestId,packet?.sequence));
 ipcMain.on('sheets:flush-done',(event,packet)=>{if(!closeFlush.complete(event.sender,packet?.requestId))return;if(packet.error){sheetSaveFailed(String(packet.error).slice(0,8192));return;}win.confirmedClose=true;win.close();});
 
+// A note of a container project is addressed by a virtual path that names no file: file operations never see one.
+const virtualNote=file=>typeof file==='string'&&!!require('../archive/nm-project.cjs').parseNotePath(file);
+const refuseNote=(file,remedy)=>{if(virtualNote(file))throw Error('This note belongs to a project. '+remedy);};
 const validName = name => typeof name === 'string' && name.trim() === name && name.length > 0 && name !== '.' && name !== '..' && !/[\\/:*?"<>|]/.test(name);
 
 ipcMain.handle('create-folder', (_, parent, name) => fileOperationRequests.run(async()=>{ if (!validName(name)) throw Error('Choose a valid folder name.'); const target = path.join(parent, name); return fileActions.create(target); }));
@@ -672,14 +678,29 @@ ipcMain.handle('copy-project-notepad',(_,source,fromId,toId,folder)=>fileOperati
  if(folder&&(typeof folder!=='string'||!path.isAbsolute(folder)||!contains(to,folder)))throw Error('The destination folder no longer belongs to this project.');
  const destination=folder||await projectContentFolder(to);
  await settleDocumentWrites(source);
+ await nmFiles.sessions().get(source)?.pack({reason:'save',interactive:false});   // the copy holds the unpacked edits too
  const target=await fileActions.copyNotepad(source,destination,folder?null:projectFilesAndFolders(to));
  notesIPC.send();
  return target;
 }));
 
-ipcMain.handle('rename-entry', (_, source, name) => fileOperationRequests.run(async()=>{ if (!validName(name)) throw Error('Choose a valid name.'); const target = path.join(path.dirname(source), name); if (source === target) return target; try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; } await settleDocumentWrites(source);await fileActions.rename(source,target);await notesStore.rename(source,target);notesIPC.send();return target; }));
+ipcMain.handle('rename-entry', (_, source, name) => fileOperationRequests.run(async()=>{
+ refuseNote(source,'Rename it in the project list.');
+ if (!validName(name)) throw Error('Choose a valid name.');
+ const target = path.join(path.dirname(source), name);
+ if (source === target) return target;
+ // A case-only change names the same file: it is renamed through a temporary name instead of being refused as "already exists".
+ const sameFile=path.basename(source).toLowerCase()===name.toLowerCase()&&await fileActions.sameEntry(source,target);
+ if(!sameFile){try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }}
+ await settleDocumentWrites(source);
+ const settled=await nmFiles.settleOpenCopies(source);   // the file holds everything typed, and no working copy stays at the old path
+ await fileActions.rename(source,target);await notesStore.rename(source,target);
+ await nmFiles.reopenMoved(settled,source,target);
+ notesIPC.send();return target;
+}));
 
 ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async()=>{
+ refuseNote(source,'Duplicate it from the project list.');
  await settleDocumentWrites(source);
  await require('../archive/nm-open-files.cjs').sessions().get(source)?.pack({reason:'save',interactive:false});   // an open .nm: its unpacked edits go into the file the copy is made from
  const ext=path.extname(source),stem=path.basename(source,ext);
@@ -691,14 +712,28 @@ ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async
  throw Error('Could not find an available name.');
 }));
 
-ipcMain.handle('move-entry', (_, source, folder) => fileOperationRequests.run(async()=>{ const src = path.resolve(source), dir = path.resolve(folder), target = path.join(dir, path.basename(src)); const key = p => process.platform === 'win32' ? p.toLowerCase() : p; if (key(src) === key(target)) return src; const stat = await fs.lstat(src); if (stat.isDirectory() && (key(dir) === key(src) || key(dir).startsWith(key(src) + path.sep))) throw Error('A folder cannot be moved inside itself.'); try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; } await settleDocumentWrites(src);await fileActions.rename(src,target);await notesStore.rename(src,target);notesIPC.send();return target; }));
+ipcMain.handle('move-entry', (_, source, folder) => fileOperationRequests.run(async()=>{
+ refuseNote(source,'Move it in the project list.');refuseNote(folder,'Choose a folder on disk.');
+ const src = path.resolve(source), dir = path.resolve(folder), target = path.join(dir, path.basename(src)); const key = p => process.platform === 'win32' ? p.toLowerCase() : p;
+ if (key(src) === key(target)) return src;
+ const stat = await fs.lstat(src); if (stat.isDirectory() && (key(dir) === key(src) || key(dir).startsWith(key(src) + path.sep))) throw Error('A folder cannot be moved inside itself.');
+ try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+ await settleDocumentWrites(src);
+ const settled=await nmFiles.settleOpenCopies(src);
+ await fileActions.rename(src,target);await notesStore.rename(src,target);
+ await nmFiles.reopenMoved(settled,src,target);
+ notesIPC.send();return target;
+}));
 
 // A file that vanished before the click is already trashed as far as the user is concerned: its library record goes, nothing errors.
 const goneFile=async source=>{try{await fs.lstat(source);return false;}catch(error){return error.code==='ENOENT'||error.code==='ENOTDIR';}};
 ipcMain.handle('trash-entry', (_, source) => fileOperationRequests.run(async()=>{
- if(await goneFile(source)){await notesStore.pruneStale({only:source}).catch(()=>{});notesIPC.send();return {missing:true};}
- try{await settleDocumentWrites(source);await fileActions.trash(source);}
- catch(error){if(await goneFile(source)){await notesStore.pruneStale({only:source}).catch(()=>{});notesIPC.send();return {missing:true};}throw error;}
+ refuseNote(source,'Delete it from the project list.');
+ // Already gone: nothing to save into; a working copy whose file is missing is left for recovery, never raised.
+ const gone=async()=>{await nmFiles.settleOpenCopies(source,{leaveMissing:true}).catch(()=>{});await notesStore.pruneStale({only:source}).catch(()=>{});notesIPC.send();return {missing:true};};
+ if(await goneFile(source))return gone();
+ try{await settleDocumentWrites(source);await nmFiles.settleOpenCopies(source);await fileActions.trash(source);}
+ catch(error){if(await goneFile(source))return gone();throw error;}
  notesIPC.send();return {missing:false};
 }));
 const ownsPadEvent=event=>!!win&&!win.isDestroyed()&&event.sender===win.webContents;
@@ -714,7 +749,7 @@ ipcMain.on('pad:pen-heartbeat',event=>{if(ownsPadEvent(event))pen?.displayHeartb
 ipcMain.on('pad:pen-stop',event=>{if(ownsPadEvent(event))pen?.displayStop?.();});
 ipcMain.handle('edit-native',(_,action,fromPad=false)=>{if(!['cut','copy','paste','selectAll'].includes(action))throw Error('Invalid edit action');const contents=fromPad===true?padController?.contents():win?.webContents;contents?.[action]();});
 ipcMain.handle('spell-add',(_,word)=>{if(typeof word!=='string'||!word.trim()||word.length>100)throw Error('Invalid word');win?.webContents.session.addWordToSpellCheckerDictionary(word.trim());});
-ipcMain.handle('recent-remember',(_,file)=>fileOperationRequests.run(async()=>{if(typeof file!=='string'||!file)throw Error('Invalid file');return projectService.recents.remember(path.resolve(file),'file');}));
+ipcMain.handle('recent-remember',(_,file)=>fileOperationRequests.run(async()=>{if(typeof file!=='string'||!file)throw Error('Invalid file');if(virtualNote(file))return null;return projectService.recents.remember(path.resolve(file),'file');}));
 ipcMain.handle('shortcuts-list',()=>require('./shortcuts.cjs').list(Menu.getApplicationMenu()));
 ipcMain.handle('welcome-note',(_,options)=>fileOperationRequests.run(async()=>{
   const file=await require('./welcome-note.cjs').ensure({directory:path.join(app.getPath('documents'),'NoteMind'),stateFile:path.join(projectHome,'notemind-preferences','welcome-note.json'),legacyStateFile:path.join(projectHome,'preferences','welcome-note.json'),version:app.getVersion(),preserve:options?.preserve===true,blocked:(await notesStore.deletedForSync()).map(item=>item.path)});
@@ -734,9 +769,9 @@ ipcMain.handle('quick-reference',()=>fileOperationRequests.run(async()=>{
   return file;
 }));
 ipcMain.handle('project-history',(_,label,before,after)=>fileOperationRequests.run(()=>fileActions.project(String(label),before,after)));
-ipcMain.handle('file-history',(_,which)=>fileOperationRequests.run(async()=>{if(!['undo','redo'].includes(which))throw Error('Invalid action');const result=await fileActions.step(which);if(result?.change)await notesStore.rename(result.change.from,result.change.to);await notesStore.reconcileDeleted(result?.restored);notesIPC.send();return result;}));
+ipcMain.handle('file-history',(_,which)=>fileOperationRequests.run(async()=>{if(!['undo','redo'].includes(which))throw Error('Invalid action');const settled=new Map();for(const file of fileActions.pending(which))settled.set(file,await nmFiles.settleOpenCopies(file));const result=await fileActions.step(which);if(result?.change){await notesStore.rename(result.change.from,result.change.to);await nmFiles.reopenMoved(settled.get(result.change.from),result.change.from,result.change.to);}await notesStore.reconcileDeleted(result?.restored);notesIPC.send();return result;}));
 
-ipcMain.handle('reveal-path', (_, source) => shell.showItemInFolder(source));
+ipcMain.handle('reveal-path', (_, source) => {refuseNote(source,'It is not a file on disk.');return shell.showItemInFolder(source);});
 
 ipcMain.handle('open-external',(_,url)=>{if(typeof url!=='string'||!['https:','http:','mailto:'].includes(new URL(url).protocol))throw Error('Unsupported link.');return shell.openExternal(url);});
 
@@ -770,6 +805,20 @@ async function saveProjectNote(doc,{file,id},automatic){
  };
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
+// Where Save As starts. A note of a project has no file: it starts in the project file's folder, named after the note.
+async function saveAsDefault(doc,suggested){
+ const projectNote=doc.path?require('../archive/nm-project.cjs').parseNotePath(doc.path):null;
+ if(projectNote){
+  const held=nmFiles.projectSessions().get(projectNote.file),name=(held&&await require('./project-note.cjs').noteName(held,projectNote.id))||doc.projectNote?.name||doc.title||await resolveTitleOf(doc.text);
+  return path.join(path.dirname(projectNote.file),(String(name||'').replace(/[\\/:*?"<>|]/g,'-').trim()||'Untitled')+'.nm');
+ }
+ return doc.path||(doc.initialFolder?path.join(doc.initialFolder,suggested):suggested);
+}
+// After a Save As out of a project note the note's own working copy is closed (its text is now in the new file).
+async function closeProjectNote(virtual){
+ const found=virtual?require('../archive/nm-project.cjs').parseNotePath(virtual):null,note=found&&nmFiles.projectSessions().get(found.file)?.notes?.get(found.id);
+ if(note)await note.close().catch(()=>{});
+}
 async function saveDocument(doc,saveAs=false,automatic=false){
  const inProject=!saveAs&&doc?.path?require('../archive/nm-project.cjs').parseNotePath(doc.path):null;if(inProject)return saveProjectNote(doc,inProject,automatic);
  const previousPath=doc.path;
@@ -777,7 +826,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  if(automatic&&!file)throw Error('Choose a file before saving.');
  if(!file&&saveAs&&typeof doc.saveInto==='string'&&path.isAbsolute(doc.saveInto)){const stem=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-').trim()||'Untitled';for(let i=1;;i++){file=path.join(doc.saveInto,i===1?stem+'.nm':`${stem} (${i}).nm`);if(!await fs.access(file).then(()=>true,()=>false))break;if(i>9999)throw Error('Could not find an available name.');}}
  delete doc.saveInto;
- if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:doc.path||(doc.initialFolder?path.join(doc.initialFolder,suggested):suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md','markdown']},{name:'Python',extensions:['py']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
+ if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:await saveAsDefault(doc,suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md','markdown']},{name:'Python',extensions:['py']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
  file=physicalPath(file);
  const key=keyPath(file);
  const write=async()=>{
@@ -809,12 +858,20 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    try{if(archive){}else if(prepared){const receipt=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else if(isMd&&expected&&expected.sha256===revision&&expected.bytes===bytes.length){}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected);committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
    if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);if(stamp)require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
   }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
+  if(saveAs&&previousPath&&keyPath(previousPath)!==keyPath(file))await closeProjectNote(previousPath);
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}
   try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved};
  };
- const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
+ const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
+ try{return await next}
+ catch(error){
+  // "Decide Later" (or a cancelled Save panel) in the file-changed dialog: the user already answered, so no error follows it.
+  if(error?.decidedLater&&!automatic){notice('Not saved. "'+path.basename(file)+'" changed on disk; your changes are kept. Use Save As to keep both.');return null;}
+  throw error;
+ }
+ finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 ipcMain.handle('save',(_,doc,saveAs)=>fileOperationRequests.run(()=>saveDocument(doc,saveAs)));
 // The renderer closed a document: its working copy gets its final pack and is deleted (kept, and the error raised, if that fails).

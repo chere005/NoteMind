@@ -68,7 +68,8 @@ async function entriesOf() {
           return [...entries].find(([name, body]) => /^notes\/[^/]+\/document\.md$/.test(name) && body && body.includes('Typed inside the project'));
         });
         check(!!text, 'closing the note packs the typed text into the container');
-        check(!fs.readdirSync(path.join(data, 'open')).some(name => fs.existsSync(path.join(data, 'open', name, 'notes', path.basename(notePath, '.nm')))), 'the closed note has no working folder');
+        await until('the closed note\'s working folder to go', async () => !fs.readdirSync(path.join(data, 'open')).some(name => fs.existsSync(path.join(data, 'open', name, 'notes', path.basename(notePath, '.nm')))));   // the folder goes right after the pack
+        check(true, 'the closed note has no working folder');
         await js(path => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: path})), notePath);
         await until('the reopened note to show the text', () => js(() => rich.textContent.includes('Typed inside the project')));
         check(true, 'reopening the note shows the typed text');

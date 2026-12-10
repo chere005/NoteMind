@@ -103,7 +103,7 @@
     return [{label:'All Notepads…',run:()=>window.NoteMindLibrary.library()},{label:'Pinned Notepads',run:()=>applyLibraryFilter({pinned:true})},{label:'Smart Folders…',run:()=>window.NoteMindLibrary.smartFolders()},{label:'Save Interval…',run:()=>window.NoteMindLibrary.saveInterval()},{label:'Compact File…',run:()=>window.notemind.compactFile()},{label:'Tags',submenu:tags},{label:'Sort Notepads',submenu:[['manual','Manual'],['title','Title'],['modified','Recently Edited'],['created','Recently Created']].map(([sort,label])=>({label,checked:librarySettings.sort===sort,run:async()=>{await window.notemind.notes.settings({sort});librarySettings.sort=sort;render();}}))},{label:'Recently Deleted…',run:()=>window.NoteMindLibrary.deleted()}];
   }
 
-  window.addEventListener('notemind-path-renamed',e=>{const {from,to}=e.detail;for(const w of workspaces){w.files=(w.files||[]).map(p=>movePath(p,from,to));w.excluded=(w.excluded||[]).map(p=>movePath(p,from,to));w.folders=w.folders.map(p=>movePath(p,from,to));w.order=window.sidebarOrder.remap(w.order||{},from,to);}roots=workspaces.find(w=>w.id===workspaceId).folders;const next=[...expanded].map(p=>movePath(p,from,to));expanded.clear();next.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();void refresh();});
+  window.addEventListener('notemind-path-renamed',e=>{const {from,to}=e.detail;if(e.detail.tabsOnly)return;for(const w of workspaces){w.files=(w.files||[]).map(p=>movePath(p,from,to));w.excluded=(w.excluded||[]).map(p=>movePath(p,from,to));w.folders=w.folders.map(p=>movePath(p,from,to));w.order=window.sidebarOrder.remap(w.order||{},from,to);}roots=workspaces.find(w=>w.id===workspaceId).folders;const next=[...expanded].map(p=>movePath(p,from,to));expanded.clear();next.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();void refresh();});
 
   let workspaces = [{ id: 'default', name: 'Default Workspace', folders: [] }], workspaceId = 'default';
 
@@ -134,7 +134,13 @@
       if(projectWrites.get(project.id)!==write)return;
       const saved=items.find(item=>item.id===project.id);
       // The first save of a linking project wrote the container: from here on the project lists its own items.
-      if(saved?.container&&!project.container&&workspaces.includes(project)){Object.assign(project,saved);rememberWorkspaces();render();}
+      if(saved?.container&&!project.container&&workspaces.includes(project)){
+        // Open tabs of the notes the project took in follow them: the tab becomes the project note (same text), saving writes the project.
+        const taken=Array.isArray(saved.convertedNotes)?saved.convertedNotes:[];delete saved.convertedNotes;
+        Object.assign(project,saved);rememberWorkspaces();
+        render();
+        if(taken.length){for(const [from,to] of taken)window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from,to,tabsOnly:true}}));void Promise.resolve(window.NoteMindNotes?.flush?.()).catch(()=>{});}   // a dirty tab's next save goes into the project note
+      }
       if(saved?.fileRevision&&workspaces.includes(project)&&project.file===file){project.fileRevision=saved.fileRevision;rememberWorkspaces();}
       if(projectConflicts.delete(project.id)&&project.id===workspaceId&&byId('status').textContent===conflictStatus)byId('status').textContent='Project saved.';
     },error=>{if(projectWrites.get(project.id)===write)projectError(error,project);}).finally(()=>{if(projectWrites.get(project.id)===write)projectWrites.delete(project.id);});
@@ -363,7 +369,8 @@
     if(directory)name.textContent=item.name;
     else {const title=document.createElement('div');title.className='title';title.textContent=item.name.replace(/\.(nm|wm)$/i,'');name.append(title);if(item.excerpt){const snippet=document.createElement('div');snippet.className='snippet';snippet.textContent=item.excerpt;name.append(snippet);}}
     button.append(name);
-    if(directory){const count=document.createElement('span');count.className='count';count.textContent=String((contents.get(item.path)||[]).filter(i=>i.type==='file').length);button.append(count);}
+    if(directory&&unavailable.has(item.path)){button.classList.add('unavailable');const note=document.createElement('span');note.className='missing-note';note.textContent=unavailable.get(item.path)==='ENOENT'||unavailable.get(item.path)==='ENOTDIR'?'not found':'not available';button.append(note);button.title=item.path+' ('+note.textContent+')';}
+    if(directory&&!unavailable.has(item.path)){const count=document.createElement('span');count.className='count';count.textContent=String((contents.get(item.path)||[]).filter(i=>i.type==='file').length);button.append(count);}
 
     if (item.type === 'directory') { button.setAttribute('aria-expanded', String(expanded.has(item.path))); button.onclick = async () => { if (expanded.has(item.path)) { expanded.delete(item.path); render(); return; } expanded.add(item.path); await read(item.path); render(); }; }
 
@@ -532,11 +539,17 @@
 
   }
 
+  const unavailable = new Map(), announced = new Set();
+
   async function read(path) {
 
     if (!window.notemind.listFolder) return;
 
-    try { const items = await window.notemind.listFolder(path); const workspace = workspaces.find(w => w.id === workspaceId); const orderEntry = Object.entries(workspace.order || {}).find(([folder]) => samePath(folder, path)); contents.set(path, window.sidebarOrder.sortItems(Array.isArray(items) ? items : [], orderEntry?.[1] || [])); }
+    try { const items = await window.notemind.listFolder(path);
+      // A folder that is gone or unreadable comes back as one marker row: the row is dimmed and says so once, never an error on each refresh.
+      if (Array.isArray(items) && items[0]?.type === 'unavailable') { contents.set(path, []); unavailable.set(path, items[0].code); if (!announced.has(path)) { announced.add(path); byId('status').textContent = `“${basename(path)}” is not available.`; } return; }
+      unavailable.delete(path); announced.delete(path);
+      const workspace = workspaces.find(w => w.id === workspaceId); const orderEntry = Object.entries(workspace.order || {}).find(([folder]) => samePath(folder, path)); contents.set(path, window.sidebarOrder.sortItems(Array.isArray(items) ? items : [], orderEntry?.[1] || [])); }
 
     catch (error) { contents.set(path, []); byId('status').textContent = `Could not open folder: ${error.message}`; }
 

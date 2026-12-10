@@ -40,7 +40,10 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
   const items=await registry.put(workspace,remove,owner);
   if(remove||!projectIpc)return items;
   const registered=items.find(item=>item.id===workspace.id),converted=registered?.file?await projectIpc.convert({id:registered.id,file:registered.file,readOnly:registered.readOnly,container:registered.container}):null;
-  return converted?registry.put(converted,false,owner):items;
+  if(!converted)return items;
+  // The conversion's list of taken-in notes goes to the window with the converted item only; it is not stored.
+  const {convertedNotes,...stored}=converted,saved=await registry.put(stored,false,owner);
+  return convertedNotes?.length?saved.map(item=>item.id===stored.id?{...item,convertedNotes}:item):saved;
  }));
  ipcMain.handle('workspace-save',(_,workspace)=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:(workspace.id==='default'?'Project':workspace.name)+'.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});if(result.canceled)return null;const file=result.filePath.toLowerCase().endsWith('.nmpr')?result.filePath:result.filePath+'.nmpr';const saved={...workspace,id:require('./workspaces.cjs').idFor(file),name:path.basename(file,'.nmpr'),file,readOnly:false};await registry.put(saved);await recents.remember(file,'project');return saved;}));
  ipcMain.handle('workspace-new',()=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:'Project.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});return result.canceled?null:projectService.create(result.filePath);}));

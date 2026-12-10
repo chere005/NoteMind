@@ -5,7 +5,7 @@
 const fs=require('node:fs/promises'),path=require('node:path');
 const nmproject=require('../archive/nm-project.cjs'),migrate=require('../archive/nm-project-migrate.cjs');
 
-module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,projectService,run=job=>job()}){
+module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,projectService,notesStore=null,run=job=>job()}){
  const sessions=()=>nmFiles.projectSessions();
  const checked=file=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid project.');return file;};
  const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};
@@ -35,7 +35,10 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
  handle('project-delete-item',async(_,file,addr,label)=>{
   const choice=await ask({type:'warning',title:'Delete from Project',message:'Delete '+(label?'"'+String(label)+'"':'this item')+' from the project?',detail:'The item and its content are removed from the project file the next time it is saved. This cannot be undone.',buttons:['Delete','Cancel'],defaultId:1,cancelId:1,noLink:true});
   if(choice.response!==0)return null;
-  return (await open(file)).deleteItem(address(addr));
+  const project=await open(file),held=await project.deleteItem(address(addr));
+  // The deleted notes' library records and version history go with them.
+  if(notesStore&&held?.notes?.length)await notesStore.dropPaths([...held.notes].map(id=>nmproject.notePath(project.file,id))).catch(()=>{});
+  return held;
  });
  // Import: notes (.nm, version 1 .nm, Markdown) become notes, folders become groups, anything else goes to files/<id>/<name>.
  const importPaths=async(file,paths,parent)=>{
@@ -92,12 +95,21 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   try{summary=await migrate.convertProject({...workspace,file},{choose});}
   catch(error){if(error.code==='MIGRATION_CANCELLED')return null;throw error;}
   const converted=await workspaces.readProject(file,workspace);
+  // The linked notes now live in the container: their open tabs follow (the renderer moves them to the project notes), so the original
+  // files are packed and closed here and nothing keeps editing a file that is no longer part of the project.
+  const convertedNotes=[];
+  for(const [original,noteId] of summary.moved||[]){
+   const session=nmFiles.sessions().get(original);
+   if(session){try{await session.pack({reason:'convert',interactive:false});await session.close({interactive:false});}catch{}}
+   convertedNotes.push([original,nmproject.notePath(file,noteId)]);
+  }
+  if(convertedNotes.length){try{const held=await nmFiles.projectSessions().open(file);for(const [,virtual] of convertedNotes)await held.openNote(nmproject.parseNotePath(virtual).id);}catch{}}
   const moved=summary.notes+summary.files;
   if(moved||workspace.folders?.length||workspace.files?.length){
    if(summary.skipped.length)void ask({type:'info',title:'Project Converted',message:'This project now holds its notes in one file.',detail:'Linked notes and files were copied into the project. The original files are no longer part of the project and were not changed.'+(summary.skipped.length?'\n\nLeft out: '+summary.skipped.map(item=>path.basename(item.path)).slice(0,8).join(', '):''),buttons:['OK'],noLink:true}).catch(()=>{});
    else host()?.webContents.send('status:say','Project converted: its notes and files are now held in the project file.');
   }
-  return converted;
+  return convertedNotes.length?{...converted,convertedNotes}:converted;
  }
  // A save from a window that still holds the linking value of a project whose file is a container by now (a conversion already happened):
  // the registry gets the container's own value, and nothing is written over it.

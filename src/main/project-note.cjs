@@ -1,14 +1,21 @@
 'use strict';
 // Opening a note of a container project (docs/NM-FORMAT-v2.md section 8.2) for the editor: the project's working copy hands over the
 // note's document, which is registered under its virtual path <project.nmpr>/notes/<id>.nm.
-const nmproject=require('../archive/nm-project.cjs');
+const path=require('node:path'),nmproject=require('../archive/nm-project.cjs');
+// The name the project tree shows for a note (its item name, else the title taken from its text, else "Untitled").
+async function noteName(project,id){
+ try{
+  const walk=rows=>rows.flatMap(row=>row.type==='group'?walk(row.children):[row]),listing=await project.listing({});
+  return walk(listing.rows||[]).find(row=>row.type==='note'&&row.id===id)?.name||null;
+ }catch{return null;}
+}
 async function openNote({file,id},{notesStore,nmFiles}){
  const project=await nmFiles.projectSessions().open(file),note=await project.openNote(id);
  const codec=require('../archive/archive-codec.cjs'),scoped=typeof codec.hasRawAssetScope==='function'&&codec.hasRawAssetScope();
  const adopt=scoped?async({bytes,describe})=>bytes>0?describe():'':null;
  const parsed=await note.document({adopt}),revision=note.revision,virtual=nmproject.notePath(project.file,id);
- const opened=await notesStore.register({path:virtual,text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision});
- opened.externalRevisionChecked=revision;opened.projectNote={file:project.file,id,readOnly:!!note.readOnly};
+ const name=await noteName(project,id),opened=await notesStore.register({path:virtual,...(name?{title:name}:{}),text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision});
+ opened.externalRevisionChecked=revision;opened.projectNote={file:project.file,id,readOnly:!!note.readOnly,name:name||opened.title||'Untitled',project:path.basename(project.file,path.extname(project.file))};
  return opened;
 }
-module.exports={openNote};
+module.exports={openNote,noteName};

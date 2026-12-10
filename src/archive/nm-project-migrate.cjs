@@ -95,7 +95,7 @@ async function convertProject(project,{choose=null,backupRoot=require('./nm-docu
   await working.writeState(folder,{...working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}}),profile:'project',changed:new Date().toISOString(),removed:[]});
   const nmdoc=require('./nm-document.cjs'),given=hooks;
   await pack.pack({folder,target:file,profile:'project',overwrite:true,raw,hooks:{...given,beforeConvert:async target=>{await nmdoc.backupOriginal(target,{root:backupRoot});await given.beforeConvert?.(target);}}});
-  return {file,id,notes:placed.size,files:made.items?nmproject.references(made.items).files.length:0,external:made.external||[],skipped,links:taken.length};
+  return {file,id,moved:[...placed].map(([original,noteId])=>[original,noteId]),notes:placed.size,files:made.items?nmproject.references(made.items).files.length:0,external:made.external||[],skipped,links:taken.length};
  }finally{
   for(const done of cleanups)await done();
   await fsp.rm(folder,{recursive:true,force:true}).catch(()=>{});

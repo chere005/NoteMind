@@ -2,7 +2,17 @@ const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('n
 module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clearDeleted,restoreDeleted}={}){
  const past=[],future=[];let pending=Promise.resolve();
  const absent=async target=>{try{await fs.lstat(target);throw Object.assign(Error('An item already exists at '+target),{code:'EEXIST'});}catch(e){if(e.code!=='ENOENT')throw e;}};
- const move=async(from,to)=>{await absent(to);await require('../archive/markdown-files.cjs').copy(from,to,{move:true});return {from,to};};
+ // The same file reached by two spellings of its name (a case-only rename on macOS and Windows).
+ const sameEntry=async(from,to)=>{try{const [a,b]=await Promise.all([fs.lstat(from),fs.lstat(to)]);return a.ino===b.ino&&a.dev===b.dev&&a.ino!==0;}catch{return false;}};
+ const move=async(from,to)=>{
+  if(from!==to&&await sameEntry(from,to)){
+   const temp=path.join(path.dirname(to),'.'+path.basename(to)+'.'+crypto.randomUUID().slice(0,8)+'.rename');
+   await require('../archive/markdown-files.cjs').copy(from,temp,{move:true});
+   try{await require('../archive/markdown-files.cjs').copy(temp,to,{move:true});}
+   catch(error){await require('../archive/markdown-files.cjs').copy(temp,from,{move:true}).catch(()=>{});throw error;}
+   return {from,to};
+  }
+  await absent(to);await require('../archive/markdown-files.cjs').copy(from,to,{move:true});return {from,to};};
  const snapshot=async source=>{const saved=path.join(backupRoot,crypto.randomUUID());await fs.mkdir(backupRoot,{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);return saved;};
  const restore=async(saved,target)=>{await absent(target);await require('../archive/markdown-files.cjs').restore(saved,target);return {restored:target};};
  const record=step=>{past.push(step);future.length=0;};
@@ -35,7 +45,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
    // The old row is gone and the library will retry its queued disk cleanup.
    if(!error.notemindRecoveryRetired)throw error;
   }
-  const step={label,copyTarget:target,
+  const step={label,copyTarget:target,touches:{undo:[target],redo:[]},
    undo:async()=>{await remove(step,target);return {project};},
    redo:async()=>({...await restoreRemoved(step,target),project:project&&{...project,files:[...project.files,target]}})
   };
@@ -43,7 +53,8 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
   return target;
  };
  return {
-  rename:(source,target)=>serial(async()=>{await move(source,target);record({label:'Move / Rename',undo:()=>move(target,source),redo:()=>move(source,target)});return target;}),
+  sameEntry,
+  rename:(source,target)=>serial(async()=>{await move(source,target);record({label:'Move / Rename',touches:{undo:[target],redo:[source]},undo:()=>move(target,source),redo:()=>move(source,target)});return target;}),
   create:(target,project)=>serial(async()=>{
    await fs.mkdir(target);
    record({label:'New Section',undo:async()=>{await fs.rmdir(target);return {project};},redo:async()=>{await fs.mkdir(target);return {project:project&&{...project,folders:[...project.folders,target]}};}});
@@ -65,7 +76,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
   trash:source=>serial(async()=>{
    const {keyPath}=require('./path-key.cjs'),sourceKey=keyPath(source);
    const createdCopy=past.findLast(step=>step.copyTarget&&keyPath(step.copyTarget)===sourceKey);
-   const step={label:'Move to Trash',createdCopy,undo:()=>restoreRemoved(step,source),redo:()=>remove(step,source)};
+   const step={label:'Move to Trash',createdCopy,touches:{undo:[],redo:[source]},undo:()=>restoreRemoved(step,source),redo:()=>remove(step,source)};
    await remove(step,source);record(step);
   }),
   clearDeleted:id=>serial(()=>clearDeleted(id,forgetDeleted)),
@@ -80,6 +91,8 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
    from.pop();to.push(step);
    return {label:step.label,change:change?.from?change:null,restored:change?.restored,project:change?.project||null};
   }),
+  // The paths the next undo or redo would move away or remove (open working copies there are settled first).
+  pending:which=>{const step=(which==='undo'?past:future).at(-1);return step?.touches?.[which]||[];},
   status:()=>({undo:past.at(-1)?.label||null,redo:future.at(-1)?.label||null}),
  };
 };

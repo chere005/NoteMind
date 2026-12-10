@@ -133,11 +133,17 @@ class NotesStore {
   for(let at=0;at<candidates.length;at+=batch){
    await Promise.all(candidates.slice(at,at+batch).map(async item=>{
     if(keep(item.path))return;
-    if(excludedPath(item.path)){gone.push(item);return;}
-    try{await fs.stat(item.path);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')gone.push(item);}
+    // A note of a container project has a virtual path (no file at it): its record is present as long as its project file is.
+    const projectNote=require('../archive/nm-project.cjs').parseNotePath(item.path),file=projectNote?projectNote.file:item.path;
+    if(excludedPath(file)){gone.push(item);return;}
+    try{await fs.stat(file);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')gone.push(item);}
    }));
    await new Promise(resolve=>setImmediate(resolve));
   }
+  return this.dropRecords(gone);
+ }
+ // Remove library records ({id,path}) with their version files. Returns the ones removed.
+ async dropRecords(gone) {
   if(!gone.length)return [];
   const removed=[];
   const purges=await this.transaction(current=>{
@@ -152,9 +158,17 @@ class NotesStore {
   for(const purge of purges||[])for(const version of purge.versions)if(validId(version.id))await fs.rm(path.join(this.root,'versions',version.id+(version.storage==='snapshot-v1'?'.snapshot.json':'.wm')),{force:true}).catch(()=>{});
   return removed;
  }
+ // The records at these paths go (a deleted project note's record and versions).
+ async dropPaths(paths) {
+  const keys=new Set((paths||[]).map(keyPath)),index=await this.readIndex();
+  return this.dropRecords(Object.values(index.records).filter(r=>r.path&&!r.deleted&&!r.replaced&&keys.has(keyPath(r.path))).map(r=>({id:r.id,path:r.path})));
+ }
  async register(doc, options={}) { return this.transaction(index=>this.registerInIndex(index,doc,options)); }
  async list(filter={}) {
   const index=await this.readIndex(); let list=Object.values(index.records).filter(r=>!r.deleted);
+  // Records of project notes are private to their project: only an explicit request (or their exact path) lists them.
+  const projectNote=require('../archive/nm-project.cjs').parseNotePath;
+  list=list.filter(r=>!r.path||!projectNote(r.path)||filter.projectNotes===true||(filter.paths||[]).some(p=>keyPath(r.path)===keyPath(p)));
   if(filter.paths) list=list.filter(r=>!r.path || filter.paths.some(p=>keyPath(r.path)===keyPath(p) || keyPath(r.path).startsWith(keyPath(p)+path.sep)));
   const rule=filter.smartId ? index.smartFolders.find(f=>f.id===filter.smartId) || {} : filter;
   if(rule.pinned) list=list.filter(r=>r.meta?.pinned);

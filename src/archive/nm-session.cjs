@@ -269,7 +269,7 @@ class Session{
    if(choice?.action==='overwrite'){this.blocked=false;return this.packNow({reason,interactive:false,overwrite:true});}
    if(choice?.action==='saveAs'&&choice.file){const saved=await exportWorkingCopy({folder:this.folder,state:this.state,target:choice.file,removed:[...this.removed]});await this.discardNow();return {mode:'saved-as',file:saved,discarded:true};}
    if(choice?.action==='discard'){await this.discardNow();return {mode:'discarded',discarded:true};}
-   throw error;   // 'wait': the folder stays and nothing is written
+   error.decidedLater=true;throw error;   // 'wait': the folder stays and nothing is written; the user already answered the dialog
   }
   this.blocked=false;await this.afterPacked();
   this.noteRevision();this.manager.packed(this,result);

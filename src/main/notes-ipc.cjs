@@ -43,7 +43,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  ipcMain.handle('notes-restore-deleted',async(_,id,choose)=>{let alternate;if(choose){const item=(await store.deleted()).find(x=>x.id===id);if(!item)throw Error('Deleted item unavailable.');const result=await dialog.showSaveDialog(getWin(),{title:'Restore to…',defaultPath:item.path});if(result.canceled)return null;alternate=result.filePath;try{await fs.access(alternate);throw Error('Choose a new name. Restoring never overwrites an existing item.');}catch(e){if(e.code!=='ENOENT')throw e;}}const restored=await store.restoreDeleted(id,alternate);send();return restored;});
  // A file that is gone leaves the library quietly: its record is dropped, the sidebar refreshes, nothing pops up.
  ipcMain.handle('notes-forget-missing',async(_,file)=>{
-  if(typeof file!=='string'||!path.isAbsolute(file))return false;
+  if(typeof file!=='string'||!path.isAbsolute(file)||require('../archive/nm-project.cjs').parseNotePath(file))return false;   // a project note is never a missing file
   try{await fs.stat(file);return false;}catch(error){if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')return false;}
   const removed=await store.pruneStale({only:file}).catch(()=>[]);
   try{await onForgotten?.(file);}catch{}
@@ -63,7 +63,8 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
     try{stat=await fs.lstat(p);}catch{continue;}
     if(stat.isSymbolicLink())continue;
     if(stat.isDirectory()){
-     for(const entry of await fs.readdir(p,{withFileTypes:true}))if(!entry.name.startsWith('.')&&!(entry.isDirectory()&&appState.hiddenFolderName(entry.name))&&!appState.strayTemp(entry.name))pending.push(path.join(p,entry.name));
+     let entries;try{entries=await fs.readdir(p,{withFileTypes:true});}catch{continue;}   // one unreadable folder never aborts the scan
+     for(const entry of entries)if(!entry.name.startsWith('.')&&!(entry.isDirectory()&&appState.hiddenFolderName(entry.name))&&!appState.strayTemp(entry.name))pending.push(path.join(p,entry.name));
      continue;
     }
     if(!appState.indexable(path.basename(p))||stat.size>200*1024*1024)continue;
