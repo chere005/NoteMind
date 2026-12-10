@@ -54,6 +54,10 @@ const projectHome=process.env.NOTEMIND_HOME||app.getPath('userData'),projectServ
 const quitNotice=process.platform==='darwin'?require('./workspace-quit.cjs').workspaceQuit({root:projectService.root,home:projectHome,launchedAt:process.env.NOTEMIND_WORKSPACE_STARTED,onQuit:()=>{quitHeard=true;app.quit();},onError:()=>console.error('Could not check for a project quit request.')}):null;
 // Quit from the Dock, AppleScript or logout reaches only this process: tell the other project windows too, unless they told us.
 let quitHeard=false,quitSent=false;
+app.on('before-quit',()=>{if(quitHeard||quitSent||!quitNotice)return;quitSent=true;void quitNotice.publish().catch(()=>console.error('Could not send Quit to other project windows.'));});
+function requestWorkspaceQuit(){
+ quitSent=true;void (quitNotice?.publish()||Promise.resolve()).catch(()=>console.error('Could not send Quit to other project windows.')).then(()=>app.quit());
+}
 // Which other NoteMind processes have a window open: closing a window ends only that window, and the last one anywhere returns to Welcome.
 const presence=require('./window-presence.cjs').windowPresence({dir:path.join(projectHome,'open-windows')});
 const syncPresence=()=>presence.set(BrowserWindow.getAllWindows().some(w=>!w.isDestroyed()&&(w.isVisible()||w.isMinimized())));
@@ -67,10 +71,6 @@ function endWindowProcess(){
   if(!presence.others()){app.releaseSingleInstanceLock();try{require('./welcome-handoff.cjs').startWelcome({app});}catch(error){console.error('Could not start the Welcome screen:',error.message);}}
  }
  app.quit();
-}
-app.on('before-quit',()=>{if(quitHeard||quitSent||!quitNotice)return;quitSent=true;void quitNotice.publish().catch(()=>console.error('Could not send Quit to other project windows.'));});
-function requestWorkspaceQuit(){
- quitSent=true;void (quitNotice?.publish()||Promise.resolve()).catch(()=>console.error('Could not send Quit to other project windows.')).then(()=>app.quit());
 }
 const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>features.openProjectWindow(file),project=>features.openWorkspaceWindow(project));
 const pdfReferences=require('../pdf/pdf-reference-service.cjs').register();
