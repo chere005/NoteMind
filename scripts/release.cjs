@@ -13,6 +13,8 @@
 // `--resume` continues a run that stopped after the tag was made, using the notarized files in dist: it pushes whatever is not on
 // origin, creates the draft or uploads the files it lacks, waits for Windows, verifies and publishes. A release that is already
 // published is verified and installed without being published again.
+// `--skip-windows=<branch>[,<branch>]` releases without the named origin/windows/* branch (exact name, e.g. windows/sidebar-fix; repeatable). Without it the
+// lane refuses while any origin/windows/* branch has commits that are not in HEAD (they are the Mac's to fold in first). `--resume` never runs that check.
 // `--allow-team-change` accepts a signing team other than the installed app's (installed copies then cannot update).
 // `--no-install` stops after the feed check. Nothing here runs in a test: every external command goes through `sh`.
 'use strict';
@@ -124,6 +126,30 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     }
   };
 
+  /**
+   * Stop while a Windows-PC branch is waiting. The Windows PC pushes windows/<topic> branches and lists them in
+   * dev-notes/handoffs/windows-convergence.md; the Mac folds them in and releases. A branch counts as folded when every one of its
+   * commits is in HEAD or patch-equivalent to one (git cherry shows only '-' lines), so a rebase or cherry-pick also passes.
+   * This runs in run() only, never in --resume: a resumed run already has its tag, and refusing to finish a tagged release over a
+   * branch that appeared afterwards would strand a half-published release (the branch is not in that tag whatever we do).
+   */
+  const checkWindowsBranches = () => {
+    git('fetch', '--prune', 'origin', '+refs/heads/windows/*:refs/remotes/origin/windows/*');
+    const prefix = 'refs/remotes/origin/';
+    const branches = git('for-each-ref', '--format=%(refname)', `${prefix}windows/`).stdout.split('\n').map(line => line.trim()).filter(Boolean).map(ref => ref.slice(prefix.length));
+    const skip = options.skipWindows || [];
+    const unknown = skip.filter(name => !branches.includes(name));
+    if (unknown.length) throw new ReleaseError(`--skip-windows names no branch on origin: ${unknown.join(', ')}. Windows branches on origin: ${branches.join(', ') || '(none)'}.`);
+    const waiting = [];
+    for (const branch of branches) {
+      const unfolded = git('cherry', 'HEAD', `${prefix}${branch}`).stdout.split('\n').filter(line => line.startsWith('+')).length;
+      if (!unfolded) continue;
+      if (skip.includes(branch)) { log(`skipping ${branch} (${unfolded} commit(s) not in this release): --skip-windows`); continue; }
+      waiting.push(`  ${branch}: ${unfolded} commit(s) not in main, newest \`${git('log', '-1', '--format=%s', `${prefix}${branch}`).stdout.trim()}\``);
+    }
+    if (waiting.length) throw new ReleaseError(`Windows branches are waiting for the Mac and are not in this release:\n${waiting.join('\n')}\nThey are listed in dev-notes/handoffs/windows-convergence.md under "Waiting for the Mac". Fold them in first (review, fix, merge to main), or to release without one on purpose pass --skip-windows=<branch>[,<branch>] (exact branch names, e.g. --skip-windows=windows/sidebar-top-reorder).`);
+  };
+
   const run = async () => {
     const pkg = readPackage();
     const version = pkg.version;
@@ -141,6 +167,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     if (sh('git', ['merge-base', '--is-ancestor', 'origin/main', 'HEAD'], { cwd: root, allowFail: true }).status !== 0) throw new ReleaseError('main is behind or has diverged from origin/main; bring it up to date first.');
     if (sh('git', ['rev-parse', '-q', '--verify', `refs/tags/${tag}`], { cwd: root, allowFail: true }).status === 0) throw new ReleaseError(`${tag} already exists as a tag; a released version is never rebuilt. If an earlier run stopped after tagging, continue it with: npm run release -- --resume`);
     if (findRelease({ sh, root, repo: REPO, tag })) throw new ReleaseError(`${tag} already has a release.`);
+    checkWindowsBranches();
     gh('auth', 'status');
     const latest = sh('gh', ['release', 'view', '--repo', REPO, '--json', 'tagName', '--jq', '.tagName'], { cwd: root, allowFail: true });
     const previous = latest.status === 0 ? latest.stdout.trim() : '';
@@ -434,7 +461,7 @@ function installApp({ sh, app, version, spawn, team, fileSystem = fs, log = cons
 
 async function main() {
   const flags = process.argv.slice(2);
-  const options = { macOnly: flags.includes('--mac-only'), noInstall: flags.includes('--no-install'), resume: flags.includes('--resume'), allowTeamChange: flags.includes('--allow-team-change') };
+  const options = { macOnly: flags.includes('--mac-only'), noInstall: flags.includes('--no-install'), resume: flags.includes('--resume'), allowTeamChange: flags.includes('--allow-team-change'), skipWindows: flags.filter(flag => flag.startsWith('--skip-windows=')).flatMap(flag => flag.slice(15).split(',')).map(name => name.trim()) };
   try {
     await release({ root: path.resolve(__dirname, '..'), options });
   } catch (error) {

@@ -12,7 +12,7 @@ const VERSION = '1.2.0', TAG = 'v1.2.0';
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const NOTARIZED = 'source=Notarized Developer ID';
 
-function lane({branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, env: extraEnv = {}} = {}) {
+function lane({branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, env: extraEnv = {}} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-lane-'));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({version}));
   fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({version: lockVersion, packages: {'': {version: lockVersion}}}));
@@ -37,6 +37,9 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
       if (args[0] === 'rev-parse') return ok(headMoved && args[1] === 'HEAD' ? 'def456\n' : 'abc123\n');
       if (args[0] === 'ls-remote') return ok(state.remoteTags.has(args[3].replace('refs/tags/', '')) ? 'abc\trefs/tags/x\n' : '');
       if (args[0] === 'tag' && args[1] === '-l') return ok('Release subject\n');
+      if (args[0] === 'for-each-ref') return ok(Object.keys(windowsBranches).map(name => `refs/remotes/origin/${name}\n`).join(''));
+      if (args[0] === 'cherry') return ok(windowsBranches[args[2].replace('refs/remotes/origin/', '')].cherry);
+      if (args[0] === 'log' && args[3]?.startsWith('refs/remotes/origin/')) return ok(windowsBranches[args[3].replace('refs/remotes/origin/', '')].subject + '\n');
       if (args[0] === 'log') return ok('Release subject\n');
       if (args[0] === 'tag' && args[1] === '-a') { state.tags.add(args[2]); return ok(); }
       if (args[0] === 'tag' && args[1] === '-d') { state.tags.delete(args[2]); return ok(); }
@@ -342,4 +345,58 @@ test('the public scan gate compares the tree classes with the accepted baseline,
   const missing = lane({scan: 1, scanOutput: output, baseline: null});
   await assert.rejects(missing.run(), /baseline\.json is missing/);
   assert.ok(!missing.state.tags.has(TAG));
+});
+
+const unfoldedBranch = {'windows/sidebar-top-reorder': {cherry: '+ a1\n- b2\n+ c3\n', subject: 'Reorderable drafts'}};
+const nothingShipped = calls => ['packageRelease', 'tag', 'push'].forEach(word => assert.equal(calls.some(call => call[0] === 'packageRelease' ? word === 'packageRelease' : call[0] === 'git' && call[1] === word), false, word));
+
+test('with no Windows branches on origin the lane fetches them with pruning and releases as before', async () => {
+  const h = lane();
+  assert.equal((await h.run()).tag, TAG);
+  assert.ok(at(h.calls, 'git', 'fetch', '--prune', '+refs/heads/windows/*:refs/remotes/origin/windows/*') >= 0);
+  assert.ok(at(h.calls, 'git', 'fetch', '--prune') < at(h.calls, 'packageRelease'));
+});
+
+test('an unfolded Windows branch stops the release before anything is built, tagged or pushed, naming it, its count and newest subject', async () => {
+  const h = lane({windowsBranches: unfoldedBranch});
+  await assert.rejects(h.run(), error => {
+    assert.ok(error instanceof ReleaseError);
+    assert.match(error.message, /windows\/sidebar-top-reorder: 2 commit\(s\) not in main, newest `Reorderable drafts`/);
+    assert.match(error.message, /Waiting for the Mac/);
+    assert.match(error.message, /--skip-windows=<branch>/);
+    return true;
+  });
+  assert.equal(at(h.calls, 'bash', '-c'), -1);
+  nothingShipped(h.calls);
+});
+
+test('a merged branch and a patch-equivalent (cherry-picked or rebased) branch are folded and do not block', async () => {
+  const h = lane({windowsBranches: {'windows/merged': {cherry: '', subject: 'x'}, 'windows/rebased': {cherry: '- a1\n- b2\n', subject: 'y'}}});
+  assert.equal((await h.run()).tag, TAG);
+});
+
+test('--skip-windows with the exact branch name releases, logs the skip, and still blocks on a different unfolded branch', async () => {
+  const h = lane({windowsBranches: unfoldedBranch, options: {skipWindows: ['windows/sidebar-top-reorder']}});
+  assert.equal((await h.run()).tag, TAG);
+  assert.ok(h.logs.some(line => /skipping windows\/sidebar-top-reorder \(2 commit/.test(line)));
+  const two = lane({windowsBranches: {...unfoldedBranch, 'windows/other': {cherry: '+ z9\n', subject: 'Other'}}, options: {skipWindows: ['windows/sidebar-top-reorder']}});
+  await assert.rejects(two.run(), /windows\/other: 1 commit/);
+  nothingShipped(two.calls);
+});
+
+test('--skip-windows naming no branch on origin is an error (typo protection), nothing is built', async () => {
+  const h = lane({windowsBranches: unfoldedBranch, options: {skipWindows: ['windows/sidebar-top-reorderr']}});
+  await assert.rejects(h.run(), /names no branch on origin: windows\/sidebar-top-reorderr/);
+  nothingShipped(h.calls);
+});
+
+test('--resume never looks at Windows branches: a tagged release is finished even when one appeared after the tag', async () => {
+  const windowsBranches = {};
+  const h = lane({pushFails: 'main', windowsBranches});
+  await assert.rejects(h.run(), /--resume/);
+  assert.ok(h.state.tags.has(TAG));
+  Object.assign(windowsBranches, unfoldedBranch);
+  h.calls.length = 0;
+  assert.equal((await h.run({resume: true})).tag, TAG);
+  assert.equal(h.calls.some(call => call[0] === 'git' && (call[1] === 'for-each-ref' || call[1] === 'cherry' || call.includes('--prune'))), false);
 });
