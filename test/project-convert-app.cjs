@@ -6,7 +6,7 @@ const workspaces = require('../src/main/workspaces.cjs');
 const format = require('../src/archive/notepad-format.cjs');
 const nmdoc = require('../src/archive/nm-document.cjs');
 const cp = require('node:child_process');
-const body = (file, entry = 'document.md') => { try { return cp.execFileSync('unzip', ['-p', file, entry], {encoding: 'utf8'}); } catch { return 'UNREADABLE'; } };
+const body = (file, entry = 'document.md') => { try { return cp.execFileSync('unzip', ['-p', file, entry], {windowsHide: true, encoding: 'utf8'}); } catch { return 'UNREADABLE'; } };
 
 // A linking (JSON) project is converted by its first save inside the app (docs/NM-FORMAT-v2.md section 8.2, Migration), and a .nm dropped
 // on the sidebar of a container project is imported into it.
@@ -85,7 +85,7 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
         check(await js(() => rich.textContent.includes('TYPED-BEFORE')), 'the tab kept its text');
         await js(() => { rich.focus(); document.execCommand('insertText', false, 'TYPED-AFTER '); });
         await js(() => document.getElementById('save').click());
-        const entry = await until('the container to hold the edit', async () => { const names = cp.execFileSync('unzip', ['-Z1', projectFile], {encoding: 'utf8'}).split('\n').filter(n => /^notes\/.+\/document\.md$/.test(n)); return names.find(n => body(projectFile, n).includes('TYPED-AFTER')) || null; }, 8000);
+        const entry = await until('the container to hold the edit', async () => { const names = cp.execFileSync('unzip', ['-Z1', projectFile], {windowsHide: true, encoding: 'utf8'}).split('\n').filter(n => /^notes\/.+\/document\.md$/.test(n)); return names.find(n => body(projectFile, n).includes('TYPED-AFTER')) || null; }, 8000);
         check(body(projectFile, entry).includes('TYPED-BEFORE'), 'the project note holds the text typed before the conversion');
         check(Buffer.compare(fs.readFileSync(gammaFile), gammaBytes) === 0, 'the original file is byte-identical');
 

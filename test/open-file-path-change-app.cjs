@@ -27,7 +27,7 @@ dialog.showSaveDialog = record('save dialog');
 dialog.showOpenDialog = record('open dialog');
 const trashed = [];
 shell.trashItem = async file => { trashed.push(file); fs.renameSync(file, file + '.trashed'); };
-const body = file => { try { return cp.execFileSync('unzip', ['-p', file, 'document.md'], {encoding: 'utf8'}).trim(); } catch { return 'UNREADABLE'; } };
+const body = file => { try { return cp.execFileSync('unzip', ['-p', file, 'document.md'], {windowsHide: true, encoding: 'utf8'}).trim(); } catch { return 'UNREADABLE'; } };
 const uuid = n => '0000000' + n + '-1111-4111-8111-111111111111';
 
 (async () => {
