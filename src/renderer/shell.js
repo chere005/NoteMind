@@ -573,7 +573,7 @@
       hiddenFolders.delete(path);
       const workspace = workspaces.find(w => w.id === workspaceId); const orderEntry = Object.entries(workspace.order || {}).find(([folder]) => samePath(folder, path)); contents.set(path, window.sidebarOrder.sortItems(Array.isArray(items) ? items : [], orderEntry?.[1] || [])); }
 
-    catch (error) { contents.set(path, []); byId('status').textContent = `Could not open folder: ${error.message}`; }
+    catch (error) { contents.set(path, []); byId('status').textContent = window.NoteMindErrors.prefixed('Could not open folder',error); }
 
   }
 
@@ -583,7 +583,7 @@
 
     try { const path = await window.notemind.chooseFolder(); if (!path) return; { const swallowed = window.sidebarOrder.swallowed(path, roots, currentProject().file ? parentOf(currentProject().file) : null); if (swallowed.length && !confirm('“' + basename(path) + '” contains ' + (swallowed.length === 1 ? '“' + basename(swallowed[0]) + '”, which is already in this project' : swallowed.length + ' folders already in this project') + '. Adding it would list everything inside it. Add it anyway?')) return; } trackProject('Add Folder to Project',()=>{if (!roots.some(root => samePath(root, path))) roots.push(path); expanded.add(path); saveWorkspaces();}); await read(path); render(); }
 
-    catch (error) { byId('status').textContent = `Could not open folder: ${error.message}`; }
+    catch (error) { byId('status').textContent = window.NoteMindErrors.prefixed('Could not open folder',error); }
 
   }
 
@@ -620,7 +620,7 @@
   let searchTimer;
 
   const searchClear=document.createElement('button');searchClear.type='button';searchClear.className='clear';searchClear.hidden=true;searchClear.tabIndex=-1;searchClear.setAttribute('aria-label','Clear search');searchClear.title='Clear Notepad search';searchClear.innerHTML=iconMarkup('close',10);searchClear.onmousedown=e=>e.preventDefault();searchClear.onclick=()=>{byId('sidebarSearch').value='';byId('sidebarSearch').dispatchEvent(new Event('input'));byId('sidebarSearch').focus();};byId('sidebarSearch').parentElement.append(searchClear);
-  byId('sidebarSearch').oninput = event => {searchClear.hidden=!event.target.value.length;searchIndex=-1;byId('sidebarSearch').removeAttribute('aria-activedescendant');search=event.target.value.trim().toLowerCase();const query=search,token=++generation;clearTimeout(searchTimer);searchResults=[];render();if(!query)return;searchTimer=setTimeout(async()=>{try{const hits=await window.notemind.notes.list({query});if(token!==generation)return;searchResults=hits.map(r=>({...r,name:r.path?basename(r.path):r.title,type:'file'}));for(const root of roots){const additional=await window.notemind.searchFolder(root,query);if(token!==generation)return;for(const item of additional)if(!searchResults.some(r=>samePath(r.path,item.path)))searchResults.push({...item,type:'file'});}if(token===generation)render();}catch(error){byId('status').textContent='Search failed: '+error.message;}},180);};
+  byId('sidebarSearch').oninput = event => {searchClear.hidden=!event.target.value.length;searchIndex=-1;byId('sidebarSearch').removeAttribute('aria-activedescendant');search=event.target.value.trim().toLowerCase();const query=search,token=++generation;clearTimeout(searchTimer);searchResults=[];render();if(!query)return;searchTimer=setTimeout(async()=>{try{const hits=await window.notemind.notes.list({query});if(token!==generation)return;searchResults=hits.map(r=>({...r,name:r.path?basename(r.path):r.title,type:'file'}));for(const root of roots){const additional=await window.notemind.searchFolder(root,query);if(token!==generation)return;for(const item of additional)if(!searchResults.some(r=>samePath(r.path,item.path)))searchResults.push({...item,type:'file'});}if(token===generation)render();}catch(error){byId('status').textContent=window.NoteMindErrors.prefixed('Search failed',error);}},180);};
 
   byId('sidebarSearch').onkeydown=e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;const rows=[...tree.querySelectorAll('.hit-row')];if(e.key==='Escape'){searchClear.click();e.preventDefault();return;}if(!rows.length)return;if(e.key==='Enter'&&searchIndex>=0){rows[searchIndex]?.click();e.preventDefault();return;}if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;e.preventDefault();searchIndex=e.key==='Home'?0:e.key==='End'?rows.length-1:e.key==='ArrowDown'?Math.min(rows.length-1,searchIndex+1):searchIndex<0?rows.length-1:Math.max(0,searchIndex-1);rows.forEach((row,i)=>row.classList.toggle('active',i===searchIndex));byId('sidebarSearch').setAttribute('aria-activedescendant',rows[searchIndex].id);rows[searchIndex].scrollIntoView({block:'nearest'});};
   window.addEventListener('notemind-command',e=>{if(e.detail==='searchNotepads'){sidebarChoice=true;applySidebar();byId('sidebarSearch').focus();byId('sidebarSearch').select();}});
@@ -661,7 +661,7 @@
   function keepLayout(){try{localStorage.setItem('notemind.layout',JSON.stringify({sidebar:sidebar.getBoundingClientRect().width||parseFloat(getComputedStyle(sidebar).width)||240,pane:pane.getBoundingClientRect().width||460}));}catch{}}
   window.addEventListener('pointerup',keepLayout);byId('sidebarResize').addEventListener('keyup',keepLayout);
 
-  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;repairContainerLists();if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent='Could not load workspaces: '+error.message;}})();
+  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;repairContainerLists();if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent=window.NoteMindErrors.prefixed('Could not load workspaces',error);}})();
 
   window.notemind.onFoldersChanged(()=>{if(search)byId('sidebarSearch').dispatchEvent(new Event('input'));else void refresh();});
   showWorkspace(); render(); void refresh();

@@ -76,7 +76,7 @@ test('main-side opener validates every kind of target',async()=>{
 test('the app wires the opener, preload bridge, renderer click rule and build list',()=>{
  const read=f=>fs.readFileSync(require.resolve(f),'utf8');
  assert.match(read('../src/main/main.cjs'),/ipcMain\.handle\('open-link-path'/);
- assert.match(read('../src/preload/preload.cjs'),/openLinkPath:\(href,baseFile\)=>ipcRenderer\.invoke\('open-link-path'/);
+ assert.match(read('../src/preload/preload.cjs'),/openLinkPath:\(href,baseFile\)=>invoke\('open-link-path'/);
  const lib=read('../src/renderer/notes-library.js');
  assert.match(lib,/e\.metaKey\|\|e\.ctrlKey/);
  assert.match(lib,/getSelection\(\)\.isCollapsed/);

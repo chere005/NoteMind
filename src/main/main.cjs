@@ -75,6 +75,7 @@ const updater=require('./updater.cjs').createUpdater({app,autoUpdater:require('e
 
 app.on('will-quit',()=>updater.dispose());
 const notesFolder=process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind');
+require('./app-state.cjs').configure({roots:[notesFolder,path.join(app.getPath('documents'),'NoteMind')]});
 
 const inputMonitoringCheck=require('./input-monitoring-check.cjs').createInputMonitoringCheck({inputMonitoring,dialog,shell,getWindow:()=>win,hasPenDisplay:()=>screen.getAllDisplays().some(display=>/wacom/i.test(display.label)),settingsUrl:require('./input-monitoring.cjs').SETTINGS,onGranted:()=>pen?.buttonsRestart?.(),env:process.env,log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});
 let sheetWrite = Promise.resolve();
@@ -230,7 +231,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   startingUp=false;
   if(quitting)return;
   if(projectRequested&&!pendingDocument){app.quit();return;}
-  showWelcomeAtStart=!process.env.NOTEMIND_DATA&&!process.argv.includes('--workspace')&&!pendingDocument&&!guidePending;
+  showWelcomeAtStart=!process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_WORKSPACE_STARTED&&!pendingDocument&&!guidePending;
 
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => callback(webContents === win?.webContents && permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'video')));
 
@@ -348,7 +349,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   ]));
   rebuildMenu=()=>{buildMenu();applyMarkdownMenu();};
-  buildMenu();applyMarkdownMenu();updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
+  buildMenu();applyMarkdownMenu();if(!process.env.NOTEMIND_WORKSPACE_STARTED)updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
   const refreshRecents=async()=>{const all=await projectService.recents.read();recentFiles.splice(0,recentFiles.length,...all.files.map(x=>x.path));recentProjects.splice(0,recentProjects.length,...all.projects.map(x=>x.path));rebuildMenu();};
   projectService.recents.onChange(refreshRecents);refreshRecents();
 
@@ -389,8 +390,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
     if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify(win.getNormalBounds()));}catch{}stopPython();
       // Closing the last window goes back to the Welcome screen (to switch project); only Quit ends NoteMind.
-      // A separate project window (--workspace) is one of several, so it still closes for good.
-      if(!quitting&&!process.argv.includes('--workspace')){event.preventDefault();win.confirmedClose=false;hiddenWorkspaceIsDurable=true;win.hide();showWelcomeAtStart=true;win.webContents.reload();}
+      // A project window is its own process (launchWorkspace sets NOTEMIND_WORKSPACE_STARTED): closing it ends that process for good.
+      if(!quitting&&!process.env.NOTEMIND_WORKSPACE_STARTED){event.preventDefault();win.confirmedClose=false;hiddenWorkspaceIsDurable=true;win.hide();showWelcomeAtStart=true;win.webContents.reload();}
       return;}
 
     // A renderer that has crashed or been killed holds no unsaved state and can never answer the flush.
@@ -562,7 +563,7 @@ ipcMain.handle('list-folder', async (_, folder) => {
   // A folder that is gone or unreadable answers with one marker row instead of an error: the sidebar dims the folder and says so once.
   let entries;try{entries = await fs.readdir(folder, { withFileTypes: true });}catch(error){if(['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code))return [{type:'unavailable',code:error.code,name:path.basename(folder),path:folder}];throw error;}
 
-  return entries.filter(e => !e.name.startsWith('.') && !require('./app-state.cjs').strayTemp(e.name) && !(e.isDirectory() && require('./app-state.cjs').hiddenFolderName(e.name)) && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
+  return entries.filter(e => !e.name.startsWith('.') && !require('./app-state.cjs').strayTemp(e.name) && !(e.isDirectory() && require('./app-state.cjs').hiddenFolder(folder,e.name)) && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
 
     .map(e => ({ name: e.name, path: path.join(folder, e.name), type: e.isDirectory() ? 'directory' : 'file' }))
 
@@ -584,7 +585,7 @@ ipcMain.handle('search-folder', async (_, folder, query) => {
 
     for (const entry of entries) {
 
-      if (entry.name.startsWith('.') || require('./app-state.cjs').strayTemp(entry.name) || (entry.isDirectory() && require('./app-state.cjs').hiddenFolderName(entry.name))) continue;
+      if (entry.name.startsWith('.') || require('./app-state.cjs').strayTemp(entry.name) || (entry.isDirectory() && require('./app-state.cjs').hiddenFolder(directory,entry.name))) continue;
 
       const file = path.join(directory, entry.name);
 
@@ -862,7 +863,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}
-  try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved};
+  try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved,fileMissing:!!automatic&&!require("node:fs").existsSync(file)};
  };
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
  try{return await next}

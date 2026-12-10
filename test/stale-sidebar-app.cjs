@@ -35,6 +35,8 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
   write(path.join(notes, 'PDF Markup', 'job.json'), '{}');
   write(path.join(notes, 'Asset Sources', 'a', 'source.bin'), 'bin');
   write(path.join(notes, 'Devices', 'pad-owner.json'), '{}');
+  write(path.join(notes, 'Work', 'Backups', 'Mine.md'), '# Mine in a user Backups folder\n');
+  write(path.join(notes, 'Work', 'Devices', 'Phone.md'), '# Phone notes\n');
   const linked = write(path.join(root, 'Elsewhere', 'Linked.md'), '# Linked\n');
   const lostLink = path.join(root, 'Elsewhere', 'Lost link.md');
   fs.writeFileSync(path.join(data, 'workspace.json'), JSON.stringify({id: 'default', name: 'Default Workspace', folders: [notes], files: [linked, lostLink]}));
@@ -79,7 +81,13 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
         check(!/Backups|node_modules|Package readme|Recovered|PDF Markup|Devices|Asset Sources/.test(shown), 'the sidebar hides copies, bundles and app-state folders:\n' + shown);
         await until('the scan to index the notes', async () => { const paths = await library(); return paths.some(file => file.endsWith('Alive.md')) && paths.some(file => file.endsWith('Gone.md')); });
         const indexed = (await library()).join('\n');
-        check(!/Backups|node_modules|Package readme|Recovered/.test(indexed), 'the library indexed nothing from backups, bundles or stray temp files:\n' + indexed);
+        check(!/Installation|node_modules|Package readme|Recovered|Backup copy/.test(indexed), 'the library indexed nothing from the legacy Backups, bundles or stray temp files:\n' + indexed);
+        // A user folder with a legacy name inside another folder is an ordinary folder: listed and indexed.
+        const inner = await js(async folder => (await window.notemind.listFolder(folder)).map(item => item.name), path.join(notes, 'Work'));
+        check(inner.includes('Backups') && inner.includes('Devices'), 'user folders named Backups and Devices inside a folder are listed: ' + inner);
+        await until('the user Backups folder to be indexed', async () => { const paths = await library(); return paths.some(file => file.endsWith('Mine.md')) && paths.some(file => file.endsWith('Phone.md')); });
+        const top = await js(async folder => (await window.notemind.listFolder(folder)).map(item => item.name), notes);
+        check(!top.includes('Backups') && !top.includes('Devices'), 'the legacy folders directly under Documents/NoteMind stay hidden: ' + top);
 
         // A linked file that is gone is dropped from the Default Workspace's list: no dimmed row, no dialog, and the saved list no longer holds it.
         await until('the linked file to leave the list', async () => { const list = await js(async (a, b) => { void a; void b; return (await window.notemind.workspaceList()).find(item => item.id === 'default').files; }, lostLink, linked); return !list.includes(lostLink) && list.includes(linked); });

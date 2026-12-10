@@ -5,24 +5,45 @@ const WORK_FOLDERS=['Asset Sources','Image Search Work','PDF Markup','OCR Work',
 const workRoot=userData=>path.join(userData,'work');
 const workFolder=(userData,name)=>path.join(workRoot(userData),name);
 const padOwnerFile=userData=>path.join(userData,'devices','pad-owner.json');
-// Folder names the library never indexes and the sidebar never shows content from.
-const STATE_NAMES=new Set([...WORK_FOLDERS,'Devices'].map(name=>name.toLowerCase()));
-const COPY_NAMES=new Set(['backups','installation backups','node_modules']);
-const stateName=name=>STATE_NAMES.has(String(name).toLowerCase());
-const hiddenFolderName=name=>{const lower=String(name).toLowerCase();return COPY_NAMES.has(lower)||STATE_NAMES.has(lower)||/\.app$/.test(lower);};
+// Where the library never indexes and the sidebar never shows content from: the exact legacy folders older versions created in
+// <documents>/NoteMind (a user folder with one of these names anywhere else is an ordinary folder), app bundles, node_modules and dot-folders.
+const LEGACY_NAMES=new Set([...WORK_FOLDERS,'Devices','Backups','Installation Backups'].map(name=>name.toLowerCase()));
+const foldCase=process.platform==='darwin'||process.platform==='win32';
+const keyOf=value=>{const text=path.resolve(String(value)).replace(/[\\/]+$/,'');return foldCase?text.toLowerCase():text;};
+let legacyRoots=[];
+// roots: the folders that held the legacy names (<documents>/NoteMind, or the NOTEMIND_HOME override).
+const configure=({roots=[]}={})=>{legacyRoots=roots.filter(Boolean).map(keyOf);};
+// Dot-folders are skipped where folders are listed and scanned; a dot-folder above a project (a checkout under ~/.config, say) hides nothing.
+const bundleName=name=>{const lower=String(name).toLowerCase();return lower==='node_modules'||/\.app$/.test(lower);};
+const genericHidden=name=>String(name).startsWith('.')||bundleName(name);
+const legacyFolder=(parent,name)=>LEGACY_NAMES.has(String(name).toLowerCase())&&legacyRoots.includes(keyOf(parent));
+// The sidebar and scans ask with the folder's parent and name.
+const hiddenFolder=(parent,name)=>genericHidden(name)||legacyFolder(parent,name);
+const hiddenFolderName=genericHidden;
+const stateName=name=>LEGACY_NAMES.has(String(name).toLowerCase());
 const strayTemp=name=>/\.tmp$/i.test(name)||/^recovered\b.*\.tmp$/i.test(name);
-// A file the library may index: a NoteMind document type that is not inside a copy, a bundle or app state (dot-folders are skipped by the scan itself).
+// A file the library may index: a NoteMind document type that is not inside a copy, a bundle or app state.
 const DOCUMENT_TYPE=/\.(nm|wm|md|markdown|txt|py)$/i;
+// True when any folder on the way to the file is hidden.
+function inHiddenFolder(file){
+ let dir=path.dirname(String(file));
+ for(;;){
+  const name=path.basename(dir),up=path.dirname(dir);
+  if(!name)return false;
+  if(bundleName(name)||legacyFolder(up,name))return true;
+  if(up===dir)return false;
+  dir=up;
+ }
+}
 function indexable(file){
  if(typeof file!=='string'||!DOCUMENT_TYPE.test(file))return false;
- const parts=file.split(/[\\/]+/).filter(Boolean),name=parts.pop();
+ const name=path.basename(file);
  if(!name||name.startsWith('.')||strayTemp(name))return false;
- return !parts.some(hiddenFolderName);
+ return !inHiddenFolder(file);
 }
 // Where a library record must not live, whatever its type: a copy, a bundle, app state or a leftover temp file.
 function excludedPath(file){
- const parts=String(file).split(/[\\/]+/).filter(Boolean),name=parts.pop()||'';
- return strayTemp(name)||parts.some(hiddenFolderName);
+ return strayTemp(path.basename(String(file)))||inHiddenFolder(file);
 }
 const exists=async file=>{try{await fs.lstat(file);return true;}catch(error){return error.code!=='ENOENT'&&error.code!=='ENOTDIR';}};
 async function move(from,to){
@@ -66,4 +87,4 @@ async function migrate({documentsFolder,userData,log=()=>{}}){
  if(moved.count)log('moved '+moved.count+' app-state files out of '+documentsFolder);
  return moved;
 }
-module.exports={WORK_FOLDERS,workRoot,workFolder,padOwnerFile,indexable,excludedPath,hiddenFolderName,stateName,strayTemp,migrate,exists};
+module.exports={WORK_FOLDERS,workRoot,workFolder,padOwnerFile,configure,hiddenFolder,indexable,excludedPath,hiddenFolderName,stateName,strayTemp,migrate,exists};

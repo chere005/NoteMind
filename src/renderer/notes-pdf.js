@@ -58,6 +58,6 @@
   $('status').textContent=file?'Exported '+file:'Ready';
   }finally{window.NoteMindDocumentSync?.releaseDocument?.(snapshot);}
  }
- window.addEventListener('notemind-command',e=>{if(e.detail==='exportPDF')action(exportPdf);});
+ window.addEventListener('notemind-command',e=>{if(e.detail==='exportPDF')action(exportPdf,{asked:true});});
  window.NoteMindPdf={dialog,exportPdf};
 })();

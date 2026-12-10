@@ -64,10 +64,10 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
     if(stat.isSymbolicLink())continue;
     if(stat.isDirectory()){
      let entries;try{entries=await fs.readdir(p,{withFileTypes:true});}catch{continue;}   // one unreadable folder never aborts the scan
-     for(const entry of entries)if(!entry.name.startsWith('.')&&!(entry.isDirectory()&&appState.hiddenFolderName(entry.name))&&!appState.strayTemp(entry.name))pending.push(path.join(p,entry.name));
+     for(const entry of entries)if(!entry.name.startsWith('.')&&!(entry.isDirectory()&&appState.hiddenFolder(p,entry.name))&&!appState.strayTemp(entry.name))pending.push(path.join(p,entry.name));
      continue;
     }
-    if(!appState.indexable(path.basename(p))||stat.size>200*1024*1024)continue;
+    if(!appState.indexable(p)||stat.size>200*1024*1024)continue;
     seen++;
     try{
      const actual=await fs.realpath(p),key=keyPath(actual);

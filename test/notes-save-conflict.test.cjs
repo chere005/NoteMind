@@ -33,6 +33,7 @@ function fixture(choice,extra={}){
   removeTrashedTabs(list){events.push({kind:'removed',list});context.tabs=context.tabs.filter(t=>!list.includes(t));},
   timer:null,
   updateTitle(){},
+  NoteMindNames:{pathName:file=>String(file).split('/').pop(),name:doc=>doc.title||'',isProjectNote:()=>false},
   withDurable:(_tab,snapshot,run)=>run(snapshot),
   persist:async()=>{},
   window:{

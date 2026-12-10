@@ -27,7 +27,7 @@
   d.querySelector('[data-act=reset]').onclick=()=>{releaseCrop();const next=document.createElement('canvas');next.width=image.naturalWidth;next.height=image.naturalHeight;next.getContext('2d').drawImage(image,0,0);replacePixels(next);selected=null;dimensions();draw();};
   width.oninput=()=>{if(lock.checked&&Number(width.value)>0)height.value=Math.max(1,Math.round(Number(width.value)/ratio));};height.oninput=()=>{if(lock.checked&&Number(height.value)>0)width.value=Math.max(1,Math.round(Number(height.value)*ratio));};
   d.querySelector('[data-act=cancel]').onclick=()=>d.close();
-  d.querySelector('[data-act=apply]').onclick=()=>{const w=Number(width.value),h=Number(height.value);if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>8192||h>8192||w*h>32000000){message.textContent='Choose whole-number dimensions up to 8192 pixels and 32 million pixels total.';return;}if(activeTab!==target||!img.isConnected||img.dataset.asset!==original||doc.assets[original]!==expected){message.textContent='The original picture is no longer open.';return;}const result=document.createElement('canvas');try{result.width=w;result.height=h;result.getContext('2d').drawImage(pixels,0,0,w,h);const data=result.toDataURL('image/png').split(',')[1],name='assets/picture-'+crypto.randomUUID()+'.png';applyPixels(img,name,data);d.close();}finally{result.width=0;result.height=0;}};
+  d.querySelector('[data-act=apply]').onclick=()=>{const w=Number(width.value),h=Number(height.value);if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>8192||h>8192||w*h>32000000){message.textContent='Choose whole-number dimensions up to 8192 pixels and 32 million pixels total.';return;}if(activeTab!==target||!img.isConnected||img.dataset.asset!==original||doc.assets[original]!==expected){message.textContent='The original picture is no longer open.';return;}const result=document.createElement('canvas');try{result.width=w;result.height=h;result.getContext('2d').drawImage(pixels,0,0,w,h);const data=result.toDataURL('image/png').split(',')[1],name=window.NoteMindAssetName.assetName('picture','png',doc?.assets);applyPixels(img,name,data);d.close();}finally{result.width=0;result.height=0;}};
   d.onclose=()=>{releaseCrop();cleanup();d.remove();};document.body.append(d);dimensions();draw();d.showModal();shown=true;
   }finally{if(!shown)cleanup();}
  }
@@ -157,7 +157,7 @@
 
  async function cleanedPicture(result,signal){
   const url=await cleanedImageURL(result.blob,signal);
-  return {name:'assets/picture-'+crypto.randomUUID()+'.png',data:url.slice(url.indexOf(',')+1)};
+  return {name:window.NoteMindAssetName.assetName('picture','png',doc?.assets),data:url.slice(url.indexOf(',')+1)};
  }
 
  function applyPaperCleanup(edits,signal){
@@ -463,7 +463,7 @@
   const shared=[...rich.querySelectorAll('img[data-asset]')].filter(other=>other.dataset.asset===name).length>1;
   if(shared){
    // The size belongs to this placement. Share the original bytes and drawing sidecar under a separate name.
-   nextName='assets/picture-'+crypto.randomUUID()+name.slice(name.lastIndexOf('.'));
+   nextName=window.NoteMindAssetName.assetName('picture',name.slice(name.lastIndexOf('.')+1),doc.assets);
    const sync=window.NoteMindDocumentSync;
    assets=sync?.copyAssets(doc.assets)||{...doc.assets};
    for(const suffix of ['', '.json'])if(Object.hasOwn(doc.assets,name+suffix)){
@@ -518,7 +518,7 @@
   const where=()=>{const s=window.getSelection?.();return s?.rangeCount?[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset]:null;};
   const clear=()=>{unmark();selected=anchor=extent=owner=marker=null;images=[];observer?.disconnect();box.hidden=true;if(drag)finish({pointerId:drag.pointerId,preventDefault(){}},true);};
   function place(){if(!current()){clear();return;}if(!selected){box.hidden=true;return;}const r=selected.getBoundingClientRect();if(!r.width||!r.height){box.hidden=true;return;}box.hidden=false;box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';const editor=rich.closest?.('.editor-wrap')?.getBoundingClientRect();if(editor)box.style.clipPath=`inset(${editor.top-r.top}px ${r.right-editor.right}px ${r.bottom-editor.bottom}px ${editor.left-r.left}px)`;}
-  function commit(img,canvas,tab){if(tab!==activeTab||!img.isConnected)return;const data=canvas.toDataURL('image/png').split(',')[1],name='assets/picture-'+crypto.randomUUID()+'.png';applyPixels(img,name,data);img.addEventListener('load',place,{once:true});place();}
+  function commit(img,canvas,tab){if(tab!==activeTab||!img.isConnected)return;const data=canvas.toDataURL('image/png').split(',')[1],name=window.NoteMindAssetName.assetName('picture','png',doc?.assets);applyPixels(img,name,data);img.addEventListener('load',place,{once:true});place();}
   function selectImages(next,start=next[0],end=next.at(-1)){
    if(drag||!next.length)clear();
    if(!next.length)return;

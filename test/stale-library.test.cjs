@@ -4,6 +4,7 @@ const temp=async t=>{const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind
 const write=async(file,text='x')=>{await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text);return file;};
 
 test('only NoteMind document types outside copies, bundles and app state are indexable',()=>{
+ state.configure({roots:['/d/NoteMind']});
  for(const file of ['/d/NoteMind/Work/a.nm','/d/NoteMind/b.md','/d/c.markdown','/d/x/d.txt','/d/e.py'])assert.equal(state.indexable(file),true,file);
  for(const file of [
   '/d/NoteMind/Backups/a.nm','/d/NoteMind/Installation Backups/NoteMind 0.35.0.app/Contents/Resources/app/node_modules/x/README.md',
@@ -11,12 +12,20 @@ test('only NoteMind document types outside copies, bundles and app state are ind
   '/d/Recovered Myst.tmp','/d/a.nm.tmp','/d/.hidden.nm','/d/photo.png','/d/NoteMind/Asset Sources/z.md'])assert.equal(state.indexable(file),false,file);
  assert.equal(state.excludedPath('/d/NoteMind/Backups/a.nm'),true);
  assert.equal(state.excludedPath('/private/tmp/scratch.nm'),false);
+ // Only the exact legacy locations are excluded: a user folder with the same name anywhere else is an ordinary folder.
+ for(const file of ['/d/NoteMind/Work/Backups/a.nm','/d/Projects/Backups/a.nm','/d/NoteMind/Work/Devices/a.md','/d/Backups/a.nm','/d/NoteMind/Backupsx/a.nm'])assert.equal(state.indexable(file),true,file);
+ assert.equal(state.excludedPath('/d/NoteMind/Work/Backups/a.nm'),false);
+ assert.equal(state.excludedPath('/d/NoteMind/Installation Backups/a.nm'),true);
+ assert.equal(state.hiddenFolder('/d/NoteMind','Backups'),true);assert.equal(state.hiddenFolder('/d/Proj','Backups'),false);
+ assert.equal(state.hiddenFolder('/d/Proj','node_modules'),true);assert.equal(state.hiddenFolder('/d/Proj','.git'),true);
+assert.equal(state.indexable('/home/u/.config/work/a.md'),true,'a dot-folder above the project hides nothing');
+ state.configure({roots:[]});
 });
 
 test('pruning drops records of files that are gone or live in excluded folders, and keeps drafts and open files',async t=>{
  const root=await temp(t),store=new NotesStore(path.join(root,'library'),path.join(root,'recovery'));
  const alive=await write(path.join(root,'Docs','alive.nm')),gone=path.join(root,'Docs','gone.nm'),open=await write(path.join(root,'Docs','open.nm'));
- const backup=await write(path.join(root,'Docs','Backups','old.nm')),bundle=await write(path.join(root,'Docs','X.app','Contents','README.md'));
+ const backup=await write(path.join(root,'Docs','node_modules','old.nm')),bundle=await write(path.join(root,'Docs','X.app','Contents','README.md'));
  const ids={};
  for(const [name,file] of Object.entries({alive,gone,open,backup,bundle}))ids[name]=(await store.register({path:file,text:'# '+name,assets:{}})).id;
  const draft=await store.register({text:'A draft',assets:{}});

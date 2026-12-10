@@ -237,7 +237,15 @@ async function writeNew(file,project=newProject()){
  await fsp.mkdir(path.dirname(file),{recursive:true});
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
-  try{await fsp.link(temp,file);}catch(error){if(error.code==='EEXIST')throw Object.assign(Error('A project named '+path.basename(file)+' already exists there.'),{code:'EEXIST'});throw error;}
+  const exists=()=>Object.assign(Error('A project named '+path.basename(file)+' already exists there.'),{code:'EEXIST'});
+  try{await fsp.link(temp,file);}
+  catch(error){
+   if(error.code==='EEXIST')throw exists();
+   // A volume without hard links (exFAT, some network shares): create the file exclusively and write it in place.
+   if(!['ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
+   let handle;try{handle=await fsp.open(file,'wx');}catch(open){throw open.code==='EEXIST'?exists():open;}
+   try{await handle.writeFile(bytes);await handle.sync();}catch(write){await handle.close().catch(()=>{});handle=null;await fsp.rm(file,{force:true}).catch(()=>{});throw write;}finally{await handle?.close().catch(()=>{});}
+  }
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
  return project;
 }

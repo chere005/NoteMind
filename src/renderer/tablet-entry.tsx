@@ -355,7 +355,7 @@ function App(){
     const result=dense?await denseAssets(snapshot,chosen,{crop:true,png:true,withPaper}):{data:(await selectionPng(withPaper,true,snapshot)).split(',')[1]};
     const {signature}=await prepareSheetSignature({name:snapshot.name,paper:snapshot.paper,page:{...snapshot,extent:snapshot.region}},{owner:chosen});
     if(chosen.target!==binding||binding.assetName!==originalName)throw Error('The original drawing changed while this save was preparing.');
-    const accepted=window.NoteMindReplaceGraphics(snapshot.target,{name:'assets/edited-'+crypto.randomUUID()+'.png',data:result.data,...(dense?{sidecar:result.sidecar,sidecarChunks:result.sidecarChunks}:{sheet:editableSheet(true,snapshot)})});
+    const accepted=window.NoteMindReplaceGraphics(snapshot.target,{name:(window as any).NoteMindAssetName.assetName('edited','png'),data:result.data,...(dense?{sidecar:result.sidecar,sidecarChunks:result.sidecarChunks}:{sheet:editableSheet(true,snapshot)})});
     if(!accepted){setSaveError('The original Notepad drawing could not be updated.');return;}
     chosen.target=snapshot.target;
     await window.NoteMindFlushGraphics(snapshot.target);
