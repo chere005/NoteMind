@@ -49,7 +49,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
   try{await onForgotten?.(file);}catch{}
   send();return true;
  });
- ipcMain.handle('notes-files-missing',async(_,files)=>{const missing=[];for(const file of (Array.isArray(files)?files:[]).slice(0,500))if(typeof file==='string'&&path.isAbsolute(file))try{await fs.stat(file);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')missing.push(file);}return missing;});
+ ipcMain.handle('notes-files-presence',(_,files)=>require('./file-presence.cjs').presence(files));
  let scanning=null;
  ipcMain.handle('notes-scan',async(_,roots,{includeAliases=false}={})=>{
   while(scanning)await scanning.catch(()=>{});

@@ -122,12 +122,13 @@
   const frag=document.createDocumentFragment();
   const build=(row,depth,list)=>{
    if(list)siblingsOf.set(row,list);
+   if(row.missing)return;// an item whose content is gone is not shown (it stays in project.json)
    if(row.hidden&&!showHidden&&!row.orphan)return;
-   const line=el('div','tree-row project-row'+(row.type==='group'?' section-row':'')+(row.hidden?' hidden-item':'')+(row.missing?' missing-item':'')+(row.orphan?' orphan-item':''));
+   const line=el('div','tree-row project-row'+(row.type==='group'?' section-row':'')+(row.hidden?' hidden-item':'')+(row.orphan?' orphan-item':''));
    line.tabIndex=0;line.setAttribute('role','treeitem');line.style.paddingLeft=(8+depth*14)+'px';line.dataset.projectItem=row.type;
    if(row.path)line.dataset.path=row.path;if(row.id)line.dataset.noteId=row.id;
    const icon=row.type==='group'?'folder':'doc';
-   const label=row.type==='group'?(row.collapsed?'▸ ':'▾ ')+row.name:row.missing?row.name+' (missing)':row.orphan?row.name+' (not in the project list)':row.name;
+   const label=row.type==='group'?(row.collapsed?'▸ ':'▾ ')+row.name:row.orphan?row.name+' (not in the project list)':row.name;
    if(row.type==='group'){line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<span class="name"></span>';line.querySelector('.name').textContent=label;}
    else{line.classList.add('note-row');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=label;line.querySelector('.snippet').textContent=row.excerpt||'';}
    line.title=row.name;

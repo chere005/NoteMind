@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // The sidebar and library never list what is gone or is not a note: a missing file's row leaves quietly (no dialog), a linked file that is
-// gone shows dimmed as missing, copies and bundles are never indexed, and app state moves out of Documents/NoteMind into userData.
+// gone is dropped from the Default Workspace's list, copies and bundles are never indexed, and app state moves out of Documents/NoteMind into userData.
 const root = path.resolve('test-results', 'stale-sidebar-' + Date.now());
 const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(documents, 'NoteMind');
 const shots = process.env.NOTEMIND_SHOTS || '';
@@ -51,6 +51,7 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
         throw Error('Timed out waiting for ' + label);
       };
       const rows = () => js(() => [...document.querySelectorAll('#sidebarTree .tree-row')].map(row => row.className + ' :: ' + (row.dataset.path || '') + ' :: ' + (row.querySelector('.title,.name')?.textContent || '')));
+      const alerts = () => js(() => window.__alerts || []);
       const status = () => js(() => document.getElementById('status').textContent);
       const library = () => js(async () => (await window.notemind.notes.list({})).map(record => record.path || record.title));
       const shot = async name => {
@@ -65,6 +66,7 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
         nativeTheme.themeSource = 'system';
       };
       try {
+        await js(() => { window.__alerts = []; window.alert = text => { window.__alerts.push(String(text)); }; window.confirm = () => true; });
         // Start-up: app state left Documents/NoteMind, notes and backups did not.
         await until('the migration', () => !fs.existsSync(path.join(notes, 'PDF Markup')) && fs.existsSync(path.join(data, 'work', 'PDF Markup', 'job.json')));
         check(fs.existsSync(path.join(data, 'work', 'Asset Sources', 'a', 'source.bin')) && fs.existsSync(path.join(data, 'devices', 'pad-owner.json')), 'app work and device state moved into userData');
@@ -79,13 +81,37 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
         const indexed = (await library()).join('\n');
         check(!/Backups|node_modules|Package readme|Recovered/.test(indexed), 'the library indexed nothing from backups, bundles or stray temp files:\n' + indexed);
 
-        // A linked file that is gone stays listed, dimmed, and says so when clicked.
-        const missingRow = await until('the dimmed linked file', async () => (await rows()).find(row => row.startsWith('tree-row note-row') && row.includes('missing-item')));
-        check(/Lost link\.md \(missing\)/.test(missingRow), 'a linked file that is gone shows dimmed and marked (missing): ' + missingRow);
-        await js(file => document.querySelector('#sidebarTree .tree-row[data-path="' + file.replace(/\\/g, '\\\\') + '"]').click(), lostLink);
-        await until('the status for the missing link', async () => /no longer there/.test(await status()));
-        check(report.dialogs.length === 0, 'clicking a missing linked file shows no dialog: ' + report.dialogs.join('; '));
+        // A linked file that is gone is dropped from the Default Workspace's list: no dimmed row, no dialog, and the saved list no longer holds it.
+        await until('the linked file to leave the list', async () => { const list = await js(async (a, b) => { void a; void b; return (await window.notemind.workspaceList()).find(item => item.id === 'default').files; }, lostLink, linked); return !list.includes(lostLink) && list.includes(linked); });
+        const shownLinked = (await rows()).join('\n');
+        check(/Linked/.test(shownLinked) && !/Lost link|missing/.test(shownLinked), 'the sidebar lists the present linked file and no row for the gone one:\n' + shownLinked);
+        const savedDefault = path.join(data, 'Default Workspace.nmpr');
+        if (fs.existsSync(savedDefault)) check(!fs.readFileSync(savedDefault).toString('latin1').includes('Lost link'), 'the saved Default Workspace no longer names the gone file');
+        check(/Removed 1 missing Notepad from the list/.test(await status()), 'the status line notes the removal: ' + await status());
+        check(report.dialogs.length === 0 && (await alerts()).length === 0, 'dropping a gone linked file shows no dialog: ' + report.dialogs.join('; '));
         await shot('missing-linked');
+
+        // Context-menu actions on rows whose file vanished after listing: no dialog or alert, the row goes, Trash is silent.
+        for (const action of ['Move to Trash…', 'Rename…', 'Show in File Manager', 'Duplicate', 'Open']) {
+          const late = write(path.join(notes, 'Late ' + action.replace(/\W/g, '') + '.md'), '# Late\n');
+          await js(() => window.notemind.notes.scan([], {}).catch(() => {}));
+          await js(() => document.getElementById('sidebarRefresh').click());
+          await until('the row for ' + action, async () => (await rows()).some(row => row.includes(':: ' + late + ' ::')));
+          fs.rmSync(late);
+          await js(file => document.querySelector('#sidebarTree .tree-row[data-path="' + file.replace(/\\/g, '\\\\') + '"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 60, clientY: 200})), late);
+          await until('the menu', () => js(() => !!document.querySelector('[role="menu"]')));
+          const clicked = await js(label => { const button = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(node => node.textContent.trim() === label); if (!button) return false; button.click(); return true; }, action);
+          check(clicked, 'the menu offers ' + action);
+          await until('the row to leave after ' + action, async () => !(await rows()).some(row => row.includes(late)));
+          check(report.dialogs.length === 0 && (await alerts()).length === 0, action + ' on a vanished file shows no dialog or alert: ' + report.dialogs.join('; ') + (await alerts()).join('; '));
+          if (action !== 'Move to Trash…') check(/no longer there/.test(await status()), action + ' says it is no longer there: ' + await status());
+          else check(!/error|ENOENT/i.test(await status()), 'Move to Trash on a vanished file succeeds silently: ' + await status());
+        }
+
+        // The trash handler treats a file that is already gone as trashed: it resolves, never rejects.
+        const ghost = path.join(notes, 'Ghost.md');
+        const trashed = await js(async file => { try { return await window.notemind.trashEntry(file); } catch (error) { return {error: error.message}; } }, ghost);
+        check(trashed && trashed.missing === true && !trashed.error, 'trashEntry on a vanished file resolves as already trashed: ' + JSON.stringify(trashed));
 
         // A library file deleted behind the app's back: clicking its row removes it quietly.
         fs.rmSync(gone);

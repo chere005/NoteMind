@@ -1,0 +1,30 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {presence,volumeOf}=require('../src/main/file-presence.cjs');
+
+const fail=code=>Object.assign(Error(code),{code});
+const fake=table=>async file=>{const outcome=table[file];if(outcome===undefined||outcome===true)return {};throw fail(outcome);};
+
+test('a file that stat confirms is gone is reported gone; errors that say nothing about it are left alone',async()=>{
+ const stat=fake({'/a/here.nm':true,'/a/gone.nm':'ENOENT','/a/notdir.nm':'ENOTDIR','/a/denied.nm':'EACCES','/a/busy.nm':'EPERM'});
+ const result=await presence(['/a/here.nm','/a/gone.nm','/a/notdir.nm','/a/denied.nm','/a/busy.nm','relative.nm',7],{stat});
+ assert.deepEqual(result,{gone:['/a/gone.nm','/a/notdir.nm'],offline:[]});
+});
+
+test('a file on a volume that is not mounted is hidden, never reported gone; on a mounted volume it is gone',async()=>{
+ const stat=fake({'/Volumes/Away':'ENOENT','/Volumes/Away/x.nm':'ENOENT','/Volumes/Here':true,'/Volumes/Here/x.nm':'ENOENT','/Volumes/Here/y.nm':true});
+ const result=await presence(['/Volumes/Away/x.nm','/Volumes/Here/x.nm','/Volumes/Here/y.nm'],{stat});
+ assert.deepEqual(result,{gone:['/Volumes/Here/x.nm'],offline:['/Volumes/Away/x.nm']});
+});
+
+test('a volume whose own stat fails for another reason counts as mounted',async()=>{
+ const stat=fake({'/Volumes/Odd':'EACCES','/Volumes/Odd/x.nm':'ENOENT'});
+ assert.deepEqual(await presence(['/Volumes/Odd/x.nm'],{stat}),{gone:['/Volumes/Odd/x.nm'],offline:[]});
+});
+
+test('volumeOf names only /Volumes/<name> paths',()=>{
+ assert.equal(volumeOf('/Volumes/SPACE/a/b.nm'),'/Volumes/SPACE');
+ assert.equal(volumeOf('/Volumes/SPACE'),'/Volumes/SPACE');
+ assert.equal(volumeOf('/opt/Volumes/x'),null);
+});

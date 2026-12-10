@@ -201,10 +201,10 @@
   try{return await serial(async()=>{
    const affected=tabs.filter(t=>target.path?t.doc.path&&belongsTo(t.doc.path,target.path):t.doc.id===target.id);
    for(const tab of affected)await persist(tab,false);
-   if(target.path)await window.notemind.trashEntry(target.path);else await api.deleteDraft(target.id);
+   let already=false;if(target.path)already=(await window.notemind.trashEntry(target.path))?.missing===true;else await api.deleteDraft(target.id);
    removeTrashedTabs(affected);await session();
    window.dispatchEvent(new Event('notes-files-changed'));await window.NoteMindLibrary?.refresh();
-   $('status').textContent=target.path?'Moved to Trash':'Draft moved to Recently Deleted';return true;
+   $('status').textContent=already?'':target.path?'Moved to Trash':'Draft moved to Recently Deleted';if(already)window.dispatchEvent(new CustomEvent('notemind-file-missing',{detail:target.path}));return true;
   });}finally{pendingTrash.delete(key);schedule();}
  }
  async function permanentlyDeleteDraft(tab){

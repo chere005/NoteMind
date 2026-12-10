@@ -23,7 +23,7 @@
   let roots = [], activePath = null, search = '', generation = 0, searchResults = [], menu = null, dragging = null, renderAfterDrag = false;
   const notepadDragType='application/x-notemind-notepad';
 
-  let deletedPaths=[],missingFiles=new Set();let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
+  let deletedPaths=[],hiddenFiles=new Set();let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
   let registryReady=false;
   let libraryRecords=[],librarySettings={sort:'manual',smartFolders:[]},libraryFilter=null,libraryHits=[],scanTimer,libraryFilterRun=0;
   let noteAliases=new Map(),scanRun=0;
@@ -367,11 +367,6 @@
 
     if (item.type === 'directory') { button.setAttribute('aria-expanded', String(expanded.has(item.path))); button.onclick = async () => { if (expanded.has(item.path)) { expanded.delete(item.path); render(); return; } expanded.add(item.path); await read(item.path); render(); }; }
 
-    else if(item.attached&&missingFiles.has(item.path)){
-      // A linked file that is gone stays listed, dimmed, like a missing item of a container project; clicking it says so in the status line.
-      button.classList.add('missing-item');button.querySelector('.title').textContent=basename(item.path).replace(/\.(nm|wm)$/i,'')+' (missing)';button.title=item.path+' (missing)';
-      button.onclick=()=>{byId('status').textContent='"'+basename(item.path)+'" is no longer there. Use Remove from Project to drop it from the list.';};
-    }
     else button.onclick = () => window.dispatchEvent(new CustomEvent('notemind-open-path', { detail: item.path }));
 
     // Every row with a path can be dragged: a library note, an attached file or a search result as well as a folder's content.
@@ -423,6 +418,38 @@
 
   function showEntryMenu(item,isRoot,x,y){showMenu(entryActions(item,isRoot),x,y);}
 
+  // A linked file that is gone for good leaves the project's list at once (and is saved that way); one on an unmounted volume, or in a
+  // project that cannot be edited, is only hidden. Nothing is shown dimmed and nothing asks.
+  async function dropVanishedFiles(){
+    hiddenFiles=new Set();const project=currentProject();
+    if(!project||project.container||!(project.files||[]).length)return;
+    let found;try{found=await window.notemind.notes.filesPresence(project.files);}catch{return;}
+    for(const file of found.offline)hiddenFiles.add(file);
+    if(!found.gone.length)return;
+    if(project.readOnly||!registryReady){for(const file of found.gone)hiddenFiles.add(file);return;}
+    project.files=project.files.filter(file=>!found.gone.some(gone=>samePath(gone,file)));
+    saveWorkspaces();
+    byId('status').textContent='Removed '+found.gone.length+' missing '+(found.gone.length===1?'Notepad':'Notepads')+' from the list.';
+  }
+  // A row whose file vanished between listing and click: the row goes, the library forgets it, and the click is answered quietly.
+  async function settleVanished(item,quiet){
+    if(!item.path)return false;
+    let found;try{found=await window.notemind.notes.filesPresence([item.path]);}catch{return false;}
+    if(!found.gone.includes(item.path))return false;
+    await window.notemind.notes.forgetMissing(item.path).catch(()=>{});
+    const project=currentProject();
+    if(!project.container&&!project.readOnly&&(project.files||[]).some(file=>samePath(file,item.path))){project.files=project.files.filter(file=>!samePath(file,item.path));saveWorkspaces();}
+    byId('status').textContent=quiet?'':'"'+basename(item.path)+'" is no longer there.';
+    contents.clear();await refresh();return true;
+  }
+  const guardVanished=(item,items)=>items.map(entry=>{
+    if(entry==='-'||entry.submenu||/^(Remove|Hide)/.test(entry.label)||(!entry.run&&!entry.quickRun))return entry;
+    const quiet=/^Move to Trash/.test(entry.label),wrap=fn=>fn&&(async(...args)=>{
+      if(await settleVanished(item,quiet))return;
+      try{return await fn(...args);}catch(error){if(await settleVanished(item,quiet))return;throw error;}
+    });
+    return {...entry,run:wrap(entry.run),quickRun:wrap(entry.quickRun)};
+  });
   function entryActions(item, isRoot) {
 
     const directory = item.type === 'directory';
@@ -461,7 +488,7 @@
     else items.push('-', {label:'Move to Trash…',danger:true,run:()=>window.NoteMindNotes.trash(item),quickRun:()=>window.NoteMindNotes.trash(item,false)});
     if(attached)items.push({label:'Remove from Project',run:()=>{trackProject('Remove File from Project',()=>{const w=currentProject();w.files=w.files.filter(file=>!samePath(file,item.path));saveWorkspaces();});render();}});
 
-    return items;
+    return isRoot?items:guardVanished(item,items);
 
   }
 
@@ -485,9 +512,9 @@
       window.NoteMindProjectTree.render({tree,project:container,query:search,showMenu,iconMarkup,askText,say:text=>{byId('status').textContent=text;},refresh:()=>render()});
       return;
     }
-    tree.replaceChildren();const count=drafts.length+new Set([...contents.values()].flat().filter(e=>e.type==='file').map(e=>e.path).concat(workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!deletedPaths.some(path=>descendant(file,path)))).size;byId('note-count').textContent=String(count);byId('note-count').title=count+(count===1?' Notepad':' Notepads');byId('note-count').setAttribute('aria-label',byId('note-count').title);
+    tree.replaceChildren();const count=drafts.length+new Set([...contents.values()].flat().filter(e=>e.type==='file').map(e=>e.path).concat((workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!hiddenFiles.has(file))).filter(file=>!deletedPaths.some(path=>descendant(file,path)))).size;byId('note-count').textContent=String(count);byId('note-count').title=count+(count===1?' Notepad':' Notepads');byId('note-count').setAttribute('aria-label',byId('note-count').title);
 
-    const attached=(workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!deletedPaths.some(path=>descendant(file,path))&&!roots.some(folder=>descendant(file,folder)));
+    const attached=(workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!hiddenFiles.has(file)&&!deletedPaths.some(path=>descendant(file,path))&&!roots.some(folder=>descendant(file,folder)));
 
     if (!roots.length && !attached.length && !drafts.length && !libraryFilter) {const empty=document.createElement('div');empty.className='sidebar-empty';empty.innerHTML='<div class=title>No Notepads yet</div><div class=detail>Use + above for a new Notepad, or add files from the project menu below.</div>';tree.append(empty);return;}
 
@@ -528,7 +555,7 @@
   async function refresh() {
     const current=++generation,scan=++scanRun;
     deletedPaths=await window.notemind.notes.deletedPaths();
-    try{missingFiles=new Set(await window.notemind.notes.filesMissing(currentProject().files||[]));}catch{missingFiles=new Set();}
+    await dropVanishedFiles();
     await Promise.all([...expanded].map(read));
     if(current===generation)render();
     if(scan!==scanRun)return;

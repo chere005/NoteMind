@@ -261,7 +261,6 @@ body{font-family:-apple-system,"Segoe UI",Cantarell,"Noto Sans",Ubuntu,"DejaVu S
   color: var(--wm-soft);
   user-select: none;
 }
-.sidebar .file-row.missing { opacity: 0.55; cursor: default; }
 
 
 

@@ -693,7 +693,14 @@ ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async
 
 ipcMain.handle('move-entry', (_, source, folder) => fileOperationRequests.run(async()=>{ const src = path.resolve(source), dir = path.resolve(folder), target = path.join(dir, path.basename(src)); const key = p => process.platform === 'win32' ? p.toLowerCase() : p; if (key(src) === key(target)) return src; const stat = await fs.lstat(src); if (stat.isDirectory() && (key(dir) === key(src) || key(dir).startsWith(key(src) + path.sep))) throw Error('A folder cannot be moved inside itself.'); try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; } await settleDocumentWrites(src);await fileActions.rename(src,target);await notesStore.rename(src,target);notesIPC.send();return target; }));
 
-ipcMain.handle('trash-entry', (_, source) => fileOperationRequests.run(async()=>{await settleDocumentWrites(source);await fileActions.trash(source);notesIPC.send();}));
+// A file that vanished before the click is already trashed as far as the user is concerned: its library record goes, nothing errors.
+const goneFile=async source=>{try{await fs.lstat(source);return false;}catch(error){return error.code==='ENOENT'||error.code==='ENOTDIR';}};
+ipcMain.handle('trash-entry', (_, source) => fileOperationRequests.run(async()=>{
+ if(await goneFile(source)){await notesStore.pruneStale({only:source}).catch(()=>{});notesIPC.send();return {missing:true};}
+ try{await settleDocumentWrites(source);await fileActions.trash(source);}
+ catch(error){if(await goneFile(source)){await notesStore.pruneStale({only:source}).catch(()=>{});notesIPC.send();return {missing:true};}throw error;}
+ notesIPC.send();return {missing:false};
+}));
 const ownsPadEvent=event=>!!win&&!win.isDestroyed()&&event.sender===win.webContents;
 ipcMain.handle('pad:request-access',async event=>{if(!ownsPadEvent(event))return null;const result=await inputMonitoring.request();if(result.access==='granted')pen?.displayRetry?.();return result;});
 ipcMain.handle('pad:retry',event=>{if(ownsPadEvent(event))pen?.displayRetry?.();});
