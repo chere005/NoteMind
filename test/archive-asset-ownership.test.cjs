@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{Worker}=require('node:worker_threads'),{EventEmitter}=require('node:events'),{randomUUID,createHash}=require('node:crypto');
-const {ArchiveCodec}=require('../src/archive-codec.cjs'),{ArchiveAssetClient,ArchiveAssetWorker}=require('../src/archive-assets.cjs'),format=require('../src/notepad-format.cjs');
+const {ArchiveCodec}=require('../src/archive/archive-codec.cjs'),{ArchiveAssetClient,ArchiveAssetWorker}=require('../src/archive/archive-assets.cjs'),format=require('../src/archive/notepad-format.cjs');
 const tick=()=>new Promise(setImmediate),hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const doc=()=>({id:'asset-test',title:'Assets',text:'![a](assets/a.bin)',created:'2026-01-01',meta:{tags:['before']},assets:{'assets/a.bin':Buffer.alloc(32*1024,7).toString('base64')}});
 function real(options={}){

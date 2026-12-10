@@ -1,4 +1,4 @@
-const test=require('node:test'),assert=require('node:assert/strict'),{applyCameraRescan}=require('../src/camera-rescan.js');
+const test=require('node:test'),assert=require('node:assert/strict'),{applyCameraRescan}=require('../src/camera/camera-rescan.js');
 test('rescan follows original page through reorder without changing an unrelated view',async()=>{
  const a={},b={},target={page:a},mode={rescan:target,source:'tablet',documentId:null,showing:true};let sheets=[{page:a},{page:b}],applied;
  const result=await applyCameraRescan(target,'captured',{getMode:()=>mode,getSheets:()=>sheets,ensure:async()=>{sheets.reverse()},onApplied:(owner,options)=>{applied={owner,options}}});

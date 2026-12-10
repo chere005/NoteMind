@@ -1,4 +1,4 @@
-const{test}=require('node:test'),assert=require('node:assert/strict'),{md}=require('../src/document-renderer.cjs'),packed=require('../src/word-inline.cjs');
+const{test}=require('node:test'),assert=require('node:assert/strict'),{md}=require('../src/document/document-renderer.cjs'),packed=require('../src/word/word-inline.cjs');
 const columns=pool=>Object.values(pool).filter(value=>value?.pages&&typeof value.set==='function');
 function captureScratch(pool,run){const known=new Set(columns(pool)),Type=pool.first?.constructor||pool.order.constructor,original=Type.prototype.set,backings=new Set();Type.prototype.set=function(...args){try{return original.apply(this,args)}finally{if(!known.has(this))for(const page of this.pages)if(page)backings.add(page.buffer)}};try{return run(backings)}finally{Type.prototype.set=original;}}
 function fixture(check=()=>{}){const pool=new packed.Delimiters(check),a=pool.makeList().list,b=pool.makeList().list,row={marker:42,length:1,token:0,end:-1,open:true,close:true};a.push(row);b.push(row);a.push(row);return pool;}

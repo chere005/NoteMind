@@ -17,7 +17,7 @@ let engine: Promise<Engine> | null = null
 let nativeError: string | undefined
 
 // onnxruntime-node (native CPU) where the parent allows it (macOS arm64, see
-// src/ocr-config.cjs); the bundled wasm runtime where it asks for wasm or the
+// src/ocr/ocr-config.cjs); the bundled wasm runtime where it asks for wasm or the
 // native binding cannot load (e.g. macOS 13). Both give the same text there, so
 // the fallback changes speed, never results.
 const requireNative = createRequire(path.join(folder, "worker.mjs"))
@@ -36,7 +36,7 @@ async function start(): Promise<Engine> {
 }
 const admissions = new Map<number, () => void>()
 
-// Stopping (src/ocr.cjs, OcrWorker): terminating a worker inside a native model
+// Stopping (src/ocr/ocr.cjs, OcrWorker): terminating a worker inside a native model
 // call aborts the process, so the parent asks first. Model calls and loads are
 // counted; once asked, no new one starts, the current read stops at its next
 // check, and the answer goes out when none is running.

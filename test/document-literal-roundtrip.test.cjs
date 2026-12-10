@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{createWindow}=require('@mixmark-io/domino'),document=require('../src/document-renderer.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{createWindow}=require('@mixmark-io/domino'),document=require('../src/document/document-renderer.cjs');
 test('literal imported and typed tag/strike text survives Markdown save and reopen without becoming formatting',()=>{
  for(const text of ['<br>','<BR />','<u>literal</u>','~~literal~~','==literal==','> quote','a > b < c','\\<br>','\\\\<u>x</u>','\\~~literal~~','Math 漢字 <br> 😀 <u>x</u> ~~y~~']){
   const input=createWindow('').document,p=input.createElement('p');p.textContent=text;const markdown=document.toMarkdown(p.outerHTML),reopened=createWindow(document.render(markdown)).document;

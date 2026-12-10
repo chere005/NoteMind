@@ -1,4 +1,4 @@
-import graphics from '../../graphics-pane.js'
+import graphics from '../../shared/graphics-pane.js'
 import { pressureScale } from '@notemind/core'
 import { inkOn,parsePaper } from './tabletPaper'
 import { InkRecordTable,emptyRecord,type InkRecord } from './inkRecords'

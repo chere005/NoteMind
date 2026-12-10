@@ -1,4 +1,4 @@
-const{test}=require('node:test'),assert=require('node:assert/strict'),{PersistentInkOrder,LEAF,MAX_LOCATOR}=require('../src/ink-order.cjs');
+const{test}=require('node:test'),assert=require('node:assert/strict'),{PersistentInkOrder,LEAF,MAX_LOCATOR}=require('../src/ink/ink-order.cjs');
 const boundsOf=value=>({x:value,y:0,right:value+1,bottom:1}),options={boundsOf,viewKey:'A'},all={x:-1,y:-1,width:2000000,height:3};
 const values=tree=>Array.from({length:tree.length},(_,i)=>tree.at(i));
 test('persistent typed order preserves duplicates, source ownership and exact occurrence offsets',async()=>{const input=Float64Array.from([0,7,7,MAX_LOCATOR]),tree=await PersistentInkOrder.build(input,options);input.fill(9);assert.deepEqual(values(tree),[0,7,7,MAX_LOCATOR]);assert.equal(tree.at(-1),-1);assert.equal(tree.at(4),-1);assert.equal(tree.at(1.5),-1);const next=await tree.splice(1,1,Float64Array.from([8,8]));assert.deepEqual(values(next),[0,8,8,7,MAX_LOCATOR]);assert.deepEqual(values(tree),[0,7,7,MAX_LOCATOR]);assert.equal(await tree.splice(0,0),tree);const entries=[...next.leafEntries(all)];assert.equal(entries[0].start,0);assert.equal(entries[0].values.length,5)});

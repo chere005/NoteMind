@@ -1,4 +1,4 @@
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),codec=require('../src/archive-codec.cjs'),markdown=require('../src/markdown-files.cjs');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),codec=require('../src/archive/archive-codec.cjs'),markdown=require('../src/archive/markdown-files.cjs');
 async function fixture(t){const dir=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-markdown-raw-')),original=codec.withRawAssetBytes;t.after(async()=>{codec.withRawAssetBytes=original;await fs.rm(dir,{recursive:true,force:true});});return dir;}
 test('raw descriptors canonicalize and write the exact legacy preview/sidecar filenames and bytes',async t=>{
  const dir=await fixture(t),file=path.join(dir,'note.md'),preview=Buffer.from('preview'),sidecar=Buffer.from('editable'),raw={rawAssetToken:'owned-preview'},ink={rawAssetToken:'owned-ink'},data=new Map([[raw,preview],[ink,sidecar]]);let reads=0;
@@ -18,7 +18,7 @@ test('Markdown legacy base64 supports unpadded data and refuses occupied mismatc
 });
 
 test('scoped Markdown open imports linked preview and editable sidecar without Main base64 reads',async t=>{
- const dir=await fixture(t),file=path.join(dir,'note.md'),name='é drawing.png',preview=Buffer.from('preview'),graphics=require('../src/graphics-pane.js'),sidecar=await graphics.encodeBytesAsync({name:'Ink',aspect:1,strokes:[{colorHex:'#123456',width:2,points:[{x:.2,y:.3}]}]}),owner=require('node:crypto').randomUUID();
+ const dir=await fixture(t),file=path.join(dir,'note.md'),name='é drawing.png',preview=Buffer.from('preview'),graphics=require('../src/shared/graphics-pane.js'),sidecar=await graphics.encodeBytesAsync({name:'Ink',aspect:1,strokes:[{colorHex:'#123456',width:2,points:[{x:.2,y:.3}]}]}),owner=require('node:crypto').randomUUID();
  await fs.writeFile(path.join(dir,name),preview);await fs.writeFile(path.join(dir,name+'.json'),sidecar);
  const text='![Ink]('+encodeURIComponent(name)+')',lease=await codec.preflightRawAssets([],{owner}),readFile=fs.readFile;
  t.mock.method(fs,'readFile',async(target,...args)=>{if([path.join(dir,name),path.join(dir,name+'.json')].includes(target))assert.fail('Linked payload was read in Main');return readFile(target,...args);});

@@ -18,10 +18,10 @@
 import { rotateSheetPoint } from "../shared/orientation"
 import { newID, noTransform, pressureScale, type CanvasItem, type Point, type Rect, type Size } from "@notemind/core"
 import { includeInk, sheetViewport, UNIT_SHEET, validExtent } from './sheetViewport'
-import { recordStrokeAppend,recordStrokeTailRemoval } from '../../stroke-signature.js'
-import { strokeBox,strokeBoxAsync,knownStrokeBox,inkBoxAsync } from '../../stroke-bounds.js'
-import { DrawingHistory } from '../../drawing-history.js'
-import { yieldTask } from '../../graphics-pane.js'
+import { recordStrokeAppend,recordStrokeTailRemoval } from '../../ink/stroke-signature.js'
+import { strokeBox,strokeBoxAsync,knownStrokeBox,inkBoxAsync } from '../../ink/stroke-bounds.js'
+import { DrawingHistory } from '../../ink/drawing-history.js'
+import { yieldTask } from '../../shared/graphics-pane.js'
 
 /**
  * The sheet is resolution-independent. Points are fractions of the sheet and

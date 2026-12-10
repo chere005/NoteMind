@@ -2,7 +2,7 @@
 // bits refused every private archive folder there and NoteMind could not save drawing sheets or close (found by the
 // windows-update-test workflow, 2026-11-28). On other systems the check stays.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {shared,createSpoolDirectory}=require('../src/archive-raw-owner.cjs');
+const {shared,createSpoolDirectory}=require('../src/archive/archive-raw-owner.cjs');
 
 // What Windows reports: the same files, with every permission bit set.
 const windowsModes=new Proxy(fs,{get(target,key){

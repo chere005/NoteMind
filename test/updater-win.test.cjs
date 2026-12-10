@@ -4,8 +4,8 @@ const {EventEmitter} = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {createUpdater} = require('../src/updater.cjs');
-const {createWindowsUpdater} = require('../src/updater-win.cjs');
+const {createUpdater} = require('../src/main/updater.cjs');
+const {createWindowsUpdater} = require('../src/main/updater-win.cjs');
 
 function harness({version = '1.1.0', packaged = true, arch = 'x64', hasFeedFile = true, check = async () => ({updateInfo: {version: '1.2.0'}}), download = async () => {}, answers = [], clock = {time: 1000}} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-win-updater-'));

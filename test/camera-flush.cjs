@@ -21,4 +21,4 @@ app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webConten
   console.log('Camera flush waits for hydration after mount/remount, preserves saved ink and rejects invalid data');app.exit(0);
  }catch(error){console.error(error);app.exit(1);}
 });});
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),15000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));setTimeout(()=>app.exit(1),15000).unref();

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {md}=require('../src/document-renderer.cjs'),prune=require('../src/prune-replaced-assets.js');
+const {md}=require('../src/document/document-renderer.cjs'),prune=require('../src/shared/prune-replaced-assets.js');
 const old='assets/old image.png',pair=old+'.json',other='assets/unrelated.png';
 function document(text,meta={}){return {text,assets:{[old]:'old',[pair]:'geometry',[other]:'unrelated','assets/new.png':'new'},meta};}
 
@@ -28,5 +28,5 @@ test('empty candidates avoid parsing, duplicate/missing candidates preserve all 
  const original=document('');assert.equal(prune({parse(){throw Error('Unexpected parse');}},original,[]).assets,original.assets);assert.deepEqual(prune(md,original,['missing.png']).removed,[]);assert.deepEqual(prune(md,original,[old,old,pair]).removed,[old,pair]);
 });
 test('browser UMD accepts the existing injected document parser',()=>{
- const context=vm.createContext({});vm.runInContext(fs.readFileSync(require.resolve('../src/prune-replaced-assets.js'),'utf8'),context);const result=context.NoteMindPruneReplacedAssets(md,document(''),[old]);assert.deepEqual([...result.removed],[old,pair]);
+ const context=vm.createContext({});vm.runInContext(fs.readFileSync(require.resolve('../src/shared/prune-replaced-assets.js'),'utf8'),context);const result=context.NoteMindPruneReplacedAssets(md,document(''),[old]);assert.deepEqual([...result.removed],[old,pair]);
 });

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{createHash,randomBytes}=require('node:crypto');
-const snapshots=require('../src/snapshot-store.cjs');
+const snapshots=require('../src/main/snapshot-store.cjs');
 const hash=value=>createHash('sha256').update(value).digest('hex');
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-snapshot-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return root;}
 const document=(assets={})=>({id:'note',title:'Snapshot',created:'2026-01-01T00:00:00.000Z',text:'![Image](assets/a.bin)',meta:{tags:['test']},assets});

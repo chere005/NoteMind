@@ -1,6 +1,6 @@
 const {app,BrowserWindow}=require('electron'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve('test-results/documents-'+Date.now());fs.mkdirSync(root,{recursive:true});app.setPath('userData',path.join(root,'profile'));app.disableHardwareAcceleration();
-const appRoot=process.env.NOTEMIND_TEST_APP?path.resolve(process.env.NOTEMIND_TEST_APP):path.resolve(__dirname,'..');const io=require(path.join(appRoot,'src/document-io.cjs')),{TextReader}=require(path.join(appRoot,'src/ocr.cjs'));
+const appRoot=process.env.NOTEMIND_TEST_APP?path.resolve(process.env.NOTEMIND_TEST_APP):path.resolve(__dirname,'..');const io=require(path.join(appRoot,'src/document/document-io.cjs')),{TextReader}=require(path.join(appRoot,'src/ocr/ocr.cjs'));
 const report={root,appRoot,checks:[]};const check=(v,name)=>{assert.ok(v,name);report.checks.push(name)};
 app.whenReady().then(async()=>{try{
  const fixture=fs.readFileSync('test/fixtures/ocr-english.png').toString('base64');

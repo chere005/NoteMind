@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const {store,encode,decode}=require('../src/workspaces.cjs');
+const {store,encode,decode}=require('../src/main/workspaces.cjs');
 test('workspace registry queues updates and saved workspace preserves links',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-workspaces-'));
  try{const s=store(root),a={id:'a',name:'First',folders:['C:/Notes'],files:['C:/Draft.wm'],excluded:['C:/Notes/Hidden']},b={id:'b',name:'Second',folders:[]};await Promise.all([s.put(a),s.put(b)]);assert.equal((await s.list()).length,2);assert.deepEqual(decode(encode(a)),a);await s.put(a,true);assert.deepEqual(await s.list(),[b]);}finally{await fs.rm(root,{recursive:true,force:true});}
@@ -12,9 +12,9 @@ test('saved workspaces update atomically and imported metadata cannot choose its
 test('queued edits can follow the same window but never cross a competing disk revision',async t=>{
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-workspace-lineage-')));
  t.after(()=>fs.rm(root,{recursive:true,force:true}));
- const service=require('../src/projects.cjs')(root,path.join(root,'Workspaces')),file=path.join(root,'Project.nmpr');
+ const service=require('../src/main/projects.cjs')(root,path.join(root,'Workspaces')),file=path.join(root,'Project.nmpr');
  // The lineage rules belong to a linking (JSON) project; a new project is a container, which the registry never writes.
- const workspaces=require('../src/workspaces.cjs'),original={id:workspaces.idFor(file),name:'Project',folders:[],files:[],excluded:[],file},own={owner:1},competing={owner:2};
+ const workspaces=require('../src/main/workspaces.cjs'),original={id:workspaces.idFor(file),name:'Project',folders:[],files:[],excluded:[],file},own={owner:1},competing={owner:2};
  await workspaces.save(file,original,{expectedRevision:null});await service.registry.put(original);
  const first=path.join(root,'First'),second=path.join(root,'Second');
  await Promise.all([

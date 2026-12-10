@@ -15,7 +15,7 @@ test('the project documents describe the container as implemented', () => {
 });
 
 test('the Quick Reference says how a project file takes notes in', () => {
-  const text = read('src/quick-reference.cjs');
+  const text = read('src/main/quick-reference.cjs');
   assert.match(text, /Import Files and Import Folder/);
   assert.match(text, /Export as \.nm/);
   assert.match(text, /drag a result onto a group/);

@@ -7,7 +7,7 @@
 // test-results/ocr-bench/<engine>.json and a summary to test/ocr-bench/results.json.
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process');
-const { readingOrder } = require('../../src/ocr-reading-order.cjs');
+const { readingOrder } = require('../../src/ocr/ocr-reading-order.cjs');
 const { score } = require('./metrics.cjs');
 const { swift } = require('./make-corpus.cjs');
 
@@ -93,7 +93,7 @@ let coreBundled;
 // An earlier release's src/ (its OCR is self-contained: worker bundle, wasm runtime, models), exported once.
 function releaseSource(tag) {
   const out = path.join(work, 'app-' + tag)
-  if (!fs.existsSync(path.join(out, 'src/ocr.cjs'))) {
+  if (!fs.existsSync(path.join(out, 'src/ocr/ocr.cjs'))) {
     fs.mkdirSync(out, { recursive: true })
     cp.execFileSync('/bin/sh', ['-c', 'git -C "$1" archive "$2" src | tar -x -C "$3"', 'export', path.resolve(here, '../..'), tag, out])
   }

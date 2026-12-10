@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{SheetPersistence}=require('../src/sheet-persistence.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{SheetPersistence}=require('../src/ink/sheet-persistence.cjs');
 const tick=()=>new Promise(setImmediate);
 function fixture(terminate=async()=>0){const workers=[],service=new SheetPersistence('/unused/NoteMind/sheets.json',{workerFactory:()=>{const worker=Object.assign(new EventEmitter(),{threadId:1,ref(){},unref(){},postMessage(){},terminate(){this.terminations++;return terminate(this);},terminations:0});workers.push(worker);return worker;}}),worker=service.start(),exit=()=>{worker.threadId=-1;worker.emit('exit',0);};return{service,worker,workers,exit};}
 test('drawing disposal callers join one captured worker until its actual exit, not a terminate ACK',async()=>{

@@ -43,5 +43,5 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
  }catch(error){report.ok=false;report.error=error.stack;}
  fs.writeFileSync('test-results/sidebar.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 }));
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));
 setTimeout(()=>app.exit(1),30000).unref();

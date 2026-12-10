@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { dropPlan, stepPlan, zone } = require('../src/sidebar-drag.js');
+const { dropPlan, stepPlan, zone } = require('../src/renderer/sidebar-drag.js');
 
 test('dropping before and after a row gives its parent and index', () => {
   assert.deepEqual(dropPlan([0], [3], 'before'), { parent: [], index: 3 });

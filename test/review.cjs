@@ -75,7 +75,7 @@ app.on('browser-window-created',(_,win)=>{if(!tested)win.setContentSize(1266,627
   await click('#projectMenu');check(await js("document.querySelector('.float-menu').textContent.includes('Hidden Sections')"),'workspace menu contains management actions');await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");await pause(150);check(await js("!document.querySelector('.float-menu')"),'pen menu closes before returning to the editor');
   check((await js('window.notemind.workspaceList()')).some(w=>w.files?.includes(paneFile)),'workspace file attachments persist');
   const noteFile=path.join(profile,'Document.wm');dialog.showSaveDialog=async()=>({canceled:false,filePath:noteFile});await click('#save');await pause(100);
-  check(require('../src/zip.cjs').unpack(fs.readFileSync(noteFile))['document.md'].toString().includes('camera-'),'document saves Markdown and image assets');
+  check(require('../src/archive/zip.cjs').unpack(fs.readFileSync(noteFile))['document.md'].toString().includes('camera-'),'document saves Markdown and image assets');
   check((await js('window.testAlerts')).length===0,'no action raised an error dialog');
   const fixture=fs.readFileSync('test/fixtures/ocr-english.png').toString('base64');
   await js(`window.dispatchEvent(new CustomEvent('notemind-read-image',{detail:{data:${JSON.stringify(fixture)}}}));void 0;`);

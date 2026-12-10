@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),native=require('node:fs'),path=require('node:path'),os=require('node:os'),{execFileSync}=require('node:child_process');
-const {createPreviewFiles,createPreviewFile,cleanupPreviewFiles,cleanupDeadPreviewFiles}=require('../src/word-preview-files.cjs'),{WordPreviewSessions}=require('../src/word-preview-sessions.cjs'),{WordImportSource}=require('../src/word-import-source.cjs'),legacy=require('../src/documents.cjs');
+const {createPreviewFiles,createPreviewFile,cleanupPreviewFiles,cleanupDeadPreviewFiles}=require('../src/word/word-preview-files.cjs'),{WordPreviewSessions}=require('../src/word/word-preview-sessions.cjs'),{WordImportSource}=require('../src/word/word-import-source.cjs'),legacy=require('../src/main/documents.cjs');
 const fifo=file=>execFileSync('/usr/bin/mkfifo',[file]);
 async function root(t){const directory=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-word-preview-fifo-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));return directory;}
 async function prompt(operation,unblock){let timer;try{return await Promise.race([operation,new Promise((_,reject)=>timer=setTimeout(()=>{unblock?.();reject(Error('FIFO operation did not fail promptly.'));},1000))]);}finally{clearTimeout(timer);}}

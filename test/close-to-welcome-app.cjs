@@ -69,5 +69,5 @@ app.on('browser-window-created', (_, w) => {
     }
   });
 });
-require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main.cjs'));
+require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
 setTimeout(() => { report.error = report.error || 'timed out'; finish(1); }, 60000).unref();

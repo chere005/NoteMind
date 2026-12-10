@@ -1,9 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{EventEmitter}=require('node:events'),{createRequire}=require('node:module');
-const relative=createRequire(require.resolve('../src/pdf-reference-service.cjs')),source=fs.readFileSync(require.resolve('../src/pdf-reference-service.cjs'),'utf8'),{PDFReferenceJobs}=require('../src/pdf-reference-jobs.cjs'),tick=()=>new Promise(setImmediate);
+const relative=createRequire(require.resolve('../src/pdf/pdf-reference-service.cjs')),source=fs.readFileSync(require.resolve('../src/pdf/pdf-reference-service.cjs'),'utf8'),{PDFReferenceJobs}=require('../src/pdf/pdf-reference-jobs.cjs'),tick=()=>new Promise(setImmediate);
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject};}
 function fixture(jobs){
  const app=new EventEmitter(),quits=[],logged=[];app.quit=()=>{const event={prevented:false,preventDefault(){this.prevented=true;}};app.emit('will-quit',event);quits.push({prevented:event.prevented});};
- const module={exports:{}};vm.runInNewContext(source,{module,exports:module.exports,__dirname:require('node:path').dirname(require.resolve('../src/pdf-reference-service.cjs')),setTimeout,clearTimeout,Promise,Buffer,console:{error(...values){logged.push(values);}},require:name=>name==='electron'?{app,ipcMain:{on(){}},dialog:{},BrowserWindow:{}}:relative(name)});
+ const module={exports:{}};vm.runInNewContext(source,{module,exports:module.exports,__dirname:require('node:path').dirname(require.resolve('../src/pdf/pdf-reference-service.cjs')),setTimeout,clearTimeout,Promise,Buffer,console:{error(...values){logged.push(values);}},require:name=>name==='electron'?{app,ipcMain:{on(){}},dialog:{},BrowserWindow:{}}:relative(name)});
  const service=new module.exports.PDFReferenceService({root:'/unused/NoteMind',jobs});return{app,service,quits,logged};
 }
 test('repeated PDF disposal and independently repeated quits join actual worker exit and cleanup',async()=>{

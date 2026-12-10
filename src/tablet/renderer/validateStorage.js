@@ -3,7 +3,7 @@ const coordinate = n => number(n) && Number.isFinite(n * 10000);
 const stroke = s => !!s && typeof s === 'object' && typeof s.colorHex === 'string' && /^#[0-9a-f]{6}$/i.test(s.colorHex) && coordinate(s.width) && s.width > 0 && Array.isArray(s.points) && s.points.every(p => p && coordinate(p.x) && coordinate(p.y)) && (s.pressures == null || (Array.isArray(s.pressures) && s.pressures.length === s.points.length && s.pressures.every(number)));
 const extent = r => r == null || ([r.x,r.y,r.width,r.height,r.x+r.width,r.y+r.height].every(coordinate) && r.x<=0 && r.y<=0 && r.width>=1 && r.height>=1 && r.x+r.width>=1 && r.y+r.height>=1);
 export const validSheets = data => Array.isArray(data) && data.length > 0 && data.every(item => item && typeof item.name === 'string' && number(item.aspect) && item.aspect >= .1 && item.aspect <= 10 && extent(item.extent) && (item.paper==null || (['blank','dots','lines','grid','isometric','cornell'].includes(item.paper.kind)&&['small','medium','large'].includes(item.paper.spacing)&&['white','cream','dark'].includes(item.paper.colour))) && (item.backdrop==null || (typeof item.backdrop==='string' && /^data:image\/(png|jpeg|webp|gif|bmp|avif|svg\+xml);base64,[a-z0-9+/=\r\n]+$/i.test(item.backdrop))) && Array.isArray(item.strokes) && item.strokes.every(stroke));
-import {scheduler} from '../../sheet-signature-work.cjs';
+import {scheduler} from '../../ink/sheet-signature-work.cjs';
 export async function validSheetsAsync(data,options={}){
  if(!Array.isArray(data)||!data.length)return false;const pace=scheduler(options);pace.check();
  for(const item of data){if(!item||!validSheets([{...item,backdrop:null,strokes:[]}])||!Array.isArray(item.strokes))return false;

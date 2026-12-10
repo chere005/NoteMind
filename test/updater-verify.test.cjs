@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const {createUpdater, pickUpdate, compareVersions, DOWNLOAD_PREFIX} = require('../src/updater.cjs');
-const {prepareUpdate, inspectZip, machOArch, listedHash, defaultFetchFile, allowedAddress, rateLimited, requirementFor} = require('../src/update-bundle.cjs');
+const {createUpdater, pickUpdate, compareVersions, DOWNLOAD_PREFIX} = require('../src/main/updater.cjs');
+const {prepareUpdate, inspectZip, machOArch, listedHash, defaultFetchFile, allowedAddress, rateLimited, requirementFor} = require('../src/main/update-bundle.cjs');
 const TEAM = 'TEAMID0000';
 const REQUIREMENT = requirementFor(TEAM);
 
@@ -295,12 +295,12 @@ test('the architecture comes from the Mach-O header, so the update check needs n
 
 test('nothing on the update path runs an xcrun shim (lipo, otool, swift, ...): users do not have developer tools', () => {
   const shims = /['"`/](?:lipo|otool|swift|swiftc|xcodebuild|xcrun|clang|git|make|python3?|ruby|perl)['"`]/;
-  for (const file of ['src/update-bundle.cjs', 'src/updater.cjs', 'src/updater-win.cjs']) {
+  for (const file of ['src/main/update-bundle.cjs', 'src/main/updater.cjs', 'src/main/updater-win.cjs']) {
     const code = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split('\n').filter(line => !/^\s*(?:\/\/|\*|\/\*)/.test(line)).join('\n');
     assert.doesNotMatch(code, shims, `${file} spawns a developer-tools shim`);
   }
   // Every command the real update check spawns is a binary macOS ships, not a shim.
-  const spawned = new Set([...fs.readFileSync(path.join(__dirname, '..', 'src/update-bundle.cjs'), 'utf8').matchAll(/['"](\/usr\/(?:bin|sbin|libexec)\/[a-zA-Z]+)['"]/g)].map(match => match[1]));
+  const spawned = new Set([...fs.readFileSync(path.join(__dirname, '..', 'src/main/update-bundle.cjs'), 'utf8').matchAll(/['"](\/usr\/(?:bin|sbin|libexec)\/[a-zA-Z]+)['"]/g)].map(match => match[1]));
   assert.deepEqual([...spawned].sort(), ['/usr/bin/codesign', '/usr/bin/ditto', '/usr/bin/plutil']);
 });
 

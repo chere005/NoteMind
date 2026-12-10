@@ -1,6 +1,6 @@
 require('./disable-native-pen.cjs');
 const {app,BrowserWindow,dialog,Menu,nativeTheme,shell}=require('electron'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module');
-const format=require('../src/notepad-format.cjs');
+const format=require('../src/archive/notepad-format.cjs');
 const appSource=process.env.NOTEMIND_TEST_APP||path.resolve('src');
 if(process.platform==='darwin')app.dock.hide();
 const load=Module._load;

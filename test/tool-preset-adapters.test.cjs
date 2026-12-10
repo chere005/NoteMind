@@ -58,7 +58,7 @@ test('real mirror bridge forwards preset keys only for focused drawing and consu
  v.doc.activeElement=v.surface;v.doc.visibilityState='hidden';assert.equal(mirror.forwardPadMirrorKey(packet),false);v.doc.visibilityState='visible';offMirror();assert.equal(mirror.forwardPadMirrorKey(packet),false);offKeys();
 });
 function preferences(home){
- const handlers=new Map(),source=fs.readFileSync('src/features.cjs','utf8'),start=source.indexOf(' const preferenceKeys='),end=source.indexOf(" ipcMain.handle('workspace-list'");
+ const handlers=new Map(),source=fs.readFileSync('src/main/features.cjs','utf8'),start=source.indexOf(' const preferenceKeys='),end=source.indexOf(" ipcMain.handle('workspace-list'");
  vm.runInNewContext(source.slice(start,end),{home,path,fs:fsp,Buffer,require,outputWrite:run=>Promise.resolve().then(run),win:()=>null,app:{on(){},whenReady:()=>({then(){}})},ipcMain:{on(){},handle:(name,fn)=>handlers.set(name,fn)},clearTimeout,setTimeout});return {get:key=>handlers.get('preference-get')({},key),set:(key,value)=>handlers.get('preference-set')({},key,value)};
 }
 test('actual profile preference handlers persist presets separately and bound transferred state',async t=>{

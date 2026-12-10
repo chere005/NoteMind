@@ -1,8 +1,8 @@
 import React,{useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {CameraWorkspace} from '../src/tablet/renderer/CameraWorkspace'
-import {CameraPersistence} from '../src/camera-persistence.js'
-import {CameraPictures} from '../src/camera-pictures.js'
+import {CameraPersistence} from '../src/camera/camera-persistence.js'
+import {CameraPictures} from '../src/camera/camera-pictures.js'
 const load=CameraPersistence.prototype.load,save=CameraPersistence.prototype.save,run=CameraPictures.prototype.run
 CameraPersistence.prototype.load=async function(...args){window.fixturePersistence=this;window.fixtureModels=this.models;return load.apply(this,args)}
 CameraPersistence.prototype.save=function(...args){if(window.fixtureHoldAutosaves)return Promise.resolve({fixtureHeld:true});return save.apply(this,args)}

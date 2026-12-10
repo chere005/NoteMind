@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const source=fs.readFileSync(require.resolve('../src/notes-picture.js'),'utf8');
+const source=fs.readFileSync(require.resolve('../src/renderer/notes-picture.js'),'utf8');
 function fixture(){
  const listeners=new Map(),documentListeners=new Map(),state={anchor:['A',0],focus:['A',0]};
  const selection=()=>({rangeCount:1,anchorNode:state.anchor[0],anchorOffset:state.anchor[1],focusNode:state.focus[0],focusOffset:state.focus[1]});

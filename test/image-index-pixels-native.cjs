@@ -8,7 +8,7 @@ const removeBootstrapGuard=installNativeFailureExit({app:{exit:code=>{try{requir
 if(process.env.NOTEMIND_PIXEL_BOOTSTRAP_FAULT==='1')throw Error('Intentional pixel probe bootstrap fault.');
 const {app,BrowserWindow}=require('electron');
 require('./disable-native-pen.cjs');
-const {createHostImageConverter}=require('../src/image-index-raster-client.cjs');
+const {createHostImageConverter}=require('../src/ocr/image-index-raster-client.cjs');
 const source=require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),root=path.resolve('src');
 const out=path.resolve('test-results/performance/image-index-pixels-'+source.slice(0,7)+'.json'),profile=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-index-pixels-'));
 Object.assign(report,{source,profile});removeBootstrapGuard();installNativeFailureExit({app,report:out,telemetry:report});
@@ -54,6 +54,6 @@ app.whenReady().then(async()=>{
    if(differences||row.authorityRGBA!==row.actualRGBA||row.host.bytes||row.host.sessions||row.host.active)throw Error('Unencoded pixels or retirement changed: '+JSON.stringify(row));
   }finally{discard(sourceBytes);discard(baseline);discard(expected?.data);discard(actual?.data);}
  }
- const pid=win.webContents.getOSProcessId();await require('../src/document-helper-lifetime.cjs').stopConverter(win,{pid});win=null;await client.dispose();sample();
+ const pid=win.webContents.getOSProcessId();await require('../src/document/document-helper-lifetime.cjs').stopConverter(win,{pid});win=null;await client.dispose();sample();
  if(report.rows.length!==14||report.errors?.length)throw Error('The original14-profile pixel proof was incomplete or raised errors.');finish();
 }).catch(finish);

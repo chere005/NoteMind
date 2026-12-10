@@ -120,6 +120,6 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
       app.exit(report.ok ? 0 : 1);
     });
   });
-  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
   setTimeout(() => app.exit(1), 60000).unref();
 })();

@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),graphics=require('../src/graphics-pane.js'),{normalizeBinaryDrawing}=require('../src/binary-normalize.js'),{strokeFingerprint,fingerprint}=require('../src/stroke-signature.js');
+const {test}=require('node:test'),assert=require('node:assert/strict'),graphics=require('../src/shared/graphics-pane.js'),{normalizeBinaryDrawing}=require('../src/ink/binary-normalize.js'),{strokeFingerprint,fingerprint}=require('../src/ink/stroke-signature.js');
 const stroke=(points,pressures)=>({colorHex:'#aBcDeF',width:2.125,points:points.map(([x,y])=>({x,y})),...(pressures?{pressures}:{} )});
 test('binary normalization retains byte-exact geometry and canonical fingerprints without materializing worker points or history',async()=>{
  const source={name:'Exact 頁',aspect:1.5,extent:{x:-1,y:0,width:3,height:1},paper:{kind:'blank',spacing:'medium',colour:'cream'},backdrop:'data:image/png;base64,'+'YWJj'.repeat(20000),strokes:[stroke([[-0,.12345678901234567],[.9,.8]],[-0,.9]),stroke([[.5,.4]]),stroke([]),stroke([],[])]},bytes=graphics.encodeBytes(source),old=globalThis.NoteMindDrawingHistory;let primed=0;

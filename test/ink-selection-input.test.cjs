@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{selectionMode,selectionRectangle}=require('../src/ink-selection-input.cjs')
+const {test}=require('node:test'),assert=require('node:assert/strict'),{selectionMode,selectionRectangle}=require('../src/ink/ink-selection-input.cjs')
 test('selection modifiers preserve additive pen maps and explicit remove/toggle choices',()=>{
  assert.equal(selectionMode({},{}),'replace');assert.equal(selectionMode({shiftKey:true},{}),'add');assert.equal(selectionMode({},{additive:true}),'add');assert.equal(selectionMode({ctrlKey:true},{}),'toggle');assert.equal(selectionMode({metaKey:true},{}),'toggle');assert.equal(selectionMode({altKey:true,shiftKey:true},{}),'remove')
 })

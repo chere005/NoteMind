@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {CameraMedia}=require('../src/camera-media.js');
+const {CameraMedia}=require('../src/camera/camera-media.js');
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject};};
 function stream(){const track={stops:0,stop(){this.stops++}};return {track,getTracks:()=>[track]};}
 const video=()=>({srcObject:null,videoWidth:1920,videoHeight:1080,play:async()=>{}});

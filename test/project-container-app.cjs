@@ -1,10 +1,10 @@
 const {app, dialog} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const format = require('../src/notepad-format.cjs');
-const nmproject = require('../src/nm-project.cjs');
-const workspaces = require('../src/workspaces.cjs');
-const zip = require('../src/nm-zip.cjs');
+const format = require('../src/archive/notepad-format.cjs');
+const nmproject = require('../src/archive/nm-project.cjs');
+const workspaces = require('../src/main/workspaces.cjs');
+const zip = require('../src/archive/nm-zip.cjs');
 
 // A container project (.nmpr, docs/NM-FORMAT-v2.md section 8.2) in the real window: new note, typing, close, reopen, import a .nm.
 const root = path.resolve('test-results', 'project-container-' + Date.now());
@@ -90,6 +90,6 @@ async function entriesOf() {
       app.exit(report.ok ? 0 : 1);
     });
   });
-  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
   setTimeout(() => app.exit(1), 40000).unref();
 })();

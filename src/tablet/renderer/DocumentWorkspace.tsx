@@ -11,10 +11,10 @@ import {stepZoom,wheelZoom,ZOOM_MIN,ZOOM_MAX} from './pdfViewRules';
 import {liftedWriting} from './liftedWriting';
 import {selectionHit,selectionStep} from './selectionGesture';
 import {cleanCanvas} from './paperPass';
-import {textOfBlocks,findTextBlocks} from '../../pdf-text.mjs';
+import {textOfBlocks,findTextBlocks} from '../../pdf/pdf-text.mjs';
 import './document.css';
 import {WordReferencePage} from './WordReferencePage';
-import {WordPreviewClient} from '../../word-preview-client.cjs';
+import {WordPreviewClient} from '../../word/word-preview-client.cjs';
 
 const emit=(name,detail)=>window.dispatchEvent(new CustomEvent(name,{detail,cancelable:true}));
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));

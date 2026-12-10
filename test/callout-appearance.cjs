@@ -119,5 +119,5 @@ app.on('browser-window-created', (_, window) => {
   });
 });
 
-require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main.cjs'));
+require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
 setTimeout(() => app.exit(1), 45000).unref();

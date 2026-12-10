@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const {SheetPackStore}=require('../src/sheet-pack-store.cjs'),{SheetOrderIndex,encodeLeaf,decodeLeaf}=require('../src/sheet-order-index.cjs');
+const {SheetPackStore}=require('../src/ink/sheet-pack-store.cjs'),{SheetOrderIndex,encodeLeaf,decodeLeaf}=require('../src/ink/sheet-order-index.cjs');
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-sheet-index-')),packs=new SheetPackStore(root),index=new SheetOrderIndex(packs,{maxCacheBytes:128*1024});t.after(async()=>{await packs.dispose();await fs.rm(root,{recursive:true,force:true});});const chunk=await packs.publish(Buffer.from('geometry fixture'));return {packs,index,chunk};}
 const record=(id,chunk)=>({id,hash:id.toString(16).padStart(16,'0'),points:2,chunk,strokeIndex:id-1});
 test('binary identity leaves preserve exact IDs, fingerprints and references',async t=>{const {chunk}=await fixture(t),records=[record(1,chunk),record(9007199254740991,chunk)];records[1].strokeIndex=1;assert.deepEqual(decodeLeaf(encodeLeaf(records)).records,records);});

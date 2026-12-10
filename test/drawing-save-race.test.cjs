@@ -1,12 +1,12 @@
-const { test } = require('node:test'), assert = require('node:assert/strict'), {SheetActions}=require('../src/close-flush-drain.js');
+const { test } = require('node:test'), assert = require('node:assert/strict'), {SheetActions}=require('../src/main/close-flush-drain.js');
 const fs = require('node:fs'), vm = require('node:vm'), { buildSync } = require('esbuild');
 
 const signatureModule = { exports: {} };
 vm.runInNewContext(buildSync({entryPoints:['src/tablet/renderer/sheetSignature.ts'],bundle:true,platform:'node',format:'cjs',write:false}).outputFiles[0].text,
   { module: signatureModule, exports: signatureModule.exports, WeakRef, performance, setTimeout, setImmediate });
 const { sheetSignature,prepareSheetSignature } = signatureModule.exports;
-const {hasPendingInkMutations}=require('../src/ink-mutations.js');
-const source = fs.readFileSync('src/tablet-entry.tsx', 'utf8');
+const {hasPendingInkMutations}=require('../src/ink/ink-mutations.js');
+const source = fs.readFileSync('src/renderer/tablet-entry.tsx', 'utf8');
 const implementation = source.slice(source.indexOf(' const signatureStamp='),source.indexOf(' const renameIntents='))+'\n'+source.slice(source.indexOf(' const prepareSheetSave='), source.indexOf(' const openSheet='));
 const keepStart = source.indexOf('onKeep:async(to,on)=>{');
 const keepEnd = source.indexOf('}:null;', keepStart);

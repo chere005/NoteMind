@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {skipWithoutDirectorySync}=require('./helpers/directory-sync.cjs');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{createHash}=require('node:crypto');
-const {PDFInkStore,syncDirectory,atomic}=require('../src/pdf-ink-store.cjs');
+const {PDFInkStore,syncDirectory,atomic}=require('../src/pdf/pdf-ink-store.cjs');
 async function fixture(t){const directory=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-pdf-durability-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));return directory;}
 test('PDF directories share strict POSIX durability and explicit Windows capability',async()=>{
  for(const code of ['EINVAL','ENOTSUP','EISDIR','EPERM','EBADF','EIO']){

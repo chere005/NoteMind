@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {DrawingHistoryBudget,DrawingHistory}=require('../src/drawing-history.js'),{recordStrokeAppend}=require('../src/stroke-signature.js');
+const {DrawingHistoryBudget,DrawingHistory}=require('../src/ink/drawing-history.js'),{recordStrokeAppend}=require('../src/ink/stroke-signature.js');
 const stroke=(n=20,value=0)=>({colorHex:'#112233',width:2,points:Array.from({length:n},(_,i)=>({x:value+i*.001,y:.3})),pressures:Array(n).fill(.7)});
 function append(history,item){history.mark();const previous=history.current,next=[...previous,item];recordStrokeAppend(previous,next,item);history.setCurrent(next);return next;}
 test('current geometry point counts follow edits and history without scanning retained scenes',()=>{

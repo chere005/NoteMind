@@ -1,7 +1,7 @@
 const defaultFs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto'),{constants}=require('node:fs');
 
 async function stampIcon({root=path.resolve(__dirname,'..'),fs=defaultFs,edit}={}){
- const folder=path.join(root,'dist/NoteMind'),source=path.join(folder,'electron.exe'),target=path.join(folder,'NoteMind.exe'),marker=path.join(folder,'.icon.sha256'),icon=path.join(root,'src/icon.ico');
+ const folder=path.join(root,'dist/NoteMind'),source=path.join(folder,'electron.exe'),target=path.join(folder,'NoteMind.exe'),marker=path.join(folder,'.icon.sha256'),icon=path.join(root,'src/assets/icon.ico');
  const regular=async file=>{try{const stat=await fs.lstat(file);if(!stat.isFile()||stat.isSymbolicLink())throw Error('Unexpected executable or cache entry: '+file);return stat;}catch(error){if(error.code==='ENOENT')return null;throw error;}};
  const same=(a,b)=>!a&&!b||!!a&&!!b&&['dev','ino','size','mtimeMs','mode'].every(key=>a[key]===b[key]);
  const unchanged=async(file,before)=>{if(!same(before,await regular(file)))throw Error('Executable publication ownership changed: '+file);};

@@ -1,5 +1,5 @@
 import type { Point, Rect, Size } from '@notemind/core'
-import { inkBox } from '../../stroke-bounds.js'
+import { inkBox } from '../../ink/stroke-bounds.js'
 
 export const UNIT_SHEET: Rect = { x: 0, y: 0, width: 1, height: 1 }
 

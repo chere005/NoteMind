@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const format=require('../src/notepad-format.cjs'),graphics=require('../src/graphics-pane.js'),nmdoc=require('../src/nm-document.cjs'),zip=require('../src/nm-zip.cjs');
+const format=require('../src/archive/notepad-format.cjs'),graphics=require('../src/shared/graphics-pane.js'),nmdoc=require('../src/archive/nm-document.cjs'),zip=require('../src/archive/nm-zip.cjs');
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-doc-'));
 const sheet={name:'Drawing',aspect:1.5,paper:{kind:'ruled',spacing:'medium',colour:'white'},backdrop:null,strokes:[{colorHex:'#FfAa00',width:3,points:[{x:.1,y:.2},{x:.3,y:.4}]},{colorHex:'#000000',width:1,points:[{x:.5,y:.5}],pressures:[.7]}]};
 const b64=v=>Buffer.from(v).toString('base64');
@@ -42,7 +42,7 @@ test('a deleted attachment disappears from the file',async()=>{
  await nmdoc.write({...back,id:'doc-3'},file,{workRoot:work});const a=await zip.openArchive(file);assert.equal(a.byName.has('assets/s.txt'),false);await a.close();
 });
 test('the pack interval setting defaults to 5 minutes, persists and rejects other values',async()=>{
- const {NotesStore}=require('../src/notes-store.cjs'),root=temp();
+ const {NotesStore}=require('../src/main/notes-store.cjs'),root=temp();
  assert.equal((await new NotesStore(root).settings()).packMinutes,5);
  await new NotesStore(root).settings({packMinutes:15});
  assert.equal((await new NotesStore(root).settings()).packMinutes,15);
@@ -52,7 +52,7 @@ test('Compact rewrites an appended file as one generation with the same content'
  const dir=temp(),file=path.join(dir,'N.nm'),work=path.join(dir,'open'),doc={...v1doc(),id:'doc-4'};
  await nmdoc.write(doc,file,{workRoot:work});let back=await nmdoc.read(file,{assets:'inline'});
  for(let i=0;i<3;i++){back={...back,id:'doc-4',text:back.text+'\nline '+i+'\n'};await nmdoc.write(back,file,{workRoot:work});}
- const pack=require('../src/nm-pack.cjs'),before=await pack.deadSpace(file);assert.ok(before.dead>0);
+ const pack=require('../src/archive/nm-pack.cjs'),before=await pack.deadSpace(file);assert.ok(before.dead>0);
  const result=await nmdoc.compact(file,{workRoot:work});assert.ok(result.after<result.before);
  assert.ok((await pack.deadSpace(file)).dead<20);const again=await nmdoc.read(file,{assets:'inline'});assert.equal(again.text,back.text);assert.deepEqual(Object.keys(again.assets).sort(),Object.keys(back.assets).sort());
  assert.equal(fs.existsSync(path.join(work,'doc-4')),false);
@@ -81,10 +81,10 @@ test('a .wm archive converts in place; an ink-less draft without a manifest id s
  assert.match((await nmdoc.read(bare,{assets:'inline'})).id,/^[0-9a-f-]{36}$/);
 });
 test('the v1 original is kept in version history before the first conversion (Before save snapshot)',async()=>{
- const {NotesStore}=require('../src/notes-store.cjs'),root=temp(),store=new NotesStore(root),dir=temp(),file=path.join(dir,'H.nm');
+ const {NotesStore}=require('../src/main/notes-store.cjs'),root=temp(),store=new NotesStore(root),dir=temp(),file=path.join(dir,'H.nm');
  const old=format.encode({...v1doc(),id:'doc-h'});fs.writeFileSync(file,old);
  const loaded=await store.register({path:file,...format.decode(old),revision:require('node:crypto').createHash('sha256').update(old).digest('hex')});
- const expected=await require('../src/source-file-revision.cjs').sourceFileRevision(file);
+ const expected=await require('../src/main/source-file-revision.cjs').sourceFileRevision(file);
  await store.versionFromFile(file,loaded,expected,'Before save');
  const versions=await store.versions(loaded.id);assert.ok(versions.some(v=>/Before save/.test(v.label||'')),'history holds the v1 original');
 });
@@ -102,7 +102,7 @@ test('converting a version 1 file first keeps a flushed copy of its exact bytes;
  assert.ok(fs.readFileSync(blocked).equals(old));assert.equal(await nmdoc.kind(blocked),'v1');
 });
 test('write and Compact never reuse a leftover working folder that holds unsaved changes or a dead process\'s lock',async()=>{
- const working=require('../src/nm-working.cjs');
+ const working=require('../src/archive/nm-working.cjs');
  for(const leftover of ['unsaved','dead-lock']){
   const dir=temp(),file=path.join(dir,'L.nm'),work=path.join(dir,'open'),doc={...v1doc(),id:'doc-l'};
   await nmdoc.write(doc,file,{workRoot:work});
@@ -136,5 +136,5 @@ test('Duplicate of a version 2 file is one generation with every entry and a new
  const dir=temp(),file=path.join(dir,'D.nm'),copy=path.join(dir,'D copy.nm'),work=path.join(dir,'open');
  await nmdoc.write({...v1doc(),id:'doc-d'},file,{workRoot:work});let back=await nmdoc.read(file,{assets:'inline'});await nmdoc.write({...back,id:'doc-d',text:back.text+'\nmore\n'},file,{workRoot:work});
  fs.writeFileSync(copy,await nmdoc.duplicateBytes(file,{id:'doc-copy'}));back=await nmdoc.read(file,{assets:'inline'});const dup=await nmdoc.read(copy,{assets:'inline'});
- assert.equal(dup.id,'doc-copy');assert.equal(dup.text,back.text);assert.deepEqual(dup.assets,back.assets);assert.equal((await require('../src/nm-pack.cjs').deadSpace(copy)).dead,0);
+ assert.equal(dup.id,'doc-copy');assert.equal(dup.text,back.text);assert.deepEqual(dup.assets,back.assets);assert.equal((await require('../src/archive/nm-pack.cjs').deadSpace(copy)).dead,0);
 });

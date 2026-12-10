@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const {SheetPersistence}=require('../src/sheet-persistence.cjs'),{SheetSaveQueue}=require('../src/sheet-save-queue.js'),{hydrateSheetState}=require('../src/hydrate-sheet-state.js');
+const {SheetPersistence}=require('../src/ink/sheet-persistence.cjs'),{SheetSaveQueue}=require('../src/ink/sheet-save-queue.js'),{hydrateSheetState}=require('../src/ink/hydrate-sheet-state.js');
 const stroke=x=>({colorHex:'#aBcDeF',width:2,points:[{x,y:.2}]}),sheet=(x,name)=>({name,aspect:1,strokes:[stroke(x)],backdrop:null});
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-lazy-queue-')),file=path.join(root,'sheets.json');await fs.writeFile(file,JSON.stringify([sheet(.1,'A'),sheet(.8,'B')]));const service=new SheetPersistence(file),calls=[],queue=new SheetSaveQueue({saveSheetsDelta:delta=>{calls.push(delta);return service.saveDelta(delta);}});t.after(async()=>{queue.dispose();await service.dispose();await fs.rm(root,{recursive:true,force:true});});return {service,queue,calls};}
 test('page seeding merges identities and lazy metadata saves preserve all unloaded roots',async t=>{

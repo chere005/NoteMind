@@ -1,4 +1,4 @@
-const{test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),{randomUUID}=require('node:crypto'),factory=require('../src/document-byte-tools.js'),{executeBytes,CHUNK}=require('../src/document-worker-bytes.cjs');
+const{test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),{randomUUID}=require('node:crypto'),factory=require('../src/document/document-byte-tools.js'),{executeBytes,CHUNK}=require('../src/document/document-worker-bytes.cjs');
 const task=()=>new Promise(setImmediate);
 function fixture({beginFault,readFault,ackFault,releaseFault,mutate,signal}={}){
  const bytes=factory({consumeOwned:true,uuid:randomUUID,decode:text=>Uint8Array.from(Buffer.from(text,'base64'))}),sender=[],receiver=[],receipts=[];

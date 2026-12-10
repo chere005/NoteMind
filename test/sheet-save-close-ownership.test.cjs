@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const drain=require('../src/close-flush-drain.js'),source=fs.readFileSync(process.env.NOTEMIND_TEST_APP_SOURCE||require.resolve('../src/tablet-entry.tsx'),'utf8');
+const drain=require('../src/main/close-flush-drain.js'),source=fs.readFileSync(process.env.NOTEMIND_TEST_APP_SOURCE||require.resolve('../src/renderer/tablet-entry.tsx'),'utf8');
 const gate=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}},tick=()=>new Promise(setImmediate);
 async function until(check){for(let n=0;n<50;n++){if(check())return;await tick()}assert.fail('Expected accepted file save stage')}
 function fixture(){

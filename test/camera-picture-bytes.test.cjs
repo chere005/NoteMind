@@ -1,4 +1,4 @@
-const test=require('node:test'),assert=require('node:assert/strict'),{preparePNGBytes}=require('../src/camera-picture-bytes.js');
+const test=require('node:test'),assert=require('node:assert/strict'),{preparePNGBytes}=require('../src/camera/camera-picture-bytes.js');
 // Electron's Chromium has Uint8Array.fromBase64; Node 24 does not, so install the spec polyfill where it is missing.
 const {installFromBase64}=require('./helpers/base64.cjs');installFromBase64();
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX2kAAAAASUVORK5CYII=','base64'),encode=bytes=>new TextEncoder().encode('data:image/png;base64,'+Buffer.from(bytes).toString('base64'));

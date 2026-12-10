@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),{performance}=require('node:perf_hooks');
-const renderer=require('../src/document-renderer.cjs'),syntax=renderer.syntax,fixtures=require('./syntax-fixtures.cjs'),format=require('../src/notepad-format.cjs');
+const renderer=require('../src/document/document-renderer.cjs'),syntax=renderer.syntax,fixtures=require('./syntax-fixtures.cjs'),format=require('../src/archive/notepad-format.cjs');
 const block=(language,text)=>'````'+language+'\n'+text+'````\n';
 test('every selected language highlights real syntax and retains exact code through native round trips',()=>{
  assert.equal(syntax.languages.length,24);assert.deepEqual(syntax.languages.map(l=>l.id),fixtures.map(([id])=>id));
@@ -18,5 +18,5 @@ test('highlighted code preserves indentation, tabs, blank lines and fence marker
 });
 test('unchanged blocks reuse bounded work and PDF output includes the light syntax palette',()=>{
  const text=fixtures[4][1].repeat(100);syntax.highlight(text,'python');const start=performance.now();for(let i=0;i<1000;i++)syntax.highlight(text,'py');assert.ok(performance.now()-start<250,'cached blocks should not run the grammar again');
- const html=require('../src/documents.cjs').printHtml({text:block('python',fixtures[4][1]),assets:{}});assert.match(html,/hljs-keyword/);assert.match(html,/body class="syntax-light"/);assert.match(html,/--syntax-keyword:#9b1c31/);
+ const html=require('../src/main/documents.cjs').printHtml({text:block('python',fixtures[4][1]),assets:{}});assert.match(html,/hljs-keyword/);assert.match(html,/body class="syntax-light"/);assert.match(html,/--syntax-keyword:#9b1c31/);
 });

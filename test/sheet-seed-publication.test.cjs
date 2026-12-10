@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{SheetSaveQueue}=require('../src/sheet-save-queue.js'),{SheetLazyLoader}=require('../src/sheet-lazy-loader.js');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{SheetSaveQueue}=require('../src/ink/sheet-save-queue.js'),{SheetLazyLoader}=require('../src/ink/sheet-lazy-loader.js');
 const A='00000000-0000-4000-8000-000000000001',B='00000000-0000-4000-8000-000000000002',C='00000000-0000-4000-8000-000000000003';
 function state(pageId,count,start,backdrop=null){const strokes=Array.from({length:count},()=>({colorHex:'#123456',width:2,points:[]}));return{session:'store',version:1,nextStroke:50000,backdropIds:[backdrop?2:0],strokeIds:[strokes.map((_,at)=>at+start)],sheets:[{pageId,geometryRevision:'root-'+pageId,name:pageId,aspect:1,strokes,backdrop}]};}
 const base=state(A,9000,1),incoming=state(B,17000,9001,'data:image/png;base64,INCOMING'),other=state(C,10,26001);

@@ -1,6 +1,6 @@
 // Isolated synthetic history benchmark; never reads or changes a user's documents.
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomBytes}=require('node:crypto'),{performance}=require('node:perf_hooks');
-const {NotesStore}=require('../src/notes-store.cjs'),codec=require('../src/archive-codec.cjs');
+const {NotesStore}=require('../src/main/notes-store.cjs'),codec=require('../src/archive/archive-codec.cjs');
 const assetKiB=Number(process.argv[2]||512),versions=Number(process.argv[3]||12);
 if(!Number.isSafeInteger(assetKiB)||assetKiB<1||assetKiB>192*1024||!Number.isSafeInteger(versions)||versions<1||versions>200)throw Error('Choose 1–196608 KiB of assets and 1–200 versions.');
 async function bytesIn(folder){let total=0;for(const item of await fs.readdir(folder,{withFileTypes:true}).catch(error=>{if(error.code==='ENOENT')return [];throw error;})){const file=path.join(folder,item.name);total+=item.isDirectory()?await bytesIn(file):(await fs.stat(file)).size;}return total;}

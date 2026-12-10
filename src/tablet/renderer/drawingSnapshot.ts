@@ -1,9 +1,9 @@
 import type { InkStroke } from './tabletPage'
 import { pressureScale } from '@notemind/core'
 import { colourOfPaper, inkOn, paintPaper, parsePaper, type Paper } from './tabletPaper'
-import {knownImmutableInk} from '../../drawing-history.js'
-import {inkBox} from '../../stroke-bounds.js'
-import {DRAWING_WIDTH} from '../../precision-view.cjs'
+import {knownImmutableInk} from '../../ink/drawing-history.js'
+import {inkBox} from '../../ink/stroke-bounds.js'
+import {DRAWING_WIDTH} from '../../ink/precision-view.cjs'
 
 type Region = { x: number; y: number; width: number; height: number }
 type Source = { name: string; aspect: number; strokes: InkStroke[]; backdrop?: string | null; paper: Paper; target?: any; viewport?: Region }

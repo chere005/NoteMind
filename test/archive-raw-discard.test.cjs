@@ -1,4 +1,4 @@
-const test=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{RawAssetStore}=require('../src/archive-raw-assets.cjs');
+const test=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{RawAssetStore}=require('../src/archive/archive-raw-assets.cjs');
 const owner=randomUUID(),other=randomUUID(),fixture=options=>new RawAssetStore({epoch:3,maxBytes:1024,maxCacheBytes:1024,...options});
 function upload(store,bytes,who=owner){const value=store.begin({owner:who,bytes:bytes.length,chars:4*Math.ceil(bytes.length/3)});if(bytes.length)store.append({...value,owner:who,offset:0,data:Uint8Array.from(bytes)});return store.finish({...value,owner:who});}
 function context(store,descriptor,who=owner){return {...store.preflight({owner:who,descriptors:[descriptor]}),owner:who};}

@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{ArchiveCodec}=require('../src/archive-codec.cjs'),format=require('../src/notepad-format.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{ArchiveCodec}=require('../src/archive/archive-codec.cjs'),format=require('../src/archive/notepad-format.cjs');
 function fixture(options={}){const workers=[];class FakeWorker extends EventEmitter{constructor(){super();workers.push(this);this.messages=[];this.threadId=1}postMessage(value){this.messages.push(value)}ref(){}unref(){}terminate(){this.stopped=true;queueMicrotask(()=>{this.threadId=-1;this.emit('exit',0)});return Promise.resolve(0)}}return {workers,codec:new ArchiveCodec({workerFactory:()=>new FakeWorker(),idleMs:100000,...options})};}
 const tick=()=>new Promise(resolve=>setImmediate(resolve)),answer=(worker,value)=>worker.emit('message',{id:worker.messages.at(-1).id,value});
 test('idle worker telemetry and empty completion cannot enter a missing archive job',async t=>{

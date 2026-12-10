@@ -232,4 +232,4 @@ app.once('browser-window-created', (_, window) => {
   });
 });
 
-require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));

@@ -19,7 +19,7 @@ test('expanded drawing raster allocation is uniformly bounded while retaining ev
  assert.ok(canvas.width<=8192&&canvas.height<=8192&&canvas.width*canvas.height<=16*1024*1024);assert.equal(canvas.width,canvas.height);assert.deepEqual(JSON.parse(JSON.stringify(painted)),points.map(p=>({x:p.x*1000,y:p.y*1000})));
 });
 test('drawing storage rejects reference-coordinate overflow while preserving ordinary extended margins',()=>{
- const {validSheets}=load('src/tablet/renderer/validateStorage.js'),graphics=require('../src/graphics-pane.js'),base={name:'Safe',aspect:1,strokes:[{colorHex:'#123456',width:2,points:[{x:-1000,y:1000}]}],extent:{x:-1000,y:-1000,width:2001,height:2001}};
+ const {validSheets}=load('src/tablet/renderer/validateStorage.js'),graphics=require('../src/shared/graphics-pane.js'),base={name:'Safe',aspect:1,strokes:[{colorHex:'#123456',width:2,points:[{x:-1000,y:1000}]}],extent:{x:-1000,y:-1000,width:2001,height:2001}};
  assert.equal(validSheets([base]),true);assert.doesNotThrow(()=>graphics.validate(base));
  for(const unsafe of [{...base,strokes:[{...base.strokes[0],points:[{x:1e308,y:0}]}]},{...base,extent:{x:-1e308,y:0,width:1e308,height:1}}]){assert.equal(validSheets([unsafe]),false);assert.throws(()=>graphics.validate(unsafe),/Invalid/);}
 });

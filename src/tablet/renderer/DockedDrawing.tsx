@@ -6,8 +6,8 @@ import { backdropReady } from './tabletBackdrop';
 import { parsePaper, type Paper } from './tabletPaper';
 import { watchDisplayContact } from './nativeButtonsFeed';
 import { snapshotDrawing, denseDrawing, pngDrawingSvg, svgDrawing } from './drawingSnapshot';
-import { exportDrawingAssets } from '../../drawing-export.js';
-import { flushInkMutations } from '../../ink-mutations.js';
+import { exportDrawingAssets } from '../../ink/drawing-export.js';
+import { flushInkMutations } from '../../ink/ink-mutations.js';
 import type { Rect } from '@notemind/core';
 
 const PANE = '.graphics-pane:not(.floating-graphics)';

@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const T=require('../src/timeline.cjs'),G=require('../src/graphic-blocks.cjs'),renderer=require('../src/document-renderer.cjs');
+const T=require('../src/shared/timeline.cjs'),G=require('../src/shared/graphic-blocks.cjs'),renderer=require('../src/document/document-renderer.cjs');
 const NOW=new Date(2025,10,1,12,0);
 const SPEC='title: NoteMind\nlayout: vertical        # vertical (default) | horizontal\nscale: even             # even (default) | time\ntoday: true             # optional marker\n- 2025-03: First sketch\n- 2025-09-14: Launch\n  note: Shipped 1.0\n  color: green\n- 2026-01 .. 2026-03: Beta\n';
 const texts=svg=>[...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map(m=>m[1]);
@@ -111,7 +111,7 @@ test('Word export sees each graphic as a light-theme SVG picture and keeps other
 });
 
 test('PDF print HTML draws the graphic in the light theme',()=>{
- const html=require('../src/documents.cjs').printHtml({text:'```timeline\n'+SPEC+'```\n',assets:{},meta:{}});
+ const html=require('../src/main/documents.cjs').printHtml({text:'```timeline\n'+SPEC+'```\n',assets:{},meta:{}});
  assert.match(html,/<svg [^>]*class="nmtl"/);assert.doesNotMatch(html,/prefers-color-scheme: dark/);assert.match(html,/\.notemind-graphic svg\{/);
 });
 
@@ -198,11 +198,11 @@ test('print and Word draw a wide horizontal timeline vertically so it stays read
  assert.ok(T.render(T.parse(wide),{now:NOW}).width>960,'wide in the app');const upright=T.render(T.parse(wide),{now:NOW,maxWidth:960}).width;assert.ok(upright<=640&&/class="nmtl"/.test(T.render(T.parse(wide),{now:NOW,maxWidth:960}).svg),'drawn vertically: '+upright);
  assert.equal(T.render(T.parse('layout: horizontal\n- 2025: A\n- 2026: B\n'),{now:NOW,maxWidth:960}).width,T.render(T.parse('layout: horizontal\n- 2025: A\n- 2026: B\n'),{now:NOW}).width,'a narrow one stays horizontal');
  const out=G.graphicsAsImages(renderer.md,{text:'```timeline\n'+wide+'```\n',assets:{}},{scale:2});assert.match(Buffer.from(Object.values(out.assets)[0],'base64').toString(),new RegExp('width="'+2*upright+'"'));
- assert.match(require('../src/documents.cjs').printHtml({text:'```timeline\n'+wide+'```\n',assets:{},meta:{}}),new RegExp('<svg [^>]*class="nmtl" width="'+upright+'"'));
+ assert.match(require('../src/main/documents.cjs').printHtml({text:'```timeline\n'+wide+'```\n',assets:{},meta:{}}),new RegExp('<svg [^>]*class="nmtl" width="'+upright+'"'));
 });
 
 test('graphic blocks are solid blocks for the caret gaps, like pictures',()=>{
- const {createWindow}=require('@mixmark-io/domino'),gaps=require('../src/notes-image-gaps.js'),w=createWindow('<div id=r>'+renderer.render('```timeline\n- 2025: A\n```')+'<p>Text</p></div>');
+ const {createWindow}=require('@mixmark-io/domino'),gaps=require('../src/renderer/notes-image-gaps.js'),w=createWindow('<div id=r>'+renderer.render('```timeline\n- 2025: A\n```')+'<p>Text</p></div>');
  const root=w.document.getElementById('r'),graphic=root.children[0],text=root.children[1];assert.equal(gaps.isImageBlock(graphic),true);assert.equal(gaps.isImageBlock(text),false);
 });
 
@@ -259,7 +259,7 @@ test('the saved width is the frame the timeline lays itself out in, text at its 
 });
 
 test('PDF and Word use the saved width, capped to the page',()=>{
- const body='- 2025: A\n- 2026: B\n',docs=require('../src/documents.cjs');
+ const body='- 2025: A\n- 2026: B\n',docs=require('../src/main/documents.cjs');
  assert.match(docs.printHtml({text:'```timeline\nwidth: 400\n'+body+'```\n',assets:{},meta:{}}),/<svg [^>]*class="nmtl" width="400"/);
  assert.match(docs.printHtml({text:'```timeline\nwidth: 2000\n'+body+'```\n',assets:{},meta:{}}),/<svg [^>]*class="nmtl" width="960"/,'capped to the page');
  const word=text=>attrs(Buffer.from(Object.values(G.graphicsAsImages(renderer.md,{text,assets:{}},{scale:2}).assets)[0],'base64').toString());

@@ -1,6 +1,6 @@
 // Everything a person sets on a Notepad lives in its Markdown (FORMAT.md, "Metadata in the Markdown").
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
-const metadata=require('../src/markdown-metadata.cjs'),format=require('../src/notepad-format.cjs'),markdown=require('../src/markdown-files.cjs'),zip=require('../src/zip.cjs'),renderer=require('../src/document-renderer.cjs');
+const metadata=require('../src/archive/markdown-metadata.cjs'),format=require('../src/archive/notepad-format.cjs'),markdown=require('../src/archive/markdown-files.cjs'),zip=require('../src/archive/zip.cjs'),renderer=require('../src/document/document-renderer.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const b64=text=>Buffer.from(text).toString('base64');
 
@@ -122,7 +122,7 @@ test('an older Markdown Notepad with notemind.json migrates into front matter an
 });
 
 test('the library keeps the full document metadata on open and save, and indexes tags and pins from the Markdown',async t=>{
- const dir=await temp(t),{NotesStore}=require('../src/notes-store.cjs'),store=new NotesStore(path.join(dir,'library')),file=path.join(dir,'Legacy.nm');await fs.writeFile(file,legacyArchive());
+ const dir=await temp(t),{NotesStore}=require('../src/main/notes-store.cjs'),store=new NotesStore(path.join(dir,'library')),file=path.join(dir,'Legacy.nm');await fs.writeFile(file,legacyArchive());
  const parsed=format.decode(await fs.readFile(file)),opened=await store.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta});
  assert.equal(opened.meta.imageWidths['assets/photo.png'],320,'picture widths are not dropped when a Notepad opens');
  assert.deepEqual(opened.meta.graphicsPanes['assets/drawing.svg'],{version:1,inkOnly:true,docked:false});assert.equal(opened.meta.quickReference,4);
@@ -178,7 +178,7 @@ test('a person\'s own id is theirs; NoteMind\'s identity is notemind-id, and a p
  assert.equal(metadata.read(tagged,{}).id,'n-1');
  // An ordinary edit and save of a README adds no front matter; the id lives in the notemind.json cache.
  const dir=await temp(t),file=path.join(dir,'README.md');await fs.writeFile(file,'# Readme\n\nHello\n');
- const {NotesStore}=require('../src/notes-store.cjs'),store=new NotesStore(path.join(dir,'library'));
+ const {NotesStore}=require('../src/main/notes-store.cjs'),store=new NotesStore(path.join(dir,'library'));
  const opened=await store.register({...(await markdown.read(file,'# Readme\n\nHello\n')),path:file}),edited={...opened,text:opened.text+'more\n'};
  const prepared=await markdown.prepare(edited,file,{metadata:false});await fs.writeFile(file,markdown.fileText(prepared));await markdown.writeMetadata(prepared,file);
  assert.equal(await fs.readFile(file,'utf8'),'# Readme\n\nHello\nmore\n');
@@ -222,12 +222,12 @@ test('an older NoteMind\'s Clean Unused keeps the PDF ink files of a migrated No
  const files=zip.unpack(format.encode(format.decode(legacyArchive()))),manifest=JSON.parse(files['manifest.json']),assetsOld={};
  for(const name of Object.keys(files))if(name.startsWith('assets/'))assetsOld[name]=files[name].toString('base64');
  // An older build reads document.md as text and manifest.meta as the metadata.
- const kept=require('../src/prune-replaced-assets.js')(renderer.md,{text:files['document.md'].toString('utf8'),assets:assetsOld,meta:manifest.meta},Object.keys(assetsOld));
+ const kept=require('../src/shared/prune-replaced-assets.js')(renderer.md,{text:files['document.md'].toString('utf8'),assets:assetsOld,meta:manifest.meta},Object.keys(assetsOld));
  assert.equal(kept.removed.includes('assets/pdf-ink-1.json'),false);
 });
 
 test('the source view shows and edits the whole file text, and the rendered view follows',()=>{
- const vm=require('node:vm'),code=require('node:fs').readFileSync(require.resolve('../src/renderer.js'),'utf8'),start=code.indexOf('function currentText()'),end=code.indexOf('\n',code.indexOf('function sourceReplaced('));
+ const vm=require('node:vm'),code=require('node:fs').readFileSync(require.resolve('../src/renderer/renderer.js'),'utf8'),start=code.indexOf('function currentText()'),end=code.indexOf('\n',code.indexOf('function sourceReplaced('));
  const source={value:'',selectionStart:0,selectionEnd:0,setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b;}};
  const doc={path:'/n/Long.md',id:'n-1',text:'# Real\n\n![Alt](Long.assets/p.png)\n',assets:{'Long.assets/p.png':'x'},meta:metadata.withDefaults({tags:['work'],pinned:true,imageWidths:{'Long.assets/p.png':320},frontMatter:'title: My blog post\ntags: [work]\npinned: true'})};
  const c=vm.createContext({visual:false,source,doc,NoteMindDocument:renderer,rich:{},richChanged:false});vm.runInContext(code.slice(start,end),c);
@@ -244,7 +244,7 @@ test('the source view shows and edits the whole file text, and the rendered view
 });
 
 test('the renderer bundle exposes the metadata codec for the web reader and the source view',()=>{
- const code=require('node:fs').readFileSync(require.resolve('../src/document-renderer.js'),'utf8'),vm=require('node:vm'),c=vm.createContext({window:{},document:{},navigator:{},TextDecoder,TextEncoder});c.globalThis=c;vm.runInContext(code+';this.ND=NoteMindDocument;',c);
+ const code=require('node:fs').readFileSync(require.resolve('../src/generated/document-renderer.js'),'utf8'),vm=require('node:vm'),c=vm.createContext({window:{},document:{},navigator:{},TextDecoder,TextEncoder});c.globalThis=c;vm.runInContext(code+';this.ND=NoteMindDocument;',c);
  assert.equal(typeof c.ND.metadata.read,'function');assert.equal(c.ND.metadata.body('---\ntags: [a]\n---\n![x](x.png){width=40} t'),'![x](x.png) t');
  assert.equal(renderer.metadata,metadata);
 });

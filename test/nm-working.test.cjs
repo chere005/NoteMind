@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const working=require('../src/nm-working.cjs'),pack=require('../src/nm-pack.cjs'),nmdoc=require('../src/nm-document.cjs'),zip=require('../src/nm-zip.cjs');
+const working=require('../src/archive/nm-working.cjs'),pack=require('../src/archive/nm-pack.cjs'),nmdoc=require('../src/archive/nm-document.cjs'),zip=require('../src/archive/nm-zip.cjs');
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-work-'));
 test('a live foreign owner blocks; a dead one is taken over',()=>{
  const folder=temp();fs.writeFileSync(path.join(folder,working.LOCK_NAME),JSON.stringify({pid:555,host:os.hostname(),token:'t',started:'x'}));

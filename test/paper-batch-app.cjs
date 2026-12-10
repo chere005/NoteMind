@@ -2,7 +2,7 @@ const {app, Menu, nativeTheme} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const format = require('../src/notepad-format.cjs');
+const format = require('../src/archive/notepad-format.cjs');
 const {decodeAny} = require('./nm-test-helpers.cjs');
 
 const root = path.resolve('test-results', 'paper-batch-' + Date.now());
@@ -423,5 +423,5 @@ app.once('browser-window-created', (_, window) => {
     app.exit(report.ok ? 0 : 1);
   });
 });
-require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
 setTimeout(() => app.exit(1), 50000).unref();

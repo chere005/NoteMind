@@ -39,7 +39,7 @@ test('observer bounds, rejection and synchronous return semantics remain explici
 test('CJS probe instruments an exact allowed source file and restores it', async () => {
   const path = require('node:path'), sourceRoot = path.resolve(__dirname, '../src');
   const probe = installCJSStageProbe({ sourceRoot });
-  const { ArchiveCodec } = require('../src/archive-codec.cjs');
+  const { ArchiveCodec } = require('../src/archive/archive-codec.cjs');
   try {
     const codec = new ArchiveCodec({ workerFactory() { throw Error('expected-no-worker'); } });
     assert.equal(probe.receipts.some(row => path.basename(row.file) === 'archive-codec.cjs'), true);

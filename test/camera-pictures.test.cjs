@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {CameraPictures,pictureRef}=require('../src/camera-pictures.js');
+const {CameraPictures,pictureRef}=require('../src/camera/camera-pictures.js');
 const deferred=()=>{let resolve,reject;const promise=new Promise((ok,no)=>{resolve=ok;reject=no});return {promise,resolve,reject};};
 function png(width=100,height=100){const bytes=Buffer.alloc(33);Buffer.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]).copy(bytes);bytes.writeUInt32BE(width,16);bytes.writeUInt32BE(height,20);return 'data:image/png;base64,'+bytes.toString('base64');}
 function bitmap(ref){return {width:ref.width,height:ref.height,closed:0,close(){this.closed++;}};}

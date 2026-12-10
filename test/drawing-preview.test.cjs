@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {surfaceHarness,load}=require('./helpers/tablet-surface.cjs'),{snapshotDrawing,drawingDisplayWidth,writingRegion,svgDrawing,denseDrawing,pngDrawingSvg,canvasPng}=load('src/tablet/renderer/drawingSnapshot.ts');
-const {projectInkSnapshot,flushInkMutations}=require('../src/ink-mutations.js');
+const {projectInkSnapshot,flushInkMutations}=require('../src/ink/ink-mutations.js');
 const paper={kind:'dots',spacing:'medium',colour:'white'},png='data:image/png;base64,aGVsbG8=';
 test('cached surface preview freezes both paper and ink pixels before asynchronous encoding',async()=>{
  const copies=[];let complete;const canvas={width:0,height:0,getContext:()=>({drawImage:(...args)=>copies.push(args)})},h=surfaceHarness({canvasFactory:()=>canvas,encodePreview:()=>new Promise(resolve=>complete=resolve)});
@@ -13,8 +13,8 @@ test('cached preview refuses a stale geometry snapshot instead of omitting new i
  const h=surfaceHarness();h.pointer('pointerdown',100,200);h.pointer('pointerup',200,300);const snapshot=snapshotDrawing({name:'Old',aspect:h.page.aspect,strokes:h.page.strokes,viewport:h.page.viewport,backdrop:null,paper});h.page.add({colorHex:'#112233',width:2,points:[{x:.5,y:.5}]});assert.equal(h.handle.current.preview(snapshot),null);h.unmount();
 });
 test('dense Writing insertion retains its drawing, crop and Notepad across transparent encoding',async()=>{
- const source=fs.readFileSync('src/tablet-entry.tsx','utf8'),implementation=source.slice(source.indexOf(' const drawingSvg='),source.indexOf(' const selectionRaster=')),events=[],origin={id:'original note'},original={aspect:1,strokes:[{colorHex:'#123456',width:2,points:Array.from({length:50000},(_,i)=>({x:i/50000,y:.5}))}],viewport:{x:0,y:0,width:1,height:1},backdrop:png};let complete,seen;
- const graphics=require('../src/graphics-pane.js');
+ const source=fs.readFileSync('src/renderer/tablet-entry.tsx','utf8'),implementation=source.slice(source.indexOf(' const drawingSvg='),source.indexOf(' const selectionRaster=')),events=[],origin={id:'original note'},original={aspect:1,strokes:[{colorHex:'#123456',width:2,points:Array.from({length:50000},(_,i)=>({x:i/50000,y:.5}))}],viewport:{x:0,y:0,width:1,height:1},backdrop:png};let complete,seen;
+ const graphics=require('../src/shared/graphics-pane.js');
  const context={page:{current:original},sheets:[{name:'Original drawing',page:original,paper}],box:null,paper:()=>paper,snapshotDrawing,drawingDisplayWidth,writingRegion,svgDrawing,denseDrawing,pngDrawingSvg,canvasPng,graphics,btoa:value=>Buffer.from(value,'binary').toString('base64'),surface:{current:{preview:()=>assert.fail('Writing reused the preview with paper')}},exportDrawingAssets:async(snapshot,options)=>{
   seen=snapshot;assert.equal(snapshot.backdrop,null);assert.equal(options.withPaper,false);assert.equal(options.crop,true);
   const image=await new Promise(resolve=>complete=resolve);

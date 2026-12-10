@@ -27,7 +27,7 @@ test('cached hit testing avoids scanning points outside nearby stroke bounds', t
 });
 
 test('image previews reuse binary URLs, release unused assets and keep large data out of editor markup', () => {
-  const previews = require('../src/image-previews.js').create(), render = require('../src/document-renderer.cjs');
+  const previews = require('../src/renderer/image-previews.js').create(), render = require('../src/document/document-renderer.cjs');
   const data = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg">' + ' '.repeat(1000000) + '</svg>').toString('base64');
   const url = previews.url('assets/a.svg', data, 'image/svg+xml');
   assert.equal(previews.url('assets/b.svg', data, 'image/svg+xml'), url);

@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{createInkSceneJournal}=require('../src/ink-scene-deltas.js');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{createInkSceneJournal}=require('../src/ink/ink-scene-deltas.js');
 const stroke=x=>({colorHex:'#123456',width:1,points:[{x,y:.1}]});
 function pageOf(strokes){const ops=new Set(),changes=new Set(),page={strokes,onOp:fn=>(ops.add(fn),()=>ops.delete(fn)),onChange:fn=>(changes.add(fn),()=>changes.delete(fn)),set(next,op){page.strokes=next;for(const fn of ops)fn(op);for(const fn of changes)fn()},add(item){page.set([...page.strokes,item],{op:'add',stroke:item})},removeAt(index){page.set(page.strokes.filter((_,i)=>i!==index),{op:'removeAt',index})}};return{page,ops,changes}}
 function project(source,plans){const result=source.slice();for(const plan of plans){assert.deepEqual(result.slice(plan.index,plan.index+plan.remove.length),plan.remove);result.splice(plan.index,plan.remove.length,...plan.insert)}return result}

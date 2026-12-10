@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const sdb=require('../src/strokes-db.cjs'),compat=require('../src/nm-compat.cjs'),graphics=require('../src/graphics-pane.js'),nmdoc=require('../src/nm-document.cjs'),zip=require('../src/nm-zip.cjs');
-const {NmSessions}=require('../src/nm-session.cjs');
+const sdb=require('../src/archive/strokes-db.cjs'),compat=require('../src/archive/nm-compat.cjs'),graphics=require('../src/shared/graphics-pane.js'),nmdoc=require('../src/archive/nm-document.cjs'),zip=require('../src/archive/nm-zip.cjs');
+const {NmSessions}=require('../src/archive/nm-session.cjs');
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-delta-')),b64=v=>Buffer.from(v).toString('base64');
 const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),Buffer.alloc(40,3)]);
 const sheet=n=>({name:'Drawing '+n,aspect:1.5,paper:{kind:'ruled',spacing:'medium',colour:'white'},backdrop:null,strokes:[{colorHex:'#FfAa00',width:3,points:[{x:.1,y:.2},{x:.3,y:.4+n/100}]}]});

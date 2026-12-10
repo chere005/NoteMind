@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),zlib=require('node:zlib'),crypto=require('node:crypto');
-const source=fs.readFileSync(require.resolve('../src/zip.cjs'),'utf8'),relative=require('node:module').createRequire(require.resolve('../src/zip.cjs'));
+const source=fs.readFileSync(require.resolve('../src/archive/zip.cjs'),'utf8'),relative=require('node:module').createRequire(require.resolve('../src/archive/zip.cjs'));
 function isolated(native=true){let calls=0;const module={exports:{}};vm.runInNewContext(source,{module,exports:module.exports,Buffer,Uint32Array,require:name=>name==='node:zlib'?{...zlib,crc32:native?zlib.crc32:undefined,deflateRawSync:(bytes,options)=>{if(options?.level!==1)calls++;return zlib.deflateRawSync(bytes,options)}}:relative(name)});return {...module.exports,calls:()=>calls};}
 test('unchanged assets reuse compression across renamed archives; mutations and caller buffers stay isolated',()=>{
  const zip=isolated(),data=crypto.randomBytes(4096),original=Buffer.from(data);

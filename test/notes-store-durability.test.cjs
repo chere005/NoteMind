@@ -1,4 +1,4 @@
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{atomic}=require('../src/notes-store.cjs');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{atomic}=require('../src/main/notes-store.cjs');
 async function fixture(t){const directory=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-store-durable-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));return directory;}
 test('atomic library publication syncs its inode before rename and new directory hierarchy before ACK',async t=>{
  const directory=await fixture(t),file=path.join(directory,'new','nested','index.json'),events=[],open=fs.open,rename=fs.rename;

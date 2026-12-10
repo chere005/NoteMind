@@ -31,7 +31,7 @@
  * way until the pen lifts.
  */
 
-import {certifyFreshStroke} from "../../drawing-history.js"
+import {certifyFreshStroke} from "../../ink/drawing-history.js"
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { zoomScale, type Point } from "@notemind/core"
 import type { Turns } from "../shared/orientation"
@@ -41,9 +41,9 @@ import { holdBegins, inContact, penLifted, pressAction } from "./penButtons"
 import { penNear, penSettings, sheetPressSettings, useSheetTools } from "./penSettings"
 import { setTabletUndo } from "./tabletFocus"
 import { paintStrokes,paintStrokesYielding, strokeUnderAsync, type InkStroke, type TabletPage } from "./tabletPage"
-import {createInkActionController,hasPendingInkMutations,subscribeInkMutations,reserveInkStroke,capacityError} from '../../ink-mutations.js'
-import {yieldTask} from '../../graphics-pane.js'
-import {primeStrokeBox} from '../../stroke-bounds.js'
+import {createInkActionController,hasPendingInkMutations,subscribeInkMutations,reserveInkStroke,capacityError} from '../../ink/ink-mutations.js'
+import {yieldTask} from '../../shared/graphics-pane.js'
+import {primeStrokeBox} from '../../ink/stroke-bounds.js'
 import {CameraInkRenderer,cameraRasterPlan,type CameraRasterPlan} from './cameraInkRaster'
 import {multiply,inverse,type Matrix} from './cameraInkTransform'
 import { currentSheetAspect } from "./tabletSheets"

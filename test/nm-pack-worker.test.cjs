@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{randomBytes}=require('node:crypto');
-const zip=require('../src/nm-zip.cjs'),working=require('../src/nm-working.cjs'),pack=require('../src/nm-pack.cjs'),host=require('../src/nm-pack-host.cjs');
+const zip=require('../src/archive/nm-zip.cjs'),working=require('../src/archive/nm-working.cjs'),pack=require('../src/archive/nm-pack.cjs'),host=require('../src/archive/nm-pack-host.cjs');
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-packw-'));
 function write(folder,name,data){const file=path.join(folder,...name.split('/'));fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data);}
 async function folderFor(files={}){

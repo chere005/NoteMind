@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
-const {NotesStore}=require('../src/notes-store.cjs'),state=require('../src/app-state.cjs');
+const {NotesStore}=require('../src/main/notes-store.cjs'),state=require('../src/main/app-state.cjs');
 const temp=async t=>{const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-stale-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return root;};
 const write=async(file,text='x')=>{await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text);return file;};
 

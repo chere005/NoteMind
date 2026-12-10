@@ -2,7 +2,7 @@
 // worker is inside native model calls, then disposes. A worker terminated in a
 // native onnxruntime-node call aborts the whole process (SIGABRT).
 const fs=require('node:fs'),path=require('node:path'),{Worker}=require('node:worker_threads');
-const {TextReader}=require(path.resolve(__dirname,'../../src/ocr.cjs'));
+const {TextReader}=require(path.resolve(__dirname,'../../src/ocr/ocr.cjs'));
 const unsafe=process.argv[2]==='unsafe',picture=fs.readFileSync(path.resolve(__dirname,'../ocr-bench/corpus/en-print-small.png'));
 (async()=>{
  const reader=new TextReader({maxCacheBytes:0,runtime:'native',...(unsafe?{workerFactory:(file,options)=>new Worker(file,options)}:{})});

@@ -1,5 +1,5 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),domino=require('@mixmark-io/domino'),renderer=require('../src/document-renderer.cjs');
-const noop=()=>{},read=()=>fs.readFileSync(require.resolve('../src/renderer.js'),'utf8');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),domino=require('@mixmark-io/domino'),renderer=require('../src/document/document-renderer.cjs');
+const noop=()=>{},read=()=>fs.readFileSync(require.resolve('../src/renderer/renderer.js'),'utf8');
 function fixture(code=read()){
  const document=domino.createDocument('<div id="toolbar"><button></button></div><button id="visual"></button><button id="markdown"></button><span id="modeLabel"></span><span id="status"></span><article id="rich"></article><textarea id="source" hidden></textarea>'),events=[];
  Object.getPrototypeOf(document.querySelectorAll('button')).forEach=Array.prototype.forEach;

@@ -1,12 +1,12 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const source=fs.readFileSync(require.resolve('../src/notes-core.js'),'utf8');
+const source=fs.readFileSync(require.resolve('../src/renderer/notes-core.js'),'utf8');
 function fixture(recover,openPath=async()=>null){
  const initial={doc:{id:'initial',path:null,text:'',assets:{},meta:{}},dirty:false,visual:true},saved=[],elements={status:{},source:{value:''}},no=()=>{};
  const c={tabs:[initial],activeTab:initial,doc:initial.doc,dirty:false,source:elements.source,rich:{},structuredClone,Event:class{constructor(type){this.type=type}},setTimeout:()=>1,clearTimeout:no,$:id=>elements[id]||{},updateTitle(){assert.ok(c.activeTab&&c.tabs.includes(c.activeTab))},currentText:()=>c.source.value,rememberCurrent(){if(c.activeTab)c.activeTab.doc.text=c.source.value},render:text=>text};
  c.activateTab=tab=>{assert.ok(tab);c.activeTab=tab;c.doc=tab.doc;c.source.value=tab.doc.text};
  c.addTab=next=>{if(next.preview||next.workspace)return;c.rememberCurrent();const tab={doc:{...next,id:next.id||'blank',meta:next.meta||{}},dirty:!!next.dirty,visual:next.visual!==false};c.tabs.push(tab);c.activateTab(tab);if(next.id==='render-failure')throw Error('Cannot render recovered content')};
  c.window={notemind:{notes:{recover,onIndexProgress:no,draft:async doc=>{saved.push(doc);return {...doc,created:'now'}},session:async state=>state},openPath,dirty:no},addEventListener:no,dispatchEvent:no};
- c.window.NoteMindNoteTitle=require('../src/notes-title.js'); vm.runInNewContext(source,c);return {c,notes:c.window.NoteMindNotes,initial,saved,elements};
+ c.window.NoteMindNoteTitle=require('../src/renderer/notes-title.js'); vm.runInNewContext(source,c);return {c,notes:c.window.NoteMindNotes,initial,saved,elements};
 }
 const recovered=(id,text='Recovered')=>({id,path:null,text,assets:{},meta:{},dirty:false});
 

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const {createWindow}=require('@mixmark-io/domino');
-const NoteMindDocument=require('../src/document-renderer.cjs');
+const NoteMindDocument=require('../src/document/document-renderer.cjs');
 
 function view(source,options={}){
  const html=NoteMindDocument.render(source,{}, {},undefined,undefined,options);
@@ -83,7 +83,7 @@ test('reference actions insert citations, inline footnotes, anchored annotations
  }};
  const source={value:'**blue**',selectionStart:0,selectionEnd:8};
  const context={window,document,source,rich:document.getElementById('rich'),visual:false,activeTab:tab,NoteMindDocument,NoteMindWriting:{decorate(){}},markDirty(){},richChanged:false,URL,encodeURIComponent,decodeURIComponent};
- vm.runInNewContext(fs.readFileSync('src/notes-references.js','utf8'),context);
+ vm.runInNewContext(fs.readFileSync('src/renderer/notes-references.js','utf8'),context);
  const refs=window.NoteMindReferences;
  refs.citation();
  const fields=dialog.body.querySelectorAll('textarea');
@@ -115,7 +115,7 @@ test('annotations reuse an existing inline highlight instead of nesting its deli
  const tab={},text='Keep ==selected== phrase';let target={tab,text,start:7,end:15},dialog=null;const inserted=[];
  const window={NoteMindNotes:{captureInsertion:()=>target,insertMarkdownFor:(where,value,options)=>{inserted.push({where:{...where},text:value,options});return true;},dialog:(_title,body,buttons)=>{dialog={body,buttons,close(){}};return dialog;}}};
  const context={window,document,source:{value:text,selectionStart:7,selectionEnd:15},rich:document.getElementById('rich'),visual:false,activeTab:tab,NoteMindDocument,NoteMindWriting:{decorate(){}},markDirty(){},URL,encodeURIComponent,decodeURIComponent};
- vm.runInNewContext(fs.readFileSync('src/notes-references.js','utf8'),context);
+ vm.runInNewContext(fs.readFileSync('src/renderer/notes-references.js','utf8'),context);
  window.NoteMindReferences.annotate();dialog.body.querySelector('textarea').value='Keep this phrase highlighted.';dialog.buttons[0].run();
  assert.equal(inserted[0].where.start,5);assert.equal(inserted[0].where.end,17);
  assert.equal(inserted[0].text,'==selected== ^[Annotation: Keep this phrase highlighted.]');
@@ -129,7 +129,7 @@ test('an annotation on a rendered highlight adds its footnote after the mark in 
  const tab={},target={tab,text:'Keep ==selected phrase== here.',start:null,end:null,range},inserted=[];let dialog=null;
  const window={NoteMindNotes:{captureInsertion:()=>target,insertMarkdownFor:(where,value,options)=>{inserted.push({where:{...where},text:value,options});return true;},dialog:(_title,body,buttons)=>{dialog={body,buttons,close(){}};return dialog;}}};
  const context={window,document,rich,source:{},visual:true,activeTab:{},NoteMindDocument,NoteMindWriting:{decorate(){}},markDirty(){},URL,encodeURIComponent,decodeURIComponent};
- vm.runInNewContext(fs.readFileSync('src/notes-references.js','utf8'),context);
+ vm.runInNewContext(fs.readFileSync('src/renderer/notes-references.js','utf8'),context);
  window.NoteMindReferences.annotate();dialog.body.querySelector('textarea').value='Add context.';dialog.buttons[0].run();
  assert.equal(inserted[0].text,' ^[Annotation: Add context.]');assert.equal(inserted[0].options.inline,true);assert.equal(inserted[0].where.range.collapsed,true);
  assert.equal(inserted[0].where.range.startContainer,mark.parentNode);assert.equal(inserted[0].where.range.startOffset,[...mark.parentNode.childNodes].indexOf(mark)+1);
@@ -145,7 +145,7 @@ test('new inline notes immediately rebuild and renumber the endnote list',()=>{
  rich.querySelector('p').appendChild(document.createTextNode(' and second '));rich.querySelector('p').appendChild(second);
  const window={NoteMindNotes:{}};
  const context={window,document,rich,visual:true,activeTab:{},NoteMindDocument,source:{},URL,encodeURIComponent,decodeURIComponent,markDirty(){}};
- vm.runInNewContext(fs.readFileSync('src/notes-references.js','utf8'),context);
+ vm.runInNewContext(fs.readFileSync('src/renderer/notes-references.js','utf8'),context);
  window.NoteMindReferences.refreshFootnotes();
  assert.deepEqual([...rich.querySelectorAll('sup[data-notemind-footnote]')].map(ref=>ref.getAttribute('data-notemind-footnote-index')),['1','2']);
  assert.deepEqual([...rich.querySelectorAll('.notemind-footnotes li')].map(item=>item.textContent.trim().replace('↩','').trim()),['one','two']);
@@ -165,7 +165,7 @@ test('rendered reference insertion commits its Markdown before switching modes',
   return true;
  },dialog:(_title,body,buttons)=>{dialog={body,buttons,close(){}};return dialog;}}};
  const context={window,document,rich,source:{},visual:true,activeTab:tab,doc,richChanged:false,NoteMindDocument,NoteMindWriting:{decorate(){}},markDirty(){},URL,encodeURIComponent,decodeURIComponent};
- vm.runInNewContext(fs.readFileSync('src/notes-references.js','utf8'),context);
+ vm.runInNewContext(fs.readFileSync('src/renderer/notes-references.js','utf8'),context);
  window.NoteMindReferences.footnote();dialog.body.querySelector('textarea').value='Round-trip note';dialog.buttons[0].run();
  assert.equal(doc.text,'Existing passage^[Round-trip note] continues here.');
  assert.equal(rich.querySelectorAll('p').length,1);

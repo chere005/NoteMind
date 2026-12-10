@@ -34,7 +34,7 @@ function start(): Worker | null {
   worker = null
   if (typeof Worker === "undefined") return worker
   try {
-    const made = new Worker(new URL("./paper-worker.js", document.baseURI), { type: "module" })
+    const made = new Worker(new URL("../generated/paper-worker.js", document.baseURI), { type: "module" })
     made.onmessage = (event: MessageEvent<PaperAnswer>) => {
       const done = waiting.get(event.data.id)
       waiting.delete(event.data.id)

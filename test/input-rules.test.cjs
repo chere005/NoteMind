@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),domino=require('@mixmark-io/domino'),R=require('../src/notes-input-rules.js');
+const {test}=require('node:test'),assert=require('node:assert/strict'),domino=require('@mixmark-io/domino'),R=require('../src/renderer/notes-input-rules.js');
 const page=html=>{const d=domino.createDocument('<div id="r">'+html+'</div>');return {d,root:d.getElementById('r')};};
 const endOf=el=>{const t=el.lastChild;return t&&t.nodeType===3?{node:t,offset:t.data.length}:{node:el,offset:el.childNodes.length};};
 const typed=(html,sel)=>{const p=page(html),el=p.root.querySelector(sel);return {...p,el,at:endOf(el)};};

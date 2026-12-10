@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const {NotesStore} = require('../src/notes-store.cjs');
+const {NotesStore} = require('../src/main/notes-store.cjs');
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'notemind-recently-deleted-'));

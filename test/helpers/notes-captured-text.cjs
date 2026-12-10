@@ -1,5 +1,5 @@
 const fs=require('node:fs'),vm=require('node:vm'),{createRequire}=require('node:module');
-const historyFile=require.resolve('../notes-history-budget.test.cjs'),historyFixture=fs.readFileSync(historyFile,'utf8').split("\ntest('typing undo")[0].replace("fs.readFileSync(require.resolve('../src/notes-history.js'),'utf8')",'historySource'),createHistory=new Function('require','historySource',historyFixture+'\nreturn fixture;'),renderer=require('../../src/document-renderer.cjs'),title=require('../../src/notes-title.js');
+const historyFile=require.resolve('../notes-history-budget.test.cjs'),historyFixture=fs.readFileSync(historyFile,'utf8').split("\ntest('typing undo")[0].replace("fs.readFileSync(require.resolve('../src/renderer/notes-history.js'),'utf8')",'historySource'),createHistory=new Function('require','historySource',historyFixture+'\nreturn fixture;'),renderer=require('../../src/document/document-renderer.cjs'),title=require('../../src/renderer/notes-title.js');
 const read=name=>fs.readFileSync(require.resolve('../../src/'+name),'utf8');
 function fixture({historySource=read('notes-history.js'),coreSource=read('notes-core.js'),html='<h1>First title</h1><p>Original text</p>',visual=true}={}){
  const f=createHistory(createRequire(historyFile),historySource)({text:'Original',budget:1024*1024}),c=f.c;let conversions=0;

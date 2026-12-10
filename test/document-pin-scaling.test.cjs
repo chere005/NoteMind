@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{EventEmitter}=require('node:events'),{DocumentAssetSessions}=require('../src/document-asset-sessions.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{EventEmitter}=require('node:events'),{DocumentAssetSessions}=require('../src/document/document-asset-sessions.cjs');
 const owner=()=>Object.assign(new EventEmitter(),{isDestroyed:()=>false});
 test('pinning the supported asset count performs no linear membership search and releases each entry once',t=>{
  const sessions=new DocumentAssetSessions(),state=sessions.session(owner()),tokens=[];for(let i=0;i<9998;i++){const token=randomUUID();tokens.push(token);sessions.remember(state,token,'eA==');}const includes=Array.prototype.includes;Array.prototype.includes=function(value,...args){if(value?.pins!==undefined)assert.fail('asset pinning searched its growing entry array');return includes.call(this,value,...args);};

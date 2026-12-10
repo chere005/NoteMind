@@ -13,7 +13,7 @@ Written 2026-11-18 by Claude for Sean. Do these five tasks in order. Each one is
 
 - **Do not edit files in `/Users/example/GIT/NoteMind` itself.** Claude has unfinished work in that folder.
 - **Do not open, quit or replace `/Applications/NoteMind.app`,** and do not touch `~/Documents/NoteMind` or `~/Library/Application Support/NoteMind`. Tests use a throwaway profile (`NOTEMIND_DATA` set to a temp folder).
-- **Files you must not change** (Claude is changing them): `src/renderer.js`, `src/notes-*.js`, `src/tablet/renderer/**`, `src/tablet-entry.tsx`, `src/tablet-bundle.*`, `src/input-monitoring.cjs`, `src/tablet/main/pen/**`, `test/tablet-two-bars.cjs`, `test/image-gap-app.cjs`. In `src/main.cjs` do not touch the three `inputMonitoring` lines.
+- **Files you must not change** (Claude is changing them): `src/renderer/renderer.js`, `src/notes-*.js`, `src/tablet/renderer/**`, `src/renderer/tablet-entry.tsx`, `src/tablet-bundle.*`, `src/main/input-monitoring.cjs`, `src/tablet/main/pen/**`, `test/tablet-two-bars.cjs`, `test/image-gap-app.cjs`. In `src/main/main.cjs` do not touch the three `inputMonitoring` lines.
 - **Claude already owns these four items. Do not work on them:** the Input Monitoring prompt, deleting images in a notepad, pen buttons that need hold plus tap, and Bring in writing as ink floating over the page.
 - One branch, no extra worktrees, no extra branches, no new audit or review documents.
 - New files are written normally: one statement per line, at most 120 columns.
@@ -35,9 +35,9 @@ Append to `docs/CODEX-RESULTS.md` on your branch, at most 10 lines per task, in 
 **Evidence from today (0.37.0 and 0.38.0):** the window closed at 10:50:32 (pen log: `"e":"close","d":{"reason":"window closed"}`, recovery files written the same second). Ten minutes later the main process was still alive, used 0.3% CPU, its main thread sat idle in `-[NSApplication run]`, and it ignored two `tell application "/Applications/NoteMind.app" to quit` requests. It only ended on SIGTERM. With a window open, Quit closed the window and then hung the same way.
 
 **Do this:**
-1. Write a hidden test `test/quit-exits.cjs` that starts the app from `src/main.cjs` on a throwaway profile and checks three cases: (a) Quit with the workspace window open, (b) close the window, then Quit, (c) Quit with one unsaved drawing stroke on a sheet. In each case the process must exit by itself within 5 seconds and `note-recovery/session.json` must have been written before it exits.
+1. Write a hidden test `test/quit-exits.cjs` that starts the app from `src/main/main.cjs` on a throwaway profile and checks three cases: (a) Quit with the workspace window open, (b) close the window, then Quit, (c) Quit with one unsaved drawing stroke on a sheet. In each case the process must exit by itself within 5 seconds and `note-recovery/session.json` must have been written before it exits.
 2. Run it on the unchanged code and confirm it fails the way described.
-3. Find the cause in the quit path (`src/main.cjs` handlers for `before-quit`, `will-quit`, `window-all-closed`; `src/close-flush-drain.js`; `src/close-flush-watchdog.cjs`; the shutdown waits added in 0.37.0) and fix it.
+3. Find the cause in the quit path (`src/main/main.cjs` handlers for `before-quit`, `will-quit`, `window-all-closed`; `src/main/close-flush-drain.js`; `src/main/close-flush-watchdog.cjs`; the shutdown waits added in 0.37.0) and fix it.
 4. Do not fix it with a timer that force-exits. Every save that 0.37.0 waits for must still be waited for.
 
 **Done when:** `node_modules/.bin/electron test/hidden-runner.cjs quit-exits` exits 0 with all three cases passing; `npm test` shows 0 failed.

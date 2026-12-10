@@ -1,13 +1,13 @@
 const { test } = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 const { surfaceHarness } = require('./helpers/tablet-surface.cjs');
-const source = fs.readFileSync('src/tablet-entry.tsx', 'utf8');
+const source = fs.readFileSync('src/renderer/tablet-entry.tsx', 'utf8');
 
 test('the real quit-flush path saves an unfinished stroke synchronously and a later lift cannot duplicate it', async () => {
   const h = surfaceHarness();h.pointer('pointerdown', 30, 20);h.pointer('pointermove', 500, 900);
   assert.equal(h.page.strokes.length, 0);
   const model = [{ name: 'Pending', page: h.page }], cached = [{ name: 'Pending', aspect: h.page.aspect, strokes: h.page.strokes }];
   let flush, finished, written;
-  const context = {page:{current:h.page},currentCapture:{current:{source:'tablet',documentId:null}},...require('../src/close-flush-drain.js'),pendingSheetActions:{current:new(require('../src/close-flush-drain.js').SheetActions)()},subscribeInkMutations:require('../src/ink-mutations.js').subscribeInkMutations,cameraSession:{current:null},pdfViews:{current:null},cameraSnapshot:value=>value,hasPendingInkMutations:require('../src/ink-mutations.js').hasPendingInkMutations,crypto:require('node:crypto').webcrypto,pageIdentities:{current:new WeakMap()},flushAllInkMutations:require('../src/ink-mutations.js').flushAllInkMutations,
+  const context = {page:{current:h.page},currentCapture:{current:{source:'tablet',documentId:null}},...require('../src/main/close-flush-drain.js'),pendingSheetActions:{current:new(require('../src/main/close-flush-drain.js').SheetActions)()},subscribeInkMutations:require('../src/ink/ink-mutations.js').subscribeInkMutations,cameraSession:{current:null},pdfViews:{current:null},cameraSnapshot:value=>value,hasPendingInkMutations:require('../src/ink/ink-mutations.js').hasPendingInkMutations,crypto:require('node:crypto').webcrypto,pageIdentities:{current:new WeakMap()},flushAllInkMutations:require('../src/ink/ink-mutations.js').flushAllInkMutations,
     sheetSaver:{current:null}, liveSheets: { current: model }, latestSheets: { current: cached }, saves: { current: Promise.resolve() }, saveTimer: { current: null },
     persistence: { current: { loaded: true, loadFailed: false } }, paper: () => ({ kind: 'blank', spacing: 'medium', colour: 'white' }),
     useEffect: fn => fn(), clearTimeout,

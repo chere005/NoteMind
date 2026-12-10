@@ -1,5 +1,5 @@
-import { fingerprint, hashText, removeSuffix, strokeFingerprint, strokeAppend, strokeTailRemoval,primeStrokeFingerprints, decodedSheet, hashWriter, writeKnownStrokeFingerprintWords, primeStrokeFingerprint } from '../../stroke-signature.js'
-import {scheduler,hashJsonAsync,hashTextAsync,equalsJsonAsync} from '../../sheet-signature-work.cjs'
+import { fingerprint, hashText, removeSuffix, strokeFingerprint, strokeAppend, strokeTailRemoval,primeStrokeFingerprints, decodedSheet, hashWriter, writeKnownStrokeFingerprintWords, primeStrokeFingerprint } from '../../ink/stroke-signature.js'
+import {scheduler,hashJsonAsync,hashTextAsync,equalsJsonAsync} from '../../ink/sheet-signature-work.cjs'
 export { primeStrokeFingerprints }
 export async function primeStrokeFingerprintsAsync(ink:any[],hashes:any[],options:any={}){if(!Array.isArray(hashes)||hashes.length!==ink.length)throw Error('Invalid drawing fingerprints.');const pace=scheduler(options);for(let i=0;i<hashes.length;i++){if(typeof hashes[i]!=='string'||!/^[a-f0-9]{16}$/.test(hashes[i]))throw Error('Invalid drawing fingerprints.');const pending=pace.step();if(pending)await pending;}pace.check();for(let i=0;i<ink.length;i++){primeStrokeFingerprint(ink[i],hashes[i]);const pending=pace.step();if(pending)await pending;}pace.check();}
 // Cache by immutable stroke-array identity, so Undo also reuses previous hashes.

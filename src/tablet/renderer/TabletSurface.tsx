@@ -34,15 +34,15 @@ import { BoxActions, type BoxButtons } from "./BoxActions"
 import { elementPoint, elementSize } from "./padCoordinates"
 import { pagePixelSize, pointOnPage, pointOnView, rectOnView, UNIT_SHEET } from './sheetViewport'
 import { canvasPng, type snapshotDrawing } from './drawingSnapshot'
-import graphics from "../../graphics-pane.js"
+import graphics from "../../shared/graphics-pane.js"
 import { InkRenderer } from './inkRenderer'
-import {primeStrokeBox,knownStrokeBox} from '../../stroke-bounds.js'
-import {transformDrawingInk} from '../../drawing-export.js'
-import {beginInkMutation,pendingInkMutation,flushInkMutations,registerInkProjection,appendInkStroke,hasPendingInkMutations,createInkActionController,reserveInkStroke,capacityError} from '../../ink-mutations.js'
+import {primeStrokeBox,knownStrokeBox} from '../../ink/stroke-bounds.js'
+import {transformDrawingInk} from '../../ink/drawing-export.js'
+import {beginInkMutation,pendingInkMutation,flushInkMutations,registerInkProjection,appendInkStroke,hasPendingInkMutations,createInkActionController,reserveInkStroke,capacityError} from '../../ink/ink-mutations.js'
 import {useInkSelection} from "./useInkSelection"
 import {InkSelectionActions} from "./InkSelectionActions"
-import {certifyFreshStroke,prepareFreshStroke} from "../../drawing-history.js"
-import {lineStroke,constrainedEnd} from "../../ink-constraints.cjs"
+import {certifyFreshStroke,prepareFreshStroke} from "../../ink/drawing-history.js"
+import {lineStroke,constrainedEnd} from "../../ink/ink-constraints.cjs"
 import {HIGHLIGHT_SHARE,createNib,kindOn,kindWidth,nibLineScale,nibTaper,nibTaperEnd,tintToward,type Nib} from "./penKinds"
 import {placeBeneath} from "./inkBeneath"
 import {usePrecisionView} from "./usePrecisionView"

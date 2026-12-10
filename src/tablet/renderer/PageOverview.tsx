@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
-import {OverviewCoordinator,stepBefore,visibleWindow} from '../../page-overview-coordinator.cjs'
-import {OverviewThumbnailClient} from '../../overview-thumbnail-client.cjs'
-import {OverviewPointer} from '../../page-overview-pointer.cjs'
+import {OverviewCoordinator,stepBefore,visibleWindow} from '../../ink/page-overview-coordinator.cjs'
+import {OverviewThumbnailClient} from '../../ink/overview-thumbnail-client.cjs'
+import {OverviewPointer} from '../../ink/page-overview-pointer.cjs'
 import './page-overview.css'
 
 export interface OverviewPage {

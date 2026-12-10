@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{EventEmitter}=require('node:events'),{DocumentAssetSessions}=require('../src/document-asset-sessions.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{EventEmitter}=require('node:events'),{DocumentAssetSessions}=require('../src/document/document-asset-sessions.cjs');
 const tick=()=>new Promise(resolve=>setImmediate(resolve)),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const busy=()=>Object.assign(Error('Archive raw asset capacity is busy. The current document remains open.'),{code:'ARCHIVE_RAW_BUSY'});
 function fixture(options={},{failRelease=0}={}){

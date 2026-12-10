@@ -17,7 +17,7 @@ const localEdit = 'The latest local observations must survive quitting.';
 const externalEdit = 'The edited version from another process remains on disk.';
 
 function seedImageNotes(profile) {
-  const { encode } = require('../src/notepad-format.cjs');
+  const { encode } = require('../src/archive/notepad-format.cjs');
   const width = 896, height = 896;
   const pixels = Buffer.alloc(width * height * 4);
   let seed = 340763031;
@@ -136,7 +136,7 @@ function startWorkspace() {
       }
       if (scenario === 'stale-saved-note') {
         const file = editedFile(profile);
-        const {encode} = require('../src/notepad-format.cjs');
+        const {encode} = require('../src/archive/notepad-format.cjs');
         fs.writeFileSync(file, encode({id: 'quit-conflict', text: 'Original observations', assets: {}}));
         await js(`(async () => { await addTab(await window.notemind.openPath(${JSON.stringify(file)})); })()`);
         fs.writeFileSync(file, encode({id: 'quit-conflict', text: externalEdit, assets: {}}));
@@ -220,7 +220,7 @@ function startWorkspace() {
       } else requestQuit();
     });
   });
-  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
 }
 
 async function runScenario(root, name, {home, peer, trigger, onReady} = {}) {
@@ -279,20 +279,20 @@ async function runScenario(root, name, {home, peer, trigger, onReady} = {}) {
     assert.ok(Array.isArray(recovered.tabs));
     if (name === 'restored-images') assert.equal(recovered.tabs.length, 2);
     if (name === 'stale-saved-note') {
-      const {decode} = require('../src/notepad-format.cjs');
+      const {decode} = require('../src/archive/notepad-format.cjs');
       assert.equal(decode(fs.readFileSync(editedFile(profile))).text, externalEdit);
       assert.deepEqual(recovered.tabs.map(tab => tab.id), ['quit-conflict']);
       assert.match(decode(fs.readFileSync(path.join(profile, 'note-recovery', 'quit-conflict.wm'))).text, /latest local observations/);
     }
     if (peer) {
-      const {decode} = require('../src/notepad-format.cjs');
+      const {decode} = require('../src/archive/notepad-format.cjs');
       assert.ok(recovered.tabs.some(tab => tab.id === peer), 'The workspace retains the fixture’s draft');
       assert.equal(decode(fs.readFileSync(path.join(profile, 'note-recovery', peer + '.wm'))).text,
         `Latest unsaved writing in ${peer}`);
     }
     if (name === 'unsaved-stroke') {
       assert.ok(fs.existsSync(path.join(profile, 'sheets-v2.json')), 'The unsaved sheet reached disk');
-      const { SheetPersistence } = require('../src/sheet-persistence.cjs');
+      const { SheetPersistence } = require('../src/ink/sheet-persistence.cjs');
       const sheets = new SheetPersistence(path.join(profile, 'sheets.json'));
       try {
         const [page] = await sheets.load();

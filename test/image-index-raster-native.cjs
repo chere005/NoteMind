@@ -42,6 +42,6 @@ app.whenReady().then(async()=>{
   }finally{binary.publish=publish;worker.terminate();for(const item of pending.values())item.reject(Error('Oracle closed'));pending.clear()}
  })()`);
  report.results=result.results;report.rendererHeapLimit=result.rendererHeapLimit;report.workerLifetime=result.workerLifetime;
- const pid=win.webContents.getOSProcessId();await require('../src/document-helper-lifetime.cjs').stopConverter(win,{pid});win=null;
+ const pid=win.webContents.getOSProcessId();await require('../src/document/document-helper-lifetime.cjs').stopConverter(win,{pid});win=null;
  if(report.errors?.length)throw Error(report.errors.join('; '));finish();
 }).catch(finish);

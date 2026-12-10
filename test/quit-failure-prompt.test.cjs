@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{EventEmitter}=require('node:events');
-const main=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8'),start=main.indexOf('let quitFailurePrompt'),end=main.indexOf('\n});\n',start)+4;
+const main=fs.readFileSync(require.resolve('../src/main/main.cjs'),'utf8'),start=main.indexOf('let quitFailurePrompt'),end=main.indexOf('\n});\n',start)+4;
 assert.ok(start>0&&end>start);
 function harness({windows=[],choice=0}={}){
  const app=new EventEmitter(),dialogs=[],calls=[],logged=[],queue=[];

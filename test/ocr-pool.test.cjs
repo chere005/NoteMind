@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{TextReader}=require('../src/ocr.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{TextReader}=require('../src/ocr/ocr.cjs');
 const tick=()=>new Promise(resolve=>setImmediate(resolve)),png=n=>Buffer.from([137,80,78,71,13,10,26,10,n]);
 function fixture(options={}){const workers=[];class FakeWorker extends EventEmitter{constructor(_file,options){super();this.options=options;this.messages=[];workers.push(this)}postMessage(value){this.messages.push(value);this.job=value}terminate(){this.stops=(this.stops||0)+1;if(this.stopReject)return Promise.reject(Error('termination failed'));if(this.deferStop)return new Promise(resolve=>this.finishStop=value=>{this.emit('exit',value);resolve(value)});queueMicrotask(()=>this.emit('exit',0));return Promise.resolve(0)}}const reader=new TextReader({workerFactory:(...args)=>new FakeWorker(...args),...options});return {reader,workers,answer(worker,text){worker.emit('message',{id:worker.job.id,lines:[{text,x:0,y:0,width:1,height:1}]})}};}
 

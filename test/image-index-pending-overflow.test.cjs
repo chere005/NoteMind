@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{createIndexer}=require('../src/index-images.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{createIndexer}=require('../src/ocr/index-images.cjs');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(maxPending){const reads=[];const index=createIndexer({storage:{},maxPending,activityMs:0,prepare:async doc=>({rows:Object.entries(doc.assets).map(([name,data])=>({name,hash:createHash('sha256').update(data).digest('hex'),source:{file:data},type:'image/png'})),cleanup:async()=>{}}),store:{ocrCache:async()=>({}),indexText:async()=>{}},documentIO:{convertImageFile:async data=>({data:Buffer.from(data,'base64')}),reader:{read:(bytes,options)=>new Promise((resolve,reject)=>{reads.push({resolve});options.signal.addEventListener('abort',()=>reject(Object.assign(Error('cancelled'),{name:'AbortError'})),{once:true})})}},send(){}});return{index,reads};}
 const doc=id=>({id,assets:{'assets/a.png':'AAAA'}});

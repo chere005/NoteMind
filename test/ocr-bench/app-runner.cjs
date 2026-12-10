@@ -1,4 +1,4 @@
-// NoteMind's shipped OCR exactly as the app calls it: TextReader (src/ocr.cjs)
+// NoteMind's shipped OCR exactly as the app calls it: TextReader (src/ocr/ocr.cjs)
 // with its default worker threads, language 'auto', and the bundled worker
 // (src/helpers/text-ocr/worker.mjs). The result cache is off so repeated reads
 // are timed rather than answered from memory.

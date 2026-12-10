@@ -1,5 +1,5 @@
 // Deterministic archive workload; never reads or opens a user's Notepad.
-const {performance}=require('node:perf_hooks'),format=require('../src/notepad-format.cjs');
+const {performance}=require('node:perf_hooks'),format=require('../src/archive/notepad-format.cjs');
 const assets={};let seed=0x12345678;
 for(let image=0;image<48;image++){
  const bytes=Buffer.alloc(384*1024);for(let i=0;i<bytes.length;i++){seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;bytes[i]=seed&255;}

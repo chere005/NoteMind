@@ -26,7 +26,7 @@ const inside=value=>{if(!value)return false;const relative=path.relative(data,pa
 if(!inside(process.env.NOTEMIND_DATA))delete process.env.NOTEMIND_DATA;
 if(!inside(process.env.NOTEMIND_HOME))process.env.NOTEMIND_HOME=data;
 if(!inside(process.env.NOTEMIND_WORKSPACES))process.env.NOTEMIND_WORKSPACES=path.join(data,'workspaces');
-require('./src/main.cjs');
+require('./src/main/main.cjs');
 `);
 require('./mac-signing.cjs').signMacApp(staging);
 const previous=destination+'.previous';

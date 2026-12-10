@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {PageImportController}=require('../src/pdf-page-import.cjs'),tick=()=>new Promise(setImmediate);
+const {PageImportController}=require('../src/pdf/pdf-page-import.cjs'),tick=()=>new Promise(setImmediate);
 const deferred=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);return{promise,resolve}};
 async function until(check){for(let at=0;at<40;at++){if(check())return;await tick();}assert.fail('Expected import event');}
 function fixture({pages=[1,2],block=2,failOnce=false}={}){

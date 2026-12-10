@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
-const renderer=fs.readFileSync(require.resolve('../src/renderer.js'),'utf8');
+const renderer=fs.readFileSync(require.resolve('../src/renderer/renderer.js'),'utf8');
 const readImage=renderer.slice(renderer.indexOf('async function readImage('),renderer.indexOf("window.addEventListener('notemind-imported'"));
 function setup(){
  const controls=Object.fromEntries(['img','area','status','insert','new','again','language','svg','positions','cancel'].map(name=>[name,{value:'',disabled:false,append(){},replaceChildren(){},setAttribute(){},removeAttribute(name){delete this[name];}}]));

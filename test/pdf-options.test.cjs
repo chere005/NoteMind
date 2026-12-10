@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {normalize,geometry,printOptions}=require('../src/pdf-options.cjs');
+const {normalize,geometry,printOptions}=require('../src/pdf/pdf-options.cjs');
 test('PDF options fall back to A4 portrait with normal margins and nothing extra',()=>{
  assert.deepEqual(normalize(),{pageSize:'A4',landscape:false,margin:'normal',pageNumbers:false,clean:false,open:false});
  assert.deepEqual(normalize({pageSize:'Tabloid',margin:'huge',landscape:1,pageNumbers:'yes'}),{pageSize:'A4',landscape:true,margin:'normal',pageNumbers:true,clean:false,open:false});

@@ -1,5 +1,5 @@
 const{test}=require('node:test'),assert=require('node:assert/strict'),{randomUUID,createHash}=require('node:crypto'),{EventEmitter}=require('node:events');
-const{DocumentAssetReferences}=require('../src/document-asset-references.cjs');
+const{DocumentAssetReferences}=require('../src/document/document-asset-references.cjs');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex'),tick=()=>new Promise(setImmediate);
 function fixture(){const filesMap=new Map(),rawMap=new Map(),events=[];let working=0,gate=null;const owner=Object.assign(new EventEmitter(),{isDestroyed:()=>false,getOSProcessId:()=>12345}),other=Object.assign(new EventEmitter(),{isDestroyed:()=>false});
  const files={async publish(info,chunks){const parts=[];for await(const part of chunks)parts.push(Buffer.from(part));const bytes=Buffer.concat(parts);assert.equal(hash(bytes),info.sha256);const record=Object.freeze({...info});filesMap.set(record,bytes);return record;},async*read(record){const bytes=filesMap.get(record);assert.ok(bytes,'missing source');for(let at=0;at<bytes.length;at+=196608){const part=Uint8Array.from(bytes.subarray(at,at+196608));try{yield part;}finally{if(part.byteLength)part.buffer.transfer?.(0);}}},async remove(record){events.push('file-remove');filesMap.delete(record);}};

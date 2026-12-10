@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const {SheetPersistence,atomicSheetWrite}=require('../src/sheet-persistence.cjs'),{SheetSaveQueue}=require('../src/sheet-save-queue.js');
+const {SheetPersistence,atomicSheetWrite}=require('../src/ink/sheet-persistence.cjs'),{SheetSaveQueue}=require('../src/ink/sheet-save-queue.js');
 const stroke=x=>({colorHex:'#AbCdEf',width:2.125,points:[{x,y:.23456789012345678},{x:x+.001,y:-0}],pressures:[.12345678901234567,-0]}),sheet=(strokes,name='Drawing')=>({name,aspect:.6494444444444445,strokes,extent:{x:0,y:0,width:1,height:1},backdrop:null,paper:{kind:'dots',spacing:'medium',colour:'white'},file:null,saved:null});
 const tick=()=>new Promise(setImmediate);
 async function fixture(t,data=[sheet([stroke(.1)])],options={}){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-sheet-worker-')),file=path.join(root,'sheets.json');if(data!==null)await fs.writeFile(file,JSON.stringify(data));const {commit,...rest}=options,service=new SheetPersistence(file,rest);if(data!==null)await service.loadState();if(commit)service.commit=commit;t.after(async()=>{await service.dispose();await fs.rm(root,{recursive:true,force:true});});return {root,file,service};}

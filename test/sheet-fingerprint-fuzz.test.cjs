@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto');
-const {SheetOrderIndex,encodeLeaf,decodeLeaf,inspectLeafFingerprints}=require('../src/sheet-order-index.cjs'),{signature}=require('../src/sheet-schema.cjs');
+const {SheetOrderIndex,encodeLeaf,decodeLeaf,inspectLeafFingerprints}=require('../src/ink/sheet-order-index.cjs'),{signature}=require('../src/ink/sheet-schema.cjs');
 let seed=0x7246f1;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed;},digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const pack='10000000-0000-0000-0000-000000000001',chunk=n=>({pack:'10000000-0000-0000-0000-'+String(n+1).padStart(12,'0'),offset:n*100,bytes:100,rawBytes:100,sha256:String(n+1).padStart(64,'0')});
 function fixture(){const data=new Map(),packs={async publish(bytes){bytes=Buffer.from(bytes);const sha256=digest(bytes);data.set(sha256,bytes);return{pack,offset:0,bytes:bytes.length,sha256}},async publishJSON(value){return this.publish(Buffer.from(JSON.stringify(value)))},async read(ref){const bytes=data.get(ref.sha256);if(!bytes||digest(bytes)!==ref.sha256)throw Error('damaged index');return bytes;}};return{data,packs,index:new SheetOrderIndex(packs)}}

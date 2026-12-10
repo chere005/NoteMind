@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),{randomUUID,createHash}=require('node:crypto');
-const {RawAssetStore}=require('../src/archive-raw-assets.cjs'),owner=randomUUID(),other=randomUUID();
+const {RawAssetStore}=require('../src/archive/archive-raw-assets.cjs'),owner=randomUUID(),other=randomUUID();
 function fixture(options={}){return new RawAssetStore({epoch:4,maxBytes:1024*1024,maxCacheBytes:1024*1024,...options});}
 function publish(store,bytes,who=owner){const started=store.begin({owner:who,bytes:bytes.length,chars:4*Math.ceil(bytes.length/3)});if(bytes.length)store.append({...started,owner:who,offset:0,data:Uint8Array.from(bytes)});return store.finish({...started,owner:who});}
 const context=lease=>({...lease,owner});

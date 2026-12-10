@@ -112,6 +112,6 @@ dialog.showMessageBox = async (owner, options) => {
       app.exit(report.ok ? 0 : 1);
     });
   });
-  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
   setTimeout(() => app.exit(1), 80000).unref();
 })();

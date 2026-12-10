@@ -33,7 +33,7 @@ for (const [route, label] of Object.entries(cases)) {
     const project = {id: 'known-research-project', name, file, folders: [], files: [note]};
     fs.writeFileSync(note, '# Project notebook\n\nExperiment observations are recorded in the linked Notepad.\n');
     fs.writeFileSync(defaultNote, '# Default Workspace notebook\n');
-    const legacyBytes = route === 'legacy' ? require('../src/workspaces.cjs').encode(project) : null;
+    const legacyBytes = route === 'legacy' ? require('../src/main/workspaces.cjs').encode(project) : null;
     fs.writeFileSync(launchFile, legacyBytes || JSON.stringify({version: 2, folders: [], files: [path.basename(note)]}));
     fs.mkdirSync(path.join(home, 'workspaces'), {recursive: true});
     const projects = [{id: 'default', name: 'Default Workspace', folders: [], files: [defaultNote]}];

@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{randomUUID}=require('node:crypto'),{DocumentAssetSessions}=require('../src/document-asset-sessions.cjs'),tick=()=>new Promise(setImmediate);
+const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{randomUUID}=require('node:crypto'),{DocumentAssetSessions}=require('../src/document/document-asset-sessions.cjs'),tick=()=>new Promise(setImmediate);
 const owner=()=>Object.assign(new EventEmitter(),{isDestroyed:()=>false}),descriptor=()=>({rawAssetToken:randomUUID(),bytes:4,chars:8,epoch:1}),deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{promise,resolve}};
 test('closing an image-heavy document releases its assets in one batch before retiring the owner', async () => {
  const who=owner(),gate=deferred(),calls=[];

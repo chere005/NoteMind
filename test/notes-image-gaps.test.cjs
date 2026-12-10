@@ -2,8 +2,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { createWindow } = require('@mixmark-io/domino');
-const renderer = require('../src/document-renderer.cjs');
-const gaps = require('../src/notes-image-gaps.js');
+const renderer = require('../src/document/document-renderer.cjs');
+const gaps = require('../src/renderer/notes-image-gaps.js');
 
 const image = (top, bottom) => ({ top, bottom, image: true });
 const text = (top, bottom) => ({ top, bottom, image: false });
@@ -276,7 +276,7 @@ test('a gap paragraph stops being unused as soon as it holds anything but its li
 });
 
 test('the rich view loads the gap logic after the picture selection and the build checks it', () => {
-  const html = fs.readFileSync(require.resolve('../src/index.html'), 'utf8');
+  const html = fs.readFileSync(require.resolve('../src/renderer/index.html'), 'utf8');
   const at = html.indexOf('<script src="notes-image-gaps.js"></script>');
   assert.ok(at > html.indexOf('<script src="notes-picture.js"></script>'));
   assert.ok(html.indexOf('<script src="renderer.js"></script>') < at);

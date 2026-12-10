@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const graphics = require('../src/graphics-pane.js');
-const renderer = require('../src/document-renderer.cjs');
+const graphics = require('../src/shared/graphics-pane.js');
+const renderer = require('../src/document/document-renderer.cjs');
 const stroke = (points, extra = {}) => ({ colorHex: '#112233', width: 3, points, ...extra });
 
 test('compact graphics storage preserves thousands of points, widths and pressures', () => {
@@ -44,7 +44,7 @@ test('a pane renders as one preview and keeps only its Markdown image when seria
 
 test('library recovery and Markdown exports preserve pane metadata and preview-sidecar pairs', async t => {
   const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
-  const { NotesStore } = require('../src/notes-store.cjs'), markdown = require('../src/markdown-files.cjs');
+  const { NotesStore } = require('../src/main/notes-store.cjs'), markdown = require('../src/archive/markdown-files.cjs');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'notemind-graphics-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const name = 'assets/drawing.svg', sheet = { name: 'Drawing', aspect: .75, strokes: [stroke([{ x: .2, y: .3 }])] };

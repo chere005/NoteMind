@@ -82,5 +82,5 @@ app.on('browser-window-created',(_,window)=>{
  }catch(error){finish(error);}
  });
 });
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));
 setTimeout(()=>finish(Error('Footnote check timed out.')),30000).unref();

@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{watchCameraDevices}=require('../src/camera-device-watch.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{watchCameraDevices}=require('../src/camera/camera-device-watch.cjs');
 test('inactive capture never touches media services and activation owns only its exact subscription',()=>{
  let accesses=0;const listeners=new Set(),media={addEventListener(name,fn){assert.equal(name,'devicechange');listeners.add(fn)},removeEventListener(name,fn){assert.equal(name,'devicechange');listeners.delete(fn)}};
  const get=()=>{accesses++;return media},changed=()=>{};

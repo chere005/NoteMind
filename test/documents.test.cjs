@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const format=require('../src/notepad-format.cjs'),zip=require('../src/zip.cjs'),document=require('../src/document-renderer.cjs'),word=require('../src/documents.cjs');
+const format=require('../src/archive/notepad-format.cjs'),zip=require('../src/archive/zip.cjs'),document=require('../src/document/document-renderer.cjs'),word=require('../src/main/documents.cjs');
 test('versioned Notepad validates attachments and distinguishes archive kinds',()=>{
  const doc={text:'# A\n\n![Drawing](assets/a.svg)',assets:{'assets/a.svg':Buffer.from('<svg/>').toString('base64')}};
  const bytes=format.encode(doc),read=format.decode(bytes);assert.equal(read.text,doc.text);assert.deepEqual(read.assets,doc.assets);assert.equal(read.kind,'notepad');
@@ -16,7 +16,7 @@ test('Word round trip retains heading, styles, lists, table contents and links',
  const bytes=await word.exportWord({text,assets:{}}),read=await word.importWord(bytes),html=document.render(read.text);for(const s of ['Heading','<strong>Bold</strong>','<em>Italic</em>','<ol>','<table>','Left','Right','https://example.com'])assert.ok(html.includes(s),s);assert.equal((html.match(/<table>/g)||[]).length,1);
 });
 test('Markdown sidecar images survive export, reopen, and conversion to a Notepad',async()=>{
- const files=require('../src/markdown-files.cjs'),fsp=require('node:fs/promises'),path=require('node:path');const folder=await fsp.mkdtemp(path.join(require('node:os').tmpdir(),'notemind-md-'));
+ const files=require('../src/archive/markdown-files.cjs'),fsp=require('node:fs/promises'),path=require('node:path');const folder=await fsp.mkdtemp(path.join(require('node:os').tmpdir(),'notemind-md-'));
  const doc={text:'![Drawing](assets/image.svg)',assets:{'assets/image.svg':Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')},meta:{imageWidths:{'assets/image.svg':315}}};
  const file=path.join(folder,'Example.md'),out=await files.prepare(doc,file);await fsp.writeFile(file,files.fileText(out));const read=await files.read(file,files.fileText(out));assert.equal(Object.keys(read.assets).length,1);const back=files.canonical(read);assert.ok(back.text.includes('assets/'));assert.equal(Object.keys(format.decode(format.encode(back)).assets).length,1);
  const restored=format.decode(format.encode(back)),name=Object.keys(restored.assets)[0];assert.equal(restored.meta.imageWidths[name],315);

@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),print=require('../src/print-asset-files.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),print=require('../src/print/print-asset-files.cjs');
 const deferred=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);return{promise,resolve};},tick=()=>new Promise(resolve=>setImmediate(resolve));
 test('final print drain rechecks a consumer admitted while failed cleanup was being retried',async()=>{
  const oldCleanup=deferred(),newStaging=deferred(),consumer=deferred();let attempts=0,drained=false,exported=false,entered=false;

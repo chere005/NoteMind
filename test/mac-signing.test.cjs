@@ -24,7 +24,7 @@ const APP_FILES={
  [APP+'/Contents/Info.plist']:'',
  [APP+'/Contents/Resources/app/src/helpers/wm-pen']:MACHO,
  [APP+'/Contents/Resources/app/src/helpers/wm-pen-display']:MACHO,
- [APP+'/Contents/Resources/app/src/main.cjs']:'636f6e73',
+ [APP+'/Contents/Resources/app/src/main/main.cjs']:'636f6e73',
  [APP+'/Contents/Resources/app/node_modules/@koromix/koffi-darwin-arm64/darwin_arm64/koffi.node']:MACHO,
  [APP+'/Contents/Resources/app/node_modules/x/Classy.class']:'cafebabe',
  [FW+'/Electron Helper (GPU).app/Contents/MacOS/Electron Helper (GPU)']:MACHO,

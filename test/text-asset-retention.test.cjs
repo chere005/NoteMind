@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{randomUUID}=require('node:crypto');
-const references=require('../src/document-asset-reference.js'),sync=require('../src/document-sync.js'),previews=require('../src/image-previews.js');
+const references=require('../src/document/document-asset-reference.js'),sync=require('../src/document/document-bridge.js'),previews=require('../src/renderer/image-previews.js');
 const historySource=fs.readFileSync(require.resolve('./notes-history-budget.test.cjs'),'utf8').split("\ntest('typing undo")[0],{fixture:historyFixture}=new Function('require',historySource+'\nreturn {fixture};')(require);
-const renderer=fs.readFileSync(require.resolve('../src/renderer.js'),'utf8');
+const renderer=fs.readFileSync(require.resolve('../src/renderer/renderer.js'),'utf8');
 const makeRef=()=>references.create({id:randomUUID(),bytes:4,chars:8,sha256:'a'.repeat(64),mime:'image/png',binaryGraphics:false,width:1,height:1});
 const tick=()=>new Promise(setImmediate);
 function fixture(){

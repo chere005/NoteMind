@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{md,render,toMarkdown}=require('../src/document-renderer.cjs'),{streamMarkdown,imageNames}=require('../src/word-markdown.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{md,render,toMarkdown}=require('../src/document/document-renderer.cjs'),{streamMarkdown,imageNames}=require('../src/word/word-markdown.cjs');
 // Word uses semantic token attributes; HTML-only task CSS decoration is outside this private stream.
 const attrs=token=>{const values=token.attrs?.filter(([name])=>name!=='class');return values?.length?values:null};
 const comparable=token=>({type:token.type,tag:token.tag,nesting:token.nesting,attrs:attrs(token),content:token.content,...(token.meta?{meta:token.meta}:{}),...(token.children?{children:token.children.map(comparable)}:{})});

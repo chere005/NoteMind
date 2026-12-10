@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {createDatabase,openDatabase,verifyFile,encodeStroke,decodePoints,StrokeDbError,APPLICATION_ID}=require('../src/strokes-db.cjs');
+const {createDatabase,openDatabase,verifyFile,encodeStroke,decodePoints,StrokeDbError,APPLICATION_ID}=require('../src/archive/strokes-db.cjs');
 const {DatabaseSync}=require('node:sqlite');
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-strokes-'));
 const pane=(strokes,extra={})=>({kind:'pane',name:'Drawing',pages:[{page:0,aspect:1.5,paper:{kind:'ruled',spacing:'medium',colour:'white'},strokes,...extra}]});

@@ -64,19 +64,19 @@ Decision taken here, change it if wrong: **the textarea stays the editor for ord
 
 ### B1a — Create the service and route the core through it
 
-- **Build:** Merge `feature/source-editor-adapter`. Load `src/source-editor.js` from `src/index.html`. Create one service over `<textarea id="source">` with `getIdentity:()=>({tab:activeTab,document:doc,revision:activeTab?.editVersion})`. Replace every direct textarea read/write in `src/renderer.js` (20), `src/notes-core.js` (10), `src/notes-tabs.js` and `src/notes-history.js` with service calls. No behaviour change.
+- **Build:** Merge `feature/source-editor-adapter`. Load `src/source-editor.js` from `src/renderer/index.html`. Create one service over `<textarea id="source">` with `getIdentity:()=>({tab:activeTab,document:doc,revision:activeTab?.editVersion})`. Replace every direct textarea read/write in `src/renderer/renderer.js` (20), `src/renderer/notes-core.js` (10), `src/renderer/notes-tabs.js` and `src/renderer/notes-history.js` with service calls. No behaviour change.
 - **Done when:** editor group passes; a new `test/source-editor-no-direct-access.test.cjs` fails if those four files contain `.setRangeText(`, `.setSelectionRange(`, `.selectionStart`, `.selectionEnd` or `.selectionDirection` on anything but the service.
 - **Review:** undo/redo, save and tab-switch paths still pass the same event object and target the history code expects; no synthetic `InputEvent`.
 
 ### B1b — Route the editing commands through it (after B1a)
 
-- **Build:** Same replacement in `src/notes-writing.js` (19), `src/notes-structure.js` (23), `src/notes-format.js` (5), `src/notes-styles.js` (4), `src/notes-tables.js` (6). All four `setRangeText` modes (`select`, `start`, `end`, `preserve`) go through `service.replace`.
+- **Build:** Same replacement in `src/renderer/notes-writing.js` (19), `src/renderer/notes-structure.js` (23), `src/renderer/notes-format.js` (5), `src/renderer/notes-styles.js` (4), `src/renderer/notes-tables.js` (6). All four `setRangeText` modes (`select`, `start`, `end`, `preserve`) go through `service.replace`.
 - **Done when:** editor group passes; the no-direct-access test covers these five files.
 - **Review:** selection after each command is identical to before the change (existing tests assert it; add a case where one is missing).
 
 ### B1c — Route clipboard, find, footer and focus through it (after B1a, alongside B1b)
 
-- **Build:** Same replacement in `src/notes-clipboard.js` (5), `src/notes-find.js` (8), `src/notes-footer.js` (1), `src/tablet/renderer/focusReturn.ts`, and the Main-process `editNative` routing, which must ask the service what the editing node is instead of assuming `document.activeElement` is the textarea.
+- **Build:** Same replacement in `src/renderer/notes-clipboard.js` (5), `src/renderer/notes-find.js` (8), `src/renderer/notes-footer.js` (1), `src/tablet/renderer/focusReturn.ts`, and the Main-process `editNative` routing, which must ask the service what the editing node is instead of assuming `document.activeElement` is the textarea.
 - **Done when:** editor group passes; the no-direct-access test covers these files; `grep -rnE "getElementById\('source'\)" src` matches only where the service is created.
 - **Review:** cut/copy/paste/select-all from the context menu still act on the editor.
 
@@ -89,13 +89,13 @@ Decision taken here, change it if wrong: **the textarea stays the editor for ord
 
 ### B3 — Typing, composition and undo with the new editor (after B2)
 
-- **Build:** Feed the new backend's edits into `src/notes-history.js` so NoteMind's own history stays the only undo/redo. Typed input keeps its real event; a programmatic edit or an import is one history step; an active composition is one step and is never destroyed by a tab switch, mode switch or close without an explicit commit.
+- **Build:** Feed the new backend's edits into `src/renderer/notes-history.js` so NoteMind's own history stays the only undo/redo. Typed input keeps its real event; a programmatic edit or an import is one history step; an active composition is one step and is never destroyed by a tab switch, mode switch or close without an explicit commit.
 - **Done when:** a hidden test performs the same script on both backends (type, select, replace, paste, insert an image, undo to the start, redo to the end) and the text and asset list match at every step. Composition is tested with synthetic events and the report says so.
 - **Review:** undo after an image or PDF insert removes the asset too; memory does not grow by a full copy of a 16 MiB note per keystroke (measure 20 keystrokes).
 
 ### B4 — Find, scrolling and tab restore with the new editor (after B2, alongside B3)
 
-- **Build:** `src/notes-find.js` reveals a match with `service.scrollToPosition` (position-based, so a far match on one wrapped line works). `src/notes-tabs.js` stores scroll as a source position (`{v:1,pos}`) and still reads the old `{v:0,line}` form. Footer zoom applies to whichever editor is mounted.
+- **Build:** `src/renderer/notes-find.js` reveals a match with `service.scrollToPosition` (position-based, so a far match on one wrapped line works). `src/renderer/notes-tabs.js` stores scroll as a source position (`{v:1,pos}`) and still reads the old `{v:0,line}` form. Footer zoom applies to whichever editor is mounted.
 - **Done when:** hidden tests on both backends: find the last match in the 16 MiB one-line fixture and it is visible; replace-all gives identical text on both; switch tabs and back restores the same top position; an old `{v:0}` anchor still restores.
 - **Review:** word count and find offsets come from the full text, never from the visible part.
 

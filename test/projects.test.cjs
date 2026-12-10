@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const linking=require('./helpers/linking-project.cjs');
-const workspaces=require('../src/workspaces.cjs'),projects=require('../src/projects.cjs');
+const workspaces=require('../src/main/workspaces.cjs'),projects=require('../src/main/projects.cjs');
 const temp=async()=>fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-projects-')));
 const service=async()=>{const dir=await temp(),home=path.join(dir,'home');await fs.mkdir(home);return {dir,home,service:projects(home,path.join(home,'workspaces'))};};
 
@@ -68,7 +68,7 @@ test('a project written by a newer version is shown but never written',async()=>
 test('recents hold twelve of each kind, newest first, and read the older single list',async()=>{
  const dir=await temp();
  try{
-  const file=path.join(dir,'recent.json'),r=require('../src/recents.cjs')(file);
+  const file=path.join(dir,'recent.json'),r=require('../src/main/recents.cjs')(file);
   for(let i=0;i<15;i++)await r.remember(path.join(dir,'n'+i+'.wm'));
   await r.remember(path.join(dir,'n3.wm'));await r.remember(path.join(dir,'P.nmpr'),'project');
   const all=await r.read();assert.equal(all.files.length,12);assert.equal(all.files[0].path,path.join(dir,'n3.wm'));assert.equal(all.projects.length,1);
@@ -104,7 +104,7 @@ test('repeated renderer snapshots accept this window saves but reject another wi
  const other=projects(home,path.join(home,'workspaces')),otherView=await other.open(file);await other.registry.put({...otherView,folders:[path.join(dir,'Other window')]});const protectedText=await fs.readFile(file,'utf8');await assert.rejects(()=>s.registry.put({...renderer,files:[]}),/changed outside/);assert.equal(await fs.readFile(file,'utf8'),protectedText);
 });
 test('legacy registry entries acquire revisions without overwriting externally edited projects',async t=>{
- const {dir,home}=await service();t.after(()=>fs.rm(dir,{recursive:true,force:true}));const file=path.join(dir,'Legacy.nmpr'),entry={id:'legacy',name:'Legacy',file,folders:[],files:[],excluded:[]},root=path.join(home,'workspaces');await fs.mkdir(root,{recursive:true});await fs.writeFile(file,require('../src/projectfile.cjs').write(entry));await fs.writeFile(path.join(root,'index.json'),JSON.stringify([entry]));
+ const {dir,home}=await service();t.after(()=>fs.rm(dir,{recursive:true,force:true}));const file=path.join(dir,'Legacy.nmpr'),entry={id:'legacy',name:'Legacy',file,folders:[],files:[],excluded:[]},root=path.join(home,'workspaces');await fs.mkdir(root,{recursive:true});await fs.writeFile(file,require('../src/main/projectfile.cjs').write(entry));await fs.writeFile(path.join(root,'index.json'),JSON.stringify([entry]));
  const first=projects(home,root);await first.registry.put({...entry,files:[path.join(dir,'one.nm')]});assert.ok((await first.registry.list())[0].fileRevision?.hash);
  const existing=await first.registry.list();delete existing[0].fileRevision;await fs.writeFile(path.join(root,'index.json'),JSON.stringify(existing));await fs.writeFile(file,'{"version":2,"folders":["External"],"files":[]}');const next=projects(home,root);await assert.rejects(()=>next.registry.put({...existing[0],files:[]}),/changed outside/);assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')).folders,['External']);
 });

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),{EventEmitter}=require('node:events');
-const {PrintFileLeases}=require('../src/print-file-leases.cjs'),print=require('../src/print-asset-files.cjs');
+const {PrintFileLeases}=require('../src/print/print-file-leases.cjs'),print=require('../src/print/print-asset-files.cjs');
 const tick=()=>new Promise(resolve=>setImmediate(resolve)),deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject};};
 const owner=()=>Object.assign(new EventEmitter(),{isDestroyed:()=>false});
 test('final print disposal joins pending creation and its cleanup and rejects later admission',async()=>{

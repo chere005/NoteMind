@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const source=fs.readFileSync(require.resolve('../src/document-io.cjs'),'utf8'),matches=[...source.matchAll(/app\.on\('will-quit',(event=>\{[^\n]*\})\);/g)];
+const source=fs.readFileSync(require.resolve('../src/document/document-io.cjs'),'utf8'),matches=[...source.matchAll(/app\.on\('will-quit',(event=>\{[^\n]*\})\);/g)];
 assert.equal(matches.length,1,'Exercise the actual final document-service quit callback.');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture({publicUsed=false,wordUsed=false,hostUsed=false}={}){

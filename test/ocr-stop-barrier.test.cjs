@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{TextReader}=require('../src/ocr.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{TextReader}=require('../src/ocr/ocr.cjs');
 const tick=()=>new Promise(setImmediate),png=n=>Buffer.from([137,80,78,71,13,10,26,10,n]);
 function fixture(mode){const workers=[];class Worker extends EventEmitter{postMessage(job){this.job=job}terminate(){if(mode==='throw')throw Error('sync stop failed');if(mode==='reject')return Promise.reject(Error('stop failed'));return Promise.resolve(0)}}const reader=new TextReader({workerFactory:()=>{const w=new Worker();workers.push(w);return w}});return{reader,workers};}
 test('a scoped reading retires its model worker before another request can reuse its workspace',async()=>{

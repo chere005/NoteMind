@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const source=fs.readFileSync(require.resolve('../src/renderer.js'),'utf8'),code=source.slice(source.indexOf('let graphicsEditRun='),source.indexOf('function insertAsset('));
+const source=fs.readFileSync(require.resolve('../src/renderer/renderer.js'),'utf8'),code=source.slice(source.indexOf('let graphicsEditRun='),source.indexOf('function insertAsset('));
 function fixture(){
  const a={id:1,doc:{assets:{'assets/a.svg':'PREVIEW-A','assets/a.svg.json':'SIDECAR-A','assets/b.svg':'PREVIEW-B','assets/b.svg.json':'SIDECAR-B'}}},b={id:2,doc:{assets:{}}},events=[],reads=[],pane={hidden:false};
  const c={tabs:[a,b],activeTab:a,doc:a.doc,rich:{contains:()=>true},AbortController,$:()=>pane,assetUrl:name=>'data:image/svg+xml;base64,'+c.doc.assets[name],NoteMindGraphics:{decodeBase64Async:(data,options)=>new Promise((resolve,reject)=>reads.push({data,options,resolve,reject}))},window:{dispatchEvent:event=>events.push(event)},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}}};vm.runInNewContext(code+';globalThis.start=editGraphics;',c);return {a,b,c,events,reads,start:name=>c.start({dataset:{asset:name}})};
@@ -33,14 +33,14 @@ test('editable Ref sidecars avoid materializing an unused preview and replacemen
 
 
 test('first edit of an unhinted local image captures its actual DocSync identity before copying source ownership',async()=>{
- const h=fixture(),{create}=require('../src/document-sync.js');let next=0;
+ const h=fixture(),{create}=require('../src/document/document-bridge.js');let next=0;
  const sync=create({uuid:()=>String(++next),invoke:()=>assert.fail('edit must not dispatch a document operation')});h.c.window.NoteMindDocumentSync=sync;
  const pending=h.start('assets/a.svg'),originalKey=sync.assetIdentity(h.a.doc.assets,'assets/a.svg');
  h.reads[0].resolve({strokes:[]});assert.equal(await pending,true);
  const target=h.events[0].detail.target;assert.equal(target.expectedIdentity,originalKey);assert.equal(Object.hasOwn(target,'expectedData'),false);
  assert.equal(sync.assetIdentity(h.a.doc.assets,target.assetName),target.expectedIdentity,'unchanged first edit remains eligible for Save to Original');
  h.a.doc.text='![Image](assets/a.svg)';h.a.doc.meta={};let replace;
- Object.assign(h.c,{rememberCurrent(){},updateTitle(){},source:{value:''},rich:{innerHTML:''},visual:false,render:()=>'',NoteMindDocument:require('../src/document-renderer.cjs'),NoteMindReferenceRewrite:require('../src/markdown-reference-rewrite.js'),alert:message=>assert.fail(message)});
+ Object.assign(h.c,{rememberCurrent(){},updateTitle(){},source:{value:''},rich:{innerHTML:''},visual:false,render:()=>'',NoteMindDocument:require('../src/document/document-renderer.cjs'),NoteMindReferenceRewrite:require('../src/renderer/markdown-reference-rewrite.js'),alert:message=>assert.fail(message)});
  require('./helpers/editor-publication.cjs').install(h.c,source);h.c.window.addEventListener=(_name,listener)=>replace=listener;
  vm.runInNewContext(source.split('\n').find(line=>line.startsWith("window.addEventListener('tablet-replace',")),h.c);
  const event={detail:{target,name:'assets/edited.png',data:'TkVX'},preventDefault(){this.defaultPrevented=true}};replace(event);
@@ -49,7 +49,7 @@ test('first edit of an unhinted local image captures its actual DocSync identity
 });
 
 test('actual DocSync autosave preserves the current local source identity during deferred sidecar decoding',async()=>{
- const h=fixture(),{create}=require('../src/document-sync.js'),{DocumentAssetSessions}=require('../src/document-asset-sessions.cjs'),{EventEmitter}=require('node:events');
+ const h=fixture(),{create}=require('../src/document/document-bridge.js'),{DocumentAssetSessions}=require('../src/document/document-asset-sessions.cjs'),{EventEmitter}=require('node:events');
  h.a.doc.assets={'assets/a.svg':Buffer.from('<svg/>').toString('base64'),'assets/a.svg.json':Buffer.from('sidecar'.repeat(256*1024)).toString('base64')};
  const sender=Object.assign(new EventEmitter(),{isDestroyed:()=>false}),server=new DocumentAssetSessions(),sync=create({uuid:require('node:crypto').randomUUID,invoke:packet=>server.run(sender,packet,async doc=>({...doc,meta:{saved:true}}))});
  h.c.window.NoteMindDocumentSync=sync;const pending=h.start('assets/a.svg'),key=sync.assetIdentity(h.a.doc.assets,'assets/a.svg'),before=h.a.doc.assets['assets/a.svg'];

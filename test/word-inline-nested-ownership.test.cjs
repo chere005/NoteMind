@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{md}=require('../src/document-renderer.cjs'),{Tokens,parseInline,releaseInline}=require('../src/word-inline.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{md}=require('../src/document/document-renderer.cjs'),{Tokens,parseInline,releaseInline}=require('../src/word/word-inline.cjs');
 const input='!['+'*a* '.repeat(9000)+'](x.png)',columns=['type','tag','content','attrs','meta','level','nesting','order'];
 function captured(run){const original=Tokens.prototype.create,stores=new Set();Tokens.prototype.create=function(...args){stores.add(this);return original.apply(this,args);};try{return run(stores,original);}finally{Tokens.prototype.create=original;}}
 const buffers=stores=>[...stores].flatMap(store=>columns.flatMap(key=>store[key].pages.filter(Boolean).map(page=>page.buffer)));

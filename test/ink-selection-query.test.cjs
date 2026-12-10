@@ -1,4 +1,4 @@
-const{test}=require('node:test'),assert=require('node:assert/strict'),query=require('../src/ink-selection-query.cjs'),{SelectionBits}=require('../src/ink-selection-bits.cjs');
+const{test}=require('node:test'),assert=require('node:assert/strict'),query=require('../src/ink/ink-selection-query.cjs'),{SelectionBits}=require('../src/ink/ink-selection-bits.cjs');
 const stroke=(points,width=1)=>({colorHex:'#aB34cD',width,points}),indexes=bits=>[...bits.indexes()],square=[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}];
 test('compact selection tracks word boundaries, grows without losing bits, and clones independently',()=>{const bits=new SelectionBits(1);bits.set(0);for(let at=2;at<=200;at++)bits.resize(at);bits.set(31).set(32).set(199);assert.deepEqual(indexes(bits),[0,31,32,199]);const copy=bits.clone();copy.set(31,false);assert.equal(bits.count,4);assert.equal(copy.count,3);assert.throws(()=>bits.set(200));});
 test('click selects the topmost occurrence including repeated references and degenerate segments',async()=>{const shared=stroke([{x:.2,y:.3},{x:.2,y:.3}]),source=[shared,stroke([{x:3,y:3}]),shared];assert.deepEqual(indexes(await query.click(source,{x:.2,y:.3},{radius:0,widthScale:0})),[2]);assert.deepEqual(indexes(await query.click(source,{x:.7,y:.7},{radius:.01})),[]);assert.deepEqual(indexes(await query.click([stroke([{x:.1,y:.1},{x:.9,y:.9}])],{x:.5,y:.5},{radius:0})),[0]);});
@@ -10,7 +10,7 @@ test('large first queries yield and cache weak bounds; cancellation does not pub
 test('selected bounds reuse the same weak cache and retain degenerate dot extents',async()=>{const source=[stroke([{x:-0,y:.3}]),stroke([{x:.5,y:.7},{x:.9,y:.8}])],selected=new SelectionBits(2).set(0);const first=await query.selectedBounds(source,selected);assert.ok(Object.is(first.x,-0));assert.equal(first.width,0);selected.set(1);assert.deepEqual(await query.selectedBounds(source,selected),{x:-0,y:.3,width:.9,height:.5});assert.equal(await query.selectedBounds(source,new SelectionBits(2)),null);});
 
 test('selection styles preserve exact values and report mixed settings without touching source',async()=>{
- const {selectedStyle}=require('../src/ink-selection-query.cjs'),a={colorHex:'#AbCdEf',width:2.125,points:[{x:-0,y:.2}]},b={...a,colorHex:'#abcdef'},bits=new SelectionBits(2).set(0).set(1);
+ const {selectedStyle}=require('../src/ink/ink-selection-query.cjs'),a={colorHex:'#AbCdEf',width:2.125,points:[{x:-0,y:.2}]},b={...a,colorHex:'#abcdef'},bits=new SelectionBits(2).set(0).set(1);
  assert.deepEqual(await selectedStyle([a,a],bits),{colour:'#AbCdEf',width:2.125});assert.deepEqual(await selectedStyle([a,b],bits),{colour:null,width:2.125});assert.ok(Object.is(a.points[0].x,-0));
  const abort=new AbortController();abort.abort();await assert.rejects(selectedStyle([a,b],bits,{signal:abort.signal}),{name:'AbortError'});
 });

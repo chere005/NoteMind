@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events');
-const {WordExportJobs,installWordShutdown}=require('../src/word-export-jobs.cjs'),{WordExportOperations}=require('../src/word-export-operations.cjs');
+const {WordExportJobs,installWordShutdown}=require('../src/word/word-export-jobs.cjs'),{WordExportOperations}=require('../src/word/word-export-operations.cjs');
 const tick=()=>new Promise(setImmediate),gate=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{promise,resolve}};
 function fixture(){const workers=[],options=[],pool=new WordExportJobs({publish:async(file,_id,prepared)=>({file,bytes:prepared.bytes,revision:prepared.revision,committed:true,warnings:[]}),workerFactory:(_file,settings)=>{options.push(settings);const worker=Object.assign(new EventEmitter(),{packets:[],postMessage(packet){this.packets.push(packet)},async terminate(){return 0}});workers.push(worker);return worker;}});return{pool,workers,options};}
 const target={file:'/owned/output.docx',spoolRoot:'/owned'},doc={text:'Text',title:'Owned',assets:{},meta:{}};

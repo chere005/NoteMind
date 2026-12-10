@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const markdown=require('../src/markdown-files.cjs'),format=require('../src/notepad-format.cjs');
+const markdown=require('../src/archive/markdown-files.cjs'),format=require('../src/archive/notepad-format.cjs');
 function document(text){return {text,assets:Object.fromEntries(markdown.references(text).map(name=>[name,Buffer.from('fixture image bytes: '+name).toString('base64')]))};}
 function intact(doc){for(const name of markdown.references(doc.text))assert.ok(doc.assets[name],'Missing remapped attachment: '+name);}
 

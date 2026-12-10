@@ -14,7 +14,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const accelerators=Object.fromEntries(submenu('Format').filter(i=>i.accelerator).map(i=>[i.label,i.accelerator]));
   check(accelerators.Bold==='CmdOrCtrl+B'&&accelerators.Italic==='CmdOrCtrl+I'&&accelerators.Underline==='CmdOrCtrl+U'&&accelerators.Strikethrough==='CmdOrCtrl+Shift+X','Format menu carries Bold, Italic, Underline and Strikethrough shortcuts');
   check([1,2,3,4,5,6].every(n=>accelerators['Heading '+n]==='CmdOrCtrl+'+n)&&accelerators.Body==='CmdOrCtrl+7'&&accelerators['Code Block']==='CmdOrCtrl+8','Ctrl+1 to 6 are headings, Ctrl+7 body, Ctrl+8 code block');
-  const every=require('../src/shortcuts.cjs').fromMenu(Menu.getApplicationMenu()).map(item=>item.keys);
+  const every=require('../src/main/shortcuts.cjs').fromMenu(Menu.getApplicationMenu()).map(item=>item.keys);
   check(new Set(every).size===every.length,'No two menu items share a shortcut');
   check(submenu('File').find(i=>i.label==='Python')?.submenu.items.find(i=>i.label==='Run Python')?.accelerator==='F5','File → Python keeps F5 for Run Python');
 
@@ -51,4 +51,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({html:rich.innerHTML,source:source.value,text:currentText()})).catch(()=>null);}
  fs.writeFileSync('test-results/keys-format.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
-});});require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();
+});});require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();

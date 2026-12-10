@@ -20,7 +20,7 @@ function harness(){
   pending(){return this.editJob?.promise||Promise.resolve(false);}
   dispose(){this.disposed=true;}
  }
- const module={exports:{}};vm.runInNewContext(code,{module,exports:module.exports,require:name=>name==='react'?hooks:name.includes('ink-selection-input')?require('../src/ink-selection-input.cjs'):{InkSelection:Selection},AbortController,queueMicrotask,Promise,WeakMap});
+ const module={exports:{}};vm.runInNewContext(code,{module,exports:module.exports,require:name=>name==='react'?hooks:name.includes('ink-selection-input')?require('../src/ink/ink-selection-input.cjs'):{InkSelection:Selection},AbortController,queueMicrotask,Promise,WeakMap});
  const options={page:{id:'A'},focusRoot:()=>null,pixelSize:()=>({width:100,height:100}),widthScale:()=>1,onEdited:owner=>edited.push(owner),onError:error=>{throw error;},finish(){}};
  const render=()=>{for(let count=0;count<10;count++){dirty=false;cursor=0;view=module.exports.useInkSelection({...options});while(effects.length)effects.shift()();if(!dirty)return view;}throw Error('Hook render did not settle.');};
  return{options,edited,controllers,render,get view(){return view;},unmount(){for(const slot of slots)slot?.cleanup?.();}};

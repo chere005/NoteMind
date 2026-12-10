@@ -1,5 +1,5 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{pageModule,load}=require('./helpers/tablet-surface.cjs'),graphics=require('../src/graphics-pane.js'),{pullSheetState}=require('../src/load-sheet-state.js');
-const signature=load('src/tablet/renderer/sheetSignature.ts'),source=fs.readFileSync('src/tablet-entry.tsx','utf8'),start=source.indexOf(' const openSheet=async()=>'),end=source.indexOf('\n\n const openPicture=',start),body=source.slice(start,end)+'\nreturn openSheet;';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{pageModule,load}=require('./helpers/tablet-surface.cjs'),graphics=require('../src/shared/graphics-pane.js'),{pullSheetState}=require('../src/ink/load-sheet-state.js');
+const signature=load('src/tablet/renderer/sheetSignature.ts'),source=fs.readFileSync('src/renderer/tablet-entry.tsx','utf8'),start=source.indexOf(' const openSheet=async()=>'),end=source.indexOf('\n\n const openPicture=',start),body=source.slice(start,end)+'\nreturn openSheet;';
 assert.ok(start>0&&end>start);const gate=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{promise,resolve}};
 function fixture({open,loadGate,signatureGate}={}){
  const lifecycle={active:true,requests:new Set()},models={current:[]},observed={disposed:0,published:0,errors:[],finished:[],active:0},entered=gate();

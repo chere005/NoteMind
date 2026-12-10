@@ -1,8 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const domino=require('@mixmark-io/domino');
 const page=domino.createDocument('<body></body>');globalThis.document=page;
-const R=require('../src/document-renderer.cjs'),M=R.markdownMode,{corpus}=require('./markdown-mode-corpus.cjs');
-const files=require('../src/markdown-files.cjs'),nm=require('../src/nm-document.cjs');
+const R=require('../src/document/document-renderer.cjs'),M=R.markdownMode,{corpus}=require('./markdown-mode-corpus.cjs');
+const files=require('../src/archive/markdown-files.cjs'),nm=require('../src/archive/nm-document.cjs');
 const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==','base64');
 const show=(text,assets={})=>{const {html,model}=M.render(text,{assets}),root=page.createElement('div');root.innerHTML=html;return {root,model,html};};
 const save=({root,model})=>M.serialize(root,model);
@@ -97,13 +97,13 @@ test('Convert to NoteMind note writes a .nm with pictures in img/ and live exten
  assert.equal(await nm.kind(target),'v2');
  const note=await nm.read(target,{assets:'inline'});
  assert.deepEqual(note.meta.tags,['a']);assert.equal(note.meta.imageWidths[Object.keys(note.meta.imageWidths)[0]],64);assert.ok(Object.keys(note.assets).some(name=>/png$/.test(name)));assert.ok(note.text.includes('[other](other.md)'));
- const zip=require('../src/nm-zip.cjs'),archive=await zip.openArchive(target);try{const names=archive.entries.map(e=>e.name);assert.ok(names.includes('img/pics/p.png')||names.some(n=>/^img\/.*\.png$/.test(n)),names.join());assert.ok(!names.some(n=>n.includes('other.md')));}finally{await archive.close();}
+ const zip=require('../src/archive/nm-zip.cjs'),archive=await zip.openArchive(target);try{const names=archive.entries.map(e=>e.name);assert.ok(names.includes('img/pics/p.png')||names.some(n=>/^img\/.*\.png$/.test(n)),names.join());assert.ok(!names.some(n=>n.includes('other.md')));}finally{await archive.close();}
  const after=JSON.parse(await snapshot()),was=JSON.parse(before);assert.equal(after[1],was[1]);assert.deepEqual(after[0].filter(n=>!/^Plain\.nm$|^\.work/.test(n)),was[0]);
 });
 test('moving or duplicating a Markdown file moves its bytes and its <name>.assets folder, nothing else is written',async t=>{
  const root=await folder(t),from=path.join(root,'A.md'),companion=path.join(root,'A.assets');await fs.mkdir(companion);await fs.writeFile(path.join(companion,'p.png'),PNG);
  const text='\ufeff# A\r\n\r\n![p](A.assets/p.png)  \r\n';await fs.writeFile(from,text);
- const actions=require('../src/file-actions.cjs')(path.join(root,'history'),file=>fs.unlink(file));
+ const actions=require('../src/main/file-actions.cjs')(path.join(root,'history'),file=>fs.unlink(file));
  await actions.duplicate(from,path.join(root,'B.md'));
  assert.equal(await fs.readFile(path.join(root,'B.md'),'utf8'),text.replace('A.assets/','B.assets/'));assert.deepEqual(await fs.readFile(path.join(root,'B.assets','p.png')),PNG);assert.equal(await fs.readFile(from,'utf8'),text);
  await actions.rename(path.join(root,'B.md'),path.join(root,'C.md'));

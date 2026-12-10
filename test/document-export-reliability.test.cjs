@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),UTIF=require('utif'),{inflateSync}=require('node:zlib');
-const word=require('../src/documents.cjs'),zip=require('../src/zip.cjs'),renderer=require('../src/document-renderer.cjs'),{tiffToPng}=require('../src/tiff-images.cjs'),{imageSize}=require('image-size');
+const word=require('../src/main/documents.cjs'),zip=require('../src/archive/zip.cjs'),renderer=require('../src/document/document-renderer.cjs'),{tiffToPng}=require('../src/shared/tiff-images.cjs'),{imageSize}=require('image-size');
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a14sAAAAASUVORK5CYII=','base64');
 test('TIFF normalization emits oriented PNG pixels and rejects excessive dimensions before decoding',()=>{
  const tiff=Buffer.from(UTIF.encodeImage(Uint8Array.from([255,0,0,255,0,255,0,255]).buffer,2,1,{t274:[6]})),png=tiffToPng(tiff),size=imageSize(png);assert.equal(size.width,1);assert.equal(size.height,2);const chunks=[];for(let at=8;at<png.length;){const length=png.readUInt32BE(at);if(png.toString('ascii',at+4,at+8)==='IDAT')chunks.push(png.subarray(at+8,at+8+length));at+=length+12;}assert.deepEqual([...inflateSync(Buffer.concat(chunks))],[0,255,0,0,255,0,0,255,0,255]);assert.throws(()=>tiffToPng(Buffer.from(UTIF.encode([{t256:[100000],t257:[100000]}]))),/40 million/);

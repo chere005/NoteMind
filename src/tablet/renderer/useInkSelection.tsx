@@ -1,8 +1,8 @@
 import {useLayoutEffect,useMemo,useRef,useState} from 'react'
 import type {Point,Rect,Size} from '@notemind/core'
 import type {TabletPage} from './tabletPage'
-import {InkSelection} from '../../ink-selection.cjs'
-import {selectionMode,selectionRectangle} from '../../ink-selection-input.cjs'
+import {InkSelection} from '../../ink/ink-selection.cjs'
+import {selectionMode,selectionRectangle} from '../../ink/ink-selection-input.cjs'
 
 type Sample={point:Point;px:Point}
 type Drag={id:number;page:TabletPage;start:Sample;last:Sample;mode:string;moved:boolean;move:boolean;origin:Rect|null;area:Rect|null}

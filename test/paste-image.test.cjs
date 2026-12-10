@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const paste=require('../src/paste-image.js');
+const paste=require('../src/renderer/paste-image.js');
 const blob=(type,size)=>({type,size});
 function environment({width=4000,height=2000,alpha=false,encoded={}}={}){
  const calls={surface:null,encode:[],closed:0,released:0};

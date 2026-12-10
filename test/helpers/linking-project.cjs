@@ -3,7 +3,7 @@
 const path = require('node:path');
 
 module.exports = async function linkingProject(service, file) {
-  const workspaces = require('../../src/workspaces.cjs');
+  const workspaces = require('../../src/main/workspaces.cjs');
   file = path.resolve(file.toLowerCase().endsWith('.nmpr') ? file : file + '.nmpr');
   const project = {id: workspaces.idFor(file), name: path.basename(file, '.nmpr'), folders: [], files: [], excluded: [], file};
   await workspaces.save(file, project, {expectedRevision: null});

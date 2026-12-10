@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-function fixture(){const caches=[];class ObservedWeakMap extends WeakMap{constructor(){super();this.sets=0;caches.push(this)}set(...args){this.sets++;return super.set(...args)}}const module={exports:{}};vm.runInNewContext(fs.readFileSync(require.resolve('../src/stroke-bounds.js'),'utf8'),{module,WeakMap:ObservedWeakMap,setTimeout});return{bounds:module.exports,caches};}
+function fixture(){const caches=[];class ObservedWeakMap extends WeakMap{constructor(){super();this.sets=0;caches.push(this)}set(...args){this.sets++;return super.set(...args)}}const module={exports:{}};vm.runInNewContext(fs.readFileSync(require.resolve('../src/ink/stroke-bounds.js'),'utf8'),{module,WeakMap:ObservedWeakMap,setTimeout});return{bounds:module.exports,caches};}
 const plain=value=>JSON.parse(JSON.stringify(value));
 test('dot and empty bounds preserve numeric and signed-zero values without retained per-stroke cache entries',async()=>{
  const {bounds,caches}=fixture();

@@ -2,9 +2,9 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const graphics = require('../src/graphics-pane.js');
-const {clipboardHTML, readClipboardInk, inkPlacement, copyInk, pasteInk} = require('../src/drawing-clipboard.cjs');
-const {drawingClipboard} = require('../src/drawing-clipboard-native.cjs');
+const graphics = require('../src/shared/graphics-pane.js');
+const {clipboardHTML, readClipboardInk, inkPlacement, copyInk, pasteInk} = require('../src/ink/drawing-clipboard.cjs');
+const {drawingClipboard} = require('../src/main/drawing-clipboard-native.cjs');
 const {load} = require('./helpers/tablet-surface.cjs');
 const {TabletPage} = load('src/tablet/renderer/tabletPage.ts', {setImmediate, setTimeout, MessageChannel, performance});
 
@@ -93,7 +93,7 @@ test('native clipboard writes image and editable ink atomically, preferring ink 
 });
 
 test('close prompts follow the Wacom close button and fall back when the pen window has closed', async () => {
-	const line = fs.readFileSync(require.resolve('../src/main.cjs'), 'utf8').split('\n')
+	const line = fs.readFileSync(require.resolve('../src/main/main.cjs'), 'utf8').split('\n')
 		.find(line => line.startsWith("ipcMain.handle('close-sheet-choice'"));
 	let handler, parent, available = true;
 	const owner = {}, padWindow = {}, pad = {isDestroyed:() => !available}, sender = {};

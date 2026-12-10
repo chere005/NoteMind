@@ -1,4 +1,4 @@
-const test=require('node:test'),assert=require('node:assert/strict'),{toMarkdown,render}=require('../src/document-renderer.cjs');
+const test=require('node:test'),assert=require('node:assert/strict'),{toMarkdown,render}=require('../src/document/document-renderer.cjs');
 
 // Return in a heading adds a line inside it; the saved Markdown must keep it one heading.
 test('a line break inside a heading stays in that heading',()=>{
@@ -13,7 +13,7 @@ test('a line break in a quote stays in the quote',()=>{
  assert.equal(toMarkdown('<blockquote>one<br>two</blockquote><p>body</p>'),'> one  \n> two\n\nbody');
 });
 test('a heading line break reads as a space in the automatic title',()=>{
- const {automaticTitleInfo}=require('../src/notes-title.js'),{titleOf}=require('../src/notes-store.cjs');
+ const {automaticTitleInfo}=require('../src/renderer/notes-title.js'),{titleOf}=require('../src/main/notes-store.cjs');
  assert.equal(automaticTitleInfo('## one<br>two\n\nbody').title,'one two');assert.equal(titleOf('## one<br/>two'),'one two');
  assert.equal(automaticTitleInfo('a \\<br> b').title,'a <br> b');
 });

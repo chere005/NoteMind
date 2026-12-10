@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),recents=require('../src/recents.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),recents=require('../src/main/recents.cjs');
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-recents-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return {root,file:path.join(root,'recent.json')};}
 test('independent recent-file instances preserve concurrent updates and leave no shared temporary files',async t=>{
  const {root,file}=await fixture(t),first=recents(file),second=recents(file),seen=[];first.onChange(value=>seen.push(value));

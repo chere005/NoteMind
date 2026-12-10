@@ -6,7 +6,7 @@ const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
-const {createFileRevisionCache}=require('../src/file-revision-cache.cjs');
+const {createFileRevisionCache}=require('../src/main/file-revision-cache.cjs');
 
 async function fixture(t){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-file-revision-'));
@@ -17,7 +17,7 @@ async function fixture(t){
 test('a cached open revision checks an unchanged file with a stat only',async t=>{
  const f=await fixture(t),bytes=Buffer.from('current note');await fs.writeFile(f.file,bytes);
  let reads=0;const cache=createFileRevisionCache({revision:async()=>{reads++;throw Error('unexpected hash');}});
- const stamp=require('../src/file-stamp.cjs').readFileStamp;
+ const stamp=require('../src/main/file-stamp.cjs').readFileStamp;
  cache.remember(f.file,createHash('sha256').update(bytes).digest('hex'),await stamp(f.file));
  const current=await cache.current(f.file,createHash('sha256').update(bytes).digest('hex'));
  assert.equal(current.changed,false);assert.equal(reads,0);
@@ -25,7 +25,7 @@ test('a cached open revision checks an unchanged file with a stat only',async t=
 
 test('a changed file is hashed, while a metadata-only touch refreshes the stamp without prompting',async t=>{
  const f=await fixture(t),first=Buffer.from('first'),second=Buffer.from('second');await fs.writeFile(f.file,first);
- const cache=createFileRevisionCache(),stamp=require('../src/file-stamp.cjs').readFileStamp;
+ const cache=createFileRevisionCache(),stamp=require('../src/main/file-stamp.cjs').readFileStamp;
  cache.remember(f.file,createHash('sha256').update(first).digest('hex'),await stamp(f.file));
  await fs.writeFile(f.file,second);
  const changed=await cache.current(f.file,createHash('sha256').update(first).digest('hex'));
@@ -43,8 +43,8 @@ test('a removed file is reported as changed without a read',async t=>{
 
 test('the stable revision carries the same stat stamp that was hashed',async t=>{
  const f=await fixture(t),bytes=Buffer.from('same generation');await fs.writeFile(f.file,bytes);
- const {sourceFileRevision}=require('../src/source-file-revision.cjs');
+ const {sourceFileRevision}=require('../src/main/source-file-revision.cjs');
  const result=await sourceFileRevision(f.file,{includeStat:true});
  assert.equal(result.sha256,createHash('sha256').update(bytes).digest('hex'));
- assert.deepEqual(result.stamp,await require('../src/file-stamp.cjs').readFileStamp(f.file));
+ assert.deepEqual(result.stamp,await require('../src/main/file-stamp.cjs').readFileStamp(f.file));
 });

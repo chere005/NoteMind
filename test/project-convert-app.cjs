@@ -1,9 +1,9 @@
 const {app, dialog} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const nmproject = require('../src/nm-project.cjs');
-const workspaces = require('../src/workspaces.cjs');
-const format = require('../src/notepad-format.cjs');
+const nmproject = require('../src/archive/nm-project.cjs');
+const workspaces = require('../src/main/workspaces.cjs');
+const format = require('../src/archive/notepad-format.cjs');
 
 // A linking (JSON) project is converted by its first save inside the app (docs/NM-FORMAT-v2.md section 8.2, Migration), and a .nm dropped
 // on the sidebar of a container project is imported into it.
@@ -93,6 +93,6 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
       app.exit(report.ok ? 0 : 1);
     });
   });
-  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
   setTimeout(() => app.exit(1), 50000).unref();
 })();

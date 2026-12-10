@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),{Worker}=require('node:worker_threads'),{randomUUID}=require('node:crypto'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const {ArchiveCodec}=require('../src/archive-codec.cjs'),format=require('../src/notepad-format.cjs');
+const {ArchiveCodec}=require('../src/archive/archive-codec.cjs'),format=require('../src/archive/notepad-format.cjs');
 const owner=randomUUID(),other=randomUUID();
 test('raw asset release waits for existing archive work without raising the queue limit', async t => {
  const {codec,packets}=fixture(t,{maxPending:1});

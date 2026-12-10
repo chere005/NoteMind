@@ -1,5 +1,5 @@
 const {app,dialog,shell,Menu,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
-const format=require('../src/notepad-format.cjs');
+const format=require('../src/archive/notepad-format.cjs');
 const tagsOnly=process.argv.includes('--tags-only'),reportName=tagsOnly?'sidebar-tags':'sidebar-actions';
 const root=path.resolve('test-results',reportName+'-'+Date.now()),folder=path.join(root,'Notepads'),linked=path.join(root,'Linked.nm'),extra=path.join(root,'Extra.nm'),plain=path.join(root,'Plain.txt'),destination=path.join(root,'Moved');
 const inside=path.join(folder,'Inside project notes from the planning meeting and follow-up.nm'),longTag='Project background and preparation for the follow-up';
@@ -174,4 +174,4 @@ app.on('browser-window-created',(_,w)=>w.webContents.once('did-finish-load',asyn
  catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({status:$('status').textContent,alerts:window.sidebarTestAlerts,menus:[...document.querySelectorAll('.float-menu')].map(menu=>menu.innerText),dialogs:[...document.querySelectorAll('dialog[open]')].map(dialog=>dialog.innerText),rows:$('sidebarTree').innerText})).catch(()=>null);fs.writeFileSync(path.join(root,'failed.png'),(await w.webContents.capturePage()).toPNG());}
  fs.writeFileSync(path.resolve('test-results',reportName+'.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 }));
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),90000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));setTimeout(()=>app.exit(1),90000).unref();

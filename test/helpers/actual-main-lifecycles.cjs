@@ -1,4 +1,4 @@
-const {createIndexer}=require('../../src/index-images.cjs');
+const {createIndexer}=require('../../src/ocr/index-images.cjs');
 function featureOutputPrefix(source){
  const state=source.match(/outputWrites=new Set\(\);let outputClosed=[^\n]+/),write=source.match(/^ function outputWrite[^\n]+/m);
  if(!state||!write)throw Error('Feature output lifecycle source moved.');

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{EventEmitter}=require('node:events');
-const main=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8');
+const main=fs.readFileSync(require.resolve('../src/main/main.cjs'),'utf8');
 const start=main.indexOf('let quitHeard'),end=main.indexOf('\n}\n',main.indexOf('function requestWorkspaceQuit'))+3;
 assert.ok(start>0&&end>start);
 function harness(){

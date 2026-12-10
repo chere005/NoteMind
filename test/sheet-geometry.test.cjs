@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const {SheetPackStore}=require('../src/sheet-pack-store.cjs'),{SheetOrderIndex,strokeBytes}=require('../src/sheet-order-index.cjs'),{StrokeBinaryBuilder,GeometryReader,publishStrokes}=require('../src/sheet-geometry.cjs'),graphics=require('../src/graphics-pane.js');
+const {SheetPackStore}=require('../src/ink/sheet-pack-store.cjs'),{SheetOrderIndex,strokeBytes}=require('../src/ink/sheet-order-index.cjs'),{StrokeBinaryBuilder,GeometryReader,publishStrokes}=require('../src/ink/sheet-geometry.cjs'),graphics=require('../src/shared/graphics-pane.js');
 const stroke=x=>({colorHex:'#aBcDeF',width:2.125,points:[{x,y:-0},{x:.34567890123456789,y:.2}],pressures:[-0,.12345678901234568]});
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-sheet-geometry-')),packs=new SheetPackStore(root),index=new SheetOrderIndex(packs),reader=new GeometryReader(packs,{maxCacheBytes:1024});t.after(async()=>{reader.clear();await packs.dispose();await fs.rm(root,{recursive:true,force:true});});return {root,packs,index,reader};}
 test('chunked geometry and compact identity packets retain exact ink including negative zero',async t=>{

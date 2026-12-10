@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const source=fs.readFileSync(require.resolve('../src/notes-find.js'),'utf8'),body=source.slice(source.indexOf(' function scan(text){'),source.indexOf('\n const clearHighlights='));
+const source=fs.readFileSync(require.resolve('../src/renderer/notes-find.js'),'utf8'),body=source.slice(source.indexOf(' function scan(text){'),source.indexOf('\n const clearHighlights='));
 function current(text,query,options={},stats={}){class Maps extends Uint32Array{constructor(length){super(length);stats.bytes=(stats.bytes||0)+this.byteLength;stats.blocks=(stats.blocks||0)+1;}}return vm.runInNewContext(body+';scan(text)',{text,input:{value:query},options:{matchCase:false,wholeWord:false,...options},word:/[\p{L}\p{N}_]/u,Uint32Array:Maps});}
 function previous(text,query,{matchCase=false,wholeWord=false}={}){
  if(!query)return[];const needle=matchCase?query:query.toLocaleLowerCase(),hay=matchCase?text:text.toLocaleLowerCase(),starts=[],ends=[];let offset=0;

@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),native=require('node:fs'),os=require('node:os'),path=require('node:path'),{readLimited}=require('../src/read-limited.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),native=require('node:fs'),os=require('node:os'),path=require('node:path'),{readLimited}=require('../src/main/read-limited.cjs');
 const CHUNK=64*1024,transferable=typeof ArrayBuffer.prototype.transfer==='function',realOpen=fs.open,realAllocate=Buffer.allocUnsafeSlow;
 async function fixture(t,data=Buffer.alloc(CHUNK*2+7,23)){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-input-limit-')),file=path.join(root,'input');await fs.writeFile(file,data);t.after(()=>fs.rm(root,{recursive:true,force:true}));return{root,file,data};}
 function opened(t,{read,stat,close,afterOpen}={}){
@@ -47,13 +47,13 @@ test('a false-valued abort reason still retires the private buffer and keeps its
  const f=await fixture(t),controller=new AbortController(),records=opened(t,{read:async(_record,_entry,run)=>{const result=await run();controller.abort(0);return result;},close:async(_record,run)=>{await run();throw Error('Secondary close failure');}}),values=allocations(t);let rejected=false;await readLimited(f.file,f.data.length,'Too large',{signal:controller.signal}).then(()=>assert.fail('Canceled read published bytes'),reason=>{rejected=true;assert.equal(reason,0);});assert.equal(rejected,true);assert.equal(records[0].closed,1);retired(values);
 });
 test('text that is not UTF-8 is flagged, never committed or saved back; a byte order mark is kept',async()=>{
- const {decodeUtf8}=require('../src/read-limited.cjs'),fsx=require('node:fs'),osx=require('node:os'),pathx=require('node:path'),{createHash}=require('node:crypto');
+ const {decodeUtf8}=require('../src/main/read-limited.cjs'),fsx=require('node:fs'),osx=require('node:os'),pathx=require('node:path'),{createHash}=require('node:crypto');
  const latin=Buffer.from('caf\xe9 cr\xe8me\n','latin1'),bom=Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),Buffer.from('héllo\n')]);
  assert.equal(decodeUtf8(latin).exact,false);assert.match(decodeUtf8(latin).text,/�/);
  assert.deepEqual(decodeUtf8(bom),{text:'﻿héllo\n',exact:true});assert.ok(Buffer.from(decodeUtf8(bom).text).equals(bom),'a BOM survives the round trip');
- const dir=fsx.mkdtempSync(pathx.join(osx.tmpdir(),'utf8-')),{readCommitted}=require('../src/recovery-commit.cjs');
+ const dir=fsx.mkdtempSync(pathx.join(osx.tmpdir(),'utf8-')),{readCommitted}=require('../src/main/recovery-commit.cjs');
  for(const name of ['latin.txt','latin.md']){const file=pathx.join(dir,name);fsx.writeFileSync(file,latin);assert.equal(await readCommitted(file,createHash('sha256').update(latin).digest('hex')),null,name+' is not taken for a committed text');}
- const main=fsx.readFileSync(pathx.join(__dirname,'..','src','main.cjs'),'utf8');
+ const main=fsx.readFileSync(pathx.join(__dirname,'..','src','main', 'main.cjs'),'utf8');
  assert.match(main,/decodeUtf8\(previous\)\.exact\)throw Error\(/,'saving over a file that is not UTF-8 is refused');
  assert.match(main,/const decoded=require\('\.\/read-limited\.cjs'\)\.decodeUtf8\(bytes\)/,'opening decodes strictly');
 });

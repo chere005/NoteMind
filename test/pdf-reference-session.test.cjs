@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{ReferenceSession}=require('../src/pdf-reference-session.cjs'),{ResourceCache}=require('../src/pdf-reference-cache.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{ReferenceSession}=require('../src/pdf/pdf-reference-session.cjs'),{ResourceCache}=require('../src/pdf/pdf-reference-cache.cjs');
 const tick=()=>new Promise(setImmediate),deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{promise,resolve}};
 function fixture(options={}){
  const calls=[],disposed=[],cleaned=[],closed=[],source={id:'source'};

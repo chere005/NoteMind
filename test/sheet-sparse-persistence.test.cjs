@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
-const {SheetPersistence}=require('../src/sheet-persistence.cjs'),{SheetSaveQueue}=require('../src/sheet-save-queue.js');
+const {SheetPersistence}=require('../src/ink/sheet-persistence.cjs'),{SheetSaveQueue}=require('../src/ink/sheet-save-queue.js');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 test('actual store sparse erase, Undo, arbitrary reorder and restart preserve complete geometry and identity bytes',async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-sparse-persist-')),file=path.join(root,'sheets.json'),service=new SheetPersistence(file),queue=new SheetSaveQueue({saveSheetsDelta:delta=>service.saveDelta(delta)});service.scheduleMaintenance=()=>{};t.after(async()=>{queue.dispose();await service.dispose();await fs.rm(root,{recursive:true,force:true});});queue.seedCatalog(await service.listPages());

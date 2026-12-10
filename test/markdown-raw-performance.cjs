@@ -1,6 +1,6 @@
 // Actual scoped large-sidecar pipeline; no installed app or user documents are opened.
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{performance}=require('node:perf_hooks'),{randomUUID,createHash}=require('node:crypto'),v8=require('node:v8');
-const codec=require('../src/archive-codec.cjs'),markdown=require('../src/markdown-files.cjs'),graphics=require('../src/graphics-pane.js'),{NotesStore}=require('../src/notes-store.cjs');
+const codec=require('../src/archive/archive-codec.cjs'),markdown=require('../src/archive/markdown-files.cjs'),graphics=require('../src/shared/graphics-pane.js'),{NotesStore}=require('../src/main/notes-store.cjs');
 const output=path.resolve('test-results/performance-0.37/markdown-raw/result.json'),cap=1024*1024*1024,report={node:process.version,electron:process.versions.electron,heapSizeLimitBytes:v8.getHeapStatistics().heap_size_limit,rssGuardBytes:cap,phases:[],peakRssBytes:0};
 const {Worker}=require('node:worker_threads');codec.workerFactory=file=>{const worker=new Worker("require('node:worker_threads').parentPort.postMessage({probeHeapSizeLimitBytes:require('node:v8').getHeapStatistics().heap_size_limit});require(require('node:worker_threads').workerData);",{eval:true,workerData:file});worker.on('message',packet=>{if(packet.probeHeapSizeLimitBytes)(report.workerHeapSizeLimitBytes||=[]).push(packet.probeHeapSizeLimitBytes);});return worker;};
 let directory,phase='setup',last=performance.now(),gap=0,failed;
@@ -15,7 +15,7 @@ async function measure(name,run){phase=name;gap=0;last=performance.now();const a
  const owner=randomUUID(),lease=await codec.preflightRawAssets([],{owner}),store=new NotesStore(path.join(directory,'Library'));try{await lease.run(async()=>{
  const doc=await measure('scoped-open',()=>markdown.read(file,'![Ink](ink.png)'));if(doc.assets['ink.png.json']?.bytes!==sidecarBytes)throw Error('Large legal sidecar was skipped.');
  const draft=await measure('draft',()=>store.draft({...doc,dirty:true}));await measure('version',()=>store.version(draft));
- await measure('markdown-companions',async()=>{const saved=await markdown.prepare(draft,path.join(directory,'Saved.md'));const key=Object.keys(saved.assets).find(name=>name.endsWith('.json')),actual=await require('../src/source-file-revision.cjs').sourceFileRevision(path.join(directory,key));if(actual.sha256!==expected)throw Error('Saved sidecar changed.');return {assets:Object.keys(saved.assets).length,sha256:actual.sha256};});
+ await measure('markdown-companions',async()=>{const saved=await markdown.prepare(draft,path.join(directory,'Saved.md'));const key=Object.keys(saved.assets).find(name=>name.endsWith('.json')),actual=await require('../src/main/source-file-revision.cjs').sourceFileRevision(path.join(directory,key));if(actual.sha256!==expected)throw Error('Saved sidecar changed.');return {assets:Object.keys(saved.assets).length,sha256:actual.sha256};});
  await measure('recovery-probe',async()=>{const state=await store.recoveryState(draft.id);if(!state?.dirty||state.unknown)throw Error('Recovery metadata probe failed.');return state;});
  });}finally{await lease.release();await codec.releaseRawAssets(owner);}
  report.ok=true;

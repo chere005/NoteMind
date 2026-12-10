@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{create}=require('../src/pdf-reference-notes.js');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{create}=require('../src/pdf/pdf-reference-notes.js');
 const file=fs.readFileSync(require.resolve('../src/tablet/renderer/PDFReferenceWorkspace.tsx'),'utf8'),start=file.indexOf(' async function openSource(){'),end=file.indexOf('\n useLayoutEffect(()=>{if(!active)',start);assert.ok(start>=0&&end>start);
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{promise,resolve};};
 async function fixture(){

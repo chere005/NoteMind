@@ -1,8 +1,8 @@
 import {useEffect,useMemo,useRef,useSyncExternalStore} from 'react'
-import {OverviewModels} from '../../page-overview-model.cjs'
-import {OverviewCoordinator,loadOverviewPage} from '../../page-overview-coordinator.cjs'
-import {OverviewThumbnailClient} from '../../overview-thumbnail-client.cjs'
-import {create as normalizeBackground} from '../../overview-background.js'
+import {OverviewModels} from '../../ink/page-overview-model.cjs'
+import {OverviewCoordinator,loadOverviewPage} from '../../ink/page-overview-coordinator.cjs'
+import {OverviewThumbnailClient} from '../../ink/overview-thumbnail-client.cjs'
+import {create as normalizeBackground} from '../../ink/overview-background.js'
 
 const empty=Object.freeze([]),subscribeEmpty=()=>()=>{},readEmpty=()=>empty
 // The App owns this controller above PadHost; a portal move only changes leases.

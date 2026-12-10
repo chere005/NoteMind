@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomBytes,createHash}=require('node:crypto');
-const {NotesStore}=require('../src/notes-store.cjs'),codec=require('../src/archive-codec.cjs'),snapshots=require('../src/snapshot-store.cjs'),format=require('../src/notepad-format.cjs'),markdown=require('../src/markdown-files.cjs');
+const {NotesStore}=require('../src/main/notes-store.cjs'),codec=require('../src/archive/archive-codec.cjs'),snapshots=require('../src/main/snapshot-store.cjs'),format=require('../src/archive/notepad-format.cjs'),markdown=require('../src/archive/markdown-files.cjs');
 const hash=value=>createHash('sha256').update(value).digest('hex');
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-version-storage-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));const store=new NotesStore(root),doc=await store.register({text:'A',assets:{'assets/a.bin':randomBytes(32*1024).toString('base64')},meta:{tags:['test']}});return {root,store,doc};}
 test('version history stores unchanged assets once and reads both old archives and new snapshots',async t=>{

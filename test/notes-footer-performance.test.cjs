@@ -1,9 +1,9 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),domino=require('@mixmark-io/domino'),renderer=require('../src/document-renderer.cjs'),{scan,countHTML}=require('../src/notes-footer.js');
-const code=fs.readFileSync(require.resolve('../src/notes-footer.js'),'utf8'),count=text=>(text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)||[]).length;
-const view=html=>domino.createWindow('<main><article id="rich">'+html+'</article><textarea id="source"></textarea><footer><span id="modeLabel"></span></footer></main><div id="status">Ready</div>','file:///notemind/src/index.html');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),domino=require('@mixmark-io/domino'),renderer=require('../src/document/document-renderer.cjs'),{scan,countHTML}=require('../src/renderer/notes-footer.js');
+const code=fs.readFileSync(require.resolve('../src/renderer/notes-footer.js'),'utf8'),count=text=>(text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)||[]).length;
+const view=html=>domino.createWindow('<main><article id="rich">'+html+'</article><textarea id="source"></textarea><footer><span id="modeLabel"></span></footer></main><div id="status">Ready</div>','file:///notemind/src/renderer/index.html');
 function oracle(html){const d=view(html).document,root=d.getElementById('rich');for(const node of Array.from(root.querySelectorAll('.missing-image,[data-editor-control],.heading-folded')))node.parentNode?.removeChild(node);return count(root.textContent);}
 function fixture({html='',visual=true,text=''}={}){
- const dom=view(html),document=dom.document;Object.defineProperty(document,'baseURI',{value:'file:///notemind/src/index.html'});dom.Element.prototype.append=function(...nodes){for(const node of nodes)this.appendChild(node)};
+ const dom=view(html),document=dom.document;Object.defineProperty(document,'baseURI',{value:'file:///notemind/src/renderer/index.html'});dom.Element.prototype.append=function(...nodes){for(const node of nodes)this.appendChild(node)};
  const rich=document.getElementById('rich'),source=document.getElementById('source'),observers=[],listeners={},timers=new Map(),workers=[];source.value=text;let serial=0,intervals=0;
  class Worker{constructor(url){this.url=url;this.closed=false;workers.push(this)}postMessage(value){this.input=value}terminate(){this.closed=true}reply(value){this.onmessage?.({data:value})}}
  const c={document,rich,source,visual,activeTab:{id:'A'},currentText:()=>renderer.metadata.body(source.value),URL,Worker,setInterval(){intervals++},setTimeout(fn,delay=0){const id=++serial;timers.set(id,{fn,delay});return id},clearTimeout(id){timers.delete(id)},MutationObserver:class{constructor(fn){this.fn=fn;observers.push(this)}observe(target){this.target=target}},window:{addEventListener:(type,fn)=>listeners[type]=fn,notemind:{}},$:id=>document.getElementById(id)};
@@ -36,7 +36,7 @@ test('newer edits, mode/tab changes and unload cannot publish an old visual or w
 });
 test('real notes-core edit and view entry points schedule footer updates for programmatic source changes',()=>{
  const f=require('./helpers/notes-captured-text.cjs').fixture({visual:false});let updates=0;f.c.window.NoteMindFooter={update(){updates++}};f.input({trusted:false,before:false});assert.equal(updates,1);
- const core=fs.readFileSync(require.resolve('../src/notes-core.js'),'utf8'),line=core.split('\n').find(line=>line.startsWith(' function changedView()'));f.c.decorate=()=>{};f.c.importTargetDepth=0;vm.runInNewContext(line,f.c);f.c.changedView();assert.equal(updates,2);
+ const core=fs.readFileSync(require.resolve('../src/renderer/notes-core.js'),'utf8'),line=core.split('\n').find(line=>line.startsWith(' function changedView()'));f.c.decorate=()=>{};f.c.importTargetDepth=0;vm.runInNewContext(line,f.c);f.c.changedView();assert.equal(updates,2);
 });
 test('actual isolated JavaScript worker imports the shipped renderer, returns exact source count and exits after termination',async()=>{
  const {Worker}=require('node:worker_threads'),path=require('node:path'),{once}=require('node:events'),worker=new Worker(path.join(__dirname,'helpers/notes-footer-worker.cjs'),{workerData:{root:path.join(__dirname,'../src')}}),text=Array.from({length:2000},(_,i)=>'# Heading '+i+'\n\nText **bold** &amp; ![image](assets/image.png)\n').join('\n');

@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {createInputMonitoringCheck} = require('../src/input-monitoring-check.cjs');
+const {createInputMonitoringCheck} = require('../src/main/input-monitoring-check.cjs');
 
 const URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent';
 

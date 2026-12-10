@@ -49,4 +49,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({tabs:tabs.length,active:tabs.indexOf(activeTab),menu:document.querySelector('[role=menu]')?.innerText})).catch(()=>null);}
  fs.writeFileSync('test-results/tabs-recents.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
-});});require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();
+});});require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();

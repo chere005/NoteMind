@@ -1,8 +1,8 @@
 const {decodeAny}=require('./nm-test-helpers.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const {NotesStore,digest}=require('../src/notes-store.cjs'),format=require('../src/notepad-format.cjs');
+const {NotesStore,digest}=require('../src/main/notes-store.cjs'),format=require('../src/archive/notepad-format.cjs');
 const vm=require('node:vm'),raw=require('node:fs'),{createRequire}=require('node:module');
-const mainFile=require.resolve('../src/main.cjs'),mainSource=raw.readFileSync(mainFile,'utf8'),relative=createRequire(mainFile);
+const mainFile=require.resolve('../src/main/main.cjs'),mainSource=raw.readFileSync(mainFile,'utf8'),relative=createRequire(mainFile);
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-commit-intent-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return {root,file:path.join(root,'note.nm'),store:new NotesStore(path.join(root,'library'))};}
 test('a committed-file receipt survives clean-draft failure and restart without replacing dirty recovery content',async t=>{
  const {root,file,store}=await fixture(t),doc=await store.draft({path:file,text:'Unsaved writing',assets:{},dirty:true,revision:'old-revision'}),stateFile=path.join(store.recoveryRoot,doc.id+'.json'),before=JSON.parse(await fs.readFile(stateFile)),bytes=format.encode(doc),revision=digest(bytes);
@@ -28,8 +28,8 @@ test('reopening after a committed save and failed clean recovery adopts only the
  const committed=await fs.readFile(file);assert.equal((await decodeAny(committed)).text,'Committed latest writing');
  context.notesStore=new NotesStore(path.join(root,'library'));
  vm.runInNewContext(mainSource.slice(mainSource.indexOf('async function checkExternalFile('),mainSource.indexOf("ipcMain.handle('open',")),context);
- const reopened=await context.openPath(file);assert.equal(reopened.text,'Committed latest writing');assert.equal(reopened.revision,(await require('../src/nm-revision.cjs').fileRevision(file)).sha256,'a .nm revision is its stamp');const recovered=await context.notesStore.loadDraft(doc.id);assert.equal(recovered.text,'Committed latest writing');assert.equal(recovered.dirty,false);assert.equal(recovered.pendingCommit,undefined);await context.notesStore.session({tabs:[{id:doc.id,path:file}],active:doc.id});assert.equal((await context.notesStore.recover()).tabs[0].text,'Committed latest writing');
- const next=await context.saveDocument({...reopened,text:'Next edit after restart'},false,false);assert.equal(next.revision,(await require('../src/nm-revision.cjs').fileRevision(file)).sha256);assert.equal(next.recoverySaved,true);
+ const reopened=await context.openPath(file);assert.equal(reopened.text,'Committed latest writing');assert.equal(reopened.revision,(await require('../src/archive/nm-revision.cjs').fileRevision(file)).sha256,'a .nm revision is its stamp');const recovered=await context.notesStore.loadDraft(doc.id);assert.equal(recovered.text,'Committed latest writing');assert.equal(recovered.dirty,false);assert.equal(recovered.pendingCommit,undefined);await context.notesStore.session({tabs:[{id:doc.id,path:file}],active:doc.id});assert.equal((await context.notesStore.recover()).tabs[0].text,'Committed latest writing');
+ const next=await context.saveDocument({...reopened,text:'Next edit after restart'},false,false);assert.equal(next.revision,(await require('../src/archive/nm-revision.cjs').fileRevision(file)).sha256);assert.equal(next.recoverySaved,true);
  const dirty=await context.notesStore.draft({...next,dirty:true});await context.notesStore.recordCommitIntent(dirty,file,next.revision);
  const external=format.encode({...next,text:'External writing'});await fs.writeFile(file,external);
  const conflicted=await context.openPath(file);assert.equal(conflicted.revision,next.revision);assert.notEqual(conflicted.revision,digest(external));

@@ -1,5 +1,5 @@
 import {CameraHeader} from './CameraHeader';
-import {watchCameraDevices} from '../../camera-device-watch.cjs';
+import {watchCameraDevices} from '../../camera/camera-device-watch.cjs';
 import {PaneChrome} from './PaneChrome';
 import {elementPoint,elementSize} from './padCoordinates';
 import {headerFit} from './cameraHeaderFit';
@@ -9,10 +9,10 @@ import React, {useCallback, useEffect, useLayoutEffect, useRef, useState,useSync
 import {createPortal} from 'react-dom';
 
 import {validCameraPages} from './validateStorage';
-import {CameraSession} from '../../camera-session.js';
-import {ENTRY_BYTES} from '../../archive-limits.cjs';
-import {projectInkSnapshot,hasPendingInkMutations,subscribeInkMutations,flushInkMutations} from '../../ink-mutations.js';
-import {afterCameraCapture,outsideCameraSelection} from '../../camera-editing.js';
+import {CameraSession} from '../../camera/camera-session.js';
+import {ENTRY_BYTES} from '../../archive/archive-limits.cjs';
+import {projectInkSnapshot,hasPendingInkMutations,subscribeInkMutations,flushInkMutations} from '../../ink/ink-mutations.js';
+import {afterCameraCapture,outsideCameraSelection} from '../../camera/camera-editing.js';
 
 import {CameraInk} from './CameraInk';
 import {CameraProcessing,pngBlobDataURL} from './cameraProcessing';

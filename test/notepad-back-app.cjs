@@ -1,7 +1,7 @@
 const {app, dialog, nativeTheme} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const format = require('../src/notepad-format.cjs');
+const format = require('../src/archive/notepad-format.cjs');
 
 const root = path.resolve('test-results', 'notepad-back-' + Date.now());
 const data = path.join(root, 'data');
@@ -271,6 +271,6 @@ app.once('browser-window-created', (_, win) => {
   });
 });
 
-require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
 app.emit('open-file', {preventDefault() {}}, archives.A.file);
 setTimeout(() => app.exit(1), 52000).unref();

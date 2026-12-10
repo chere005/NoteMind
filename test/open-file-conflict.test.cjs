@@ -8,8 +8,8 @@ const path=require('node:path');
 const vm=require('node:vm');
 const {createHash}=require('node:crypto');
 const {createRequire}=require('node:module');
-const {keyPath}=require('../src/path-key.cjs');
-const mainPath=require.resolve('../src/main.cjs');
+const {keyPath}=require('../src/main/path-key.cjs');
+const mainPath=require.resolve('../src/main/main.cjs');
 const mainSource=require('node:fs').readFileSync(mainPath,'utf8');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 
@@ -38,7 +38,7 @@ async function fixture(t,response){
 }
 
 test('reopening a recovered file asks before keeping an older draft',async t=>{
- const f=await fixture(t,1);require('../src/file-revision-cache.cjs').shared.clear();
+ const f=await fixture(t,1);require('../src/main/file-revision-cache.cjs').shared.clear();
  const opened=await f.open(f.file);
  assert.equal(keyPath(f.events.find(event=>event.kind==='list').storedPath),keyPath(f.file));
  assert.equal(keyPath(f.events.find(event=>event.kind==='list').requestedPath),keyPath(f.file));
@@ -51,7 +51,7 @@ test('reopening a recovered file asks before keeping an older draft',async t=>{
 });
 
 test('choosing reload snapshots the recovery draft and adopts the current file',async t=>{
- const f=await fixture(t,0);require('../src/file-revision-cache.cjs').shared.clear();
+ const f=await fixture(t,0);require('../src/main/file-revision-cache.cjs').shared.clear();
  const opened=await f.open(f.file);
  assert.deepEqual(f.events.map(event=>event.kind),['list','load','prompt','version','draft']);
  assert.equal(opened.text,'new shared version');

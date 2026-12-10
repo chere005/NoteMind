@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{randomUUID}=require('node:crypto'),{ArchiveCodec}=require('../src/archive-codec.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),{randomUUID}=require('node:crypto'),{ArchiveCodec}=require('../src/archive/archive-codec.cjs');
 const tick=()=>new Promise(setImmediate);
 async function fixture({termination='resolve',failure='error',dispose=false}={}){
  const workers=[];class FakeWorker extends EventEmitter{constructor(){super();this.threadId=1;this.messages=[];this.terminations=0;workers.push(this)}postMessage(packet){this.messages.push(packet);if(packet.inspectionCleanup&&failure==='post')throw Error('cleanup post failed')}ref(){}unref(){}terminate(){this.terminations++;if(workers.indexOf(this)>0)queueMicrotask(()=>this.exit());return termination==='reject'?Promise.reject(Error('terminate rejected')):Promise.resolve(0)}exit(){this.threadId=-1;this.emit('exit',1)}}

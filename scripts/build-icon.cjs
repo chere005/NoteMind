@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
     })()`);
     const source = nativeImage.createFromDataURL(png);
     if (source.isEmpty()) throw Error('The NoteMind logo could not be loaded.');
-    fs.writeFileSync(path.join(root, 'src/icon.png'), source.toPNG());
+    fs.writeFileSync(path.join(root, 'src/assets/icon.png'), source.toPNG());
     const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
     const images = sizes.map(size => source.resize({ width: size, height: size, quality: 'best' }).toPNG());
     const header = Buffer.alloc(6 + 16 * sizes.length);
@@ -32,7 +32,7 @@ app.whenReady().then(async () => {
       header.writeUInt32LE(images[i].length, at + 8); header.writeUInt32LE(offset, at + 12);
       offset += images[i].length;
     });
-    fs.writeFileSync(path.join(root, 'src/icon.ico'), Buffer.concat([header, ...images]));
+    fs.writeFileSync(path.join(root, 'src/assets/icon.ico'), Buffer.concat([header, ...images]));
   } finally {
     window.destroy();
   }

@@ -1,6 +1,6 @@
-import {collectCameraScans} from '../../camera-scan-pages.js'
+import {collectCameraScans} from '../../camera/camera-scan-pages.js'
 import {CameraProcessing,pngBlobDataURL} from './cameraProcessing'
-import {scanImageBlob} from '../../scan-image-blob.js'
+import {scanImageBlob} from '../../camera/scan-image-blob.js'
 
 // Kept scans read and render one compact page at a time without hydrating
 // every saved page's editable points in the UI.

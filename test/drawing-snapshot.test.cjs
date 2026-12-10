@@ -9,7 +9,7 @@ test('a delayed drawing export keeps its original backdrop, ink, selection, pape
 });
 
 test('inserted SVG contains the chosen paper colour and marks below the backdrop and ink',()=>{
- const graphics=require('../src/graphics-pane.js'),stroke={colorHex:'#123456',width:3,points:[{x:.2,y:.3}]},backdrop='data:image/png;base64,aGVsbG8=';
+ const graphics=require('../src/shared/graphics-pane.js'),stroke={colorHex:'#123456',width:3,points:[{x:.2,y:.3}]},backdrop='data:image/png;base64,aGVsbG8=';
  for(const [kind,mark]of [['dots','<circle'],['lines','height="1"'],['grid','height="1"'],['isometric','<circle'],['cornell','height="2"'],['blank',null]]){
   const paper={kind,spacing:'medium',colour:'cream'},sheet={name:'Brought in page',aspect:2,strokes:[stroke],backdrop,paper},snapshot=snapshotDrawing(sheet),svg=svgDrawing(snapshot);
   assert.match(svg,/viewBox="0 0 1000 500"/);assert.match(svg,/<rect x="0" y="0" width="1000" height="500" fill="#f7f0dc"\/>/);
@@ -35,10 +35,10 @@ test('small vector previews use the live mean pressure and retain exact point co
 });
 
 test('Writing omits paper from its image and keeps the active sheet paper in the editable payload',()=>{
- const source=require('node:fs').readFileSync('src/tablet-entry.tsx','utf8'),implementation=source.slice(source.indexOf(' const drawingSvg='),source.indexOf(' const selectionRaster=')),events=[];
+ const source=require('node:fs').readFileSync('src/renderer/tablet-entry.tsx','utf8'),implementation=source.slice(source.indexOf(' const drawingSvg='),source.indexOf(' const selectionRaster=')),events=[];
  assert.ok(implementation.includes('const insert='),'the production insertion path is available');
  const stroke={colorHex:'#000000',width:2,points:[{x:.2,y:.3}]},first={aspect:2,strokes:[stroke],backdrop:'data:image/png;base64,aGVsbG8='},other={aspect:1,strokes:[stroke],backdrop:null};
- const context={surface:{current:null},page:{current:first},sheets:[{name:'Cream lines',page:first,paper:{kind:'lines',spacing:'large',colour:'cream'}},{name:'Dark dots',page:other,paper:{kind:'dots',spacing:'small',colour:'dark'}}],box:null,paper:()=>({kind:'blank',spacing:'medium',colour:'white'}),snapshotDrawing,drawingDisplayWidth,writingRegion,svgDrawing,denseDrawing,pngDrawingSvg,canvasPng,graphics:require('../src/graphics-pane.js'),btoa:value=>Buffer.from(value,'binary').toString('base64'),window:{dispatchEvent:event=>events.push(event)},CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail}}};
+ const context={surface:{current:null},page:{current:first},sheets:[{name:'Cream lines',page:first,paper:{kind:'lines',spacing:'large',colour:'cream'}},{name:'Dark dots',page:other,paper:{kind:'dots',spacing:'small',colour:'dark'}}],box:null,paper:()=>({kind:'blank',spacing:'medium',colour:'white'}),snapshotDrawing,drawingDisplayWidth,writingRegion,svgDrawing,denseDrawing,pngDrawingSvg,canvasPng,graphics:require('../src/shared/graphics-pane.js'),btoa:value=>Buffer.from(value,'binary').toString('base64'),window:{dispatchEvent:event=>events.push(event)},CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail}}};
  context.active=0;context.liveSheets={current:context.sheets};context.flushInkMutations=()=>null;context.projectInkSnapshot=(_owner,strokes)=>strokes;context.setSaveError=message=>{throw Error(message)};
  vm.runInNewContext(implementation+';globalThis.insertDrawing=insert;globalThis.savedDrawing=drawingSvg;',context);context.insertDrawing();
  assert.equal(events.length,1);assert.equal(events[0].type,'tablet-insert');assert.equal(events[0].detail.inkOnly,true);assert.equal(events[0].detail.displayWidth,640);

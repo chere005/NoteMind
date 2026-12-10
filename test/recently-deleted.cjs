@@ -1,7 +1,7 @@
 // Hidden app check for saved Notepad duplication and Recently Deleted actions.
 const {app,nativeTheme,shell}=require('electron');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const format=require('../src/notepad-format.cjs'),{decodeAny}=require('./nm-test-helpers.cjs');
+const format=require('../src/archive/notepad-format.cjs'),{decodeAny}=require('./nm-test-helpers.cjs');
 
 const results=path.resolve('test-results');
 fs.mkdirSync(results,{recursive:true});
@@ -239,5 +239,5 @@ app.on('browser-window-created',(_,win)=>{
  });
 });
 
-require(path.resolve(process.env.NOTEMIND_TEST_APP||'src','main.cjs'));
+require(path.resolve(process.env.NOTEMIND_TEST_APP||'src','main', 'main.cjs'));
 setTimeout(()=>app.exit(1),50000).unref();

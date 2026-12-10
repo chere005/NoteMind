@@ -1,5 +1,5 @@
 const {test,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
-const codec=require('../src/archive-codec.cjs'),{NotesStore}=require('../src/notes-store.cjs');
+const codec=require('../src/archive/archive-codec.cjs'),{NotesStore}=require('../src/main/notes-store.cjs');
 after(()=>codec.dispose());
 test('legacy fallback recovery archives retire acquired encoded output on success and failure while durable bytes stay exact',async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-owned-recovery-')),store=new NotesStore(path.join(root,'Notes'),path.join(root,'Recovery')),encode=codec.encode.bind(codec),encodeFile=codec.encodeFile,rename=fs.rename,encoded=[];

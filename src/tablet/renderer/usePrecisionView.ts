@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
 import type {Point,Rect,Size} from '@notemind/core'
 import type {TabletPage} from './tabletPage'
-import {DRAWING_WIDTH,DRAWING_ZOOM,PrecisionView,viewport,fit,lockScale,zoomAt,pan} from '../../precision-view.cjs'
+import {DRAWING_WIDTH,DRAWING_ZOOM,PrecisionView,viewport,fit,lockScale,zoomAt,pan} from '../../ink/precision-view.cjs'
 import {elementPoint} from './padCoordinates'
 
 // A portal remount retains only view scalars, keyed weakly by its owning page.

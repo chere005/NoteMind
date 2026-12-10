@@ -1,5 +1,5 @@
 const fs=require('node:fs/promises'),raw=require('node:fs'),os=require('node:os'),path=require('node:path'),{performance}=require('node:perf_hooks'),{createHash}=require('node:crypto'),assert=require('node:assert/strict');
-const {SheetPersistence}=require('../src/sheet-persistence.cjs');
+const {SheetPersistence}=require('../src/ink/sheet-persistence.cjs');
 const count=Number(process.argv[2])||100000,report={node:process.version,electron:process.versions.electron,strokes:count,points:count*20,stages:[]};
 const hash=async file=>{const value=createHash('sha256');for await(const bytes of raw.createReadStream(file))value.update(bytes);return value.digest('hex');};
 async function measure(name,run){let last=performance.now(),gap=0;const timer=setInterval(()=>{const now=performance.now();gap=Math.max(gap,now-last);last=now;},5),start=performance.now(),cpu=process.cpuUsage();try{return await run();}finally{const elapsed=performance.now()-start;await new Promise(resolve=>setTimeout(resolve,10));clearInterval(timer);const used=process.cpuUsage(cpu);report.stages.push({name,ms:elapsed,maxTimerGapMs:gap,cpuMs:(used.user+used.system)/1000,memory:process.memoryUsage()});console.log(name+': '+Math.round(report.stages.at(-1).ms)+' ms');}}

@@ -86,7 +86,7 @@ window.NoteMindNotes={api:{releaseAttachmentPreview:async token=>fixtureReleased
 document.getElementById('paneToggle').onclick=()=>{document.getElementById('pane').hidden=!document.getElementById('pane').hidden};
 `;
 async function setup(){
- const entry=path.join(root,'src/tablet-entry.tsx');
+ const entry=path.join(root,'src/renderer/tablet-entry.tsx');
  await esbuild.build({entryPoints:[entry],bundle:true,platform:'browser',format:'iife',outfile:path.join(directory,'bundle.js'),
   alias:{'@notemind/core':path.join(root,'src/tablet/core.js')},jsx:'automatic',plugins:[{name:'observe-production-owners',setup(build){
    build.onLoad({filter:/\/tablet-entry\.tsx$/},async args=>{

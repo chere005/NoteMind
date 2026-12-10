@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),zlib=require('node:zlib'),{execFileSync}=require('node:child_process');
-const zip=require('../src/nm-zip.cjs'),working=require('../src/nm-working.cjs'),pack=require('../src/nm-pack.cjs'),db=require('../src/strokes-db.cjs');
+const zip=require('../src/archive/nm-zip.cjs'),working=require('../src/archive/nm-working.cjs'),pack=require('../src/archive/nm-pack.cjs'),db=require('../src/archive/strokes-db.cjs');
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-pack-'));
 const INK='7c1f0b52-6e0a-4d6c-9a8e-2f4f8f1d3b10';
 function write(folder,name,data){const file=path.join(folder,...name.split('/'));fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data);}

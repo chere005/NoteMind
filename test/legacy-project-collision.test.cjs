@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const workspaces=require('../src/workspaces.cjs'),projectfile=require('../src/projectfile.cjs');
+const workspaces=require('../src/main/workspaces.cjs'),projectfile=require('../src/main/projectfile.cjs');
 async function fixture(t){const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-legacy-project-collision-')));t.after(()=>fs.rm(root,{recursive:true,force:true}));const file=path.join(root,'Project.wm'),legacy={id:'legacy-project',name:'Project',folders:[path.join(root,'Original notes')],files:[path.join(root,'Plan.md')],excluded:[path.join(root,'Original notes','Hidden')]},bytes=workspaces.encode(legacy);await fs.writeFile(file,bytes);return {root,file,legacy,bytes};}
 
 test('legacy conversion skips valid unrelated project siblings and preserves their bytes',async t=>{

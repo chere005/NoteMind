@@ -2,9 +2,9 @@ const {app, dialog} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const nmdoc = require('../src/nm-document.cjs');
-const lazyAssets = require('../src/lazy-assets.cjs');
-const graphics = require('../src/graphics-pane.js');
+const nmdoc = require('../src/archive/nm-document.cjs');
+const lazyAssets = require('../src/archive/lazy-assets.cjs');
+const graphics = require('../src/shared/graphics-pane.js');
 
 // Lazy pictures in the real window (docs/NM-FORMAT-v2.md section 7.1(2)): a note of 30 pictures is opened; only the pictures near the
 // viewport are read from the file, scrolling reads more, and a typed edit is saved with every picture byte for byte.
@@ -90,6 +90,6 @@ const png = (width, height, seed) => {
       app.exit(report.ok ? 0 : 1);
     });
   });
-  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
   setTimeout(() => app.exit(1), 50000).unref();
 })();

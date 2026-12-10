@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{md}=require('../src/document-renderer.cjs'),packed=require('../src/word-inline.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{md}=require('../src/document/document-renderer.cjs'),packed=require('../src/word/word-inline.cjs');
 const plain=token=>({type:token.type,tag:token.tag,nesting:token.nesting,level:token.level,content:token.content,attrs:token.attrs,meta:token.meta,...(token.children?{children:Array.from(token.children,plain)}:{})});
 const expected=text=>md.parseInline(text,{})[0].children.map(plain);
 const parse=text=>{const tokens=packed.parseInline(text,md,{});try{packed.linkifyTokens(tokens,text,md,()=>{});packed.joinText(tokens,{normalize:true});return Array.from(tokens,plain);}finally{packed.releaseInline(tokens);}};

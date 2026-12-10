@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomBytes,createHash,randomUUID}=require('node:crypto'),{Worker}=require('node:worker_threads');
 const {symlinkCases}=require('./helpers/symlinks.cjs');
 const {directorySyncs,DIRECTORY_SYNC_REASON}=require('./helpers/directory-sync.cjs');
-const snapshots=require('../src/snapshot-store.cjs'),{publishVersion}=require('../src/version-publisher.cjs'),{ArchiveCodec}=require('../src/archive-codec.cjs'),format=require('../src/notepad-format.cjs');
+const snapshots=require('../src/main/snapshot-store.cjs'),{publishVersion}=require('../src/archive/version-publisher.cjs'),{ArchiveCodec}=require('../src/archive/archive-codec.cjs'),format=require('../src/archive/notepad-format.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-version-stream-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return root;}
 function sourceDocument(data){return{id:'owned-history',title:'Exact title',created:'2026-01-02',meta:{tags:['exact'],nested:{order:2}},text:'Text 中文 😀',assets:Object.fromEntries(Object.entries(data).map(([name,bytes])=>[name,{chars:4*Math.ceil(bytes.length/3)}]))};}
@@ -24,7 +24,7 @@ test('source digest, length, asynchronous failure and object fsync faults cannot
  }
 });
 function codecProbe(t){
- const packets=[],rawFile=require.resolve('../src/archive-raw-assets.cjs'),workerFile=require.resolve('../src/archive-worker.cjs'),codec=new ArchiveCodec({idleMs:100000,workerFactory:()=>{
+ const packets=[],rawFile=require.resolve('../src/archive/archive-raw-assets.cjs'),workerFile=require.resolve('../src/archive/archive-worker.cjs'),codec=new ArchiveCodec({idleMs:100000,workerFactory:()=>{
   const worker=new Worker(`const {parentPort}=require('node:worker_threads'),{RawAssetStore}=require(${JSON.stringify(rawFile)});let op,probe;parentPort.on('message',packet=>{op=packet.op;probe={sources:0,maxWorking:0,maxActive:0,maxChunk:0};});const source=RawAssetStore.prototype.source;RawAssetStore.prototype.source=async function*(...args){if(op==='publishVersion')probe.sources++;for await(const chunk of source.apply(this,args)){if(op==='publishVersion'){probe.maxWorking=Math.max(probe.maxWorking,this.working);probe.maxActive=Math.max(probe.maxActive,this.activeSources);probe.maxChunk=Math.max(probe.maxChunk,chunk.length);}yield chunk;}};const send=parentPort.postMessage.bind(parentPort);parentPort.postMessage=(packet,...args)=>{if(op==='publishVersion')packet.historyProbe=probe;return send(packet,...args);};require(${JSON.stringify(workerFile)});`,{eval:true});worker.on('message',packet=>{if(packet.historyProbe)packets.push({probe:packet.historyProbe,raw:packet.rawStats,error:packet.error});});return worker;
  }});t.after(()=>codec.dispose());return{codec,packets};
 }

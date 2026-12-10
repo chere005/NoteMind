@@ -12,7 +12,7 @@ const load = file => {
   return module.exports;
 };
 const core = load('src/ocr/ppocr-core.ts'), shipped = load('test/helpers/ocr-pipeline-v1.ts');
-const { readingOrder: shippedOrder } = require('../src/ocr-reading-order.cjs');
+const { readingOrder: shippedOrder } = require('../src/ocr/ocr-reading-order.cjs');
 const source = fs.readFileSync(path.join(root, 'src/ocr/ppocr-core.ts'), 'utf8');
 const bytes = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
 

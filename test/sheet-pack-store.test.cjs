@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {symlinkCases}=require('./helpers/symlinks.cjs');
-const {SheetPackStore,validateRef}=require('../src/sheet-pack-store.cjs');
+const {SheetPackStore,validateRef}=require('../src/ink/sheet-pack-store.cjs');
 async function fixture(t,options={}){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-sheet-packs-')),store=new SheetPackStore(root,options);t.after(async()=>{await store.dispose();await fs.rm(root,{recursive:true,force:true});});return {root,store};}
 test('many small immutable ranges share bounded physical packs and survive restart',async t=>{
  const {root,store}=await fixture(t,{targetBytes:1024}),refs=[];for(let i=0;i<80;i++)refs.push(await store.publish(Buffer.from('stroke '+i+' '.repeat(20))));const files=(await fs.readdir(root)).filter(file=>file.endsWith('.pack'));assert.ok(files.length<5);assert.equal(store.stats().createdPacks,files.length);

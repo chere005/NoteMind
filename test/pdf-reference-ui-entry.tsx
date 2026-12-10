@@ -1,9 +1,9 @@
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {create as createSync} from '../src/document-sync.js';
-import {create as createUpload} from '../src/document-asset-upload.js';
-import {toMarkdown} from '../src/document-renderer.cjs';
-import {PDFReferenceView} from '../src/pdf-reference-views.cjs';
+import {create as createSync} from '../src/document/document-bridge.js';
+import {create as createUpload} from '../src/document/document-asset-upload.js';
+import {toMarkdown} from '../src/document/document-renderer.cjs';
+import {PDFReferenceView} from '../src/pdf/pdf-reference-views.cjs';
 import {PDFReferenceWorkspace} from '../src/tablet/renderer/PDFReferenceWorkspace';
 import '../src/tablet/renderer/camera.css';
 import '../src/tablet/renderer/document.css';

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { DrawingResourceLedger } = require('../src/drawing-resource-ledger.js');
+const { DrawingResourceLedger } = require('../src/ink/drawing-resource-ledger.js');
 
 test('charges a shared key once and only history-exclusive bytes as extra', () => {
   const ledger = new DrawingResourceLedger({ pageSize: 2 }), a = {}, b = {};

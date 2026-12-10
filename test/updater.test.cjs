@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const {createUpdater, pickUpdate, parseVersion, compareVersions, loopbackOverride, DOWNLOAD_PREFIX} = require('../src/updater.cjs');
+const {createUpdater, pickUpdate, parseVersion, compareVersions, loopbackOverride, DOWNLOAD_PREFIX} = require('../src/main/updater.cjs');
 
 const zip = version => `${DOWNLOAD_PREFIX}v${version}/NoteMind-${version}-mac-arm64.zip`;
 const release = (version, extra = {}) => ({
@@ -274,7 +274,7 @@ test('a failing install is reported, not thrown', async () => {
 });
 
 test('the release zip is named the way the updater looks for it', () => {
-  const {assetName, ASSET_NAME} = require('../src/updater.cjs');
+  const {assetName, ASSET_NAME} = require('../src/main/updater.cjs');
   assert.equal(assetName('0.51.0'), 'NoteMind-0.51.0-mac-arm64.zip');
   assert.equal(ASSET_NAME.exec(assetName('12.34.56'))[1], '12.34.56');
 });

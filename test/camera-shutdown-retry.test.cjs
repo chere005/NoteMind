@@ -1,4 +1,4 @@
-const{test}=require('node:test'),assert=require('node:assert/strict'),{CameraSession}=require('../src/camera-session.js'),{CameraPersistence}=require('../src/camera-persistence.js');
+const{test}=require('node:test'),assert=require('node:assert/strict'),{CameraSession}=require('../src/camera/camera-session.js'),{CameraPersistence}=require('../src/camera/camera-persistence.js');
 function page(){return{strokes:[],onChange:()=>()=>{},disposeAsync:async()=>true};}
 test('camera shutdown retries failed asynchronous page retirement instead of acknowledging a closed session',async()=>{
  let disposals=0,fail=true;const owner=page();owner.disposeAsync=async()=>{disposals++;if(fail)throw Error('page retirement failed');return true};const session=new CameraSession({api:{loadCameraPages:async()=>null,saveCameraPages:async()=>{}},makePage:()=>owner,storage:{getItem:()=>null,setItem(){}},pictures:{dispose(){}},media:{stop(){}},retryDelay:100000,saveDelay:100000});await session.load();await assert.rejects(session.shutdown(),/page retirement failed/);fail=false;await session.shutdown();assert.equal(disposals,2);assert.equal(session.closed,true);

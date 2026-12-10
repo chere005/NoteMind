@@ -11,7 +11,7 @@ export function pngBlobDataURL(blob:Blob,{signal}: {signal?:AbortSignal}={}):Pro
 
 type Result={blob:Blob;thumbnail?:Blob}
 type Prepared={request:any;transfers:Transferable[];cleanup?:()=>void}
-const graphics=require('../../graphics-pane.js')
+const graphics=require('../../shared/graphics-pane.js')
 async function ownBytes(source:Uint8Array,owned:boolean,signal:AbortSignal){
  if(!(source instanceof Uint8Array))throw Error('Invalid compact camera data.')
  if(owned&&source.byteOffset===0&&source.byteLength===source.buffer.byteLength)return source
@@ -24,7 +24,7 @@ export class CameraProcessing{
  private worker:Worker|null=null
  private closed=false
  private active:{reject:(reason:any)=>void;abort:()=>void;timer:ReturnType<typeof setTimeout>}|null=null
- constructor(private factory=()=>new Worker(new URL('camera-worker.js',document.baseURI))){}
+ constructor(private factory=()=>new Worker(new URL('../generated/camera-worker.js',document.baseURI))){}
  private async process(prepare:(signal:AbortSignal)=>Promise<Prepared>,signal?:AbortSignal):Promise<Result>{
   if(this.closed)throw abort();if(this.active)throw Error('A camera capture is already finishing.')
   let cancel=()=>{},prepared:Prepared|null=null,posted=false;const controller=new AbortController()

@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const renderer=require('../src/document-renderer.cjs');
+const renderer=require('../src/document/document-renderer.cjs');
 
 const csv='[grow-ph.csv](file:///home-a/Documents/grow-ph.csv)';
 
@@ -28,15 +28,15 @@ test('dangerous schemes stay rejected',()=>{
 });
 
 test('the committed browser bundle is rebuilt with the file: link rule',()=>{
- assert.ok(/validateLink=\w+=>\/\^file:\/i\.test/.test(fs.readFileSync(require.resolve('../src/document-renderer.js'),'utf8')));
+ assert.ok(/validateLink=\w+=>\/\^file:\/i\.test/.test(fs.readFileSync(require.resolve('../src/generated/document-renderer.js'),'utf8')));
 });
 
 test('clicking a link: navigation stays blocked, web opens externally, local paths go through the validated opener',()=>{
- const main=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8');
+ const main=fs.readFileSync(require.resolve('../src/main/main.cjs'),'utf8');
  assert.match(main,/will-navigate',\(event,url\)=>\{event\.preventDefault\(\);external\(url\);\}/);
  assert.match(main,/\['https:','http:','mailto:'\]\.includes\(new URL\(url\)\.protocol\)\)void shell\.openExternal/);
  assert.match(main,/open-external[^\n]*\['https:','http:','mailto:'\]/);
  assert.ok(!/file:/.test(main.slice(main.indexOf('const external=url'),main.indexOf('const external=url')+200)),'the window itself never navigates to file:');
- const lib=fs.readFileSync(require.resolve('../src/notes-library.js'),'utf8');
+ const lib=fs.readFileSync(require.resolve('../src/renderer/notes-library.js'),'utf8');
  assert.match(lib,/window\.notemind\.openLinkPath\(href,doc\.path\|\|null\)/);
 });

@@ -132,5 +132,5 @@ app.on('browser-window-created', (_, w) => {
     app.exit(report.ok ? 0 : 1);
   });
 });
-require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main.cjs'));
+require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
 setTimeout(() => app.exit(1), 60000).unref();

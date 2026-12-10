@@ -38,7 +38,7 @@ function copyWorkerSources(options){
  records=records.replace('added ||= await PersistentInkIdentity.build(rows(addedValues,next),{yieldControl:pause})',"added ||= await PersistentInkIdentity.build(rows(addedValues,next),{yieldControl:pause});memoryTrace('identity-complete',{rows:addedValues.length,...added.stats})");
  records=records.replace('next.order=await PersistentInkOrder.build(values,options())',"memoryTrace('order-start',{stagingBytes:values.byteLength,lookupBytes:next.lookup.stats.typedBytes});next.order=await PersistentInkOrder.build(values,options());memoryTrace('order-complete',{typedBytes:next.typedBytes})");
  fs.writeFileSync(recordsFile,records);
- let raster=fs.readFileSync('src/tablet/renderer/inkRaster.ts','utf8').replace("'../../graphics-pane.js'",JSON.stringify(path.resolve('src/graphics-pane.js'))).replace("'./tabletPaper'",JSON.stringify(path.resolve('src/tablet/renderer/tabletPaper.ts'))).replace("'./inkRecords'",JSON.stringify(recordsFile));fs.writeFileSync(rasterFile,raster);
+ let raster=fs.readFileSync('src/tablet/renderer/inkRaster.ts','utf8').replace("'../../shared/graphics-pane.js'",JSON.stringify(path.resolve('src/shared/graphics-pane.js'))).replace("'./tabletPaper'",JSON.stringify(path.resolve('src/tablet/renderer/tabletPaper.ts'))).replace("'./inkRecords'",JSON.stringify(recordsFile));fs.writeFileSync(rasterFile,raster);
  const source="self.__NoteMindInkStage=(name,stats)=>self.postMessage({__NoteMindInkStage:{name,stats}});\n"+options.stdin.contents.replace("'./tablet/renderer/inkRaster'",JSON.stringify(rasterFile));
  return{...options,stdin:{...options.stdin,contents:source}};
 }

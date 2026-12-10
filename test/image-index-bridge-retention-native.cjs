@@ -6,7 +6,7 @@ const report={binaryOutput,inputOnly,fastDecode,pid:process.pid,scope:inputOnly?
 const removeBootstrapGuard=installNativeFailureExit({app:{exit:code=>{try{require('electron').app?.exit(code)}catch{}}},report:path.resolve('test-results/performance/image-index-bridge-bootstrap-'+process.pid+'.json'),telemetry:report});
 if(process.env.NOTEMIND_BRIDGE_BOOTSTRAP_FAULT==='1')throw Error('Intentional bridge probe bootstrap fault.');
 const{app,BrowserWindow}=require('electron');require('./disable-native-pen.cjs');
-const{executeBytes}=require('../src/document-worker-bytes.cjs'),makeBytes=require('../src/document-byte-tools.js'),{observeImageBridge}=require('./helpers/image-index-bridge-probe.cjs'),{ArchiveSource}=require('../src/archive-version-source.cjs');
+const{executeBytes}=require('../src/document/document-worker-bytes.cjs'),makeBytes=require('../src/document/document-byte-tools.js'),{observeImageBridge}=require('./helpers/image-index-bridge-probe.cjs'),{ArchiveSource}=require('../src/archive/archive-version-source.cjs');
 const root=path.resolve('src'),source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),out=path.resolve('test-results/performance/image-index-bridge-'+source.slice(0,7)+(inputOnly?(fastDecode?'-fast-input-only':'-input-only'):binaryOutput?'-binary':'')+'.json'),fixture=path.resolve(process.env.NOTEMIND_BRIDGE_FIXTURE||'/Users/example/GIT/NoteMind/test-results/performance-0.37/real-raster-fixture'),profile=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-index-bridge-'));
 Object.assign(report,{source,profile});removeBootstrapGuard();installNativeFailureExit({app,report:out,telemetry:report});
 for(const file of['document-worker-bytes.cjs','document-byte-tools.js'])report.files[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
@@ -40,5 +40,5 @@ app.whenReady().then(async()=>{
   report.probe={rows:probe.rows,totals:probe.snapshot()};memory();fs.writeFileSync(out,JSON.stringify({...report,inProgress:true},null,2)+'\n');
  }
  if(report.rows.length!==8||report.errors?.length)throw Error('Bridge diagnostic was incomplete or raised renderer errors.');
- report.probe={rows:probe.rows,totals:probe.snapshot()};const pid=win.webContents.getOSProcessId();await require('../src/document-helper-lifetime.cjs').stopConverter(win,{pid});report.rendererExit={pid,confirmed:true};win=null;memory();await finish();
+ report.probe={rows:probe.rows,totals:probe.snapshot()};const pid=win.webContents.getOSProcessId();await require('../src/document/document-helper-lifetime.cjs').stopConverter(win,{pid});report.rendererExit={pid,confirmed:true};win=null;memory();await finish();
 }).catch(finish);

@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),{pack,unpack}=require('../src/zip.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),{pack,unpack}=require('../src/archive/zip.cjs');
 const method=archive=>archive.readUInt16LE(8);
 test('already compressed image payloads use standard ZIP storage without changing bytes',()=>{
  const png=fs.readFileSync('test/fixtures/ocr-english.png'),archive=pack({'assets/scan.png':png});assert.equal(method(archive),0);assert.deepEqual(unpack(archive)['assets/scan.png'],png);

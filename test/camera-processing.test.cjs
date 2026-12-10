@@ -30,7 +30,7 @@ test('compact preparation captures its settings before yielding and preserves un
 });
 
 test('compact worker rejects corrupt saved camera settings before opening any image',async()=>{
- const {processCompactCameraPage}=load('src/camera-worker.ts',{TextDecoder,AbortController,setTimeout,clearTimeout,setImmediate}),bytes=new Uint8Array(24),backdropBytes=new Uint8Array([1]);
+ const {processCompactCameraPage}=load('src/camera/camera-worker.ts',{TextDecoder,AbortController,setTimeout,clearTimeout,setImmediate}),bytes=new Uint8Array(24),backdropBytes=new Uint8Array([1]);
  await assert.rejects(processCompactCameraPage({bytes,backdropBytes,metadata:{name:'Corrupt',camera:{rotation:45,aspect:'NaN'}}}),/Invalid saved camera page settings/);
 });
 test('PNG encoding cancellation aborts its FileReader and never starts an already-cancelled read',async()=>{

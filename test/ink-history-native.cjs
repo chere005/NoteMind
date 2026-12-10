@@ -7,7 +7,7 @@ const os = require('node:os');
 const v8 = require('node:v8');
 const { execFileSync } = require('node:child_process');
 const { buildSync } = require('esbuild');
-const graphics = require('../src/graphics-pane.js');
+const graphics = require('../src/shared/graphics-pane.js');
 app.commandLine.appendSwitch('enable-precise-memory-info');
 const count = Number(process.env.NOTEMIND_ATTRIBUTION_STROKES) || 2000000;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-ink-attribution-'));
@@ -31,7 +31,7 @@ for (let i = 0, at = prefix.length; i < count; i++, at += 32) {
 }
 // This probe has no redundant per-stroke identity array.
 buildSync({ stdin: { contents: "import {TabletPage} from './src/tablet/renderer/tabletPage';import graphics from './src/graphics-pane';import {DrawingHistoryBudget} from './src/drawing-history';import {normalizeGraphicsBytes} from './src/drawing-export';window.Perf={TabletPage,graphics,DrawingHistoryBudget,normalizeGraphicsBytes};", resolveDir: process.cwd(), loader: 'ts' }, bundle: true, platform: 'browser', format: 'iife', outfile: path.join(root, 'bench.js'), alias: { '@notemind/core': path.resolve('src/tablet/core.js') } });
-buildSync({ entryPoints: ['src/drawing-worker.ts'], bundle: true, platform: 'browser', format: 'iife', outfile: path.join(root, 'drawing-worker.js'), alias: { '@notemind/core': path.resolve('src/tablet/core.js') } });
+buildSync({ entryPoints: ['src/ink/drawing-worker.ts'], bundle: true, platform: 'browser', format: 'iife', outfile: path.join(root, 'drawing-worker.js'), alias: { '@notemind/core': path.resolve('src/tablet/core.js') } });
 fs.writeFileSync(path.join(root, 'preload.cjs'), "const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('fixture',{info:()=>ipcRenderer.invoke('attribution:info'),chunk:at=>ipcRenderer.invoke('attribution:chunk',at),finish:()=>ipcRenderer.invoke('attribution:finish'),phase:(name,stats)=>ipcRenderer.invoke('attribution:phase',name,stats)});");
 fs.writeFileSync(path.join(root, 'index.html'), '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; worker-src \'self\';"><script src="bench.js"></script>');
 function sample() {

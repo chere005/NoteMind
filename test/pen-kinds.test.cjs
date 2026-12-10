@@ -3,7 +3,7 @@ const {test} = require('node:test'), assert = require('node:assert/strict');
 const {load, surfaceHarness, pageModule} = require('./helpers/tablet-surface.cjs');
 const kinds = load('src/tablet/renderer/penKinds.ts');
 const {beneath, placeBeneath} = load('src/tablet/renderer/inkBeneath.ts');
-const {createInkActionController} = require('../src/ink-mutations.js');
+const {createInkActionController} = require('../src/ink/ink-mutations.js');
 const {pressureScale} = require('../src/tablet/core.js');
 
 const HEX = /^#[0-9a-f]{6}$/;

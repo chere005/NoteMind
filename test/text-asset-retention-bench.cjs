@@ -1,6 +1,6 @@
 // Small source-stage comparison; does not measure native typing or whole-App memory.
 const {performance}=require('node:perf_hooks'),{randomUUID,createHash}=require('node:crypto'),{execFileSync}=require('node:child_process'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module');
-const baseline=process.env.NOTEMIND_RETENTION_BASELINE||'1315dd9',references=require('../src/document-asset-reference.js'),root=path.resolve(__dirname,'..');
+const baseline=process.env.NOTEMIND_RETENTION_BASELINE||'1315dd9',references=require('../src/document/document-asset-reference.js'),root=path.resolve(__dirname,'..');
 const sha=value=>createHash('sha256').update(value).digest('hex'),load=(name,old)=>{const filename=path.join(root,'src',name),source=old?execFileSync('git',['show',baseline+':src/'+name],{cwd:root,encoding:'utf8'}):fs.readFileSync(filename,'utf8'),compiled=new Module(filename,module);compiled.filename=filename;compiled.paths=Module._nodeModulePaths(path.dirname(filename));compiled._compile(source,filename);return{exports:compiled.exports,sha256:sha(source)};};
 const before={sync:load('document-sync.js',true),images:load('image-previews.js',true)},after={sync:load('document-sync.js',false),images:load('image-previews.js',false)},rows=[];
 for(const count of[100,2000,20000]){

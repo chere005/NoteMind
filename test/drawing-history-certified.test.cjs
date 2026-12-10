@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),graphics=require('../src/graphics-pane.js'),{DrawingHistoryBudget,DrawingHistory,certifyFreshStroke,prepareFreshStroke}=require('../src/drawing-history.js'),{recordStrokeAppend}=require('../src/stroke-signature.js');
+const {test}=require('node:test'),assert=require('node:assert/strict'),graphics=require('../src/shared/graphics-pane.js'),{DrawingHistoryBudget,DrawingHistory,certifyFreshStroke,prepareFreshStroke}=require('../src/ink/drawing-history.js'),{recordStrokeAppend}=require('../src/ink/stroke-signature.js');
 const yieldControl=async()=>{},item=index=>({colorHex:'#aBcDeF',width:2,points:[{x:index/10000,y:-0}],pressures:[.7]});
 const decoded=async(count=5000,options={})=>(await graphics.decodeAsync(graphics.encodeBytes({name:'Fresh',aspect:1,strokes:Array.from({length:count},(_,index)=>item(index))}),{owned:true,yieldControl,...options})).strokes;
 test('fresh decoded disjoint leaves charge exact geometry without per-resource keys and share across owners',async()=>{

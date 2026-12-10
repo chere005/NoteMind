@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{createHash}=require('node:crypto');
-const {writeZipFile,MAX_BYTES,crc32}=require('../src/zip-stream.cjs'),zip=require('../src/zip.cjs'),guard=require('../src/guarded-write.cjs');
+const {writeZipFile,MAX_BYTES,crc32}=require('../src/archive/zip-stream.cjs'),zip=require('../src/archive/zip.cjs'),guard=require('../src/main/guarded-write.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function fixture(t){const directory=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-zip-stream-test-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));return{directory,file:path.join(directory,'document.docx')};}
 test('a stricter archive output bound preserves the previous file and closes a rejected compressed source',async t=>{

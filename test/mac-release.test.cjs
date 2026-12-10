@@ -39,7 +39,7 @@ const index=(calls,...needle)=>calls.findIndex(call=>needle.every(part=>call.som
 
 test('release files are named for the version, and the updater matches only the zip',()=>{
  const n=names('1.2.0');assert.equal(n.zip,'NoteMind-1.2.0-mac-arm64.zip');assert.equal(n.dmg,'NoteMind-1.2.0-mac-arm64.dmg');
- const {ASSET_NAME}=require('../src/updater.cjs');assert.ok(ASSET_NAME.test(n.zip));assert.ok(!ASSET_NAME.test(n.dmg));assert.ok(!ASSET_NAME.test(n.sums));
+ const {ASSET_NAME}=require('../src/main/updater.cjs');assert.ok(ASSET_NAME.test(n.zip));assert.ok(!ASSET_NAME.test(n.dmg));assert.ok(!ASSET_NAME.test(n.sums));
 });
 test('the app is notarized and stapled before the update zip is made from it',()=>{
  const h=fixture(),made=h.run();

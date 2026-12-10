@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {MenuButton} from './MenuButton';
-import {watchCameraDevices} from '../../camera-device-watch.cjs';
+import {watchCameraDevices} from '../../camera/camera-device-watch.cjs';
 const command=detail=>window.dispatchEvent(new CustomEvent('notemind-command',{detail}));
 const input=detail=>window.dispatchEvent(new CustomEvent('notemind-input',{detail}));
 export function VideoControl({source,visible,documentActive=false,documentId=null,openDocuments=[],onDocument}){

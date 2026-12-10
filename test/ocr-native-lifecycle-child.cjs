@@ -12,7 +12,7 @@ const allowed=['idle','before-run','after-run','during-run','restart','forced-ma
 const rasterFile=process.env.NOTEMIND_NATIVE_LIFECYCLE_RASTER||path.resolve('test-results/native-ort-deps/raster-preparation.json'),raster=JSON.parse(fs.readFileSync(rasterFile,'utf8'));
 if(raster.ok!==true||raster.rendererActualExit!==true||raster.width!==1800||raster.height!==2400||raster.bytes!==17280000||fileHash(raster.file)!==raster.rgbaSHA)throw Error('Original exact full-size raster preparation authority changed.');
 Object.assign(report,{receiptFile,workerSHA:receipt.workerSHA,sourceHead:receipt.rootHead,providerOptions:receipt.providerOptions,raster:{file:raster.file,width:raster.width,height:raster.height,bytes:raster.bytes,rgbaSHA:raster.rgbaSHA,source:raster.source},noCacheChanges:true,noGC:true,originalModelsHeldUntilWorkerExit:true});
-const {TextReader}=require(path.join(receipt.root,'src/ocr.cjs'));
+const {TextReader}=require(path.join(receipt.root,'src/ocr/ocr.cjs'));
 const gate=new Int32Array(new SharedArrayBuffer(8)),jobID='native-lifecycle-original-full-jpeg';let actionScheduled=false,actionDone=false,peakRSS=0;
 const send=value=>{if(process.connected)process.send(value);};
 function memory(){const usage=process.memoryUsage();peakRSS=Math.max(peakRSS,usage.rss);send({kind:'memory',rss:usage.rss,phase:report.phase});}

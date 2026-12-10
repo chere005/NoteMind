@@ -3,7 +3,7 @@ const { surfaceHarness, load, pageModule, viewportModule, paperModule } = requir
 const { TabletPage } = pageModule, { pointOnView, pointOnPage, pagePixelSize } = viewportModule;
 const { snapshotDrawing, svgDrawing, rasterDrawing } = load('src/tablet/renderer/drawingSnapshot.ts');
 const { paintBackdrop, backdropRect } = load('src/tablet/renderer/tabletBackdrop.ts');
-const graphics = require('../src/graphics-pane.js');
+const graphics = require('../src/shared/graphics-pane.js');
 const stage = { width: 1080, height: 1788 }, paper = { kind: 'dots', spacing: 'medium', colour: 'white' };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} equals ${b}`);
 const stroke = points => ({ colorHex: '#123456', width: 3, points });
@@ -92,7 +92,7 @@ test('exports, editable sidecars and a differently shaped backdrop share the ful
   near(images[0][1], shown.x * canvas.width);near(images[0][2], shown.y * canvas.height);
   near(ink[0].x, picture.x * 1000);near(ink[0].y, picture.y * 1000 / page.aspect);
 
-  const source = fs.readFileSync('src/tablet-entry.tsx', 'utf8'), implementation = source.slice(source.indexOf(' const editableSheet='), source.indexOf(' const insert='));
+  const source = fs.readFileSync('src/renderer/tablet-entry.tsx', 'utf8'), implementation = source.slice(source.indexOf(' const editableSheet='), source.indexOf(' const insert='));
   const context = { graphics, btoa: value => Buffer.from(value).toString('base64') };
   vm.runInNewContext(implementation + ';globalThis.editable = editableSheet;', context);
   const editable = context.editable(true, snapshot), restored = graphics.decode(graphics.encode(editable));

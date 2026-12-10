@@ -1,7 +1,7 @@
 # OCR platform gate: NoteMind's own reader (TextReader with the bundled worker) reads every PNG corpus picture on
 # onnxruntime-node and on the wasm runtime, on each OS and architecture below, and each text must equal the committed
 # version-2 text (test/ocr-bench/expected-v2.json) byte for byte (test/ocr-bench/platform-gate.cjs). The reads turn on
-# float cut-offs, so a platform joins NATIVE_PLATFORMS in src/ocr-config.cjs only after its `native` row passes here.
+# float cut-offs, so a platform joins NATIVE_PLATFORMS in src/ocr/ocr-config.cjs only after its `native` row passes here.
 # It builds, publishes and uploads nothing.
 #
 #   gh workflow run ocr-platform-gate.yml --ref <branch>

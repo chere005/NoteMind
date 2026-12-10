@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),{buildSyn
 const output=buildSync({stdin:{contents:"export * from './src/tablet/renderer/tabletPage';export * from './src/tablet/renderer/sheetSignature';",resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'cjs',write:false,alias:{'@notemind/core':path.resolve('src/tablet/core.js')}});
 const loaded=new Module(path.resolve('test/signature-fixture.cjs'),module);loaded.filename=path.resolve('test/signature-fixture.cjs');loaded.paths=module.paths;loaded._compile(output.outputFiles[0].text,loaded.filename);
 const {TabletPage,sheetSignature,primeStrokeFingerprints,primeBackdropFingerprint,prepareSheetSignature,bindSheetSignaturePage}=loaded.exports;
-const {fingerprint,hashText,removeSuffix}=require('../src/stroke-signature.js');
+const {fingerprint,hashText,removeSuffix}=require('../src/ink/stroke-signature.js');
 const stroke=i=>({colorHex:'#aB12Cd',width:2+i/100,points:[{x:i/1000,y:.3333333333333333},{x:(i+1)/1000,y:.12345678901234567}],pressures:[.1,.9]});
 function reference(sheet){const p=sheet.page,e=p.extent,extent=e&&(e.x!==0||e.y!==0||e.width!==1||e.height!==1)?JSON.stringify(e):'';return 'nm2:'+fingerprint([sheet.name,p.aspect,p.strokes.map(fingerprint),p.backdrop?fingerprint(p.backdrop):null,JSON.stringify(sheet.paper||{}),...(extent?[extent]:[])]);}
 
@@ -21,7 +21,7 @@ test('append, batched append, metadata, Undo, Redo and replacement keep legacy n
 });
 test('an appended stroke does not revisit the old stroke array or point fingerprints',()=>{
  const page=new TabletPage(1.5),sheet={name:'Large',page,paper:{}};page.strokes=Array.from({length:10000},(_,i)=>stroke(i));sheetSignature(sheet);
- const previous=page.strokes,added=stroke(10001),old=[...previous,added];let oldReads=0;for(let i=0;i<old.length-1;i++){const value=old[i];Object.defineProperty(old,i,{get(){oldReads++;return value;},configurable:true});}require('../src/stroke-signature.js').recordStrokeAppend(previous,old,added);page.strokes=old;
+ const previous=page.strokes,added=stroke(10001),old=[...previous,added];let oldReads=0;for(let i=0;i<old.length-1;i++){const value=old[i];Object.defineProperty(old,i,{get(){oldReads++;return value;},configurable:true});}require('../src/ink/stroke-signature.js').recordStrokeAppend(previous,old,added);page.strokes=old;
  sheetSignature(sheet);assert.equal(oldReads,0);sheet.paper={kind:'grid'};sheetSignature(sheet);assert.equal(oldReads,0);
 });
 test('worker-provided leaf fingerprints skip renderer traversal without changing signatures',()=>{
@@ -77,19 +77,19 @@ test('retained Undo-array signature caches own only background hashes while curr
 });
 
 test('async signature preparation appends only the newly accepted suffix and reverses an erased tail exactly',async()=>{
- const api=require('../src/stroke-signature.js'),before=Array.from({length:6000},(_,i)=>stroke(i)),page={aspect:1,strokes:before,backdrop:null},sheet={name:'Prepared',page,paper:{}};await prepareSheetSignature(sheet);const added=stroke(7000),next=[...before,added];api.recordStrokeAppend(before,next,added);page.strokes=next;const expected=reference(sheet);
+ const api=require('../src/ink/stroke-signature.js'),before=Array.from({length:6000},(_,i)=>stroke(i)),page={aspect:1,strokes:before,backdrop:null},sheet={name:'Prepared',page,paper:{}};await prepareSheetSignature(sheet);const added=stroke(7000),next=[...before,added];api.recordStrokeAppend(before,next,added);page.strokes=next;const expected=reference(sheet);
  for(let i=0;i<before.length;i++)Object.defineProperty(next,i,{get(){throw Error('prepared append rescanned old fingerprints');},configurable:true});assert.equal((await prepareSheetSignature(sheet)).signature,expected);
  const kept=before.slice(0,-1);api.recordStrokeTailRemoval(before,kept);page.strokes=kept;const tailExpected=reference(sheet);for(let i=0;i<kept.length;i++)Object.defineProperty(kept,i,{get(){throw Error('prepared tail removal rescanned survivors');},configurable:true});assert.equal((await prepareSheetSignature(sheet)).signature,tailExpected);
  for(const count of[1,2]){const original=Array.from({length:count},(_,i)=>stroke(i)),small={name:'Small',page:{aspect:1,strokes:original,backdrop:null},paper:{}};await prepareSheetSignature(small);small.page.strokes=original.slice(0,-1);api.recordStrokeTailRemoval(original,small.page.strokes);assert.equal((await prepareSheetSignature(small)).signature,reference(small));}
 });
 
 test('async preparation recovers exact prefix reuse through several missed committed appends',async()=>{
- const api=require('../src/stroke-signature.js'),page={aspect:1,strokes:[stroke(0)],backdrop:null},sheet={name:'Batched',page,paper:{kind:'blank'}};await prepareSheetSignature(sheet);for(let i=1;i<5;i++){const original=page.strokes,next=[...original,stroke(i)];api.recordStrokeAppend(original,next,next.at(-1));page.strokes=next;}assert.equal((await prepareSheetSignature(sheet)).signature,reference(sheet));
+ const api=require('../src/ink/stroke-signature.js'),page={aspect:1,strokes:[stroke(0)],backdrop:null},sheet={name:'Batched',page,paper:{kind:'blank'}};await prepareSheetSignature(sheet);for(let i=1;i<5;i++){const original=page.strokes,next=[...original,stroke(i)];api.recordStrokeAppend(original,next,next.at(-1));page.strokes=next;}assert.equal((await prepareSheetSignature(sheet)).signature,reference(sheet));
 });
 
 test('production sync erase and bound async tail erase preserve exact history and skip survivor hash visits',async()=>{
  const small=new TabletPage(1);small.add(stroke(1));small.add(stroke(2));small.mark();assert.doesNotThrow(()=>small.removeAt(1));assert.equal(small.strokes.length,1);assert.equal(small.undo(),true);assert.equal(small.strokes.length,2);small.removeAt(0);assert.equal(small.strokes[0].points[0].x,stroke(2).points[0].x);small.dispose();
- const api=require('../src/stroke-signature.js'),page=new TabletPage(1),sheet={name:'Actual page',page,paper:{}},original=Array.from({length:5000},(_,i)=>stroke(i));await page.loadGeometryAsync(original,{yieldControl:async()=>{}});bindSheetSignaturePage(page,()=>sheet);await prepareSheetSignature(sheet);const read=api.writeKnownStrokeFingerprintWords;let visits=0;api.writeKnownStrokeFingerprintWords=(...args)=>{visits++;return read(...args)};
+ const api=require('../src/ink/stroke-signature.js'),page=new TabletPage(1),sheet={name:'Actual page',page,paper:{}},original=Array.from({length:5000},(_,i)=>stroke(i));await page.loadGeometryAsync(original,{yieldControl:async()=>{}});bindSheetSignaturePage(page,()=>sheet);await prepareSheetSignature(sheet);const read=api.writeKnownStrokeFingerprintWords;let visits=0;api.writeKnownStrokeFingerprintWords=(...args)=>{visits++;return read(...args)};
  try{page.mark();assert.equal(await page.removeAtAsync(original.length-1,{yieldControl:async()=>{}}),true);assert.equal(visits,0,'tail erase must use the real method linkage');assert.equal(sheetSignature(sheet),reference(sheet));assert.equal(await page.undoAsync(),true);assert.equal(page.strokes,original);
   visits=0;page.mark();assert.equal(await page.removeAtAsync(0,{yieldControl:async()=>{}}),true);assert.ok(visits>0,'a non-tail removal must prepare its changed aggregate');assert.equal(sheetSignature(sheet),reference(sheet));assert.equal(await page.undoAsync(),true);
   visits=0;page.mark();let changed=false;assert.equal(await page.removeAtAsync(page.strokes.length-1,{yieldControl:async()=>{if(!changed){changed=true;sheet.name='Changed during erase';}}}),true);assert.ok(visits>0,'a changed name cannot reuse the old name prefix');assert.equal(sheetSignature(sheet),reference(sheet));

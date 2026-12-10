@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {fileMode}=require('./helpers/file-mode.cjs');
-const {prepareArchiveFile,publishPreparedArchive}=require('../src/prepared-archive-file.cjs'),{writeNotepadFile}=require('../src/notepad-file.cjs'),guard=require('../src/guarded-write.cjs'),format=require('../src/notepad-format.cjs');
+const {prepareArchiveFile,publishPreparedArchive}=require('../src/archive/prepared-archive-file.cjs'),{writeNotepadFile}=require('../src/archive/notepad-file.cjs'),guard=require('../src/main/guarded-write.cjs'),format=require('../src/archive/notepad-format.cjs');
 const codec={encodeFile:(doc,target,options)=>writeNotepadFile(doc,options,target)},doc={id:'prepared-exact',text:'Exact new contents 😀',assets:{'assets/source.jpg':Buffer.from('preserved image').toString('base64')},meta:{tags:['exact']}};
 async function fixture(t){const directory=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-prepared-test-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));const file=path.join(directory,'Note.nm');await fs.writeFile(file,'previous');return{directory,file,expected:await guard.fingerprintFile(file)};}
 test('Main validates a private prepared archive then owns its exact guarded publication receipt',async t=>{
@@ -28,7 +28,7 @@ test('late source changes and cancellation preserve the target while committed w
 });
 test('preparation rejection joins the producer before removing its owned partial files',async t=>{
  const h=await fixture(t);let stopped=false;
- await assert.rejects(prepareArchiveFile(h.file,doc,{}, {codec:{encodeFile:async(_doc,target)=>{const stage=await require('../src/word-temp.cjs').createWordTemp(target.file,{id:target.tempId,lease:async()=>null,io:require('../src/archive-preparation-temps.cjs').archivePreparationServices(target).fs});await stage.handle.writeFile('partial');await new Promise(resolve=>setTimeout(resolve,10));assert.equal((await stage.handle.stat()).size,7);await stage.handle.close();await stage.finish();stopped=true;throw Error('producer failed after stopping');}}}),/producer failed/);
+ await assert.rejects(prepareArchiveFile(h.file,doc,{}, {codec:{encodeFile:async(_doc,target)=>{const stage=await require('../src/word/word-temp.cjs').createWordTemp(target.file,{id:target.tempId,lease:async()=>null,io:require('../src/archive/archive-preparation-temps.cjs').archivePreparationServices(target).fs});await stage.handle.writeFile('partial');await new Promise(resolve=>setTimeout(resolve,10));assert.equal((await stage.handle.stat()).size,7);await stage.handle.close();await stage.finish();stopped=true;throw Error('producer failed after stopping');}}}),/producer failed/);
  assert.equal(stopped,true);assert.equal(await fs.readFile(h.file,'utf8'),'previous');assert.deepEqual(await fs.readdir(h.directory),['Note.nm']);
 });
 test('Main never adopts a same-content foreign replacement between producer receipt and captured preparation identity',async t=>{

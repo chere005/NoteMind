@@ -6,15 +6,15 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
-const zip = require('../src/nm-zip.cjs');
-const nmdoc = require('../src/nm-document.cjs');
-const nmproject = require('../src/nm-project.cjs');
-const pack = require('../src/nm-pack.cjs');
-const working = require('../src/nm-working.cjs');
-const imports = require('../src/nm-project-import.cjs');
-const {ProjectSessions} = require('../src/nm-project-session.cjs');
-const {convertProject} = require('../src/nm-project-migrate.cjs');
-const format = require('../src/notepad-format.cjs');
+const zip = require('../src/archive/nm-zip.cjs');
+const nmdoc = require('../src/archive/nm-document.cjs');
+const nmproject = require('../src/archive/nm-project.cjs');
+const pack = require('../src/archive/nm-pack.cjs');
+const working = require('../src/archive/nm-working.cjs');
+const imports = require('../src/archive/nm-project-import.cjs');
+const {ProjectSessions} = require('../src/archive/nm-project-session.cjs');
+const {convertProject} = require('../src/archive/nm-project-migrate.cjs');
+const format = require('../src/archive/notepad-format.cjs');
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nm-project-test-'));
 const cleanup = dir => fs.rmSync(dir, {recursive: true, force: true});
@@ -415,7 +415,7 @@ test('a JSON project with a linked folder, an excluded section, Markdown and ano
     const file = path.join(dir, 'Old Project.nmpr');
     jsonProject(file, {folders: ['content'], excluded: ['content/Skip'], files: ['loose.md', 'gone.md'], marker: {kept: true}});
     const original = fs.readFileSync(file);
-    const backupRoot = path.join(dir, 'originals'), projects = require('../src/projectfile.cjs');
+    const backupRoot = path.join(dir, 'originals'), projects = require('../src/main/projectfile.cjs');
     const value = projects.read(original.toString('utf8'), file, 'p1');
     const result = await convertProject(value, {backupRoot, tempRoot: dir});
     assert.equal(await nmproject.sniff(file), 'container');
@@ -450,7 +450,7 @@ test('a converted workspace .wm (the project written beside it) keeps its notes 
   try {
     const note = path.join(dir, 'note.md');
     fs.writeFileSync(note, '# Workspace note\n');
-    const workspaces = require('../src/workspaces.cjs'), projectfile = require('../src/projectfile.cjs');
+    const workspaces = require('../src/main/workspaces.cjs'), projectfile = require('../src/main/projectfile.cjs');
     const wm = path.join(dir, 'Team.wm');
     fs.writeFileSync(wm, workspaces.encode({id: 'team-1', name: 'Team', folders: [], files: [note]}));
     const wmBefore = fs.readFileSync(wm);
@@ -476,7 +476,7 @@ test('conversion above the limits asks which links to take in; the others go to 
     for (let i = 0; i < 5001; i++) fs.writeFileSync(path.join(huge, 'f' + i + '.txt'), '' + i);
     const file = path.join(dir, 'Big.nmpr');
     jsonProject(file, {folders: ['Archive'], files: ['a.md']});
-    const projects = require('../src/projectfile.cjs'), read = () => projects.read(fs.readFileSync(file, 'utf8'), file, 'big');
+    const projects = require('../src/main/projectfile.cjs'), read = () => projects.read(fs.readFileSync(file, 'utf8'), file, 'big');
     await assert.rejects(convertProject(read(), {backupRoot: path.join(dir, 'o'), tempRoot: dir}), error => error.code === 'MIGRATION_ASK');
     assert.equal(await nmproject.sniff(file), 'json', 'nothing was converted');
     let asked = null;
@@ -497,8 +497,8 @@ test('conversion refuses when what is chosen still exceeds the project limits', 
     const file = path.join(dir, 'Huge.nmpr'), fake = path.join(dir, 'huge.bin');
     fs.writeFileSync(fake, 'x');
     jsonProject(file, {files: ['huge.bin']});
-    const migrate = require('../src/nm-project-migrate.cjs'), original = migrate.plan;
-    const projects = require('../src/projectfile.cjs'), value = projects.read(fs.readFileSync(file, 'utf8'), file, 'h');
+    const migrate = require('../src/archive/nm-project-migrate.cjs'), original = migrate.plan;
+    const projects = require('../src/main/projectfile.cjs'), value = projects.read(fs.readFileSync(file, 'utf8'), file, 'h');
     // measure by claiming a size: the plan is the only place sizes come from
     const stat = fs.promises.stat;
     fs.promises.stat = async target => { const result = await stat.call(fs.promises, target); return target === fake ? Object.assign(Object.create(Object.getPrototypeOf(result)), result, {size: 2 * 1024 * 1024 * 1024}) : result; };
@@ -515,7 +515,7 @@ test('a JSON project above version 2 is not converted', async () => {
   try {
     const file = path.join(dir, 'Newer.nmpr');
     jsonProject(file, {version: 3});
-    const projects = require('../src/projectfile.cjs'), value = projects.read(fs.readFileSync(file, 'utf8'), file, 'n');
+    const projects = require('../src/main/projectfile.cjs'), value = projects.read(fs.readFileSync(file, 'utf8'), file, 'n');
     await assert.rejects(convertProject(value, {tempRoot: dir}), error => error.code === 'MIGRATION_READ_ONLY');
   } finally { cleanup(dir); }
 });

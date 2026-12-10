@@ -1,9 +1,9 @@
 const { app, dialog, nativeTheme } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const format = require('../src/notepad-format.cjs');
+const format = require('../src/archive/notepad-format.cjs');
 const { decodeAny } = require('./nm-test-helpers.cjs');
-const graphics = require('../src/graphics-pane.js');
+const graphics = require('../src/shared/graphics-pane.js');
 
 const root = path.resolve('test-results', 'docked-drawing-' + Date.now());
 fs.mkdirSync(root, { recursive: true });
@@ -313,5 +313,5 @@ app.on('browser-window-created', (_, window) => {
   });
 });
 
-require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main.cjs'));
+require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
 setTimeout(() => app.exit(1), 75000).unref();

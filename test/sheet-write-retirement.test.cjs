@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{EventEmitter}=require('node:events');
-const {SheetPersistence,atomicSheetWrite}=require('../src/sheet-persistence.cjs'),{SheetSaveQueue}=require('../src/sheet-save-queue.js');
+const {SheetPersistence,atomicSheetWrite}=require('../src/ink/sheet-persistence.cjs'),{SheetSaveQueue}=require('../src/ink/sheet-save-queue.js');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),gate=()=>{let resolve;return{promise:new Promise(yes=>resolve=yes),resolve:()=>resolve()};},row={pageId:'10000000-0000-0000-0000-000000000001',name:'Exact',aspect:1,strokes:[{colorHex:'#aB12Cd',width:2.125,points:[{x:-0,y:.12345678901234567}],pressures:[-0]}],backdrop:null};
 async function fixture(t,options={}){const directory=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-write-retire-')),service=new SheetPersistence(path.join(directory,'sheets.json'),{writeIdleHeapBytes:1,writeIdleMs:5,...options});service.scheduleMaintenance=()=>{};t.after(async()=>{await service.dispose();await fs.rm(directory,{recursive:true,force:true});});return service;}
 async function until(check){for(let at=0;at<100&&!check();at++)await wait(2);assert.ok(check());}

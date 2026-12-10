@@ -1,5 +1,5 @@
 // The gate before onnxruntime-node may read on another platform: NoteMind's
-// own reader (TextReader, src/ocr.cjs, with the bundled worker) reads every PNG
+// own reader (TextReader, src/ocr/ocr.cjs, with the bundled worker) reads every PNG
 // corpus picture on onnxruntime-node and on the wasm runtime, and each text must
 // equal the committed version-2 text (expected-v2.json) byte for byte. The
 // photos are left out: their pixels come from a platform JPEG decoder, which is
@@ -7,11 +7,11 @@
 //   node test/ocr-bench/platform-gate.cjs [--runtime native|wasm]
 // Prints one line per runtime, writes test-results/ocr-platform-gate.json and
 // exits 1 on any difference. Only after it passes on a platform may that
-// platform join NATIVE_PLATFORMS in src/ocr-config.cjs.
+// platform join NATIVE_PLATFORMS in src/ocr/ocr-config.cjs.
 'use strict';
 const fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(__dirname, '../..');
-const { TextReader } = require(path.join(root, 'src/ocr.cjs'));
+const { TextReader } = require(path.join(root, 'src/ocr/ocr.cjs'));
 const expected = JSON.parse(fs.readFileSync(path.join(__dirname, 'expected-v2.json'), 'utf8')).texts;
 const corpus = path.join(__dirname, 'corpus');
 const cases = JSON.parse(fs.readFileSync(path.join(corpus, 'cases.json'), 'utf8')).map(c => c.id).filter(id => fs.existsSync(path.join(corpus, id + '.png')));

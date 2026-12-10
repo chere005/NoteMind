@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events');
-const {FRAME,createPadController}=require('../src/pad-controller.cjs');
+const {FRAME,createPadController}=require('../src/pad/pad-controller.cjs');
 function setup(){
  const primary={id:1,internal:true,label:'Built-in',bounds:{x:0,y:0,width:1440,height:900},workArea:{x:0,y:0,width:1440,height:850}},display={id:2,internal:false,label:'Wacom One',bounds:{x:1440,y:0,width:1920,height:1080}};
  const screen=new EventEmitter();screen.displays=[primary,display];screen.getAllDisplays=()=>screen.displays;screen.getPrimaryDisplay=()=>primary;

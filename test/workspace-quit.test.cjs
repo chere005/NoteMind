@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const {workspaceQuit} = require('../src/workspace-quit.cjs');
+const {workspaceQuit} = require('../src/main/workspace-quit.cjs');
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function waitFor(condition) {

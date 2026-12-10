@@ -5,13 +5,13 @@ async function fixture(t){
  const handlers=new Map(),child=Object.assign(new EventEmitter(),{pid:12345,unrefs:0,unref(){this.unrefs++}});
  let entered,profile=root;
  const spawned=new Promise(resolve=>entered=resolve),app={isPackaged:true,on(){},whenReady:()=>new Promise(()=>{}),getPath:()=>profile};
- const loaded={exports:{}},base=path.dirname(require.resolve('../src/features.cjs'));
+ const loaded={exports:{}},base=path.dirname(require.resolve('../src/main/features.cjs'));
  vm.runInNewContext(raw.readFileSync(path.join(base,'features.cjs'),'utf8'),{module:loaded,exports:loaded.exports,require:id=>
   id==='electron'?{app,ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on(){}}}:
   id==='node:child_process'?{spawn:()=>{entered();return child}}:
-  id==='./drawing-save-transport.cjs'?{installDrawingSaveTransport:()=>({dispose(){}})}:
+  id==='../ink/drawing-save-transport.cjs'?{installDrawingSaveTransport:()=>({dispose(){}})}:
   require(require.resolve(id,{paths:[base]})),process,Buffer,setTimeout,clearTimeout,console});
- const service=require('../src/projects.cjs')(root,path.join(root,'Workspaces'));
+ const service=require('../src/main/projects.cjs')(root,path.join(root,'Workspaces'));
  loaded.exports(()=>null,service);
  return {root,child,spawned,service,open:(workspace={id:'default',name:'Workspace',folders:[]})=>handlers.get('workspace-window')({},workspace),
   loadSeed:next=>{profile=next;return handlers.get('workspace-seed')({});}};

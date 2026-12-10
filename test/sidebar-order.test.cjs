@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { sortItems, reorder, remap } = require('../src/sidebar-order.js');
+const { sortItems, reorder, remap } = require('../src/renderer/sidebar-order.js');
 test('manual sibling order survives fresh directory listings and new entries', () => {
   const paths = ['C:\\notes\\b.wm', 'C:\\notes\\a.wm', 'C:\\notes\\c.wm'];
   const order = reorder(paths, paths[2], paths[0]);
@@ -13,7 +13,7 @@ test('renaming a section updates its stored order and descendants', () => {
 });
 
 test('sectionFor names the first-level folder under the project folder holding a saved file',()=>{
- const {sectionFor}=require('../src/sidebar-order.js');
+ const {sectionFor}=require('../src/renderer/sidebar-order.js');
  assert.equal(sectionFor('/home-a/P/New/Deep/a.nm','/home-a/P'),'/home-a/P/New');
  assert.equal(sectionFor('/home-a/P/New/a.nm','/home-a/P/'),'/home-a/P/New');
  assert.equal(sectionFor('/home-a/P/a.nm','/home-a/P'),null);
@@ -22,7 +22,7 @@ test('sectionFor names the first-level folder under the project folder holding a
 });
 
 test('swallowed lists project folders a picked folder would absorb',()=>{
- const {swallowed}=require('../src/sidebar-order.js');
+ const {swallowed}=require('../src/renderer/sidebar-order.js');
  assert.deepEqual(swallowed('/home-a/Docs',['/home-a/Docs/P/A','/home-a/Elsewhere'],'/home-a/Docs/P'),['/home-a/Docs/P/A']);
  assert.deepEqual(swallowed('/home-a/Docs/P',[],'/home-a/Docs/P'),['/home-a/Docs/P']);
  assert.deepEqual(swallowed('/home-a/Docs/P/A',['/home-a/Docs/P/A'],'/home-a/Docs/P'),[]);

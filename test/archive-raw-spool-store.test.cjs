@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{randomUUID,createHash}=require('node:crypto'),{RawAssetStore}=require('../src/archive-raw-assets.cjs'),{createSpoolDirectory}=require('../src/archive-raw-spool.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{randomUUID,createHash}=require('node:crypto'),{RawAssetStore}=require('../src/archive/archive-raw-assets.cjs'),{createSpoolDirectory}=require('../src/archive/archive-raw-spool.cjs');
 const hash=value=>createHash('sha256').update(value).digest('hex'),owner=randomUUID(),other=randomUUID();
 function fixture(t,options={}){const directory=createSpoolDirectory(),store=new RawAssetStore({epoch:4,maxBytes:4*1024*1024,maxCacheBytes:4*1024*1024,spoolDirectory:directory.directory,spillBytes:16384,...options});t.after(async()=>{store.clear();await directory.cleanup()});return{store,directory};}
 function add(store,bytes,who=owner){return store.add(bytes,{owner:who});}

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
-const {SheetPersistence}=require('../src/sheet-persistence.cjs'),{cameraMetadata,cameraPage}=require('../src/camera-schema.cjs'),{hydrateSheetState}=require('../src/hydrate-sheet-state.js'),{SheetSaveQueue}=require('../src/sheet-save-queue.js');
+const {SheetPersistence}=require('../src/ink/sheet-persistence.cjs'),{cameraMetadata,cameraPage}=require('../src/camera/camera-schema.cjs'),{hydrateSheetState}=require('../src/ink/hydrate-sheet-state.js'),{SheetSaveQueue}=require('../src/ink/sheet-save-queue.js');
 const stroke=value=>({colorHex:'#Ab34cD',width:1.125,points:[{x:value,y:-0},{x:.4,y:.5}],pressures:[-0,.7]});
 function png(){const bytes=Buffer.alloc(33);Buffer.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]).copy(bytes);bytes.writeUInt32BE(100,16);bytes.writeUInt32BE(50,20);return 'data:image/png;base64,'+bytes.toString('base64');}
 const raw=(name='Page')=>({name,picture:png(),strokes:[stroke(.2)],aspect:'free',rotation:90,device:'Camera',box:{x:.1,y:.2,width:.3,height:.4},corners:null,zoom:null,extra:{future:'preserve'}});

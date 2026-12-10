@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {release, installApp, ReleaseError, winNames} = require('../scripts/release.cjs');
 const {names} = require('../scripts/mac-release.cjs');
-const {DOWNLOAD_PREFIX} = require('../src/updater.cjs');
+const {DOWNLOAD_PREFIX} = require('../src/main/updater.cjs');
 
 const VERSION = '1.2.0', TAG = 'v1.2.0';
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -134,7 +134,7 @@ test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows
 
 test('nothing is built when the tree, branch, version or tag is not releasable', async () => {
   for (const [options, pattern] of [
-    [{branch: 'feature'}, /Release from main/], [{dirty: ' M src/main.cjs\n'}, /uncommitted/], [{behind: true}, /behind or has diverged/],
+    [{branch: 'feature'}, /Release from main/], [{dirty: ' M src/main/main.cjs\n'}, /uncommitted/], [{behind: true}, /behind or has diverged/],
     [{tagExists: true}, /already exists as a tag/], [{releaseExists: true}, /already has a release/], [{latestTag: 'v1.2.0'}, /not newer than the latest release/],
     [{latestTag: 'v1.3.0'}, /not newer than the latest release/], [{lockVersion: '1.1.0'}, /package-lock\.json says 1\.1\.0/], [{version: '1.2'}, /not a release version/],
   ]) {

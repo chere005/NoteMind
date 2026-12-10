@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{NotesStore}=require('../src/notes-store.cjs'),format=require('../src/notepad-format.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{NotesStore}=require('../src/main/notes-store.cjs'),format=require('../src/archive/notepad-format.cjs');
 test('a crash between draft archive and companion commits cannot mark new unsaved content clean',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-draft-state-')),store=new NotesStore(root),rename=fs.rename;
  try{

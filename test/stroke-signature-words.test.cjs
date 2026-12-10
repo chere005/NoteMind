@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),signature=require('../src/stroke-signature.js'),owned=require('../src/owned-ink-metadata.js');
+const {test}=require('node:test'),assert=require('node:assert/strict'),signature=require('../src/ink/stroke-signature.js'),owned=require('../src/ink/owned-ink-metadata.js');
 const text=(high,low)=>high.toString(16).padStart(8,'0')+low.toString(16).padStart(8,'0');
 test('direct fingerprint words feed exactly the same UTF16 hex bytes without changing prefix state',()=>{
  for(const [high,low]of [[0,0],[0xffffffff,0xffffffff],[0x80000000,1],[1,0x80000000],...Array.from({length:1000},(_,i)=>[(Math.imul(i,2246822519)>>>0),(Math.imul(i+1,16777619)>>>0)])]){const prefix='頁😀\ud800["'+high+',',suffix='",null]';assert.equal(signature.hashWriter().write(prefix).writeHexWords(high,low).write(suffix).digest(),signature.hashText(prefix+text(high,low)+suffix));}

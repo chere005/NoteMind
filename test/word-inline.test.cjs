@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{md}=require('../src/document-renderer.cjs'),{streamMarkdown}=require('../src/word-markdown.cjs'),{parseInline,releaseInline}=require('../src/word-inline.cjs'),{linkMatches}=require('../src/word-link-matches.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{md}=require('../src/document/document-renderer.cjs'),{streamMarkdown}=require('../src/word/word-markdown.cjs'),{parseInline,releaseInline}=require('../src/word/word-inline.cjs'),{linkMatches}=require('../src/word/word-link-matches.cjs');
 const comparable=t=>({type:t.type,tag:t.tag,nesting:t.nesting,level:t.level,content:t.content,attrs:(t.attrs?.filter(([key])=>key!=='class')?.length?t.attrs.filter(([key])=>key!=='class'):null),...(t.meta?{meta:t.meta}:{}),...(t.children?{children:t.children.map(comparable)}:{})});
 const stream=text=>{const tokens=[];streamMarkdown(text,t=>tokens.push(comparable(t)),{inlineThreshold:0});return tokens;};
 const cases=[
@@ -31,7 +31,7 @@ test('consumed private inline storage releases exact owned backing without touch
 test('failed synchronous Word consumer retires its owned inline packet before propagating',()=>{let captured;assert.throws(()=>streamMarkdown('*a* [b](x) '.repeat(4000),token=>{if(token.type==='inline'){captured=token.children;throw Error('owned failure');}},{consumeInline:true}),/owned failure/);assert.equal(captured.length,0);});
 
 test('compact private Word rows preserve wide unsigned IDs and sparse pages through widening and release',()=>{
- const {Tokens}=require('../src/word-inline.cjs'),store=new Tokens(()=>{}),ids=[0,1,255,256,65535,65536,0xffffffff];
+ const {Tokens}=require('../src/word/word-inline.cjs'),store=new Tokens(()=>{}),ids=[0,1,255,256,65535,65536,0xffffffff];
  for(let index=0;index<ids.length;index++)store.content.set(index,ids[index]);
  assert.deepEqual(ids.map((_,index)=>store.content.get(index)),ids);
  store.content.set(8192*3,7);assert.equal(store.content.get(8192*2),0);assert.equal(store.content.get(8192*3),7);

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {readAsset}=require('../src/ocr-asset.cjs');
+const {readAsset}=require('../src/ocr/ocr-asset.cjs');
 const tick=()=>new Promise(setImmediate),gate=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);return{promise,resolve};};
 function fixture(){
  const events=[],exit=gate(),input={},doc={text:'',assets:{'assets/original.png':input}},sender={isDestroyed:()=>false,send:(...args)=>events.push(['progress',...args])},working=async()=>events.push('workspace-release');working.resize=async bytes=>events.push(['resize',bytes]);working.signal=new AbortController().signal;

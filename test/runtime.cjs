@@ -21,4 +21,4 @@ app.on('browser-window-created',(_,win)=>{win.webContents.on('console-message',(
  report.errors=errors;check(errors.length===0,'no renderer errors');report.ok=true;
  fs.writeFileSync(path.join(__dirname,'../test-results/latest.json'),JSON.stringify(report,null,2));win.close();
  }catch(error){report.ok=false;report.error=error.stack;report.errors=errors;fs.writeFileSync(path.join(__dirname,'../test-results/latest.json'),JSON.stringify(report,null,2));win.destroy();process.exitCode=1;}})});
-require('../src/main.cjs');setTimeout(()=>{if(!report.ok){fs.writeFileSync(path.join(__dirname,'../test-results/latest.json'),JSON.stringify({...report,error:report.error||'timeout'},null,2));app.exit(1)}},20000).unref();
+require('../src/main/main.cjs');setTimeout(()=>{if(!report.ok){fs.writeFileSync(path.join(__dirname,'../test-results/latest.json'),JSON.stringify({...report,error:report.error||'timeout'},null,2));app.exit(1)}},20000).unref();

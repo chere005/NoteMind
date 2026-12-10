@@ -1,8 +1,8 @@
-import graphics from '../../graphics-pane.js'
-import {renderInk,cancelInk,holdDrawingWorker} from '../../drawing-export.js'
-import {createInkSceneJournal} from '../../ink-scene-deltas.js'
-import {NumericInkSet} from '../../numeric-ink-set.js'
-import {ownedInkId,allocateInkId} from '../../owned-ink-metadata.js'
+import graphics from '../../shared/graphics-pane.js'
+import {renderInk,cancelInk,holdDrawingWorker} from '../../ink/drawing-export.js'
+import {createInkSceneJournal} from '../../ink/ink-scene-deltas.js'
+import {NumericInkSet} from '../../ink/numeric-ink-set.js'
+import {ownedInkId,allocateInkId} from '../../ink/owned-ink-metadata.js'
 
 type Scene={page:object;strokes:any[];aspect:number;config:any;forceFull?:boolean;selection?:any;previewBase?:boolean;extraDirty?:any[];session?:string;generation?:number}
 const closeFrame=(frame:any)=>{for(const tile of [...(frame?.tiles||[]),...(frame?.preview?.fixed||[]),...(frame?.preview?.ink?[frame.preview.ink]:[])])tile.bitmap?.close()}

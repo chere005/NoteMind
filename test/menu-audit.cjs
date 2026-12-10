@@ -143,4 +143,4 @@ app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webConten
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({focus:document.activeElement?.outerHTML?.slice(0,250),menus:[...document.querySelectorAll('.float-menu')].map(menu=>menu.innerText),paper:localStorage.getItem('notemind.sheetPaper'),colours:[...document.querySelectorAll('[data-paper-colour]')].map(el=>[el.dataset.paperColour,el.getAttribute('aria-checked')]),status:$('status').textContent})).catch(()=>null);fs.writeFileSync(path.join(root,'failed.png'),(await w.webContents.capturePage()).toPNG());}
  fs.writeFileSync('test-results/menu-audit.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();

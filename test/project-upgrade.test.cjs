@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const projects=require('../src/projects.cjs'),workspaces=require('../src/workspaces.cjs');
+const projects=require('../src/main/projects.cjs'),workspaces=require('../src/main/workspaces.cjs');
 // `.wmpr` is the older project extension: opening one renames it to `.nmpr`. Every fixture lives in a disposable folder.
 const fixture=async(t,migrationDir)=>{
  const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-upgrade-'))),home=path.join(dir,'home');await fs.mkdir(home);

@@ -1,8 +1,8 @@
 const {app, dialog} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const nmproject = require('../src/nm-project.cjs');
-const workspaces = require('../src/workspaces.cjs');
+const nmproject = require('../src/archive/nm-project.cjs');
+const workspaces = require('../src/main/workspaces.cjs');
 const {dragDriver} = require('./helpers/drag-driver.cjs');
 
 // Dragging in the sidebar of a container project (docs/NM-FORMAT-v2.md section 8.2) with real drag events: reorder, a note into a group,
@@ -150,6 +150,6 @@ dialog.showMessageBox = async (owner, options) => {
       app.exit(report.ok ? 0 : 1);
     });
   });
-  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main.cjs'));
+  require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
   setTimeout(() => app.exit(1), 80000).unref();
 })();

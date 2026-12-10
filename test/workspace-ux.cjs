@@ -52,4 +52,4 @@ app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webConten
  }catch(error){report.ok=false;report.error=error.stack;report.layout=await js(()=>['#documentTabs','#documentTabs .selected','main','#toolbar','#pen-control','#sidebar'].map(s=>{const el=document.querySelector(s),r=el.getBoundingClientRect();return {s,x:r.x,right:r.right,width:r.width,height:r.height,scrollLeft:el.scrollLeft,scrollWidth:el.scrollWidth};}));fs.writeFileSync(path.join(root,'failed.png'),(await w.webContents.capturePage()).toPNG());}
  fs.writeFileSync('test-results/workspace-ux.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),45000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));setTimeout(()=>app.exit(1),45000).unref();

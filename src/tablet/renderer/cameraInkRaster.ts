@@ -1,4 +1,4 @@
-import graphics from '../../graphics-pane.js'
+import graphics from '../../shared/graphics-pane.js'
 import {InkRenderer} from './inkRenderer'
 import {inkToScreen,inkPictureRect,type InkView} from './cameraInkGeometry'
 import type {InkStroke} from './tabletPage'

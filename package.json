@@ -3,7 +3,7 @@
   "version": "1.48.0",
   "private": true,
   "description": "A simple desktop notepad for Markdown and Python.",
-  "main": "src/main.cjs",
+  "main": "src/main/main.cjs",
   "scripts": {
     "start": "electron .",
     "build": "node scripts/build.cjs",
@@ -48,7 +48,7 @@
     },
     "artifactName": "NoteMind-${version}-win-x64-setup.${ext}",
     "win": {
-      "icon": "src/icon.ico",
+      "icon": "src/assets/icon.ico",
       "target": [
         {
           "target": "nsis",

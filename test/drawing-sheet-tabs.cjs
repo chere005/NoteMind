@@ -2,7 +2,7 @@
 const { app, nativeTheme } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const format = require('../src/notepad-format.cjs');
+const format = require('../src/archive/notepad-format.cjs');
 
 const root = path.resolve('test-results', 'drawing-sheet-tabs-' + Date.now());
 fs.mkdirSync(root, { recursive: true });
@@ -136,5 +136,5 @@ app.on('browser-window-created', (_, window) => {
   });
 });
 
-require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main.cjs'));
+require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
 setTimeout(() => app.exit(1), 45000).unref();

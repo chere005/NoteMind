@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const guide=require('../src/welcome-note.cjs'),format=require('../src/notepad-format.cjs'),graphics=require('../src/graphics-pane.js'),renderer=require('../src/document-renderer.cjs');
+const guide=require('../src/main/welcome-note.cjs'),format=require('../src/archive/notepad-format.cjs'),graphics=require('../src/shared/graphics-pane.js'),renderer=require('../src/document/document-renderer.cjs');
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-welcome-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return {directory:path.join(root,'Documents','NoteMind'),stateFile:path.join(root,'preferences','welcome-note.json'),version:'1.0.0'};}
 test('welcome examples render as interactive native content with original assets',()=>{
  const doc=format.decode(format.encode(guide.document())),html=renderer.render(doc.text,doc.assets,doc.meta);

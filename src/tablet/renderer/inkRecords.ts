@@ -1,8 +1,8 @@
-import graphics from '../../graphics-pane.js'
-import {inspectBinaryDrawing} from '../../binary-drawing.js'
-import {PersistentInkIdentity} from '../../ink-identity.cjs'
-import {createAffineInkIdentity} from '../../affine-ink-identity.cjs'
-import {PersistentInkOrder} from '../../ink-order.cjs'
+import graphics from '../../shared/graphics-pane.js'
+import {inspectBinaryDrawing} from '../../ink/binary-drawing.js'
+import {PersistentInkIdentity} from '../../ink/ink-identity.cjs'
+import {createAffineInkIdentity} from '../../ink/affine-ink-identity.cjs'
+import {PersistentInkOrder} from '../../ink/ink-order.cjs'
 
 export const MAX_INK_POINTS=2000000
 const RADIX=MAX_INK_POINTS+1,MAX_BATCHES=512,MAX_STORED_RECORDS=3000000

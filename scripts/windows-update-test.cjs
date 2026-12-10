@@ -24,7 +24,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { compareVersions } = require('../src/updater.cjs');
+const { compareVersions } = require('../src/main/updater.cjs');
 
 const NAME = 'NoteMind';
 const MARK = 'NOTEMIND-UPDATE-TEST ';

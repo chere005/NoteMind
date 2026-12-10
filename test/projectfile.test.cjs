@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const project=require('../src/projectfile.cjs');
+const project=require('../src/main/projectfile.cjs');
 test('a project file uses the documented JSON representation',()=>{
  const text=project.stringify({version:2,folders:['Notes'],excluded:['/Users/example/Archive'],files:['Plan.md','Notes/Today.wm'],extra:{}});
  assert.equal(text,'{\n  "excluded" : [\n    "/Users/example/Archive"\n  ],\n  "files" : [\n    "Plan.md",\n    "Notes/Today.wm"\n  ],\n  "folders" : [\n    "Notes"\n  ],\n  "version" : 2\n}');

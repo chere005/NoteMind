@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{findPenDisplay,moveOffDisplay}=require('../src/pad-display.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{findPenDisplay,moveOffDisplay}=require('../src/pad/pad-display.cjs');
 test('finds only an extended Wacom display, deterministically',()=>{
  const primary={id:1,label:'Built-in',internal:true},pad={id:2,label:'Wacom One 12',internal:false},other={id:3,label:'External',internal:false};
  assert.equal(findPenDisplay([primary],1),null);assert.equal(findPenDisplay([primary,other],1),null);assert.equal(findPenDisplay([primary,pad,other],1),pad);assert.equal(findPenDisplay([primary,{...pad,internal:true}],1),null);assert.equal(findPenDisplay([primary,pad,{...pad,id:4}],1),pad);

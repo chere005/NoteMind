@@ -1,4 +1,4 @@
-const{test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),{randomUUID}=require('node:crypto'),factory=require('../src/document-byte-tools.js');
+const{test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),{randomUUID}=require('node:crypto'),factory=require('../src/document/document-byte-tools.js');
 // Electron's Chromium has Uint8Array.fromBase64; Node 24 does not, so install the spec polyfill where it is missing.
 const {installFromBase64}=require('./helpers/base64.cjs');installFromBase64();
 function fixture({fast=true,intrinsic=true,owned=true,custom}={}){

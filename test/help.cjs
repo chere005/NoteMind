@@ -4,7 +4,7 @@ const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tes
 app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;
  const js=(fn,...args)=>w.webContents.executeJavaScript('('+fn.toString()+')('+args.map(x=>JSON.stringify(x)).join(',')+')');
  const check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name);};
- const notepad=require(path.resolve('src/notepad-format.cjs')),shortcuts=require(path.resolve('src/shortcuts.cjs'));
+ const notepad=require(path.resolve('src/archive/notepad-format.cjs')),shortcuts=require(path.resolve('src/main/shortcuts.cjs'));
  try{
   await pause(1000);
   const help=Menu.getApplicationMenu().items.find(i=>i.label==='Help').submenu.items;
@@ -42,4 +42,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>document.querySelector('dialog')?.innerText||document.getElementById('status').textContent).catch(()=>null);}
  fs.writeFileSync('test-results/help.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
-});});require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();
+});});require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();

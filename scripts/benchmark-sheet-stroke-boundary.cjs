@@ -1,7 +1,7 @@
 // Run alone in an Electron-as-Node process with --max-old-space-size=256.
 // The production persistence worker keeps its independent 512 MiB heap limit.
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{performance}=require('node:perf_hooks'),{randomUUID}=require('node:crypto');
-const {SheetPersistence}=require('../src/sheet-persistence.cjs'),{header}=require('../src/sheet-geometry.cjs'),{hashText}=require('../src/stroke-signature.js');
+const {SheetPersistence}=require('../src/ink/sheet-persistence.cjs'),{header}=require('../src/ink/sheet-geometry.cjs'),{hashText}=require('../src/ink/stroke-signature.js');
 const count=Number(process.argv[2])||2000000,backgroundMiB=Number(process.argv[3])||0,cap=1024*1024*1024;
 const report={node:process.version,electron:process.versions.electron,strokes:count,points:count,backgroundMiB,parentOldSpaceCliMiB:256,workerConfiguredOldSpaceMiB:512,parentHeapSizeLimitBytes:require('node:v8').getHeapStatistics().heap_size_limit,workerHeaps:[],rssGuardMiB:1024,stages:[]};
 const output=path.resolve('test-results/performance/sheet-stroke-boundary-'+count+'-'+backgroundMiB+'.json');

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events');
-const {TextReader}=require('../src/ocr.cjs'),{validatePixels,pixelKey}=require('../src/ocr-pixels.cjs');
+const {TextReader}=require('../src/ocr/ocr.cjs'),{validatePixels,pixelKey}=require('../src/ocr/ocr-pixels.cjs');
 const png=Buffer.from([137,80,78,71,13,10,26,10]),tick=()=>new Promise(setImmediate);
 const image=()=>({width:3,height:2,data:new Uint8Array(24).fill(31)});
 function fixture(options={}){const workers=[];class FakeWorker extends EventEmitter{

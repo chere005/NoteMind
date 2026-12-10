@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),zlib=require('node:zlib');
-const {decodeScanPNG,crc}=require('../src/scan-png.cjs');
+const {decodeScanPNG,crc}=require('../src/camera/scan-png.cjs');
 const {png,chunk}=require('./helpers/scan-png-fixture.cjs');
 test('streaming PNG preserves all row filters and opaque/alpha channels',async()=>{
  const pixels=[21,43,65,255,87,109,131,177],prior=[1,2,3,4,5,6,7,8],paeth=(a,b,c)=>{const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c};

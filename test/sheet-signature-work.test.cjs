@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{hashJsonAsync,hashTextAsync,equalsJsonAsync}=require('../src/sheet-signature-work.cjs'),{fingerprint,hashText}=require('../src/stroke-signature.js');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{hashJsonAsync,hashTextAsync,equalsJsonAsync}=require('../src/ink/sheet-signature-work.cjs'),{fingerprint,hashText}=require('../src/ink/stroke-signature.js');
 test('streamed JSON hashing matches native JSON semantics without normalizing imported field ordering',async()=>{
  const values=[null,true,false,0,-0,NaN,Infinity,'頁😀\ud800',[,undefined,()=>{},Symbol('x'),NaN],{b:2,a:1,missing:undefined,s:Symbol()},new Number(2),new String('x'),new Boolean(false),new Date('2026-01-01T00:00:00Z'),{toJSON(key){return{key,b:2,a:1}}},Object.assign(Object.create({ignored:1}),{'20':'twenty','3':'three',a:[{y:-0,x:.2}]})];
  for(const value of values)assert.equal(await hashJsonAsync(value),hashText(JSON.stringify(value)));

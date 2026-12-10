@@ -1,4 +1,4 @@
-const fs=require('node:fs/promises'),{runWithNativeLock}=require('../../src/native-file-lock.cjs');
+const fs=require('node:fs/promises'),{runWithNativeLock}=require('../../src/archive/native-file-lock.cjs');
 const [file,registry,mode]=process.argv.slice(2);
 process.send({type:'attempting'});
 runWithNativeLock(file,async()=>{

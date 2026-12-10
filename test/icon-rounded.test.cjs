@@ -1,5 +1,5 @@
 // The Windows icon is the rounded cut of the mark (scripts/build-icon.cjs renders assets/logo.svg): every frame of
-// src/icon.ico and src/icon.png must have transparent corners, or the desktop shortcut shows a square tile. The NM's
+// src/assets/icon.ico and src/assets/icon.png must have transparent corners, or the desktop shortcut shows a square tile. The NM's
 // M is the suite's short M, the same as AcctMind's, PlanMind's, ReadMind's and TaskMind's.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
 const root=path.resolve(__dirname,'..'),STANDARD_M='M 58 70 L 58 40 L 68 54 L 78 40 L 78 70',CORNER_ALPHA_MAX=16;
@@ -29,11 +29,11 @@ function decodeIco(bytes){
 const corners=image=>[[0,0],[image.width-1,0],[0,image.height-1],[image.width-1,image.height-1]].map(([x,y])=>image.alpha(x,y));
 
 test('every frame of the Windows icon has transparent corners',()=>{
- const frames=decodeIco(fs.readFileSync(path.join(root,'src/icon.ico')));
+ const frames=decodeIco(fs.readFileSync(path.join(root,'src/assets/icon.ico')));
  assert.deepEqual([16,24,32,48,256].filter(size=>!frames.some(f=>f.width===size)),[],'missing ICO sizes');
  for(const frame of frames)assert.ok(corners(frame).every(a=>a<=CORNER_ALPHA_MAX),`the ${frame.width}px frame has opaque corners (${corners(frame)}); use the rounded cut`);
- const master=decodePng(fs.readFileSync(path.join(root,'src/icon.png')));
- assert.ok(corners(master).every(a=>a<=CORNER_ALPHA_MAX),'src/icon.png has opaque corners');
+ const master=decodePng(fs.readFileSync(path.join(root,'src/assets/icon.png')));
+ assert.ok(corners(master).every(a=>a<=CORNER_ALPHA_MAX),'src/assets/icon.png has opaque corners');
 });
 
 test('the mark is the rounded cut and draws the suite short M',()=>{

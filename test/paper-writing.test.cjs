@@ -70,7 +70,7 @@ test('text lightness adjusts the output shade independently of the writing mask'
 });
 
 test('the cleanup worker flattens onto the selected paper palette only when requested',async()=>{
- const vm=require('node:vm'),entry=path.join(__dirname,'../src/paper-clean-worker.ts');
+ const vm=require('node:vm'),entry=path.join(__dirname,'../src/camera/paper-clean-worker.ts');
  const code=esbuild.buildSync({entryPoints:[entry],bundle:true,platform:'browser',format:'iife',write:false,logLevel:'silent'}).outputFiles[0].text;
  const {pixels,width,height}=page(),answers=[],fills=[],self={postMessage:value=>answers.push(value)};
  class Canvas {

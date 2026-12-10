@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),vm=require('node:vm'),zlib=require('node:zlib');
 const {createRequire}=require('node:module'),{randomBytes,createHash}=require('node:crypto'),{markAsUntransferable,isMarkedAsUntransferable}=require('node:worker_threads');
-const zip=require('../src/zip.cjs'),guard=require('../src/guarded-write.cjs'),sourceFile=require.resolve('../src/zip-stream.cjs'),relative=createRequire(sourceFile),hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const zip=require('../src/archive/zip.cjs'),guard=require('../src/main/guarded-write.cjs'),sourceFile=require.resolve('../src/archive/zip-stream.cjs'),relative=createRequire(sourceFile),hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function fixture(t){const directory=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-zip-owned-test-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));return{directory,file:path.join(directory,'Exact.docx')};}
 async function instrument({borrowed=[],encoderFault=false,makeEncoder=options=>zlib.createDeflateRaw(options)}={}){

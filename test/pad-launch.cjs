@@ -58,5 +58,5 @@ if(!variant){
   });
  });
  setTimeout(()=>finish(Error('Launch check timed out')),15000).unref();
- require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main.cjs'));
+ require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main', 'main.cjs'));
 }

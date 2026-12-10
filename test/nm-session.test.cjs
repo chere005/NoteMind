@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const format=require('../src/notepad-format.cjs'),graphics=require('../src/graphics-pane.js'),nmdoc=require('../src/nm-document.cjs'),zip=require('../src/nm-zip.cjs'),working=require('../src/nm-working.cjs');
-const {NmSessions,fingerprint}=require('../src/nm-session.cjs');
+const format=require('../src/archive/notepad-format.cjs'),graphics=require('../src/shared/graphics-pane.js'),nmdoc=require('../src/archive/nm-document.cjs'),zip=require('../src/archive/nm-zip.cjs'),working=require('../src/archive/nm-working.cjs');
+const {NmSessions,fingerprint}=require('../src/archive/nm-session.cjs');
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-session-'));
 const b64=v=>Buffer.from(v).toString('base64');
 const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),Buffer.alloc(40,3)]);
@@ -85,7 +85,7 @@ test('Save and close pack; only the drawing whose strokes changed gets a databas
 test('quitting packs every open document; a final pack that cannot finish keeps the working folder and is reported',async()=>{
  const a=await fixture('A.nm'),b=await fixture('B.nm'),reports=[];
  const never=new Promise(()=>{});let slow=false;
- const clk=clock(),sessions=new NmSessions({workRoot:a.root,...clk,onReport:r=>reports.push(r),packImpl:async options=>{if(slow&&/B\.nm$/.test(options.target))return never;return require('../src/nm-pack.cjs').pack(options);}});
+ const clk=clock(),sessions=new NmSessions({workRoot:a.root,...clk,onReport:r=>reports.push(r),packImpl:async options=>{if(slow&&/B\.nm$/.test(options.target))return never;return require('../src/archive/nm-pack.cjs').pack(options);}});
  const one=await sessions.openDocument(a.file),two=await sessions.openDocument(b.file);
  await sessions.save({...one.doc,text:one.doc.text+'\nquit A\n'},a.file);await sessions.save({...two.doc,text:two.doc.text+'\nquit B\n'},b.file);
  slow=true;const folderB=two.session.folder;
@@ -105,7 +105,7 @@ test('a pack that fails on close raises, keeps the folder and releases its lock 
 });
 
 // ---------- recovery (section 7.4), external change (7.3 step 1), duplicate ids (2.3), raw assets (7.1), stamps (7.2) ----------
-const {createRecovery}=require('../src/nm-recovery.cjs');
+const {createRecovery}=require('../src/archive/nm-recovery.cjs');
 // A crash: the process is gone, its timers and lock with it, the folder stays.
 function crash(sessions,session){session.clearTimers();session.closed=true;fs.rmSync(path.join(session.folder,working.LOCK_NAME),{force:true});sessions.forget(session);return session.folder;}
 const fakeDialog=answers=>{const calls=[];return {calls,showMessageBox:async(...args)=>{const options=args.find(a=>a&&a.buttons);calls.push(options);const answer=answers.shift();return {response:typeof answer==='function'?answer(options):answer};},showSaveDialog:async()=>({canceled:false,filePath:answers.save})};};
@@ -228,10 +228,10 @@ test('raw asset descriptors are streamed into the working folder in bounded piec
  await session.close();
 });
 test('revisions are the section 7.2 stamp: a .nm is never hashed whole, a .md still is',async()=>{
- const sourceRevision=require('../src/source-file-revision.cjs'),original=sourceRevision.sourceFileRevision;let hashed=0;
+ const sourceRevision=require('../src/main/source-file-revision.cjs'),original=sourceRevision.sourceFileRevision;let hashed=0;
  sourceRevision.sourceFileRevision=async(...args)=>{hashed++;return original(...args);};
  try{
-  const {file,root,dir}=await fixture(),sessions=new NmSessions({workRoot:root}),revisions=require('../src/nm-revision.cjs');
+  const {file,root,dir}=await fixture(),sessions=new NmSessions({workRoot:root}),revisions=require('../src/archive/nm-revision.cjs');
   const one=await revisions.fileRevision(file);assert.equal(one.nm,true);assert.match(one.sha256,/^[a-f0-9]{64}$/);
   const {session,doc}=await sessions.openDocument(file);assert.equal(session.revision,one.sha256,'the session and the file agree on the revision');
   const saved=await sessions.save({...doc,text:doc.text+'\nx\n'},file,{pack:true});assert.notEqual(saved.revision,one.sha256);assert.equal(saved.revision,(await revisions.fileRevision(file)).sha256);
@@ -241,7 +241,7 @@ test('revisions are the section 7.2 stamp: a .nm is never hashed whole, a .md st
  }finally{sourceRevision.sourceFileRevision=original;}
 });
 test('wiring: the app asks for the final pack on close and on quit, and recovers at startup',()=>{
- const main=fs.readFileSync(path.join(__dirname,'..','src','main.cjs'),'utf8'),core=fs.readFileSync(path.join(__dirname,'..','src','notes-core.js'),'utf8');
+ const main=fs.readFileSync(path.join(__dirname,'..','src','main', 'main.cjs'),'utf8'),core=fs.readFileSync(path.join(__dirname,'..','src','renderer', 'notes-core.js'),'utf8');
  assert.match(main,/app\.on\('will-quit',event=>\{\s*if\(nmQuitReady\)return;[^]*?nmFiles\.sessions\(\)\.closeAll\(\)/,'quit packs every open document before it proceeds');
  assert.match(main,/ipcMain\.handle\('document-closed'/);assert.match(main,/recoverer\(\)\.startup\(\)/);assert.match(main,/recoverer\(\)\.beforeOpen\(file\)/);
  assert.match(main,/File Changed Outside NoteMind/);assert.match(core,/documentClosed/);
@@ -272,7 +272,7 @@ test('a session another process owns is read-only and its folder and lock are ne
  session.clearTimers();
 });
 test('after a successful Save As the old path\'s working copy is closed unpacked and deleted; the old file stays as last packed',async()=>{
- const open=require('../src/nm-open-files.cjs'),{file,root,dir}=await fixture();open.configure({sessions:{workRoot:root}});
+ const open=require('../src/archive/nm-open-files.cjs'),{file,root,dir}=await fixture();open.configure({sessions:{workRoot:root}});
  const sessions=open.sessions(),{session,doc}=await sessions.openDocument(file),before=fs.readFileSync(file);
  await sessions.save({...doc,text:doc.text+'\nunsaved\n'},file);
  const target=path.join(dir,'Elsewhere.nm');await sessions.save({...doc,id:'copy',text:doc.text+'\nunsaved\n'},target,{pack:true,replaceAll:false});
@@ -280,7 +280,7 @@ test('after a successful Save As the old path\'s working copy is closed unpacked
  assert.equal(fs.existsSync(session.folder),false);assert.equal(sessions.get(file),null);assert.ok(fs.readFileSync(file).equals(before),'not packed');
  assert.match((await nmdoc.read(target)).text,/unsaved/);
  assert.equal(await open.releaseAfterSaveAs(file,file),false);
- const main=fs.readFileSync(path.join(__dirname,'..','src','main.cjs'),'utf8');assert.match(main,/if\(saveAs\)await require\('\.\/nm-open-files\.cjs'\)\.releaseAfterSaveAs\(previousPath,file\)/);
+ const main=fs.readFileSync(path.join(__dirname,'..','src','main', 'main.cjs'),'utf8');assert.match(main,/if\(saveAs\)await require\('\.\/nm-open-files\.cjs'\)\.releaseAfterSaveAs\(previousPath,file\)/);
  open.configure({});
 });
 test('a drawing added in this session keeps its strokes on every later save, and a save before the document was served drops what the document dropped',async()=>{

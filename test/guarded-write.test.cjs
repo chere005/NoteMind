@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
-const {replaceIfUnchanged}=require('../src/guarded-write.cjs');
+const {replaceIfUnchanged}=require('../src/main/guarded-write.cjs');
 const {createHash}=require('node:crypto');
 const revision=bytes=>({bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
 test('the final save guard preserves edits arriving after the initial read',async()=>{

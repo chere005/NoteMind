@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{EventEmitter}=require('node:events'),{WordPreviewSessions}=require('../src/word-preview-sessions.cjs'),{createPreviewFile}=require('../src/word-preview-files.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{EventEmitter}=require('node:events'),{WordPreviewSessions}=require('../src/word/word-preview-sessions.cjs'),{createPreviewFile}=require('../src/word/word-preview-files.cjs');
 const tick=()=>new Promise(setImmediate);
 class Worker extends EventEmitter{constructor(){super();this.terminations=0}postMessage(packet){this.packet=packet}terminate(){this.terminations++;return Promise.resolve(0)}}
 test('Word preview disposal retries a transient owned-file cleanup failure after actual worker exit',async t=>{

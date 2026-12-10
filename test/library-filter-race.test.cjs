@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 function fixture(){
- const source=fs.readFileSync(path.join(__dirname,'../src/shell.js'),'utf8'),pending=[],renders=[],c={libraryFilter:null,libraryHits:[],libraryFilterRun:0,window:{notemind:{notes:{list:filter=>new Promise(resolve=>pending.push({filter,resolve}))}}}};
+ const source=fs.readFileSync(path.join(__dirname,'../src/renderer/shell.js'),'utf8'),pending=[],renders=[],c={libraryFilter:null,libraryHits:[],libraryFilterRun:0,window:{notemind:{notes:{list:filter=>new Promise(resolve=>pending.push({filter,resolve}))}}}};
  c.render=()=>renders.push({filter:c.libraryFilter,hits:c.libraryHits});vm.createContext(c);vm.runInContext(source.split('\n').find(line=>line.includes('async function applyLibraryFilter(')),c);
  vm.runInContext('back='+source.match(/back\.onclick=(\(\)=>\{[^}]+\})/)[1],c);return {c,pending,renders};
 }

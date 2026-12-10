@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{acquireWorking}=require('../src/scan-asset-pdf.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{acquireWorking}=require('../src/camera/scan-asset-pdf.cjs');
 const tick=()=>new Promise(setImmediate);
 function fixture(kind='bytes'){
  let listener,calls=0,available=false,off=0;const release=async()=>{};

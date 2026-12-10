@@ -1,6 +1,6 @@
 // Run with the packaged Electron runtime in Node mode; fixtures are synthetic or the local raster benchmark fixture.
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),z=require('node:zlib'),{performance}=require('node:perf_hooks'),{createHash}=require('node:crypto'),assert=require('node:assert/strict');
-const graphics=require('../src/graphics-pane.js'),{unpack}=require('../src/zip.cjs');
+const graphics=require('../src/shared/graphics-pane.js'),{unpack}=require('../src/archive/zip.cjs');
 const output=path.resolve('test-results/performance/compression.json'),report={node:process.version,electron:process.versions.electron,zstd:process.versions.zstd,created:new Date().toISOString(),cases:[],limits:{windowLog:22,workers:0},checks:[]};
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex'),median=values=>[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)];
 const codecs=[{name:'raw',encode:data=>data,decode:data=>data},{name:'deflate-1',encode:data=>z.deflateRawSync(data,{level:1}),decode:(data,size)=>z.inflateRawSync(data,{maxOutputLength:size})},...[-3,1,3].map(level=>({name:'zstd-'+level,encode:data=>z.zstdCompressSync(data,{params:{[z.constants.ZSTD_c_compressionLevel]:level,[z.constants.ZSTD_c_checksumFlag]:1,[z.constants.ZSTD_c_windowLog]:22,[z.constants.ZSTD_c_nbWorkers]:0}}),decode:(data,size)=>z.zstdDecompressSync(data,{maxOutputLength:size,params:{[z.constants.ZSTD_d_windowLogMax]:22}})}))];

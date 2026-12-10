@@ -1,4 +1,4 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{createInputMonitoring}=require('../src/input-monitoring.cjs');
+const {test}=require('node:test'),assert=require('node:assert/strict'),{createInputMonitoring}=require('../src/main/input-monitoring.cjs');
 const settings='x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent';
 function fixture({access='denied',platform='darwin',failure=null,output,openFailure=null,helper='/app/helpers/wm-pen-display'}={}){
  const calls=[],opened=[],errors=[];

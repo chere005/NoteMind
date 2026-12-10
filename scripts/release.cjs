@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { names } = require('./mac-release.cjs');
 const { requireReleaseIdentity, teamOfApp } = require('./mac-signing.cjs');
-const { pickUpdate, compareVersions, parseVersion } = require('../src/updater.cjs');
+const { pickUpdate, compareVersions, parseVersion } = require('../src/main/updater.cjs');
 
 const REPO = 'chere005/NoteMind';
 const WINDOWS_WORKFLOW = 'windows-release.yml';
