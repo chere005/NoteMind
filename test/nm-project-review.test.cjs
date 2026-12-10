@@ -113,7 +113,7 @@ test('5. conversion reads the project from disk, not from the renderer value; a 
     const file = path.join(dir, 'Old.nmpr'), real = path.join(dir, 'real.md'), evil = path.join(dir, 'evil.md');
     fs.writeFileSync(real, '# Real\n'); fs.writeFileSync(evil, '# Evil\n');
     fs.writeFileSync(file, JSON.stringify({version: 2, folders: [], files: ['real.md']}));
-    const {handlers, ipcMain} = fakeIpc(), nmFiles = {projectSessions: () => sessionsIn(dir), sessions: () => ({list: () => []})};
+    const {handlers, ipcMain} = fakeIpc(), nmFiles = {projectSessions: () => sessionsIn(dir), sessions: () => ({list: () => [], get: () => null})};
     const ipc = installProjectIpc({ipcMain, dialog: {showMessageBox: async () => ({response: 0})}, getWin: () => null, nmFiles, projectService: {}});
     assert.equal(await ipc.convert({id: 'abc', file: path.join(dir, 'notes.txt'), folders: [], files: [evil]}), null, 'only .nmpr and .wmpr');
     const converted = await ipc.convert({id: workspaces.idFor(file), file, folders: [], files: [evil], excluded: []});

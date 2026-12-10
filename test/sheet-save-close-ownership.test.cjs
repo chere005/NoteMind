@@ -14,7 +14,8 @@ function originalSave(h,prepare){
  h.context.window.NoteMindReplaceGraphics=(target,detail)=>h.context.window.dispatchEvent(new h.context.CustomEvent('tablet-replace',{detail:{...detail,target}}));
  h.context.window.NoteMindFlushGraphics=async()=>{};
  const start=source.indexOf(' const saveOriginal='),end=source.indexOf('\n\n',start);
- vm.runInContext(source.slice(start,end),h.context);
+ h.context.window.NoteMindAssetName=require('../src/shared/asset-name.js');
+ vm.runInContext(source.slice(start,end).replace(/\(window as any\)/g,'window'),h.context);
  return()=>vm.runInContext('saveOriginal()',h.context);
 }
 test('actual close ACK joins an already accepted drawing file save and persists its resulting path',async()=>{

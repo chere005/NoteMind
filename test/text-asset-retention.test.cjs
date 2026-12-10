@@ -9,7 +9,7 @@ function fixture(){
  for(let i=0;i<500;i++)values['assets/'+i+'.png']=makeRef();
  const f=historyFixture({assets,sync:client,budget:1024*1024}),c=f.c,title={textContent:''};
  client.setCurrentAssetProvider(()=>c.tabs.map(tab=>tab.doc.assets));
- Object.assign(c,{$:()=>title,dirty:false,documentSignature:'',NoteMindImagePreviews:images,rememberTabs(){},drawTabs(){},noteLabel:value=>value,CustomEvent:class{constructor(type,settings){this.type=type;Object.assign(this,settings);}}});
+ Object.assign(c,{$:()=>title,dirty:false,documentSignature:'',NoteMindImagePreviews:images,rememberTabs(){},drawTabs(){},NoteMindNames:{name:doc=>doc.path||doc.title||'Untitled',windowTitle:(doc,dirty)=>(doc.path||doc.title||'Untitled')+(dirty?' •':'')+' — NoteMind'},CustomEvent:class{constructor(type,settings){this.type=type;Object.assign(this,settings);}}});
  c.window.notemind={dirty(){}};c.window.dispatchEvent=event=>f.windowListeners[event.type]?.(event);c.window.NoteMindNotes={changed(tab){f.api.record(tab);}};
  vm.runInNewContext(renderer.match(/^function markDirty\(.*$/m)[0]+'\n'+renderer.match(/^function updateTitle\(.*$/m)[0],c);
  const input=({composition=false,trusted=true,before=true}={})=>{if(composition)f.listeners.compositionstart();else f.listeners.keydown({target:c.source,key:'x',isTrusted:trusted});const event={target:c.source,inputType:composition?'insertCompositionText':'insertText',data:composition?'あ':'x',isTrusted:trusted};if(before)f.listeners.beforeinput(event);f.listeners.input({...event,currentTarget:c.source,eventPhase:2});c.source.value=c.doc.text+='x';c.markDirty();if(composition)f.listeners.compositionend();};

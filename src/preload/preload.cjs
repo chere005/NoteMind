@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 // error code or full path); the raw text goes to the console, which lands in startup.log. This file is sandboxed: no local require.
 const plainError=(original,channel)=>{
  let text=String(original?.message??original??'').replace(/^Error invoking remote method ['"][^'"]+['"]:\s*/i,'');
- let name='Error';
+ let name=original?.name==='AbortError'?'AbortError':'Error';
  const klass=/^([A-Za-z]*(?:Error|Conflict)):\s*/.exec(text);
  if(klass){name=klass[1];text=text.slice(klass[0].length);}
  const node=/^(E[A-Z0-9]+): [^,]+, \w+ '(.*)'(?: -> '.*')?$/s.exec(text);
