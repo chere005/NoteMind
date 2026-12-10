@@ -280,7 +280,7 @@ test('after a successful Save As the old path\'s working copy is closed unpacked
  assert.equal(fs.existsSync(session.folder),false);assert.equal(sessions.get(file),null);assert.ok(fs.readFileSync(file).equals(before),'not packed');
  assert.match((await nmdoc.read(target)).text,/unsaved/);
  assert.equal(await open.releaseAfterSaveAs(file,file),false);
- const main=fs.readFileSync(path.join(__dirname,'..','src','main', 'main.cjs'),'utf8');assert.match(main,/if\(saveAs\)await require\('\.\/nm-open-files\.cjs'\)\.releaseAfterSaveAs\(previousPath,file\)/);
+ const main=fs.readFileSync(path.join(__dirname,'..','src','main', 'main.cjs'),'utf8');assert.match(main,/if\(saveAs\)await require\('\.\.\/archive\/nm-open-files\.cjs'\)\.releaseAfterSaveAs\(previousPath,file\)/);
  open.configure({});
 });
 test('a drawing added in this session keeps its strokes on every later save, and a save before the document was served drops what the document dropped',async()=>{

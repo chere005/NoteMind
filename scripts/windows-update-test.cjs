@@ -204,7 +204,7 @@ async function diagnose(session) {
   if (session.exited()) return;
   const state = await session.app.evaluate(() => {
     const fs = process.mainModule.require('node:fs');
-    const codec = process.mainModule.require('./archive-codec.cjs');
+    const codec = process.mainModule.require('../archive/archive-codec.cjs');
     const error = e => e && { message: e.message, code: e.code, errors: e.errors?.map(x => `${x.code || ''} ${x.message}`), stack: String(e.stack || '').split('\n').slice(0, 8).join(' | ') };
     const dirs = [...codec.spoolOwners.values(), ...codec.unstartedSpools].map(owner => owner?.directory).filter(Boolean);
     return { stopFailure: error(codec.stopFailure), lastCleanupFailure: codec.lastCleanupFailure, cleanupFailures: codec.cleanupFailures,

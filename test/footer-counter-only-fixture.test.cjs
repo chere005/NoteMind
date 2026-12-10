@@ -8,7 +8,7 @@ function verifyReceiptFile(file,{stat=fs.statSync,buildSource,buildDriver}={}){
  assert.deepEqual(JSON.parse(JSON.stringify(recipes[0])),{entryPoints:['src/shared/footer-markdown.cjs'],bundle:true,platform:'browser',format:'iife',globalName:'NoteMindFooterMarkdown',outfile:generatedFooter,minify:true});
  assert.ok(stat(path.join(root,recipes[0].entryPoints[0])).isFile(),'the declared footer build source must exist');
  assert.match(driver,/cp\.execFileSync\(process\.execPath,\s*\['scripts\/build-documents\.cjs'\]/);
- assert.match(fs.readFileSync(path.join(root,'.gitignore'),'utf8'),/^src\/notes-footer-markdown\.js$/m);
+ assert.match(fs.readFileSync(path.join(root,'.gitignore'),'utf8'),/^src\/generated\/notes-footer-markdown\.js$/m);
 }
 test('counter-only source receipt names actual controller/fixture/Worker dependencies without an invented bootstrap',()=>{const source=fs.readFileSync(require.resolve('./footer-counter-only-native.cjs'),'utf8'),match=source.match(/report\.files=Object\.fromEntries\((\[[^\]]+\])\.map/);assert.ok(match);const files=vm.runInNewContext(match[1]);for(const file of files)verifyReceiptFile(file);for(const file of['test/footer-counter-only-native.cjs','test/footer-counter-only-native.html','src/renderer/notes-footer.js','src/generated/notes-footer-markdown.js','src/document/document-text-limit.cjs'])assert.ok(files.includes(file),file);assert.doesNotMatch(source,/notes-footer-counter-only-native-bootstrap/);const html=fs.readFileSync(require.resolve('./footer-counter-only-native.html'),'utf8');assert.doesNotMatch(html,/<script\b/);assert.match(source,/new Worker\(new URL\('notes-footer\.js',document\.baseURI\)\)/);});
 

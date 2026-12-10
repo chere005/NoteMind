@@ -91,5 +91,5 @@ app.on('browser-window-created',(_,win)=>{if(!tested)win.setContentSize(1266,627
   report.errors=errors;check(errors.length===0,'no renderer errors');report.ok=true;writeReport();win.close();
  }catch(error){report.ok=false;report.error=error.stack;report.failure=await win.webContents.executeJavaScript("({images:document.querySelectorAll('#rich img').length,names:[...document.querySelectorAll('#rich img')].map(i=>i.dataset.asset),text:currentText(),alerts:window.testAlerts,html:document.getElementById('rich').innerHTML.slice(-1000)})").catch(()=>null);fs.writeFileSync(path.join(profile,'failure.png'),(await win.webContents.capturePage()).toPNG());report.errors=errors;writeReport();app.exit(1);}});
 });
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src'),'main.cjs'));setTimeout(()=>{if(!report.ok){report.error ||= 'timeout';writeReport();app.exit(1)}},45000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src'),'main','main.cjs'));setTimeout(()=>{if(!report.ok){report.error ||= 'timeout';writeReport();app.exit(1)}},45000).unref();
 

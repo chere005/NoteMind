@@ -22,4 +22,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   if(img.hasAttribute('data-image-width'))throw Error('Use Default did not restore the intrinsic display size');
  });
  console.log('Picture selection: independent edit, undo and redo passed');w.destroy();app.exit(0);
- }catch(e){console.error(e);w.destroy();app.exit(1);}finally{fs.rmSync(root,{recursive:true,force:true});}});});require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src'),'main.cjs'));setTimeout(()=>app.exit(1),30000).unref();
+ }catch(e){console.error(e);w.destroy();app.exit(1);}finally{fs.rmSync(root,{recursive:true,force:true});}});});require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src'),'main','main.cjs'));setTimeout(()=>app.exit(1),30000).unref();

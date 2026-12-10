@@ -51,7 +51,7 @@ test('Windows installers are deliberately not Authenticode-signed: no signing is
 
 test('the app and the Windows build both carry the updater modules', () => {
   const build = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build.cjs'), 'utf8');
-  assert.match(build, /'update-bundle\.cjs', 'updater-win\.cjs'/);
+  assert.match(build, /checkScripts\('src'\)/);
   assert.match(build, /process\.platform==='win32'\)copyDependency\('electron-updater'\)/);
   assert.equal(pkg.dependencies['electron-updater'], '6.8.12');
 });

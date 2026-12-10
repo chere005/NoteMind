@@ -126,7 +126,7 @@ if (route === 'child') {
     writeParent(true);
     app.exit(1);
   }, 10000).unref();
-  require(path.join(source, 'main.cjs'));
+  require(path.join(source, 'main', 'main.cjs'));
   if (['finder', 'duplicate', 'legacy'].includes(route)) {
     app.emit('open-file', {preventDefault() { consumedOpenFile = true; }}, project.launchFile);
   }
@@ -137,5 +137,5 @@ if (route === 'child') {
     report('child.json', {ok: false, error: 'The project editor did not finish launching.'});
     app.exit(1);
   }, 9000).unref();
-  require(path.join(source, 'main.cjs'));
+  require(path.join(source, 'main', 'main.cjs'));
 }

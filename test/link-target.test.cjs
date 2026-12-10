@@ -80,5 +80,5 @@ test('the app wires the opener, preload bridge, renderer click rule and build li
  const lib=read('../src/renderer/notes-library.js');
  assert.match(lib,/e\.metaKey\|\|e\.ctrlKey/);
  assert.match(lib,/getSelection\(\)\.isCollapsed/);
- assert.match(read('../scripts/build.cjs'),/'link-target\.cjs'/);
+ assert.match(read('../scripts/build.cjs'),/checkScripts\('src'\)/);
 });

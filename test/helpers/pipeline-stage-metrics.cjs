@@ -118,7 +118,7 @@ function installCJSStageProbe({ sourceRoot, metrics = createStageMetrics() } = {
   const installedLoad = function (request, parent, isMain) {
     const value = previous.apply(this, arguments); let filename;
     try { filename = Module._resolveFilename(request, parent, isMain); } catch { return value; }
-    if (typeof filename !== 'string' || path.dirname(filename) !== sourceRoot || seen.has(filename)) return value;
+    if (typeof filename !== 'string' || !filename.startsWith(sourceRoot + path.sep) || seen.has(filename)) return value;
     const basename = path.basename(filename), spec = CJS_TARGETS[basename]; if (!spec) return value; seen.add(filename);
     const bytes = fs.readFileSync(filename); receipts.push({ file: filename, sha256: createHash('sha256').update(bytes).digest('hex') });
     for (const [owner, methods] of Object.entries(spec)) for (const method of methods) {
