@@ -91,6 +91,7 @@
     if(record.path){row({name:record.title,path:record.path,type:'file',library:true,excerpt:record.excerpt,meta:record.meta},0);return;}
     const item=document.createElement('div');item.className='tree-row note-row'+(search?' hit-row':'')+(record.id===activeNoteId?' open':'');item.tabIndex=0;item.dataset.noteId=record.id;item.setAttribute('role','treeitem');if(search)item.id='sidebar-hit-'+searchResults.indexOf(record);item.innerHTML=iconMarkup('doc',15,'row-icon')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';item.querySelector('.title').textContent=record.title;item.querySelector('.snippet').textContent=record.excerpt||'Unsaved Notepad';item.onclick=()=>window.NoteMindNotes.openRecord(record).catch(error=>byId('status').textContent=error.message);item.onkeydown=event=>{if(event.target===item&&(event.key==='Enter'||event.key===' ')){event.preventDefault();item.click();}};
     paintTagDots(item,(record.meta||recordsById.get(record.id)?.meta)?.tags);
+    if(!currentProject().readOnly){item.draggable=true;item.addEventListener('dragstart',event=>{dragging={kind:'draft',id:record.id,record};setTimeout(()=>{item.classList.add('dragging-row');if(search)showFolderStrip();},0);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',record.title);});item.addEventListener('dragend',endDrag);}
     rowControls(item,record.title,()=>draftActions(record));tree.append(item);
   }
   function orderItems(items){if(librarySettings.sort==='manual')return items;const record=item=>libraryRecords.find(r=>r.path&&samePath(r.path,item.path));return [...items].sort((a,b)=>a.type!==b.type?a.type==='directory'?-1:1:librarySettings.sort==='title'?a.name.localeCompare(b.name):(record(b)?.[librarySettings.sort==='created'?'created':'modified']||'').localeCompare(record(a)?.[librarySettings.sort==='created'?'created':'modified']||''));}
@@ -267,6 +268,7 @@
   }
   // Move a dragged entry into a folder section: the file or folder itself moves on disk (the same move the drop on a folder always made).
   async function moveInto(moving, folder) {
+    if(moving.kind==='draft')return saveDraftInto(moving.record,folder);
     try {
       const to = await window.notemind.moveEntry(moving.path, folder);
       if (!to || samePath(to, moving.path)) return;
@@ -279,6 +281,16 @@
       byId('status').textContent = 'Moved ' + basename(to) + ' into ' + basename(folder) + '.';
     } catch (error) { byId('status').textContent = error.message; }
   }
+  // A dragged unsaved Notepad is saved into the folder as a new .nm: Save As without the dialog.
+  async function saveDraftInto(record,folder){
+    try{
+      const file=await window.NoteMindNotes.saveDraft(record,folder);
+      if(!file)return;
+      expanded.add(folder);contents.delete(folder);await refresh();
+      byId('status').textContent='Saved '+basename(file)+' into '+basename(folder)+'.';
+    }catch(error){byId('status').textContent=error.message;}
+  }
+  const droppable=()=>dragging&&(dragging.canMove||dragging.kind==='draft');
   function endDrag(){
     dragging=null;clearDropTargets();
     if(renderAfterDrag){renderAfterDrag=false;queueMicrotask(render);}
@@ -286,16 +298,16 @@
   }
   // While a result row is dragged, the folders it can go into are shown as a compact strip above the results.
   function showFolderStrip(){
-    if(!dragging||!dragging.canMove||dragging.isRoot||tree.querySelector('.drag-strip'))return;
+    if(!droppable()||dragging.isRoot||tree.querySelector('.drag-strip'))return;
     const folders=[...roots,...[...contents.entries()].flatMap(([,items])=>items.filter(i=>i.type==='directory').map(i=>i.path))].filter((path,at,all)=>all.findIndex(other=>samePath(other,path))===at);
     const strip=document.createElement('div');strip.className='drag-strip';
     const title=document.createElement('div');title.className='strip-title';title.textContent='Move into';strip.append(title);
     for(const folder of folders){
-      if(samePath(parentOf(dragging.path),folder)||descendant(folder,dragging.path))continue;
+      if(dragging.path&&(samePath(parentOf(dragging.path),folder)||descendant(folder,dragging.path)))continue;
       const chip=document.createElement('div');chip.className='strip-chip';chip.textContent=basename(folder);chip.title=folder;chip.dataset.path=folder;
-      chip.addEventListener('dragover',event=>{if(!dragging?.canMove)return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';chip.classList.add('drop-target');});
+      chip.addEventListener('dragover',event=>{if(!droppable())return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';chip.classList.add('drop-target');});
       chip.addEventListener('dragleave',()=>chip.classList.remove('drop-target'));
-      chip.addEventListener('drop',event=>{if(!dragging?.canMove)return;event.preventDefault();event.stopPropagation();const moving=dragging;endDrag();void moveInto(moving,folder);});
+      chip.addEventListener('drop',event=>{if(!droppable())return;event.preventDefault();event.stopPropagation();const moving=dragging;endDrag();void moveInto(moving,folder);});
       strip.append(chip);
     }
     if(strip.children.length>1)tree.prepend(strip);
@@ -373,6 +385,7 @@
     }
 
     const intent = event => {
+      if (dragging?.kind === 'draft') return directory && !currentProject().readOnly ? 'inside' : null;
       if (!dragging?.canMove || samePath(dragging.path,item.path)) return null;
       const rect = button.getBoundingClientRect(), fraction = (event.clientY - rect.top) / Math.max(1, rect.height);
       const manual = librarySettings.sort === 'manual';

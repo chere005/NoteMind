@@ -757,6 +757,8 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  const previousPath=doc.path;
  let file=saveAs?null:doc.path;
  if(automatic&&!file)throw Error('Choose a file before saving.');
+ if(!file&&saveAs&&typeof doc.saveInto==='string'&&path.isAbsolute(doc.saveInto)){const stem=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-').trim()||'Untitled';for(let i=1;;i++){file=path.join(doc.saveInto,i===1?stem+'.nm':`${stem} (${i}).nm`);if(!await fs.access(file).then(()=>true,()=>false))break;if(i>9999)throw Error('Could not find an available name.');}}
+ delete doc.saveInto;
  if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:doc.path||(doc.initialFolder?path.join(doc.initialFolder,suggested):suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md','markdown']},{name:'Python',extensions:['py']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
  file=physicalPath(file);
  const key=keyPath(file);
