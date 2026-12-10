@@ -1,0 +1,39 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {windowPresence} = require('../src/main/window-presence.cjs');
+const {originFor, startWelcome, launchArgs} = require('../src/main/welcome-handoff.cjs');
+
+test('presence counts other live processes and drops dead ones', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-presence-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const live = new Set([2]);
+  const a = windowPresence({dir, pid: 1, alive: pid => live.has(pid)}), b = windowPresence({dir, pid: 2, alive: pid => live.has(pid)}), c = windowPresence({dir, pid: 3, alive: pid => live.has(pid)});
+  assert.equal(a.others(), 0, 'no registry yet');
+  b.set(true); c.set(true);
+  assert.equal(a.others(), 1, 'a dead process is not counted and its entry is removed');
+  assert.deepEqual(fs.readdirSync(dir), ['2']);
+  b.set(false);
+  assert.equal(a.others(), 0);
+  assert.equal(b.others(), 0, 'a process never counts itself');
+});
+
+test('the Welcome hand-off restores the first process environment and asks for Welcome', () => {
+  const env = {NOTEMIND_DATA: '/opt/p', NOTEMIND_HOME: '/opt/h', NOTEMIND_WORKSPACE_STARTED: '1', KEEP: 'x',
+    NOTEMIND_ORIGIN: originFor({NOTEMIND_DATA: '/opt/main', NOTEMIND_HOME: '/opt/h'})};
+  let call;
+  startWelcome({app: {isPackaged: true}, env, execPath: '/opt/NoteMind', spawnProcess: (...args) => { call = args; return {unref() {}}; }});
+  assert.equal(call[0], '/opt/NoteMind');
+  assert.deepEqual(call[1], ['--welcome']);
+  assert.equal(call[2].env.NOTEMIND_DATA, '/opt/main');
+  assert.equal(call[2].env.NOTEMIND_HOME, '/opt/h');
+  assert.equal(call[2].env.NOTEMIND_WORKSPACE_STARTED, undefined);
+  assert.equal(call[2].env.KEEP, 'x');
+  const plain = {NOTEMIND_WORKSPACE_STARTED: '1', NOTEMIND_DATA: '/opt/p', NOTEMIND_ORIGIN: originFor({})};
+  startWelcome({app: {isPackaged: true}, env: plain, spawnProcess: (...args) => { call = args; return {}; }});
+  assert.equal(call[2].env.NOTEMIND_DATA, undefined, 'the real app has no data override');
+  assert.deepEqual(launchArgs({isPackaged: false, getAppPath: () => '/opt/app'}, {}), ['/opt/app']);
+  assert.equal(originFor({NOTEMIND_DATA: '/opt/p', NOTEMIND_ORIGIN: '{"data":"/opt/m"}'}), '{"data":"/opt/m"}');
+});

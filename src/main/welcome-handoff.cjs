@@ -1,0 +1,36 @@
+'use strict';
+
+const {spawn} = require('node:child_process');
+
+// A project window is its own process. NOTEMIND_ORIGIN keeps the environment the first (main) process had,
+// so the process that closes the last window can start the main NoteMind again with that environment.
+const ORIGIN_KEYS = {data: 'NOTEMIND_DATA', home: 'NOTEMIND_HOME', workspaces: 'NOTEMIND_WORKSPACES'};
+const readOrigin = env => { try { const value = JSON.parse(env.NOTEMIND_ORIGIN); return value && typeof value === 'object' ? value : null; } catch { return null; } };
+
+function originFor(env = process.env) {
+  const known = readOrigin(env);
+  if (known) return JSON.stringify(known);
+  const origin = {};
+  for (const [name, key] of Object.entries(ORIGIN_KEYS)) if (env[key]) origin[name] = env[key];
+  return JSON.stringify(origin);
+}
+
+function launchArgs(app, env = process.env) {
+  try { const given = JSON.parse(env.NOTEMIND_LAUNCH_ARGS); if (Array.isArray(given) && given.every(item => typeof item === 'string')) return given; } catch { /* the usual launch */ }
+  return app.isPackaged ? [] : [app.getAppPath()];
+}
+
+// Starts the main NoteMind with its Welcome screen. The single-instance lock makes a running main NoteMind show it
+// (and a second request exit), so racing callers still produce exactly one Welcome window.
+function startWelcome({app, env = process.env, execPath = process.execPath, spawnProcess = spawn}) {
+  const next = {...env};
+  for (const key of ['NOTEMIND_WORKSPACE_STARTED', 'NOTEMIND_ORIGIN', ...Object.values(ORIGIN_KEYS)]) delete next[key];
+  const origin = readOrigin(env) || {};
+  for (const [name, key] of Object.entries(ORIGIN_KEYS)) if (typeof origin[name] === 'string') next[key] = origin[name];
+  const child = spawnProcess(execPath, [...launchArgs(app, env), '--welcome'], {detached: true, stdio: 'ignore', windowsHide: true, env: next});
+  child.on?.('error', () => console.error('Could not start the Welcome screen.'));
+  child.unref?.();
+  return child;
+}
+
+module.exports = {originFor, launchArgs, startWelcome};

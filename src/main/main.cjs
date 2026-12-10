@@ -54,6 +54,20 @@ const projectHome=process.env.NOTEMIND_HOME||app.getPath('userData'),projectServ
 const quitNotice=process.platform==='darwin'?require('./workspace-quit.cjs').workspaceQuit({root:projectService.root,home:projectHome,launchedAt:process.env.NOTEMIND_WORKSPACE_STARTED,onQuit:()=>{quitHeard=true;app.quit();},onError:()=>console.error('Could not check for a project quit request.')}):null;
 // Quit from the Dock, AppleScript or logout reaches only this process: tell the other project windows too, unless they told us.
 let quitHeard=false,quitSent=false;
+// Which other NoteMind processes have a window open: closing a window ends only that window, and the last one anywhere returns to Welcome.
+const presence=require('./window-presence.cjs').windowPresence({dir:path.join(projectHome,'open-windows')});
+const syncPresence=()=>presence.set(BrowserWindow.getAllWindows().some(w=>!w.isDestroyed()&&(w.isVisible()||w.isMinimized())));
+app.on('browser-window-created',(_,w)=>{for(const name of['show','hide','minimize','restore'])w.on(name,syncPresence);w.once('closed',()=>setImmediate(syncPresence));setImmediate(syncPresence);});
+setInterval(syncPresence,1500).unref();
+app.on('will-quit',()=>presence.set(false));
+// A window closing is not a Quit: end this process without telling the other windows, and bring back Welcome only if none is left anywhere.
+function endWindowProcess(){
+ if(!quitting&&!quitSent){
+  quitSent=true;presence.set(false);
+  if(!presence.others()){app.releaseSingleInstanceLock();try{require('./welcome-handoff.cjs').startWelcome({app});}catch(error){console.error('Could not start the Welcome screen:',error.message);}}
+ }
+ app.quit();
+}
 app.on('before-quit',()=>{if(quitHeard||quitSent||!quitNotice)return;quitSent=true;void quitNotice.publish().catch(()=>console.error('Could not send Quit to other project windows.'));});
 function requestWorkspaceQuit(){
  quitSent=true;void (quitNotice?.publish()||Promise.resolve()).catch(()=>console.error('Could not send Quit to other project windows.')).then(()=>app.quit());
@@ -164,13 +178,13 @@ function sheetSaveFailed(reason) { closeFlush.cancel(); if (win && !win.isDestro
 const instance = app.requestSingleInstanceLock();
 
 const closeOnly=process.argv.includes('--close-window');
-if (!instance||closeOnly) app.quit();
+if (!instance||closeOnly) {quitSent=true;app.quit();}
 
 const documentExtension = /\.(nm|wm|nmpr|wmpr|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
 const documentArg = args => args.slice(1).find(arg => !arg.startsWith('-') && documentExtension.test(arg));
 
 const firstDocument=documentArg(process.argv),startupFiles=firstDocument?[path.resolve(firstDocument)]:[];
-let pendingDocument=null,guidePending=process.argv.includes('--tour');
+let pendingDocument=null,guidePending=process.argv.includes('--tour'),welcomeRequested=process.argv.includes('--welcome');
 let startingUp=true,openingFiles=0,showWelcomeAtStart=false;
 
 const revealWorkspace=()=>{
@@ -204,6 +218,12 @@ function receiveFile(file,directory=process.cwd()){
 app.on('open-file',(event,file)=>{event.preventDefault();receiveFile(file);});
 app.on('second-instance',(_,args,directory)=>{
   if(args.includes('--close-window')){win?.close();return;}
+  // The last window anywhere closed: show the one Welcome screen (a visible workspace window is the screen to return to).
+  if(args.includes('--welcome')){
+   if(!win||win.isDestroyed()){welcomeRequested=true;return;}
+   if(win.isVisible()||win.isMinimized())revealWorkspace();else welcome.show();
+   return;
+  }
   const file=documentArg(args);
   if(file){receiveFile(file,directory);return;}
   if(!win||win.isDestroyed())return;
@@ -230,15 +250,15 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   }
   startingUp=false;
   if(quitting)return;
-  if(projectRequested&&!pendingDocument){app.quit();return;}
-  showWelcomeAtStart=!process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_WORKSPACE_STARTED&&!pendingDocument&&!guidePending;
+  if(projectRequested&&!pendingDocument){quitSent=true;app.quit();return;}
+  showWelcomeAtStart=welcomeRequested||!process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_WORKSPACE_STARTED&&!pendingDocument&&!guidePending;
 
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => callback(webContents === win?.webContents && permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'video')));
 
   let bounds={width:1440,height:920}; try {const kept=JSON.parse(require('node:fs').readFileSync(path.join(app.getPath('userData'),'window.json'),'utf8')); const displays=screen.getAllDisplays(); if(displays.some(d=>kept.x<d.workArea.x+d.workArea.width && kept.x+kept.width>d.workArea.x && kept.y<d.workArea.y+d.workArea.height && kept.y+kept.height>d.workArea.y))bounds=kept;}catch{}
 
   let padEnabled=process.env.NOTEMIND_TEST_NO_PAD!=='1';if(padEnabled)try{padEnabled=JSON.parse(require('node:fs').readFileSync(path.join(projectHome,'pad.json'),'utf8')).enabled!==false;}catch{}
-  if(padEnabled&&require('../pad/pad-display.cjs').findPenDisplay(screen.getAllDisplays(),screen.getPrimaryDisplay().id))showWelcomeAtStart=false;
+  if(padEnabled&&require('../pad/pad-display.cjs').findPenDisplay(screen.getAllDisplays(),screen.getPrimaryDisplay().id))showWelcomeAtStart=welcomeRequested;
 
   win = new BrowserWindow({ ...bounds, show:!showWelcomeAtStart, minWidth: 800, minHeight: 550, autoHideMenuBar: false, title: 'NoteMind', icon:path.join(__dirname,'..','assets','icon.png'), backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e20' : '#f4f3ef', webPreferences: { preload: path.join(__dirname, '..', 'preload', 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   hiddenWorkspaceIsDurable=showWelcomeAtStart;
@@ -377,7 +397,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   win.webContents.on('did-finish-load', () => { rendererRecovering = false; if (pendingDocument) { win.show();win.focus();welcome.dispose();win.webContents.send('file:open-request', path.resolve(pendingDocument)); pendingDocument = null; } else if(guidePending){guidePending=false;win.show();win.focus();win.webContents.send('menu:command','welcomeNote');} else if(showWelcomeAtStart)welcome.show(); });
 
-  win.on('closed',()=>{padController?.dispose();padController=null;void Promise.resolve(documentIO.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('Document cleanup failed during close:',error);});void Promise.resolve(pdfReferences.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('PDF cleanup failed during close:',error);});welcome.dispose();app.quit();});
+  win.on('closed',()=>{padController?.dispose();padController=null;void Promise.resolve(documentIO.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('Document cleanup failed during close:',error);});void Promise.resolve(pdfReferences.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('PDF cleanup failed during close:',error);});welcome.dispose();endWindowProcess();});
   // Section 7.4: working copies left by a crash (or a quit that could not finish) are offered once the window is up.
   win.webContents.once('did-finish-load',()=>{void nmFiles.recoverer().startup().catch(error=>console.error('Recovery:',error.message));});
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -390,8 +410,9 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
     if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify(win.getNormalBounds()));}catch{}stopPython();
       // Closing the last window goes back to the Welcome screen (to switch project); only Quit ends NoteMind.
-      // A project window is its own process (launchWorkspace sets NOTEMIND_WORKSPACE_STARTED): closing it ends that process for good.
-      if(!quitting&&!process.env.NOTEMIND_WORKSPACE_STARTED){event.preventDefault();win.confirmedClose=false;hiddenWorkspaceIsDurable=true;win.hide();showWelcomeAtStart=true;win.webContents.reload();}
+      // Only the last window anywhere returns to Welcome. A project window (its own process, NOTEMIND_WORKSPACE_STARTED) or a main
+      // window with other NoteMind windows still open simply closes; its process ends and endWindowProcess() hands Welcome on if needed.
+      if(!quitting&&!process.env.NOTEMIND_WORKSPACE_STARTED&&!presence.others()){event.preventDefault();win.confirmedClose=false;hiddenWorkspaceIsDurable=true;win.hide();syncPresence();showWelcomeAtStart=true;win.webContents.reload();}
       return;}
 
     // A renderer that has crashed or been killed holds no unsaved state and can never answer the flush.
@@ -409,7 +430,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
 // The Dock icon brings back the Welcome screen while the workspace window is hidden.
 app.on('activate',()=>{if(!startingUp&&!openingFiles&&win&&!win.isDestroyed()&&!win.isVisible())welcome.show();});
-app.on('window-all-closed', () => { globalShortcut.unregisterAll();pen?.dispose(); app.quit(); });
+app.on('window-all-closed', () => { globalShortcut.unregisterAll();pen?.dispose(); endWindowProcess(); });
 
 // Markdown mode (docs/NM-FORMAT-v2.md §8.1): menu entries for NoteMind-only features are hidden while a standalone .md is active.
 let markdownMenu=false,rebuildMenu=()=>{};
