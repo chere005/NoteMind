@@ -103,7 +103,6 @@ const CJS_TARGETS = {
   'pdf-reference-export.cjs': { $exports: ['annotatePDF'] },
   'scan-pdf.cjs': { $exports: ['assemble'] },
   'pdf-page-import.cjs': { PageImportController: ['start', 'run', 'usableText', 'chargeText', 'dispose'] },
-  'pdf-index-reader.cjs': { PDFIndexReader: ['read', 'run', 'dispose'] },
 };
 
 function installCJSStageProbe({ sourceRoot, metrics = createStageMetrics() } = {}) {
