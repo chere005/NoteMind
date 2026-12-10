@@ -7,7 +7,7 @@
 // API: onnxruntime-node (native CPU kernels, what NoteMind runs on macOS arm64)
 // and onnxruntime-web (wasm: what it runs on Windows and Linux, and the fallback
 // where the native binding cannot load, e.g. macOS 13). Both use the CPU
-// provider only and give the same text on macOS arm64 (docs/OCR-BENCH.md 1b).
+// provider only and give the same text on macOS arm64 (docs/history/ocr-bench-2026-11-29.md 1b).
 
 import { createHash } from "node:crypto"
 import { existsSync, promises as fs } from "node:fs"

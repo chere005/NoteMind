@@ -1,4 +1,4 @@
-// Everything a person sets on a Notepad lives in its Markdown (FORMAT.md, "Metadata in the Markdown").
+// Everything a person sets on a Notepad lives in its Markdown (docs/NM-FORMAT-v2.md §4.1).
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
 const metadata=require('../src/archive/markdown-metadata.cjs'),format=require('../src/archive/notepad-format.cjs'),markdown=require('../src/archive/markdown-files.cjs'),zip=require('../src/archive/zip.cjs'),renderer=require('../src/document/document-renderer.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');

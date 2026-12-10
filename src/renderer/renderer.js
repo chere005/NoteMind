@@ -156,7 +156,7 @@ function render(text,options={}) { NoteMindImagePreviews.retainMany(tabs.map(tab
 function renderRich(){if(!globalThis.NoteMindMode?.markdown?.()){rich.__mdModel=null;return render(doc.text);}NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));const result=NoteMindDocument.markdownMode.render(doc.text,{assets:doc.assets,imageUrl:NoteMindImagePreviews.url,imageSize:NoteMindImagePreviews.size});rich.__mdModel=result.model;return result.html;}
 function visualAccess(){rich.contentEditable='true';$('toolbar').querySelectorAll('button').forEach(b=>b.disabled=false);return true;}
 function currentText(){return !visual?sourceBody():richChanged?(globalThis.NoteMindMode?.markdown?.()&&rich.__mdModel?NoteMindDocument.markdownMode.serialize(rich,rich.__mdModel):NoteMindDocument.toMarkdown(rich.innerHTML)):doc.text;}
-// The Markdown source view shows the whole file text, front matter and {…} attributes included (FORMAT.md). doc.text stays the
+// The Markdown source view shows the whole file text, front matter and {…} attributes included (docs/NM-FORMAT-v2.md §4). doc.text stays the
 // body and doc.meta every value: reading the view parses it back, the Markdown winning, and the meta changes with the text.
 const SOURCE_KEYS=['tags','pinned','collapsed','quickReference','frontMatter','imageWidths','graphicsPanes','attachments'];let sourceShown=null;
 const sourceIdentity=()=>doc.path&&/\.md$/i.test(doc.path)&&!globalThis.NoteMindMode?.markdown?.()?doc.id:undefined;

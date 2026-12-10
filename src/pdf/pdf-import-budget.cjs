@@ -38,7 +38,7 @@ function normalizedMeta(meta){const original=meta?.graphicsPanes||{},all=Object.
 
 function stableAttachments(meta,cache){const attachments=meta?.attachments;if(!attachments)return true;if(typeof attachments!=='object')return false;if(cache.has(attachments))return cache.get(attachments);let valid=typeof attachments==='object'&&!Array.isArray(attachments)&&typeof attachments.toJSON!=='function';if(valid)for(const value of Object.values(attachments)){if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.toJSON==='function'||value.reference?.pages&&(typeof value.reference.pages!=='object'||Array.isArray(value.reference.pages)||typeof value.reference.pages.toJSON==='function')){valid=false;break;}}cache.set(attachments,valid);return valid;}
 
-// Metadata a save moves into document.md (FORMAT.md) changes both entry sizes; such documents take the exact preflight.
+// Metadata a save moves into document.md (docs/NM-FORMAT-v2.md §4.1) changes both entry sizes; such documents take the exact preflight.
 // A linked attachment's title only leaves the manifest, so it is looked for once per scan and in each inserted page.
 function titledAttachments(meta,cache){const attachments=meta?.attachments;if(!attachments||typeof attachments!=='object')return {names:[],reference:false};if(cache.has(attachments))return cache.get(attachments);const names=[];let reference=false;for(const [name,value]of Object.entries(attachments)){if(!value||typeof value!=='object')continue;if(value.reference!==undefined)reference=true;if(value.title!==undefined)names.push(name,name.replace(/ /g,'%20'));}const result={names,reference};cache.set(attachments,result);return result;}
 const linksAny=(text,names)=>typeof text==='string'&&names.some(name=>text.includes(name));

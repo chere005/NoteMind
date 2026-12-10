@@ -86,7 +86,7 @@ function scanProblems({ status, output, baseline }) {
   return SCAN_BASELINE_CLASSES.filter(name => (counts[name] || 0) > (baseline[name] ?? 0)).map(name => `${name}: ${counts[name]} hits, baseline ${baseline[name] ?? 0}`);
 }
 
-/** The shared heavy-build lock script, found beside the MindSuite checkouts (the lock itself is one fixed path per user). */
+/** The shared heavy-build lock script, found in the shared tooling checkout (the lock itself is one fixed path per user). */
 function heavyLockScript(root, exists = fs.existsSync, env = process.env) {
   const base = path.resolve(root, '..');
   if (env.NOTEMIND_HEAVY_LOCK_SCRIPT) return exists(env.NOTEMIND_HEAVY_LOCK_SCRIPT) ? env.NOTEMIND_HEAVY_LOCK_SCRIPT : null;
@@ -99,7 +99,7 @@ function heavyLockScript(root, exists = fs.existsSync, env = process.env) {
 }
 
 function release({ root, sh = defaultSh, log = console.log, options = {}, env = process.env, fileSystem = fs, packageRelease = require('./mac-release.cjs').packageRelease, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, spawn = cp.spawnSync, platform = process.platform, arch = process.arch } = {}) {
-  /** A MindSuite tool: the environment's path when given (and only that), else the sibling or home checkout. */
+  /** A tool from the shared tooling checkout: the environment's path when given (and only that), else the sibling or home checkout. */
   const tool = (variable, relative) => {
     if (env[variable]) return fileSystem.existsSync(env[variable]) ? env[variable] : null;
     return [path.resolve(root, '../MindSuite', relative), path.join(os.homedir(), 'GIT/MindSuite', relative)].find(candidate => fileSystem.existsSync(candidate)) || null;
@@ -164,7 +164,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     const subject = git('log', '-1', '--format=%s').stdout.trim();
     git('tag', '-a', tag, '-m', subject || `NoteMind ${version}`);
     const scan = tool('NOTEMIND_PUBLIC_SCAN', 'tools/publish/public-scan.sh');
-    if (!scan) { git('tag', '-d', tag); throw new ReleaseError('MindSuite tools/publish/public-scan.sh was not found; nothing is pushed without the public scan.'); }
+    if (!scan) { git('tag', '-d', tag); throw new ReleaseError('The shared tooling checkout\'s tools/publish/public-scan.sh was not found; nothing is pushed without the public scan.'); }
     const identity = git('log', '-1', '--format=%an <%ae>').stdout.trim();
     const scanned = sh('sh', [scan, '--list', '--from', root, '--expect-ref', 'refs/heads/main', '--expect-ref', 'refs/tags/*', '--allow-identity', `^${identity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`], { cwd: root, allowFail: true });
     const baselineFile = path.join(root, 'docs', 'public-scan-baseline.json');

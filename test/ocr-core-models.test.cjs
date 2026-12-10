@@ -1,7 +1,7 @@
 // The shared OCR core with the real PP-OCRv5 models: a few corpus pictures read
 // through onnxruntime-node and onnxruntime-web give the committed version-2
 // texts (test/ocr-bench/expected-v2.json), the same on both runtimes. Every
-// app's runtime must reproduce these texts; see docs/OCR-BENCH.md.
+// app's runtime must reproduce these texts; see docs/history/ocr-bench-2026-11-29.md.
 const { test } = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), url = require('node:url');
 const { transformSync } = require('esbuild');
 

@@ -3,7 +3,7 @@
 // corpus picture on onnxruntime-node and on the wasm runtime, and each text must
 // equal the committed version-2 text (expected-v2.json) byte for byte. The
 // photos are left out: their pixels come from a platform JPEG decoder, which is
-// a separate open decision (docs/OCR-BENCH.md).
+// a separate open decision (docs/history/ocr-bench-2026-11-29.md).
 //   node test/ocr-bench/platform-gate.cjs [--runtime native|wasm]
 // Prints one line per runtime, writes test-results/ocr-platform-gate.json and
 // exits 1 on any difference. Only after it passes on a platform may that

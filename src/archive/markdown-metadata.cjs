@@ -1,4 +1,4 @@
-// NoteMind keeps everything a person sets on a Notepad inside its Markdown (FORMAT.md, "Metadata in the Markdown"):
+// NoteMind keeps everything a person sets on a Notepad inside its Markdown (docs/NM-FORMAT-v2.md §4.1):
 // YAML front matter for Notepad-level values and Pandoc-style {…} attributes after pictures, drawings and PDF links.
 // In memory a document stays {text, meta}: `parse` lifts the metadata out of the file text, `serialize` puts it back.
 // Both directions skip the same regions (fenced and indented code, code spans), so a round trip is exact.
@@ -8,7 +8,7 @@ const ID_KEY='notemind-id';
 const KNOWN=[ID_KEY,'tags','pinned','collapsed','quickReference'];
 const USER_KEYS=['tags','pinned','collapsed','quickReference','frontMatter','imageWidths','graphicsPanes'];
 // The cache (manifest.meta, notemind.json) of a Notepad written in this format carries this marker. Without it the
-// document.md is an older NoteMind's plain body: nothing in it is read as metadata (FORMAT.md).
+// document.md is an older NoteMind's plain body: nothing in it is read as metadata (docs/NM-FORMAT-v2.md §6).
 const MARKER='markdownMetadata';
 const encodeUrl=require('mdurl').encode;
 // The library's tag rule (notes-store.cjs): trimmed, no leading '#', at most 60 characters each and 100 in all.

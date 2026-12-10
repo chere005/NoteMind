@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { auditMacSignature, assertArm64, resolveIdentity, requireReleaseIdentity, teamOf } = require('./mac-signing.cjs');
 
-/** The notarytool keychain profile every MindSuite app shares. */
+/** The notarytool keychain profile (named `DisplayMind`); NOTEMIND_NOTARY_PROFILE overrides it. */
 const DEFAULT_PROFILE = 'DisplayMind';
 
 const names = version => ({

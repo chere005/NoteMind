@@ -1,5 +1,5 @@
 'use strict';
-// Converting a version 1-2 JSON project (FORMAT.md; `.nmpr`, older `.wmpr`, or the `.nmpr` written beside a workspace `.wm`) into the
+// Converting a version 1-2 JSON project (docs/NM-FORMAT-v2.md §8.2, "Migration"; `.nmpr`, older `.wmpr`, or the `.nmpr` written beside a workspace `.wm`) into the
 // container of docs/NM-FORMAT-v2.md section 8.2, "Migration": one full rewrite after the original has been put into version history.
 //   1. every linked file and every file under a linked folder, except excluded ones, is copied in; originals are untouched
 //   2. a `.nm` or `.wm` becomes a note (a version 1 file is converted), Markdown becomes a note, anything else goes to files/

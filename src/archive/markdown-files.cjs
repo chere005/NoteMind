@@ -60,7 +60,7 @@ function sidecarFolder(file){const name=path.basename(file),stem=legacyFolder(fi
 async function read(file,text){
  const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0,metadata={};
  for(const folder of [sidecarFolder(file),legacyFolder(file)]){try{const input=await require('../main/read-limited.cjs').readLimited(path.join(base,folder,'notemind.json'),ENTRY_BYTES,'Notepad metadata is too large.'),value=await codec.parseJson(input);if(!value||typeof value!=='object'||Array.isArray(value))continue;if(value.sourceName&&value.sourceName!==path.basename(file))continue;if(folder===legacyFolder(file)&&!value.sourceName){const siblings=await fs.readdir(base);if(siblings.some(name=>name!==path.basename(file)&&/\.md$/i.test(name)&&legacyFolder(name)===folder))break;}metadata=value;break;}catch(error){if(scoped)codec.hasRawAssetScope();}}
- // The Markdown is the truth for what the person set (FORMAT.md); notemind.json only adds caches or an older layout's values.
+ // The Markdown is the truth for what the person set (docs/NM-FORMAT-v2.md §3-§4); notemind.json only adds caches or an older layout's values.
  // A notemind.json without the format marker was written by an older NoteMind: its {…} after pictures is the person's text.
  const codecMeta=require('./markdown-metadata.cjs'),source=text,legacy=Object.keys(metadata).length&&!codecMeta.current(metadata.meta)?'markdown':undefined;
  let parsed=codecMeta.read(source,metadata.meta||{},{id:metadata.id,legacy});text=parsed.text;
@@ -82,7 +82,7 @@ async function read(file,text){
 // A Markdown Notepad's file text: its body with the person's metadata in front matter and {…} attributes.
 const fileText=doc=>require('./markdown-metadata.cjs').serialize(doc.text,doc.meta,{id:doc.id}).text;
 // notemind.json beside the file is only a cache (attachment sizes, pages, previews, search text, the strokes files list)
-// plus a copy of the front matter id, so sync still recognises a moved Notepad by its old folder.
+// plus a copy of the front matter id, so the library still recognises a moved Notepad by its old folder.
 async function writeMetadata(doc,file){await require('../main/notes-store.cjs').atomic(path.join(path.dirname(file),sidecarFolder(file),'notemind.json'),JSON.stringify({sourceName:path.basename(file),id:doc.id,title:doc.title,created:doc.created,meta:require('./markdown-metadata.cjs').serialize(doc.text,doc.meta,{id:doc.id}).cache,extraAssets:Object.keys(doc.assets||{}).filter(n=>n.endsWith('.json'))}));}
 async function prepare(doc,file,{metadata=true}={}){const assets={},dir=path.dirname(file),folder=sidecarFolder(file),input={...doc.assets},mapping=await assetMappingAsync(input,async name=>folder+'/'+(await assetHashAsync(input,name)).slice(0,24)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,''));
  if(Object.keys(input).length)await fs.mkdir(path.join(dir,folder),{recursive:true});

@@ -1,6 +1,6 @@
 // NoteMind's read of one picture: the shared core (./ppocr-core, OCR_CONFIG)
 // driven through the engine's runtime. The core does all the picture work, so
-// NoteMind reads exactly what every other MindSuite app reads.
+// NoteMind reads exactly what the other Mind apps read.
 
 import type { Engine } from "./engine"
 import { OCR_CONFIG, readText, type OcrConfig, type OcrLine, type Rgba } from "./ppocr-core"

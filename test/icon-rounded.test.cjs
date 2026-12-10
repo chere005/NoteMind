@@ -1,6 +1,6 @@
 // The Windows icon is the rounded cut of the mark (scripts/build-icon.cjs renders assets/logo.svg): every frame of
 // src/assets/icon.ico and src/assets/icon.png must have transparent corners, or the desktop shortcut shows a square tile. The NM's
-// M is the suite's short M, the same as AcctMind's, PlanMind's, ReadMind's and TaskMind's.
+// M is the short M the Mind apps share.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
 const root=path.resolve(__dirname,'..'),STANDARD_M='M 58 70 L 58 40 L 68 54 L 78 40 L 78 70',CORNER_ALPHA_MAX=16;
 

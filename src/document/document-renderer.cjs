@@ -98,6 +98,6 @@ function renderFootnotes(notes,env){if(!notes.length)return '';const items=notes
 md.render=function(text,env={}){const notes=[],scope={...env,notemindFootnotes:notes},tokens=md.parse(text,scope),html=md.renderer.render(notes.length?restoreFootnoteFlow(tokens):tokens,md.options,scope);return scope.omitInlineFootnotes?html:html+renderFootnotes(notes,scope);};
 function render(text,assets={},meta={},imageUrl,imageSize,{metadataAttachments=false,graphicTheme,graphicMaxWidth,omitInlineFootnotes=false,markdownMode=false}={}){return md.render(text,{assets,meta,imageUrl,imageSize,metadataAttachments,graphicTheme,graphicMaxWidth,omitInlineFootnotes,markdownMode});}
 function toMarkdown(html){return td.turndown(html);}
-// `metadata` is the Markdown metadata codec (FORMAT.md): the editor's source view and the MindSuite web reader use it.
+// `metadata` is the Markdown metadata codec (docs/NM-FORMAT-v2.md §3-§4): the editor's source view and any web reader use it.
 const markdownMode=require('../shared/markdown-mode-model.cjs')({md,td});
 module.exports={markdownMode,render,toMarkdown,md,mime,imageDimensions,imageWidth,syntax,resolveAssetName,graphics,metadata:require('../archive/markdown-metadata.cjs')};

@@ -3,7 +3,7 @@ const {createHash,randomUUID}=require('node:crypto');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const {ENTRY_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs');
 const metadata=require('./markdown-metadata.cjs');
-// The person's metadata lives in document.md (FORMAT.md); manifest.meta keeps only rebuildable caches.
+// The person's metadata lives in document.md (docs/NM-FORMAT-v2.md §3-§4); in this version 1 codec manifest.meta keeps only rebuildable caches (version 2 has no meta).
 const toArchive=doc=>{const written=metadata.serialize(doc.text,doc.meta);return {...doc,text:written.text,meta:written.cache};};
 // A manifest without the format marker belongs to an older NoteMind: its document.md is all body, nothing in it is metadata.
 const fromArchive=(text,manifest,assets)=>metadata.read(text,manifest?.meta||{},{assetNames:Object.keys(assets),legacy:metadata.current(manifest?.meta)?undefined:'archive'});

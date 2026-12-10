@@ -64,7 +64,7 @@
 
  // ---- Display size: `width: N` in the block's header (graphic-blocks.cjs) ----
  // A new width rewrites only that line of the source, through the same replace() as an editor Save (dirty, autosave,
- // sync, version history and one Undo step follow).
+ // version history and one Undo step follow).
  function setWidth(node,width){
   if(!node.isConnected||!rich.contains(node))throw Error('The graphic is no longer in this Notepad.');
   const kind=G.kindOf(node.getAttribute('data-graphic')),source=sourceOf(node),content=G.withWidth(kind,source,width);

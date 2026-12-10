@@ -1,4 +1,4 @@
-// Every app carries its full icon set, shipped or not: assets/icons/ is drawn from assets/logo.svg by MindSuite's
+// Every app carries its full icon set, shipped or not: assets/icons/ is drawn from assets/logo.svg by the shared
 // one renderer (node ../MindSuite/tools/make-app-icons.mjs --svg assets/logo.svg --out assets/icons). iOS, Apple
 // touch and Android background are opaque RGB (colour type 2); the rest keep alpha (type 6).
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');

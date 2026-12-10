@@ -1,4 +1,4 @@
-// NoteMind timeline graphic: the ```timeline fenced block (FORMAT.md, "Timeline blocks").
+// NoteMind timeline graphic: the ```timeline fenced block (docs/NM-FORMAT-v2.md §4.16).
 // parse() never throws: unknown keys are kept, bad dates and stray lines are reported in `problems`.
 // render() returns one standalone SVG string; every piece of user text is escaped.
 'use strict';
