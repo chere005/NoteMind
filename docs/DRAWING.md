@@ -1,16 +1,16 @@
-# Graphics panes
+# Drawing panes
 
 A graphics pane is a block in a Notepad. Incoming drawing and camera captures always create a pane on its own line; they never create an inline graphic.
 
-Markdown keeps a normal image reference, `![Drawing](assets/<id>.svg)`, so previews work in exports and other readers. An optional adjacent `<image-name>.json` asset holds editable strokes. Notepad metadata marks the image as a graphics pane. A picture without strokes opens as a background with an empty ink layer.
+Markdown keeps a normal image reference with an attribute block, `![Drawing](img/<name>.svg){.drawing ink=<uuid>}`, so previews work in exports and other readers. The editable strokes are one SQLite database per drawing inside the `.nm`, `strokes/<uuid>.sqlite`; `ink=` names it. A picture without strokes opens as a background with an empty ink layer. The container layout, the database schema and the point encoding are specified in [NM-FORMAT-v2.md](NM-FORMAT-v2.md) §4.4 and §5.
 
-The JSON has `format: "notemind-graphics"`, `version: 1`, `name`, `aspect` (width / height), optional `paper` and `backdrop`, and `strokes`. Each stroke is `[colour, width, coordinates, pressures?]`. Coordinates are a flat `[x, y, x, y, ...]` array of normalized points; widths use a 1000-unit reference width. Optional pressures have one number per point. No per-point objects or duplicated history are stored. The Notepad ZIP compresses the data. Each preview loads as one image; the middle editor does not create a DOM element for every stroke.
+Strokes are rows of `strokes` with their page, z-order, tool, colour, width and a points blob (normalized coordinates with optional pressure); the page keeps the aspect, paper and backdrop. Each preview loads as one image; the editor does not create a DOM element for every stroke. Files written by version 1 (an `assets/<id>.svg` preview with an adjacent `.json` or binary `NMGFX2` sidecar) are read and converted at their first save.
 
 Choose **Edit in Wacom** on a pane, or **Edit with Tablet** in its context menu. The editor loads its editable strokes and background. **Update** (the primary Save to Original action) replaces that pane's preview and stroke data as one undoable Notepad change. Closing the original Notepad prevents replacement. Bringing the drawing in separately creates an independent pane.
 
 The drawing bar has Pen, Eraser and Select tools, colour swatches and a width dropdown. Tap a stroke or drag a box to select ink. Drag inside the selection to move it. Undo reverses a move or Clear Sheet. See the default held-button gestures and Undo/Redo in [Drawing pen buttons](PEN-BUTTONS.md).
 
-Readers reject unsupported versions, invalid numeric data, mismatched pressure arrays and excessive point counts. Saving, autosave, Notepad undo, archive checksums and Markdown sidecars preserve both the preview and the editable data.
+Readers reject unsupported database versions, invalid numeric data and excessive point counts, and say so while opening everything else. Saving, autosave and Notepad undo preserve both the preview and the editable data.
 
 The drawing-location icon toggles In this window or Wacom screen. The Wacom pane covers the entire extended display, including the menu and Dock area. Only an extended Wacom display can own a separate pane; a mirrored screen draws directly in the application window. The location is remembered and switching retains sheets, strokes and selections.
 

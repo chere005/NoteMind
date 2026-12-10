@@ -1,6 +1,6 @@
 # NoteMind file format, version 2
 
-Normative definition of `.nm` documents, `.nmpr` projects and Markdown mode. Supersedes `FORMAT.md` (version 1). MUST, SHOULD and MAY are as in RFC 2119. Grammars are ABNF (RFC 5234); `WSP` is space or tab; `LF` ends a line (a preceding `CR` is accepted and preserved). A *reader* opens files, a *writer* produces them, an *editor* is an application that does both interactively.
+Normative definition of `.nm` documents, `.nmpr` projects and Markdown mode. Supersedes the version 1 format (the former `FORMAT.md`, which this document absorbed). MUST, SHOULD and MAY are as in RFC 2119. Grammars are ABNF (RFC 5234); `WSP` is space or tab; `LF` ends a line (a preceding `CR` is accepted and preserved). A *reader* opens files, a *writer* produces them, an *editor* is an application that does both interactively.
 
 ## 1. Overview
 
@@ -357,7 +357,7 @@ A reader MUST open a database with extensions disabled and `trusted_schema=OFF`,
 
 ## 6. Reading version 1 and converting
 
-A reader MUST read a `.nm` with manifest `version: 1`, a `.wm`, and an archive with `document.md` and no manifest, by the rules of `FORMAT.md` (including a manifest `meta` without `"markdownMetadata": 1`: `document.md` is all body and its metadata comes from `meta`; where both hold a value the Markdown wins). A writer MUST NOT write version 1. Conversion happens at the first pack, which is a full rewrite; before it replaces the file the original MUST be put byte for byte into version history. If a step would lose ink, conversion MUST fail and leave the file untouched.
+A reader MUST read a `.nm` with manifest `version: 1`, a `.wm`, and an archive with `document.md` and no manifest, by the version 1 rules (including a manifest `meta` without `"markdownMetadata": 1`: `document.md` is all body and its metadata comes from `meta`; where both hold a value the Markdown wins). A writer MUST NOT write version 1. Conversion happens at the first pack, which is a full rewrite; before it replaces the file the original MUST be put byte for byte into version history. If a step would lose ink, conversion MUST fail and leave the file untouched.
 
 1. **Manifest.** Keep `id` and `created` (generate for a draft); drop every other member.
 2. **Metadata.** Serialize front matter and attributes per §4.

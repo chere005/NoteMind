@@ -7,10 +7,9 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
 test('the project documents describe the container as implemented', () => {
   assert.doesNotMatch(read('docs/NM-FORMAT-v2.md'), /planned, not yet written/);
-  const format = read('FORMAT.md');
-  assert.match(format, /ZIP container of docs\/NM-FORMAT-v2\.md §8\.2/);
-  assert.doesNotMatch(format, /not implemented yet/);
-  assert.match(format, /converted to the container by one full rewrite at its first save/);
+  const spec = read('docs/NM-FORMAT-v2.md');
+  assert.doesNotMatch(spec, /not implemented yet/);
+  assert.match(spec, /converted at the first save by full rewrite/);
   assert.doesNotMatch(read('AGENTS.md'), /§8\.2, planned/);
 });
 
