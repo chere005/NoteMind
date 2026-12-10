@@ -124,6 +124,34 @@ class NotesStore {
    const full=require('./markdown-metadata.cjs').withDefaults({...(options.meta ?? doc.meta ?? previous.meta ?? {}),tags:meta.tags,pinned:meta.pinned,collapsed:meta.collapsed,attachments:meta.attachments});
    return {...doc, id, title:entry.title, meta:full, created:entry.created};
  }
+ // Drop library records whose file is gone, or that sit where the library never indexes (backups, bundles, app state).
+ // Stats run in small batches so a large library never blocks; `keep(file)` spares files that are open right now.
+ async pruneStale({keep=()=>false,only=null,batch=24}={}) {
+  const {excludedPath}=require('./app-state.cjs'),index=await this.readIndex(),candidates=[];
+  for(const record of Object.values(index.records))if(record.path&&!record.deleted&&!record.replaced&&(!only||keyPath(record.path)===keyPath(only)))candidates.push({id:record.id,path:record.path});
+  const gone=[];
+  for(let at=0;at<candidates.length;at+=batch){
+   await Promise.all(candidates.slice(at,at+batch).map(async item=>{
+    if(keep(item.path))return;
+    if(excludedPath(item.path)){gone.push(item);return;}
+    try{await fs.stat(item.path);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')gone.push(item);}
+   }));
+   await new Promise(resolve=>setImmediate(resolve));
+  }
+  if(!gone.length)return [];
+  const removed=[];
+  const purges=await this.transaction(current=>{
+   const found=[];
+   for(const item of gone){
+    const record=current.records[item.id];
+    if(!record||record.deleted||!record.path||keyPath(record.path)!==keyPath(item.path))continue;
+    found.push(notePurge(record));removed.push(item);delete current.records[item.id];
+   }
+   return found;
+  });
+  for(const purge of purges||[])for(const version of purge.versions)if(validId(version.id))await fs.rm(path.join(this.root,'versions',version.id+(version.storage==='snapshot-v1'?'.snapshot.json':'.wm')),{force:true}).catch(()=>{});
+  return removed;
+ }
  async register(doc, options={}) { return this.transaction(index=>this.registerInIndex(index,doc,options)); }
  async list(filter={}) {
   const index=await this.readIndex(); let list=Object.values(index.records).filter(r=>!r.deleted);

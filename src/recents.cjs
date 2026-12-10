@@ -34,9 +34,17 @@ function recents(file){
  const key=kind=>kind==='project'?'projects':'files';
  const remember=(target,kind='file')=>update(all=>{const k=key(kind);all[k]=[{path:target,at:Date.now()},...all[k].filter(x=>!same(x.path,target))].slice(0,LIMIT);return all;});
  const forget=target=>update(all=>({...all,files:all.files.filter(x=>!same(x.path,target)),projects:all.projects.filter(x=>!same(x.path,target))}));
+ // Entries whose file is gone are dropped; the menu then lists only what can be opened.
+ const pruneMissing=async()=>{
+  const all=await read(),gone=new Set();
+  for(const item of [...all.files,...all.projects])try{await fs.stat(item.path);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')gone.add(item.path);}
+  if(!gone.size)return 0;
+  await update(current=>({...current,files:current.files.filter(x=>!gone.has(x.path)),projects:current.projects.filter(x=>!gone.has(x.path))}));
+  return gone.size;
+ };
  // A file or project that was renamed or moved keeps its place in the list.
  const moved=(from,to)=>update(all=>{const follow=list=>list.map(x=>same(x.path,from)?{...x,path:to}:x);return {...all,files:follow(all.files),projects:follow(all.projects)};});
  const clear=()=>update(()=>({version:1,files:[],projects:[]}));
- return {read,remember,forget,moved,clear,onChange:fn=>listeners.push(fn),LIMIT};
+ return {read,remember,forget,moved,clear,pruneMissing,onChange:fn=>listeners.push(fn),LIMIT};
 }
 module.exports=recents;

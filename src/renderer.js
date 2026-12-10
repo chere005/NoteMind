@@ -193,7 +193,10 @@ function refreshEditor({contentChanged=true}={}){
 function switchMode(toVisual) { if (visual === toVisual) return; doc.text = currentText(); sourceCaret(); if(!visual)rememberSourceCaret(); visual = toVisual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; if (visual) visualAccess(); else $('status').textContent = 'Ready'; activeTab.visual=visual; window.NoteMindNotes?.changedView();(visual?rich:source).focus({preventScroll:true}); }
 
 async function save(saveAs=false){if(window.NoteMindNotes)return window.NoteMindNotes.saveActive(saveAs);doc.text=currentText();const tab=activeTab,savedText=doc.text,snapshot={...doc,assets:window.NoteMindDocumentSync?.copyAssets(doc.assets)||{...doc.assets},otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)};const result=await (window.NoteMindDocumentSync?.save||window.notemind.save)(snapshot,saveAs);if(!result)return false;const saved=typeof result==='string'?{...snapshot,path:result}:result;const changed=tab===activeTab?currentText()!==savedText:tab.doc.text!==savedText;tab.doc.path=saved.path;tab.doc.id=saved.id;if(!changed){Object.assign(tab.doc,saved);tab.dirty=false;if(tab===activeTab){dirty=false;refreshEditor();}}else tab.dirty=true;updateTitle();$('status').textContent=changed?'Saved earlier changes':'Saved';return true;}
-async function action(fn) { try { await fn(); } catch (e) { alert(e.message || String(e)); } }
+// Failures nobody can act on (a busy or stale library, a file that is gone) go to the status line; the rest still stop and say what went wrong.
+const quietFailure=/library is busy|no longer in the library|no longer there|no such file|ENOENT/i;
+async function action(fn) { try { await fn(); } catch (e) { const message=e.message || String(e); if (quietFailure.test(message)) $('status').textContent = message; else alert(message); } }
+window.notemind.notes.onStatus?.(text=>{if(typeof text==='string')$('status').textContent=text;});
 
 window.addEventListener('notemind-document-request',()=>{documentSignature='';updateTitle();});
 window.addEventListener('notemind-select-tab',e=>{const tab=tabs.find(t=>t.id===e.detail);if(tab)activateTab(tab)});
@@ -289,7 +292,16 @@ $('closeOutput').onclick = () => $('output').hidden = true; $('paneToggle').oncl
 
 window.addEventListener('tablet-insert', e => {try{const {insertion,name,data,sheet,sidecar,sidecarChunks,inkOnly,docked,displayWidth}=e.detail,args=[name,data,sheet,sidecar,sidecarChunks];if(inkOnly===true||typeof docked==='boolean'||displayWidth!==undefined)args.push(null,inkOnly===true,docked,displayWidth);const ok=insertion?window.NoteMindNotes.insertAssetFor(insertion,...args):insertAsset(...args);if(ok===false)e.preventDefault();}catch(error){e.preventDefault();alert(error.message);}});
 
-window.addEventListener('notemind-open-path', e => action(async () => { const found = tabs.find(tab => tab.doc.path && notePathKey(tab.doc.path) === notePathKey(e.detail)); if (found) activateTab(found); else { const next = await window.notemind.openPath(e.detail); if (next?.workspace) await window.notemind.workspaceWindow(next.workspace); else { await addTab(next); window.notemind.remember?.(String(e.detail)).catch(() => {}); offerConversion(next); } } }));
+// A file that is gone is not an error to click through: its row leaves the lists and the status line says so.
+async function forgetMissingFile(file){
+ if(typeof file!=='string'||!file)return false;
+ const gone=await window.notemind.notes.forgetMissing(file).catch(()=>false);
+ if(!gone)return false;
+ $('status').textContent='"'+file.split(/[\\/]/).pop()+'" is no longer there. It was removed from the list.';
+ window.dispatchEvent(new CustomEvent('notemind-file-missing',{detail:file}));
+ return true;
+}
+window.addEventListener('notemind-open-path', e => action(async () => { try { const found = tabs.find(tab => tab.doc.path && notePathKey(tab.doc.path) === notePathKey(e.detail)); if (found) activateTab(found); else { const next = await window.notemind.openPath(e.detail); if (next?.workspace) await window.notemind.workspaceWindow(next.workspace); else { await addTab(next); window.notemind.remember?.(String(e.detail)).catch(() => {}); offerConversion(next); } } } catch (error) { if (await forgetMissingFile(e.detail)) return; throw error; } }));
 
 const startupOpenRequests=[];
 const openRequestedFile=file=>window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:file}));

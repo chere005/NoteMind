@@ -62,7 +62,7 @@ const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>fea
 const pdfReferences=require('./pdf-reference-service.cjs').register();
 const documentIO=require('./document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();}),{signal}));
 const notepadFormat=require('./notepad-format.cjs');
-const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
+const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 // Container projects (docs/NM-FORMAT-v2.md section 8.2): tree, edits, import and export, and the first-save conversion.
@@ -177,7 +177,9 @@ const revealWorkspace=()=>{
   if(win.isMinimized())win.restore();
   win.show();win.focus();
 };
-const projectOpenError=error=>dialog.showErrorBox('Open Project',error.message);
+// A background or non-actionable failure goes to the status line and startup.log; a dialog is for a decision or data at risk.
+const notice=message=>{try{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});if(win&&!win.isDestroyed())win.webContents.send('status:say',message);}catch{}};
+const projectOpenError=error=>{if(error?.code==='ENOENT'||/ENOENT|no such file|no longer there/i.test(error?.message||''))notice('That file is no longer there.');else dialog.showErrorBox('Open Project',error.message);};
 async function openProjectRequest(file) {
   const opened=await features.openProjectWindow(file);
   welcome.dispose();
@@ -209,6 +211,8 @@ app.on('second-instance',(_,args,directory)=>{
 });
 
 if (instance&&!closeOnly) app.whenReady().then(async () => {
+  // App work and state live in userData; a copy an older version left in Documents/NoteMind moves there once.
+  await require('./app-state.cjs').migrate({documentsFolder:notesFolder,userData:app.getPath('userData'),log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}}).catch(()=>{});
   if(quitNotice)await quitNotice.start().catch(()=>console.error('Could not listen for project quit requests.'));
   if(quitting)return;
   // Finder may supply the project after argv. Keep receiving launch requests
@@ -245,7 +249,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   const external=url=>{try{if(['https:','http:','mailto:'].includes(new URL(url).protocol))void shell.openExternal(url);}catch{}};
   win.webContents.on('will-navigate',(event,url)=>{event.preventDefault();external(url);});
   let claimingPad=false;
-  const padOwnerFile=process.env.NOTEMIND_PAD_OWNER||(process.env.NOTEMIND_DATA?path.join(projectHome,'pad-owner.json'):path.join(app.getPath('documents'),'NoteMind','Devices','pad-owner.json'));
+  const padOwnerFile=process.env.NOTEMIND_PAD_OWNER||(process.env.NOTEMIND_DATA?path.join(projectHome,'pad-owner.json'):require('./app-state.cjs').padOwnerFile(app.getPath('userData')));
   const padOwnership=require('./pad-ownership.cjs').createPadOwnership({file:padOwnerFile,onChange:owned=>padController?.setOwned(owned)});
   const claimPad=()=>{if(claimingPad||!padController?.state().available||!padController.state().enabled)return;claimingPad=true;padOwnership.claim().catch(error=>console.error('Pen display ownership:',error)).finally(()=>{claimingPad=false;});};
   padController=require('./pad-controller.cjs').createPadController({screen,owner:win,enabled:padEnabled,owned:false,onFocus:claimPad,dark:()=>nativeTheme.shouldUseDarkColors,onFrame:data=>{if(win&&!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send('pad:frame',data);},onChange:state=>{if(win&&!win.isDestroyed()&&!win.webContents.isDestroyed()){win.webContents.send('pad:state',state);if(state.available&&state.enabled&&!state.owned&&win.isFocused())claimPad();}}});
@@ -271,7 +275,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   const commands=(items,prefix='')=>items.map(([id,label])=>({label,click:command(prefix+id)}));
   async function openLicense(file) {
     const error = await shell.openPath(file);
-    if (error) await dialog.showMessageBox(win, { type: 'error', message: 'Could not open the license file', detail: error });
+    if (error) notice('Could not open the license file: ' + error);
   }
   const licenseRoot = app.isPackaged
     ? (process.platform === 'darwin' ? process.resourcesPath : path.dirname(process.execPath))
@@ -349,6 +353,13 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   projectService.recents.onChange(refreshRecents);refreshRecents();
 
   const log = message => { void fs.appendFile(path.join(app.getPath('userData'), 'startup.log'), `${new Date().toISOString()} ${message}\n`).catch(() => {}); };
+  // Off the start-up path: forget library records and recent entries whose file is gone or lives in a copy or bundle.
+  setTimeout(()=>{void (async()=>{
+    const open=file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}};
+    const removed=await notesStore.pruneStale({keep:open}),recent=await projectService.recents.pruneMissing();
+    if(removed.length||recent)log('library: dropped '+removed.length+' stale records and '+recent+' recent entries');
+    if(removed.length)for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.webContents.send('library:changed');
+  })().catch(error=>log('library cleanup failed: '+error.message));},2500).unref?.();
 
   win.webContents.on('console-message', (...args) => log(`renderer: ${JSON.stringify(args.slice(1))}`));
 
@@ -550,7 +561,7 @@ ipcMain.handle('list-folder', async (_, folder) => {
 
   const entries = await fs.readdir(folder, { withFileTypes: true });
 
-  return entries.filter(e => !e.name.startsWith('.') && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
+  return entries.filter(e => !e.name.startsWith('.') && !require('./app-state.cjs').strayTemp(e.name) && !(e.isDirectory() && require('./app-state.cjs').hiddenFolderName(e.name)) && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
 
     .map(e => ({ name: e.name, path: path.join(folder, e.name), type: e.isDirectory() ? 'directory' : 'file' }))
 
@@ -570,7 +581,7 @@ ipcMain.handle('search-folder', async (_, folder, query) => {
 
     for (const entry of entries) {
 
-      if (entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('.') || require('./app-state.cjs').strayTemp(entry.name) || (entry.isDirectory() && require('./app-state.cjs').hiddenFolderName(entry.name))) continue;
 
       const file = path.join(directory, entry.name);
 

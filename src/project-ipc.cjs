@@ -94,7 +94,8 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   const converted=await workspaces.readProject(file,workspace);
   const moved=summary.notes+summary.files;
   if(moved||workspace.folders?.length||workspace.files?.length){
-   void ask({type:'info',title:'Project Converted',message:'This project now holds its notes in one file.',detail:'Linked notes and files were copied into the project. The original files are no longer part of the project and were not changed.'+(summary.skipped.length?'\n\nLeft out: '+summary.skipped.map(item=>path.basename(item.path)).slice(0,8).join(', '):''),buttons:['OK'],noLink:true}).catch(()=>{});
+   if(summary.skipped.length)void ask({type:'info',title:'Project Converted',message:'This project now holds its notes in one file.',detail:'Linked notes and files were copied into the project. The original files are no longer part of the project and were not changed.'+(summary.skipped.length?'\n\nLeft out: '+summary.skipped.map(item=>path.basename(item.path)).slice(0,8).join(', '):''),buttons:['OK'],noLink:true}).catch(()=>{});
+   else host()?.webContents.send('status:say','Project converted: its notes and files are now held in the project file.');
   }
   return converted;
  }

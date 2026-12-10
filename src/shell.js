@@ -23,7 +23,7 @@
   let roots = [], activePath = null, search = '', generation = 0, searchResults = [], menu = null, dragging = null, renderAfterDrag = false;
   const notepadDragType='application/x-notemind-notepad';
 
-  let deletedPaths=[];let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
+  let deletedPaths=[],missingFiles=new Set();let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
   let registryReady=false;
   let libraryRecords=[],librarySettings={sort:'manual',smartFolders:[]},libraryFilter=null,libraryHits=[],scanTimer,libraryFilterRun=0;
   let noteAliases=new Map(),scanRun=0;
@@ -367,6 +367,11 @@
 
     if (item.type === 'directory') { button.setAttribute('aria-expanded', String(expanded.has(item.path))); button.onclick = async () => { if (expanded.has(item.path)) { expanded.delete(item.path); render(); return; } expanded.add(item.path); await read(item.path); render(); }; }
 
+    else if(item.attached&&missingFiles.has(item.path)){
+      // A linked file that is gone stays listed, dimmed, like a missing item of a container project; clicking it says so in the status line.
+      button.classList.add('missing-item');button.querySelector('.title').textContent=basename(item.path).replace(/\.(nm|wm)$/i,'')+' (missing)';button.title=item.path+' (missing)';
+      button.onclick=()=>{byId('status').textContent='"'+basename(item.path)+'" is no longer there. Use Remove from Project to drop it from the list.';};
+    }
     else button.onclick = () => window.dispatchEvent(new CustomEvent('notemind-open-path', { detail: item.path }));
 
     // Every row with a path can be dragged: a library note, an attached file or a search result as well as a folder's content.
@@ -523,6 +528,7 @@
   async function refresh() {
     const current=++generation,scan=++scanRun;
     deletedPaths=await window.notemind.notes.deletedPaths();
+    try{missingFiles=new Set(await window.notemind.notes.filesMissing(currentProject().files||[]));}catch{missingFiles=new Set();}
     await Promise.all([...expanded].map(read));
     if(current===generation)render();
     if(scan!==scanRun)return;
@@ -543,6 +549,7 @@
   window.NoteMindProjectTree?.installDrop({sidebar,current:currentProject,refresh:()=>render(),say:text=>{byId('status').textContent=text;}});
   window.addEventListener('notemind-command',async e=>{const id=e.detail;try{if(id==='projectNew'){const item=await window.notemind.workspaceNew();if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectOpen'){const item=await window.notemind.workspaceOpen();if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectDefault'){const item=workspaces.find(w=>w.id==='default');if(item)await window.notemind.workspaceWindow(item);}else if(id==='projectSaveAs')await projectSaveAs();else if(id==='projectRename')await projectRename();else if(id==='projectAddFiles')await projectAddFiles();}catch(error){projectError(error);}});
 
+  window.addEventListener('notemind-file-missing',()=>{void refresh();});
   byId('sidebarRefresh').onclick = refresh;
   window.addEventListener('notemind-command',e=>{if(e.detail==='newSection')newSection().catch(error=>byId('status').textContent=error.message);});
 
