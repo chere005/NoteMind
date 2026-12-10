@@ -1,6 +1,6 @@
 const {app,ipcMain}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/document-pane-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();
-const appRoot=path.resolve(process.env.NOTEMIND_TEST_APP||'src'),io=require(path.join(appRoot,'document-io.cjs'));
+const appRoot=path.resolve(process.env.NOTEMIND_TEST_APP||'src'),io=require(path.join(appRoot,'document', 'document-io.cjs'));
 const report={root,appRoot,checks:[]},errors=[];let tested=false;
 const handle=ipcMain.handle;ipcMain.handle=function(name,fn){return handle.call(this,name,name==='document-preview-capture'?async(...args)=>{await new Promise(resolve=>setTimeout(resolve,350));return fn(...args)}:fn)};
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),check=(value,name)=>{if(!value)throw Error(name);report.checks.push(name)};
@@ -42,4 +42,4 @@ app.on('browser-window-created',(_,win)=>{win.webContents.on('console-message',(
  await click('.document-workspace:not([hidden]) [data-doc-action=close]');check(await js("document.querySelector('.document-workspace:not([hidden])')?.dataset.docKind==='docx'"),'closing a preview selects its adjacent document');await click('[data-bar=video-menu]');await click('[data-bar=video-tablet]');check(await js("document.querySelector('.document-workspace:not([hidden])')===null && !document.querySelector('.sheet-add').hidden"),'source menu restores the drawing strip');
  check(errors.length===0,'no document viewer errors');report.ok=true;
  }catch(e){report.ok=false;report.error=e.stack;}finally{report.errors=errors;fs.writeFileSync('test-results/document-pane.json',JSON.stringify(report,null,2));io.dispose();app.exit(report.ok?0:1)}})});
-require(path.join(appRoot,'main.cjs'));setTimeout(()=>{report.ok=false;report.error='timeout';fs.writeFileSync('test-results/document-pane.json',JSON.stringify(report,null,2));app.exit(1)},70000).unref();
+require(path.join(appRoot,'main', 'main.cjs'));setTimeout(()=>{report.ok=false;report.error='timeout';fs.writeFileSync('test-results/document-pane.json',JSON.stringify(report,null,2));app.exit(1)},70000).unref();

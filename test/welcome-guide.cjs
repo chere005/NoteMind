@@ -1,6 +1,6 @@
 const {app,Menu,BrowserWindow}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/welcome-guide-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.setPath('documents',root);app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
-const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve('src'),format=require(path.join(sourceRoot,'notepad-format.cjs'));
+const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve('src'),format=require(path.join(sourceRoot,'archive', 'notepad-format.cjs'));
 const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
 app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(false);if(tested)return;tested=true;w.webContents.once('did-finish-load',async()=>{
  const js=(fn,...args)=>w.webContents.executeJavaScript('('+fn.toString()+')('+args.map(x=>JSON.stringify(x)).join(',')+')'),check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name);};
@@ -41,4 +41,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await js(()=>NoteMindNotes.flush());fs.writeFileSync(path.join(root,'guide.png'),(await w.webContents.capturePage()).toPNG());report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({status:$('status').textContent,title:doc.title,dialogs:[...document.querySelectorAll('dialog')].map(d=>d.innerText)})).catch(()=>null);}
  fs.writeFileSync('test-results/welcome-guide.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
- });});require(path.join(sourceRoot,'main.cjs'));setTimeout(()=>app.exit(1),65000).unref();
+ });});require(path.join(sourceRoot,'main', 'main.cjs'));setTimeout(()=>app.exit(1),65000).unref();

@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const path=require('node:path'),root=process.env.NOTEMIND_TEST_APP||path.resolve('src');
-const document=require(path.join(root,'document-renderer.cjs')),word=require(path.join(root,'documents.cjs')),format=require(path.join(root,'notepad-format.cjs')),zip=require(path.join(root,'zip.cjs'));
+const document=require(path.join(root,'document','document-renderer.cjs')),word=require(path.join(root,'main','documents.cjs')),format=require(path.join(root,'archive','notepad-format.cjs')),zip=require(path.join(root,'archive','zip.cjs'));
 test('empty Notes table and multiline formatted text survive repeated Notepad round trips',()=>{
  for(const html of ['<table><tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>','<table><tr><td><b>A | B</b><br>Next</td><td><i>C</i></td></tr><tr><td>One<br>Two<br>Three</td><td>日本語 &amp; text</td></tr></table>']){
   let text=document.toMarkdown(html);const original=text;

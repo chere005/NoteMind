@@ -85,7 +85,7 @@ async function sheetProbe(count) {
   fs.mkdirSync(out, { recursive: true });
   const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'notemind-stage-sheet-')), file = path.join(directory, 'sheets.json');
   const fixtureHelper = path.resolve(path.dirname(sourceRoot), 'test/helpers/sheet-native-fixture.cjs');
-  const { SheetPersistence } = require(path.join(sourceRoot, 'sheet-persistence.cjs')), { spawn, execFileSync } = require('node:child_process');
+  const { SheetPersistence } = require(path.join(sourceRoot, 'ink', 'sheet-persistence.cjs')), { spawn, execFileSync } = require('node:child_process');
   const pageId = '10000000-0000-0000-0000-000000000001', report = { schema: 'notemind-sheet-stage-probe-v1', count, shape: 'Exact existing sheet-native-fixture.cjs: repeated one-point#123456strokes at(.5,.5), distinct occurrence identities. Storage-only, not distinct-grid/App/paint acceptance.', sourceRoot, sourceHead: execFileSync('git', ['-C', path.dirname(sourceRoot), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), fixtureHelper: { file: fixtureHelper, sha256: sha(fs.readFileSync(fixtureHelper)) }, runtime: process.versions, guardBytes: 1024 ** 3, setupMs: 0, stages: [], peakSampledProcessRSS: 0, peakSampledOwnedRSS: 0, ok: false };
   let service, fixtureChild, guardFailure, lastBeat = performance.now(), maxTimerGapMs = 0;
   const sample = () => {
@@ -109,7 +109,7 @@ async function sheetProbe(count) {
     report.setupMs = performance.now() - setup; sample(); if (guardFailure) throw guardFailure;
     process.env.NOTEMIND_STAGE_TRACE_ROOT = sourceRoot; process.env.NOTEMIND_STAGE_TRACE_OUT = out; process.env.NOTEMIND_STAGE_TRACE_HEAD = report.sourceHead;
     const probe = require('../test/helpers/pipeline-stage-metrics.cjs').bootstrapFromEnvironment();
-    require(path.join(sourceRoot, 'sheet-persistence.cjs')); // Observe cached prototype seams after setup, before new workers.
+    require(path.join(sourceRoot, 'ink', 'sheet-persistence.cjs')); // Observe cached prototype seams after setup, before new workers.
     report.observedWorkers = [];
     service = new SheetPersistence(file, { timeout: 120000, workerFactory(entry, options) {
       const worker = new (require('node:worker_threads').Worker)(entry, options), row = { threadId: worker.threadId, exited: false };

@@ -60,9 +60,9 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   fs.writeFileSync(attached,format.encode({id:'existing-file',text:'Other project’s note',assets:{}}));
   const [seed]=await js(async(project,attached)=>(await window.notemind.workspacePut({...project,files:[attached]})).filter(item=>item.id===project.id),reopened,attached);
   fs.writeFileSync(path.join(root,'workspace.json'),JSON.stringify(seed));
-  const other=new BrowserWindow({show:false,focusable:false,width:1440,height:920,webPreferences:{preload:path.join(appSource,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,partition:'project-sidebar-fixture'}});
+  const other=new BrowserWindow({show:false,focusable:false,width:1440,height:920,webPreferences:{preload:path.join(appSource,'preload', 'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,partition:'project-sidebar-fixture'}});
   other.webContents.setBackgroundThrottling(false);
-  await other.loadFile(path.join(appSource,'index.html'));
+  await other.loadFile(path.join(appSource,'renderer', 'index.html'));
   const there=(fn,...args)=>other.webContents.executeJavaScript('('+fn.toString()+')('+args.map(x=>JSON.stringify(x)).join(',')+')');
   const hasRow=(page,file)=>page(file=>[...document.querySelectorAll('#sidebarTree [data-path]')].some(row=>row.dataset.path===file),file);
   await wait(()=>hasRow(there,attached));
@@ -127,4 +127,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>document.body.innerText.slice(0,600)).catch(()=>null);}
  fs.writeFileSync('test-results/projects.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
-});});require(path.join(appSource,'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();
+});});require(path.join(appSource,'main', 'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();

@@ -1,6 +1,6 @@
 const { app, dialog } = require('electron'), fs = require('node:fs'), path = require('node:path');
 const root = path.resolve('test-results/nm-format-' + Date.now());fs.mkdirSync(root, { recursive: true });process.env.NOTEMIND_DATA = root;app.disableHardwareAcceleration();
-const sourceRoot = process.env.NOTEMIND_TEST_APP || path.resolve('src'), format = require(path.join(sourceRoot, 'notepad-format.cjs')), graphics = require(path.join(sourceRoot, 'graphics-pane.js'));
+const sourceRoot = process.env.NOTEMIND_TEST_APP || path.resolve('src'), format = require(path.join(sourceRoot, 'archive', 'notepad-format.cjs')), graphics = require(path.join(sourceRoot, 'shared', 'graphics-pane.js'));
 const sheet = { name: 'Native drawing', aspect: .75, strokes: [{ colorHex: '#112233', width: 3, points: [{ x: .2, y: .3 }, { x: .4, y: .5 }] }] };
 const name = 'assets/drawing.svg', original = { text: '# Native marker\n\n![Drawing](' + name + ')', title: 'Native marker', assets: { [name]: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>').toString('base64'), [name + '.json']: Buffer.from(graphics.encode(sheet)).toString('base64') }, meta: { graphicsPanes: { [name]: { version: 1 } } } };
 const native = path.join(root, 'Native.nm'), legacy = path.join(root, 'Legacy.wm');for (const file of [native, legacy]) fs.writeFileSync(file, format.encode(original));
@@ -29,4 +29,4 @@ app.on('browser-window-created', (_, w) => { if (tested) return;tested = true;w.
  fs.writeFileSync('test-results/nm-format.json', JSON.stringify(report, null, 2));console.log(JSON.stringify(report, null, 2));app.exit(report.ok ? 0 : 1);
  });
 });
-require(path.join(sourceRoot, 'main.cjs'));setTimeout(() => app.exit(1), 30000).unref();
+require(path.join(sourceRoot, 'main', 'main.cjs'));setTimeout(() => app.exit(1), 30000).unref();

@@ -129,9 +129,9 @@ app.on('browser-window-created', (_, w) => {
   });
 });
 const appSource = process.env.NOTEMIND_TEST_APP || path.resolve('src');
-require(path.join(appSource, 'index-images.cjs')).createIndexer = () => Object.assign(
+require(path.join(appSource, 'ocr', 'index-images.cjs')).createIndexer = () => Object.assign(
   async () => ({count: 0, errors: []}),
   {activity() {}, foreground: async run => run(), dispose: async () => {}},
 );
-require(path.join(appSource, 'main.cjs'));
+require(path.join(appSource, 'main', 'main.cjs'));
 setTimeout(() => app.exit(1), 120000).unref();

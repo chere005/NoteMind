@@ -280,5 +280,5 @@ test('the rich view loads the gap logic after the picture selection and the buil
   const at = html.indexOf('<script src="notes-image-gaps.js"></script>');
   assert.ok(at > html.indexOf('<script src="notes-picture.js"></script>'));
   assert.ok(html.indexOf('<script src="renderer.js"></script>') < at);
-  assert.match(fs.readFileSync(require.resolve('../scripts/build.cjs'), 'utf8'), /'notes-image-gaps\.js'/);
+  assert.match(fs.readFileSync(require.resolve('../scripts/build.cjs'), 'utf8'), /checkScripts\('src'\)/);
 });

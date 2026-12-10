@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
-const sourceRoot=process.env.NOTEMIND_INDEX_SCHEDULER_TEST_SOURCE_ROOT||path.resolve(__dirname,'../src'),{createIndexer}=require(path.join(sourceRoot,'index-images.cjs'));
+const sourceRoot=process.env.NOTEMIND_INDEX_SCHEDULER_TEST_SOURCE_ROOT||path.resolve(__dirname,'../src'),{createIndexer}=require(path.join(sourceRoot,'ocr', 'index-images.cjs'));
 const settle=async()=>{for(let count=0;count<40;count++)await Promise.resolve();};
 async function fixture(t){
  let clock=0,reads=0,completed=false;const timers=[];

@@ -6,8 +6,8 @@ app.whenReady().then(async()=>{
  try{
   await w.loadURL('data:text/html,<html><body></body></html>');
   const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src');
-  const geometry=fs.readFileSync(path.join(sourceRoot,'picture-geometry.js'),'utf8');
-  const editor=fs.readFileSync(path.join(sourceRoot,'notes-picture.js'),'utf8');
+  const geometry=fs.readFileSync(path.join(sourceRoot,'renderer', 'picture-geometry.js'),'utf8');
+  const editor=fs.readFileSync(path.join(sourceRoot,'renderer', 'notes-picture.js'),'utf8');
   await w.webContents.executeJavaScript(`
    window.rich=document.createElement('article');document.body.append(rich);window.visual=true;window.module=undefined;let serial=0;Object.defineProperty(crypto,'randomUUID',{value:()=> 'test-id-'+(++serial)});window.activeTab={};window.doc={assets:{}};window.richChanged=false;window.calls=[];
    window.markDirty=()=>calls.push('dirty');window.NoteMindHistory={transaction:fn=>{calls.push('transaction');fn()}};
@@ -15,8 +15,8 @@ app.whenReady().then(async()=>{
    window.url=initial.toDataURL();doc.assets['assets/old.png']=url.split(',')[1];window.assetUrl=()=>url;
    window.original=document.createElement('img');original.dataset.asset='assets/old.png';original.src=url;rich.append(original);
   `);
-  await w.webContents.executeJavaScript(fs.readFileSync(path.join(sourceRoot,'document-renderer.js'),'utf8'));
-  await w.webContents.executeJavaScript(fs.readFileSync(path.join(sourceRoot,'image-previews.js'),'utf8'));
+  await w.webContents.executeJavaScript(fs.readFileSync(path.join(sourceRoot,'generated', 'document-renderer.js'),'utf8'));
+  await w.webContents.executeJavaScript(fs.readFileSync(path.join(sourceRoot,'renderer', 'image-previews.js'),'utf8'));
   await w.webContents.executeJavaScript("NoteMindImagePreviews.mount(rich,()=>doc.assets);NoteMindImagePreviews.apply(original,'assets/old.png',doc.assets['assets/old.png'],'image/png');NoteMindImagePreviews.ensure(original);");
   await w.webContents.executeJavaScript(geometry);await w.webContents.executeJavaScript(editor);
   const result=await w.webContents.executeJavaScript(`(async()=>{

@@ -199,7 +199,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
 
   const legacyId='legacy-reference_01',legacyTitle='Legacy [Field Guide]',legacyPath=path.join(root,'Field Guide.wm');
   const legacyText='Saved material from the legacy archive.';
-  fs.writeFileSync(legacyPath,require(path.join(sourceRoot,'notepad-format.cjs')).encode({id:legacyId,title:legacyTitle,text:legacyText,assets:{}}));
+  fs.writeFileSync(legacyPath,require(path.join(sourceRoot,'archive', 'notepad-format.cjs')).encode({id:legacyId,title:legacyTitle,text:legacyText,assets:{}}));
   check((await js(`window.notemind.notes.scan([${JSON.stringify(legacyPath)}])`)).includes(legacyId),'the library indexes the legacy file by its saved identity');
   const draftId='draft-reference_02',draftTitle='Recovered field journal',draftText='Material kept in a draft.';
   await js(`window.notemind.notes.draft(${JSON.stringify({id:draftId,title:draftTitle,text:draftText,assets:{},meta:{},path:null,dirty:true,visual:false})})`);
@@ -243,4 +243,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
  }catch(error){report.ok=false;report.error=error.stack;}
  fs.writeFileSync('test-results/editor-toolbar.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});
-require(path.join(sourceRoot,'main.cjs'));setTimeout(()=>app.exit(1),25000).unref();
+require(path.join(sourceRoot,'main', 'main.cjs'));setTimeout(()=>app.exit(1),25000).unref();

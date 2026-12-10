@@ -1,6 +1,6 @@
 const {app,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/syntax-highlighting-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
-const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve('src'),format=require(path.join(sourceRoot,'notepad-format.cjs')),fixtures=require('./syntax-fixtures.cjs');
+const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve('src'),format=require(path.join(sourceRoot,'archive', 'notepad-format.cjs')),fixtures=require('./syntax-fixtures.cjs');
 const file=path.join(root,'Syntax examples.nm'),text='# Syntax highlighting\n\n'+fixtures.map(([id,code])=>'## '+id+'\n\n````'+id+'\n'+code+'````\n').join('\n')+'\nA normal paragraph.\n';fs.writeFileSync(file,format.encode({text,assets:{}}));
 const report={root,checks:[],metrics:{}},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
 app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{
@@ -41,4 +41,4 @@ app.on('browser-window-created',(_,w)=>{if(tested)return;tested=true;w.webConten
   await js(()=>{rich.parentElement.scrollTop=0;NoteMindNotes.flush();});fs.writeFileSync(path.join(root,'syntax.png'),(await w.webContents.capturePage()).toPNG());report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>({status:$('status').textContent,code:rich.querySelectorAll('pre > code')[4]?.outerHTML,menus:[...document.querySelectorAll('[role=menu]')].map(m=>m.textContent)})).catch(()=>null);}
  fs.writeFileSync('test-results/syntax-highlighting.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
- });});require(path.join(sourceRoot,'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();
+ });});require(path.join(sourceRoot,'main', 'main.cjs'));setTimeout(()=>app.exit(1),60000).unref();

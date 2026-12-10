@@ -1,6 +1,6 @@
 const { app } = require('electron'), fs = require('node:fs'), path = require('node:path');
 const root = path.resolve('test-results/large-drawing-' + Date.now());fs.mkdirSync(root, { recursive: true });process.env.NOTEMIND_DATA = root;app.disableHardwareAcceleration();
-const sourceRoot = process.env.NOTEMIND_TEST_APP || path.resolve('src'), format = require(path.join(sourceRoot, 'notepad-format.cjs'));
+const sourceRoot = process.env.NOTEMIND_TEST_APP || path.resolve('src'), format = require(path.join(sourceRoot, 'archive', 'notepad-format.cjs'));
 const strokes = Array.from({ length: 10000 }, (_, i) => ({ colorHex: '#112233', width: 1, points: Array.from({ length: 20 }, (_, j) => ({ x: .01 + i % 100 * .009 + j * .00005, y: .01 + Math.floor(i / 100) * .009 })) }));
 fs.writeFileSync(path.join(root, 'sheets.json'), JSON.stringify([{ name: 'Dense drawing', aspect: 1.5, strokes }]));
 const assets = {}, panes = {}, lines = [];
@@ -36,4 +36,4 @@ app.on('browser-window-created', (_, w) => { if (tested) return;tested = true;w.
  fs.writeFileSync('test-results/large-drawing.json', JSON.stringify(report, null, 2));console.log(JSON.stringify(report, null, 2));app.exit(report.ok ? 0 : 1);
  });
 });
-require(path.join(sourceRoot, 'main.cjs'));setTimeout(() => app.exit(1), 45000).unref();
+require(path.join(sourceRoot, 'main', 'main.cjs'));setTimeout(() => app.exit(1), 45000).unref();

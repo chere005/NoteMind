@@ -19,7 +19,7 @@ function fixture({writeGate,writeStarted,prepareGate,guard,renderGate,renderStar
   if(name==='../archive/archive-codec.cjs')return{};
   if(name==='../print/print-file-leases.cjs')return{PrintFileLeases:class{open(){calls.push('print-stage');return Promise.resolve({token:'token',url:()=>''});}release(){return Promise.resolve();}dispose(){return Promise.resolve();}}};
   if(name==='../print/print-images.cjs')return{preparePrint:async doc=>{calls.push('prepare-print');await prepareGate?.promise;return doc;}};
-  if(name==='./print-asset-files.cjs')return{withPrintFiles:async(_doc,run)=>{calls.push('file-stage');return run({file:'/virtual-owned/document.html',url:()=>''});}};
+  if(name==='../print/print-asset-files.cjs')return{withPrintFiles:async(_doc,run)=>{calls.push('file-stage');return run({file:'/virtual-owned/document.html',url:()=>''});}};
   if(name==='../pdf/pdf-options.cjs')return{printOptions:()=>({})};
   if(name==='../ocr/ocr-public.cjs')return{PublicOCR:class{constructor(){publicCreates++;}begin(){return'created';}ready(){return'created';}read(_owner,request){publicReads++;request.data=null;return this.closed?Promise.reject(Object.assign(Error('Reading cancelled.'),{name:'AbortError'})):'created';}dispose(){this.closed=true;return Promise.resolve();}}};
   if(name==='../word/word-preview-ipc.cjs')return{registerWordPreviewIPC:()=>({dispose:()=>Promise.resolve()})};

@@ -3,7 +3,7 @@ const noop=()=>{};
 function editing(text){
  const listeners={},element=()=>({dataset:{},addEventListener:noop,querySelector:()=>({}),insertBefore:noop}),source={value:text,selectionStart:0,selectionEnd:0,addEventListener:(name,fn)=>(listeners[name]??=[]).push(fn),setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b},setRangeText(text,a,b){this.value=this.value.slice(0,a)+text+this.value.slice(b);this.selectionStart=this.selectionEnd=a+text.length}};
  const c={source,visual:false,markDirty:noop,rich:{parentElement:element(),addEventListener:noop},window:{NoteMindNotes:{},addEventListener:noop},document:{createElement:element},$:element,MutationObserver:class{observe(){}}};
- for(const file of ['notes-writing.js','notes-structure.js'])vm.runInNewContext(fs.readFileSync('src/'+file,'utf8'),c);
+ for(const file of ['notes-writing.js','notes-structure.js'])vm.runInNewContext(fs.readFileSync('src/renderer/'+file,'utf8'),c);
  return {c,source,key(key){const e={key,shiftKey:false,preventDefault(){this.defaultPrevented=true}};for(const fn of listeners.keydown)fn(e);return !!e.defaultPrevented}};
 }
 test('moving Markdown sections preserves every content line and the final newline',()=>{
