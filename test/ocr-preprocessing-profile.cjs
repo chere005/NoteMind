@@ -8,15 +8,15 @@ const { createHash } = require('node:crypto');
 const { transformSync } = require('esbuild');
 
 const sha = value => createHash('sha256').update(value).digest('hex');
-const sourceAt = revision => execFileSync('git', ['show', `${revision}:src/ocr/pipeline.ts`], { encoding: 'utf8' });
+const sourceAt = revision => execFileSync('git', ['show', `${revision}:src/ocr/pipeline.ts`], { windowsHide: true, encoding: 'utf8' });
 const sourcePath = path.resolve('src/ocr/pipeline.ts');
 const currentSource = fs.readFileSync(sourcePath, 'utf8');
 const reportPath = path.resolve(process.argv[2] || 'test-results/performance/ocr-preprocessing-profile.json');
 const report = {
   scope: 'Model-free detectorInput preprocessing only; synthetic fixed RGBA, no decode/inference/App claim',
   pid: process.pid, startedAt: new Date().toISOString(),
-  source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  sourceStatus: execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
+  source: execFileSync('git', ['rev-parse', 'HEAD'], { windowsHide: true, encoding: 'utf8' }).trim(),
+  sourceStatus: execFileSync('git', ['status', '--porcelain'], { windowsHide: true, encoding: 'utf8' }).trim(),
   runtime: { versions: process.versions, executable: process.execPath, executableSHA: sha(fs.readFileSync(process.execPath)) },
   guardBytes: 1024 ** 3, forcedGC: false, input: {}, variants: [], samples: [], passed: false,
 };

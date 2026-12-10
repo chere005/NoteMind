@@ -1,6 +1,6 @@
 // Manual hidden real Main/preload close handshake; no installed app/profile.
 const {app,BrowserWindow,ipcMain}=require('electron'),fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),vm=require('node:vm'),{createRequire}=require('node:module'),{execFileSync}=require('node:child_process');
-const root=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-close-native-')),output=path.resolve(process.env.NOTEMIND_CLOSE_REPORT||'test-results/performance/close-flush-native.json'),report={source:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),runtime:process.versions,expectedSaveMs:12400,target:1024**3,pulses:[],samples:[],runtimeErrors:[],dialogs:[],passed:false,ok:false};
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-close-native-')),output=path.resolve(process.env.NOTEMIND_CLOSE_REPORT||'test-results/performance/close-flush-native.json'),report={source:execFileSync('git',['rev-parse','HEAD'],{windowsHide:true,encoding:'utf8'}).trim(),runtime:process.versions,expectedSaveMs:12400,target:1024**3,pulses:[],samples:[],runtimeErrors:[],dialogs:[],passed:false,ok:false};
 require('./native-failure-exit.cjs').installNativeFailureExit({app,report:output,telemetry:report});
 app.setPath('userData',path.join(root,'profile'));app.dock?.hide();app.on('window-all-closed',()=>{});
 let win,timer,sampler,finishing=false;

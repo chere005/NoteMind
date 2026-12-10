@@ -5,18 +5,18 @@ const { validateMacTarget } = require('./mac-target.cjs');
 const { copiedPackages, generateNotices, noticesFile } = require('./notices.cjs');
 if (process.platform === 'darwin') {
   const executable = 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron';
-  const arch = fs.existsSync(executable) ? cp.execFileSync('lipo', ['-archs', executable], { encoding: 'utf8' }) : null;
+  const arch = fs.existsSync(executable) ? cp.execFileSync('lipo', ['-archs', executable], { windowsHide: true, encoding: 'utf8' }) : null;
   validateMacTarget(process.platform, process.arch, arch);
 }
 fs.writeFileSync(noticesFile, generateNotices());
-cp.execFileSync(process.execPath, ['--check', 'src/camera/paper-cleanup.js'], { stdio: 'inherit' });
+cp.execFileSync(process.execPath, ['--check', 'src/camera/paper-cleanup.js'], { windowsHide: true, stdio: 'inherit' });
 if (process.platform === 'darwin') {
   fs.mkdirSync('src/helpers', { recursive: true });
-  cp.execFileSync('swiftc', ['-O', '-target', 'arm64-apple-macos13.0', '-o', 'src/helpers/wm-pen', 'tools/pen/wm-pen.swift', '-framework', 'IOKit'], { stdio: 'inherit' });
-  cp.execFileSync('swiftc', ['-O', '-target', 'arm64-apple-macos13.0', '-o', 'src/helpers/wm-pen-display', 'tools/pen/wm-pen-display.swift', '-framework', 'IOKit'], { stdio: 'inherit' });
+  cp.execFileSync('swiftc', ['-O', '-target', 'arm64-apple-macos13.0', '-o', 'src/helpers/wm-pen', 'tools/pen/wm-pen.swift', '-framework', 'IOKit'], { windowsHide: true, stdio: 'inherit' });
+  cp.execFileSync('swiftc', ['-O', '-target', 'arm64-apple-macos13.0', '-o', 'src/helpers/wm-pen-display', 'tools/pen/wm-pen-display.swift', '-framework', 'IOKit'], { windowsHide: true, stdio: 'inherit' });
 }
-cp.execFileSync(process.execPath, ['scripts/build-documents.cjs'], { stdio: 'inherit' });
-cp.execFileSync(process.execPath, ['scripts/build-tablet.cjs'], { stdio: 'inherit' });
+cp.execFileSync(process.execPath, ['scripts/build-documents.cjs'], { windowsHide: true, stdio: 'inherit' });
+cp.execFileSync(process.execPath, ['scripts/build-tablet.cjs'], { windowsHide: true, stdio: 'inherit' });
 cp.execFileSync(require('electron'), ['scripts/build-icon.cjs'], { stdio: 'inherit',windowsHide:true });
 fs.mkdirSync('dist', { recursive: true });
 // Syntax-check every hand-written script under src/. Generated bundles, vendored code, models and the TypeScript tablet sources are skipped.
@@ -26,7 +26,7 @@ const checkScripts = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap
   return /\.(cjs|mjs|js)$/.test(entry.name) ? [file] : [];
 });
 for (const file of checkScripts('src')) {
-  cp.execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
+  cp.execFileSync(process.execPath, ['--check', file], { windowsHide: true, stdio: 'inherit' });
 }
 fs.cpSync('src', 'dist', { recursive: true });
 const runtime = 'node_modules/electron/dist';
@@ -57,6 +57,6 @@ if (fs.existsSync(runtime)) {
   if (process.platform === 'linux') refreshLinuxEntry('dist/NoteMind');
   if (process.platform === 'win32') refreshWindowsEntry('dist/NoteMind');
   if(process.platform==='win32')cp.execFileSync(process.execPath,['scripts/stamp-icon.cjs'],{stdio:'inherit',windowsHide:true});
-  if(process.platform==='darwin')cp.execFileSync(process.execPath,['scripts/package-mac.cjs'],{stdio:'inherit'});
+  if(process.platform==='darwin')cp.execFileSync(process.execPath,['scripts/package-mac.cjs'],{windowsHide:true,stdio:'inherit'});
   console.log('Built the portable application in dist/NoteMind.');
 } else console.log('Built application files in dist. Install dependencies to build the portable app.');

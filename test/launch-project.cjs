@@ -114,10 +114,10 @@ if (route === 'child') {
   childProcess.spawn = (command, args, options) => {
     const profile = options?.env?.NOTEMIND_DATA;
     if (command !== process.execPath || !profile || !profile.startsWith(workspaces + path.sep)) {
-      return spawn(command, args, options);
+      return spawn(command, args, {windowsHide: true, ...options});
     }
     launches.push({profile, seed: JSON.parse(fs.readFileSync(path.join(profile, 'workspace.json'), 'utf8'))});
-    return spawn(command, [path.join(__dirname, 'hidden-runner.cjs'), 'launch-project', 'child'], options);
+    return spawn(command, [path.join(__dirname, 'hidden-runner.cjs'), 'launch-project', 'child'], {windowsHide: true, ...options});
   };
 
   setTimeout(() => {

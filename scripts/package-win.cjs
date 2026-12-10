@@ -30,7 +30,7 @@ function main() {
   if (process.platform !== 'win32') throw Error('The Windows installer is built on Windows (CI runs it on windows-latest).');
   const prepackaged = stage();
   const cli = path.join(root, 'node_modules', 'electron-builder', 'cli.js');
-  cp.execFileSync(process.execPath, [cli, '--win', 'nsis', '--x64', '--prepackaged', prepackaged, '--publish', 'never'], { cwd: root, stdio: 'inherit', env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+  cp.execFileSync(process.execPath, [cli, '--win', 'nsis', '--x64', '--prepackaged', prepackaged, '--publish', 'never'], { windowsHide: true, cwd: root, stdio: 'inherit', env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
   const installer = path.join(root, 'dist', 'installer', `NoteMind-${version}-win-x64-setup.exe`);
   const feed = path.join(root, 'dist', 'installer', 'latest.yml');
   for (const file of [installer, `${installer}.blockmap`, feed]) if (!fs.existsSync(file)) throw Error(`electron-builder did not write ${path.relative(root, file)}.`);

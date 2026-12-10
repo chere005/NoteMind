@@ -47,7 +47,7 @@ test('the Mac helper replays normal, erase and select contacts through its passi
 	};
 	for (const side of [0,2,4]) {
 		const lines=require('node:child_process').execFileSync(helper,['--decode-passive',report(0xc0|side,100,0),
-			report(0xc1|side,110,1000),report(0xc1|side,120,2200),report(0xc0|side,130,0)],{encoding:'utf8'})
+			report(0xc1|side,110,1000),report(0xc1|side,120,2200),report(0xc0|side,130,0)],{windowsHide:true,encoding:'utf8'})
 			.trim().split('\n').map(line=>JSON.parse(line));
 		assert.deepEqual(lines.map(line=>line.k),['buttons','buttons','contact-point','contact-point','contact-point','buttons']);
 		assert.deepEqual(lines.filter(line=>line.k==='contact-point').map(({x,p,f,start})=>[x,p,f,start]),
@@ -63,7 +63,7 @@ test('the Mac helper reads the side buttons from the pen display\'s standard pen
 	const helper=path.resolve('src/helpers/wm-pen-display');
 	const report=status=>Buffer.from([6,1,status,0,0,0]).toString('hex').match(/../g).join(' ');
 	const lines=require('node:child_process').execFileSync(helper,['--decode-passive',report(0x40),report(0x42),report(0x43),report(0x44),
-		report(0x45),report(0x40),Buffer.from([6,0,0,0,0,0]).toString('hex').match(/../g).join(' ')],{encoding:'utf8'})
+		report(0x45),report(0x40),Buffer.from([6,0,0,0,0,0]).toString('hex').match(/../g).join(' ')],{windowsHide:true,encoding:'utf8'})
 		.trim().split('\n').map(line=>JSON.parse(line));
 	assert.deepEqual(lines.map(line=>line.k),Array(7).fill('buttons'));
 	assert.deepEqual(lines.map(({tip,lower,upper,range})=>[tip,lower,upper,range]),[
@@ -84,7 +84,7 @@ test('the Mac helper places a touch from the pen display\'s standard pen report,
 	};
 	for (const side of [0,2,4]) {
 		const lines=require('node:child_process').execFileSync(helper,['--decode-passive',report(0x40|side,100,200),
-			report(0x41|side,12816,7209,2048,1234,-2990),report(0x41|side,25632,14418,4095,9000,-9000),report(0x40|side,25632,14418)],{encoding:'utf8'})
+			report(0x41|side,12816,7209,2048,1234,-2990),report(0x41|side,25632,14418,4095,9000,-9000),report(0x40|side,25632,14418)],{windowsHide:true,encoding:'utf8'})
 			.trim().split('\n').map(line=>JSON.parse(line));
 		assert.deepEqual(lines.map(line=>line.k),['buttons','buttons','contact-point','contact-point','contact-point','buttons']);
 		// (the lift report carries the last touch's place, as the vendor report's does)
@@ -95,7 +95,7 @@ test('the Mac helper places a touch from the pen display\'s standard pen report,
 });
 
 test('the built Mac helper decodes display reports without opening hardware',{skip:process.platform!=='darwin'||!fs.existsSync('src/helpers/wm-pen-display')},()=>{
- const run=(...args)=>JSON.parse(require('node:child_process').execFileSync(path.resolve('src/helpers/wm-pen-display'),args,{encoding:'utf8'}));
+ const run=(...args)=>JSON.parse(require('node:child_process').execFileSync(path.resolve('src/helpers/wm-pen-display'),args,{windowsHide:true,encoding:'utf8'}));
  assert.deepEqual(run('--decode','1e 01 c3'),{k:'buttons',range:true,tip:true,lower:true,upper:false});
  assert.deepEqual(run('--decode','1e 01 80'),{k:'buttons',range:false,tip:false,lower:false,upper:false});
  assert.deepEqual(run('--decode','1e 00 c3'),{k:'buttons',range:false,tip:false,lower:false,upper:false});
@@ -104,7 +104,7 @@ test('the built Mac helper decodes display reports without opening hardware',{sk
  assert.equal(run('--check-one-hover','c0','5').ready,true);assert.equal(run('--check-one-hover','c1','5').ready,false);assert.equal(run('--check-one-hover','c0','500').ready,false);
  assert.equal(run('--check-one-seize-timeout','1','false','800').expired,true);
  const displayDriver=(name,pid)=>JSON.parse(require('node:child_process').execFileSync(path.resolve('src/helpers/wm-pen'),
-  ['--uses-display-driver',name,String(pid)],{encoding:'utf8'})).value;
+  ['--uses-display-driver',name,String(pid)],{windowsHide:true,encoding:'utf8'})).value;
  assert.equal(displayDriver('Wacom One pen display',0x03ce),true);
  assert.equal(displayDriver('Wacom Billboard',0x03cf),true);
  assert.equal(displayDriver('One by Wacom',0x037a),false);

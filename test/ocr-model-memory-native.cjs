@@ -1,6 +1,6 @@
 // Isolated real-model diagnostic. This does not qualify the full App workload.
 const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
-const sourceRoot=path.resolve(process.env.NOTEMIND_TEST_APP||'src'),sourceHead=execFileSync('git',['rev-parse','HEAD'],{cwd:path.dirname(sourceRoot),encoding:'utf8'}).trim(),guard=1024**3;
+const sourceRoot=path.resolve(process.env.NOTEMIND_TEST_APP||'src'),sourceHead=execFileSync('git',['rev-parse','HEAD'],{windowsHide:true,cwd:path.dirname(sourceRoot),encoding:'utf8'}).trim(),guard=1024**3;
 if(process.versions.node!=='24.22.2'||process.versions.electron!=='44.11.3')throw Error('Use the pinned Electron runtime in Node mode.');
 const diagnosticMode=process.env.NOTEMIND_OCR_STARTUP_DIAGNOSTIC==='1',variant=(diagnosticMode?'ocr-model-startup-':'ocr-model-memory-')+sourceHead.slice(0,8),{TextReader}=require(path.join(sourceRoot,'ocr', 'ocr.cjs')),reader=new TextReader(),hash=bytes=>createHash('sha256').update(bytes).digest('hex'),out=path.resolve('test-results/performance-0.37',variant+'.json');
 const report={sourceHead,sourceRoot,pid:process.pid,runtime:process.versions,scope:'isolated original three-fixture model memory; no App/display or100-image acceptance',guard,noGC:true,started:new Date().toISOString(),files:{},phases:[],samples:[]};

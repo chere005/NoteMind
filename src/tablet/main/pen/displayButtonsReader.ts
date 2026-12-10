@@ -23,7 +23,7 @@ export class MacPenButtons {
     private readonly feed: ButtonsFeed,
     private readonly trace: Pick<TraceSink, "event" | "raw">,
     private readonly now: () => number,
-    private readonly spawner: ButtonsSpawner = (file, args) => spawn(file, args, { stdio: ["pipe", "pipe", "ignore"] }),
+    private readonly spawner: ButtonsSpawner = (file, args) => spawn(file, args, { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] }),
     private readonly setTimer: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = (fn, ms) => {
       const handle = setTimeout(fn, ms)
       handle.unref?.()

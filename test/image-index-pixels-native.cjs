@@ -9,7 +9,7 @@ if(process.env.NOTEMIND_PIXEL_BOOTSTRAP_FAULT==='1')throw Error('Intentional pix
 const {app,BrowserWindow}=require('electron');
 require('./disable-native-pen.cjs');
 const {createHostImageConverter}=require('../src/ocr/image-index-raster-client.cjs');
-const source=require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),root=path.resolve('src');
+const source=require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{windowsHide:true,encoding:'utf8'}).trim(),root=path.resolve('src');
 const out=path.resolve('test-results/performance/image-index-pixels-'+source.slice(0,7)+'.json'),profile=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-index-pixels-'));
 Object.assign(report,{source,profile});removeBootstrapGuard();installNativeFailureExit({app,report:out,telemetry:report});
 console.log(JSON.stringify({event:'start',pid:process.pid,source,artifact:out}));

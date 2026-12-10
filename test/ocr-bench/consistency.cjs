@@ -17,7 +17,7 @@ function runner() {
 }
 
 function read(settings, files, env = {}) {
-  const r = cp.spawnSync(electron, [runner(), JSON.stringify({ repeat: 1, config: over(FINAL), ...settings }), ...files], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ...env }, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const r = cp.spawnSync(electron, [runner(), JSON.stringify({ repeat: 1, config: over(FINAL), ...settings }), ...files], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ...env }, encoding: 'utf8', maxBuffer: 1 << 28 });
   if (r.status !== 0) throw Error(r.stderr.slice(-2000));
   return new Map(r.stdout.trim().split('\n').map(l => JSON.parse(l)).filter(x => x.file).map(x => [path.basename(x.file, '.png'), x]));
 }

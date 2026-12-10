@@ -4,7 +4,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),cp=require('node:child_process'),path=require('node:path');
 const child=path.join(__dirname,'helpers/ocr-stop-child.cjs');
 test('cancelling readings mid-model and disposing keeps the process alive, and the next reading still works',{timeout:180000},()=>{
- const run=cp.spawnSync(process.execPath,[child],{encoding:'utf8',timeout:170000});
+ const run=cp.spawnSync(process.execPath,[child],{windowsHide:true,encoding:'utf8',timeout:170000});
  assert.equal(run.signal,null,'the process was killed: '+run.stderr.slice(-400));assert.equal(run.status,0,run.stderr.slice(-800));
  const result=JSON.parse(run.stdout.trim().split('\n').at(-1));assert.equal(result.runtime,'native');assert.ok(result.cancelled>=3,JSON.stringify(result));assert.ok(result.text>100);
 });

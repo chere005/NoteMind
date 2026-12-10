@@ -45,7 +45,7 @@ export class MacWacomOneCaptureController {
   constructor(
     private readonly helper: string | null,
     private readonly now: () => number,
-    private readonly spawner: OneCaptureSpawner = (file, args) => spawn(file, args, { stdio: ["pipe", "pipe", "ignore"] }),
+    private readonly spawner: OneCaptureSpawner = (file, args) => spawn(file, args, { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] }),
   ) {}
 
   onSample(listener: (ownerId: number, sample: PenSample) => void): () => void {

@@ -42,7 +42,7 @@ class ReleaseError extends Error {
 }
 
 function defaultSh(command, args, { cwd, allowFail = false, input } = {}) {
-  const result = cp.spawnSync(command, args, { cwd, encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024 });
+  const result = cp.spawnSync(command, args, { windowsHide: true, cwd, encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024 });
   if (result.error) throw result.error;
   if (result.status !== 0 && !allowFail) throw new ReleaseError(`${path.basename(command)} ${args.slice(0, 3).join(' ')} failed (${result.status}): ${String(result.stderr || result.stdout).trim().slice(0, 2000)}`);
   return { status: result.status, stdout: result.stdout || '', stderr: result.stderr || '' };
@@ -322,7 +322,7 @@ function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macO
   const need = name => { const p = path.join(dir, name); if (!fileSystem.existsSync(p)) throw new ReleaseError(`The release has no ${name}.`); return p; };
   const verdict = (target, kind) => {
     const args = kind === 'dmg' ? ['--assess', '--type', 'open', '--context', 'context:primary-signature', '-vv', target] : ['--assess', '--type', 'execute', '-vv', target];
-    const result = spawn('/usr/sbin/spctl', args, { encoding: 'utf8' });
+    const result = spawn('/usr/sbin/spctl', args, { windowsHide: true, encoding: 'utf8' });
     const said = `${result.stdout || ''}${result.stderr || ''}`;
     if (result.status !== 0 || !/source=Notarized Developer ID/.test(said)) throw new ReleaseError(`Gatekeeper does not accept the release's ${path.basename(target)}: ${said.trim()}`);
   };
@@ -413,9 +413,9 @@ function installApp({ sh, app, version, spawn, team, fileSystem = fs, log = cons
     if (fileSystem.existsSync(previous)) fileSystem.renameSync(previous, destination);
     throw error;
   }
-  const result = spawn('/usr/sbin/spctl', ['--assess', '--type', 'execute', '-vv', destination], { encoding: 'utf8' });
+  const result = spawn('/usr/sbin/spctl', ['--assess', '--type', 'execute', '-vv', destination], { windowsHide: true, encoding: 'utf8' });
   const said = `${result.stdout || ''}${result.stderr || ''}`;
-  const details = `${spawn('/usr/bin/codesign', ['-dvv', destination], { encoding: 'utf8' }).stderr || ''}`;
+  const details = `${spawn('/usr/bin/codesign', ['-dvv', destination], { windowsHide: true, encoding: 'utf8' }).stderr || ''}`;
   const problems = [];
   if (result.status !== 0 || !/source=Notarized Developer ID/.test(said)) problems.push(`Gatekeeper: ${said.trim()}`);
   if (!/^Authority=Developer ID Application:/m.test(details) || !new RegExp(`^TeamIdentifier=${team}$`, 'm').test(details) || !/flags=0x[0-9a-f]+\([^)]*runtime/.test(details)) problems.push('the installed signature is not the hardened Developer ID');

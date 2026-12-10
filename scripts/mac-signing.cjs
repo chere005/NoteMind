@@ -33,7 +33,7 @@ function requireReleaseIdentity(env) {
 
 /** The team that signed an installed app, or null when it is unsigned, ad hoc or not there. */
 function teamOfApp(app, { spawn = cp.spawnSync } = {}) {
-  const shown = spawn('/usr/bin/codesign', ['-dv', '--verbose=2', app], { encoding: 'utf8' });
+  const shown = spawn('/usr/bin/codesign', ['-dv', '--verbose=2', app], { windowsHide: true, encoding: 'utf8' });
   return /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(`${shown.stdout || ''}${shown.stderr || ''}`)?.[1] ?? null;
 }
 
@@ -48,7 +48,7 @@ function resolveIdentity({ env, execFileSync, warn }) {
   if (requested === '-') return '-';
   if (requested) return requested;
   try {
-    const listed = String(execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' }));
+    const listed = String(execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { windowsHide: true, encoding: 'utf8' }));
     const names = [...new Set([...listed.matchAll(/"(Developer ID Application:[^"]+)"/g)].map(match => match[1]))];
     if (names.length === 1) return names[0];
     if (names.length > 1) throw Error(`The keychain holds ${names.length} Developer ID Application identities; set NOTEMIND_CODESIGN_IDENTITY to the full name of one.`);
@@ -115,7 +115,7 @@ function signables(bundle, { execFileSync, fileSystem }) {
         let machO = MACH_O_MAGIC.has(magic);
         if (!machO && FAT_MAGIC.has(magic)) {
           try {
-            execFileSync('/usr/bin/lipo', ['-archs', file], { encoding: 'utf8' });
+            execFileSync('/usr/bin/lipo', ['-archs', file], { windowsHide: true, encoding: 'utf8' });
             machO = true;
           } catch { /* a Java class file, not a universal binary */ }
         }
@@ -145,7 +145,7 @@ function assertArm64(bundle, { execFileSync, fileSystem }) {
   for (const file of files) {
     let archs;
     try {
-      archs = String(execFileSync('/usr/bin/lipo', ['-archs', file], { encoding: 'utf8' })).trim();
+      archs = String(execFileSync('/usr/bin/lipo', ['-archs', file], { windowsHide: true, encoding: 'utf8' })).trim();
     } catch { continue; }
     if (archs !== 'arm64') throw Error(`NoteMind is Apple Silicon only, but ${path.relative(bundle, file)} is ${archs || 'not arm64'}.`);
   }
@@ -158,7 +158,7 @@ function signMacApp(bundle, { execFileSync = cp.execFileSync, env = process.env,
   const adhoc = identity === '-';
   if (adhoc) warn('WARNING: NoteMind is using ad hoc signing; macOS privacy permissions may not survive app updates and the build cannot be released. Install the Developer ID certificate or set NOTEMIND_CODESIGN_IDENTITY.');
   const secureTimestamp = !adhoc && env.NOTEMIND_SIGN_TIMESTAMP !== 'none';
-  const namespace = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
+  const namespace = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], { windowsHide: true, encoding: 'utf8' }).trim();
   if (!NAMESPACE.test(namespace)) throw Error('Unexpected NoteMind bundle identifier: ' + namespace);
   assertArm64(bundle, { execFileSync, fileSystem });
 
@@ -166,7 +166,7 @@ function signMacApp(bundle, { execFileSync = cp.execFileSync, env = process.env,
     const args = ['--force', '--sign', identity, '--identifier', identifier, '--options', 'runtime', secureTimestamp ? '--timestamp' : '--timestamp=none'];
     if (withEntitlements) args.push('--entitlements', entitlements);
     args.push(file);
-    execFileSync('/usr/bin/codesign', args, { stdio: 'inherit' });
+    execFileSync('/usr/bin/codesign', args, { windowsHide: true, stdio: 'inherit' });
   };
   for (const { file, kind, parts } of signables(bundle, { execFileSync, fileSystem })) {
     const name = parts.at(-1);
@@ -174,7 +174,7 @@ function signMacApp(bundle, { execFileSync = cp.execFileSync, env = process.env,
     else sign(file, `${namespace}.runtime.${bundleRole(parts)}`, { withEntitlements: name.endsWith('.app') });
   }
   sign(bundle, namespace, { withEntitlements: true });
-  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { stdio: 'inherit' });
+  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { windowsHide: true, stdio: 'inherit' });
   return { identity, team: teamOf(identity), namespace, adhoc, secureTimestamp };
 }
 
@@ -185,13 +185,13 @@ function auditMacSignature(bundle, { spawn = cp.spawnSync, execFileSync = cp.exe
   const targets = [bundle, ...signables(bundle, { execFileSync, fileSystem }).map(item => item.file)];
   for (const file of targets) {
     const label = path.relative(bundle, file) || 'NoteMind.app';
-    const verified = spawn('/usr/bin/codesign', ['--verify', '--strict', file], { encoding: 'utf8' });
+    const verified = spawn('/usr/bin/codesign', ['--verify', '--strict', file], { windowsHide: true, encoding: 'utf8' });
     if (verified.status !== 0) {
       problems.push(`${label}: ${String(verified.stderr || 'signature does not verify').trim().split('\n')[0]}`);
       continue;
     }
     // codesign -d writes what it found to stderr.
-    const shown = spawn('/usr/bin/codesign', ['-dvv', file], { encoding: 'utf8' });
+    const shown = spawn('/usr/bin/codesign', ['-dvv', file], { windowsHide: true, encoding: 'utf8' });
     const details = `${shown.stdout || ''}${shown.stderr || ''}`;
     if (!/^Authority=Developer ID Application:/m.test(details)) problems.push(`${label}: not signed by a Developer ID Application identity`);
     if (!new RegExp(`^TeamIdentifier=${team}$`, 'm').test(details)) problems.push(`${label}: TeamIdentifier is not ${team}`);
