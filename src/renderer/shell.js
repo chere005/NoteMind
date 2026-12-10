@@ -24,7 +24,7 @@
   const notepadDragType='application/x-notemind-notepad';
 
   let deletedPaths=[],hiddenFiles=new Set();let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
-  let registryReady=false;
+  let registryReady=false,draftsKnown=false;
   let libraryRecords=[],librarySettings={sort:'manual',smartFolders:[]},libraryFilter=null,libraryHits=[],scanTimer,libraryFilterRun=0;
   let noteAliases=new Map(),scanRun=0;
   const recordsById=new Map(),recordsByPath=new Map();
@@ -87,11 +87,11 @@
       const more=document.createElement('button');more.className='row-more';more.title='Notepad options';more.dataset.menuTrigger=button.dataset.path?'sidebar-entry:'+button.dataset.path:'sidebar-draft:'+button.dataset.noteId;more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-expanded','false');more.setAttribute('aria-label','Options for '+name);more.innerHTML=iconMarkup('more',14);more.onclick=event=>{event.stopPropagation();const r=more.getBoundingClientRect();showMenu(actions(),r.left,r.bottom,{trigger:more,label:'Options for '+name});};button.append(more);
     }
   }
-  function libraryRow(record){
+  function libraryRow(record,top){
     if(record.path){row({name:record.title,path:record.path,type:'file',library:true,excerpt:record.excerpt,meta:record.meta},0);return;}
     const item=document.createElement('div');item.className='tree-row note-row'+(search?' hit-row':'')+(record.id===activeNoteId?' open':'');item.tabIndex=0;item.dataset.noteId=record.id;item.setAttribute('role','treeitem');if(search)item.id='sidebar-hit-'+searchResults.indexOf(record);item.innerHTML=iconMarkup('doc',15,'row-icon')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';item.querySelector('.title').textContent=record.title;item.querySelector('.snippet').textContent=record.excerpt||'Unsaved Notepad';item.onclick=()=>window.NoteMindNotes.openRecord(record).catch(error=>byId('status').textContent=error.message);item.onkeydown=event=>{if(event.target===item&&(event.key==='Enter'||event.key===' ')){event.preventDefault();item.click();}};
     paintTagDots(item,(record.meta||recordsById.get(record.id)?.meta)?.tags);
-    if(!currentProject().readOnly){item.draggable=true;item.addEventListener('dragstart',event=>{dragging={kind:'draft',id:record.id,record};setTimeout(()=>{item.classList.add('dragging-row');if(search)showFolderStrip();},0);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',record.title);});item.addEventListener('dragend',endDrag);}
+    if(!currentProject().readOnly){item.draggable=true;item.addEventListener('dragstart',event=>{dragging={kind:'draft',id:record.id,record};setTimeout(()=>{item.classList.add('dragging-row');if(search)showFolderStrip();},0);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',record.title);});item.addEventListener('dragend',endDrag);if(top)topDropZone(item,'draft:'+record.id);}
     rowControls(item,record.title,()=>draftActions(record));tree.append(item);
   }
   function orderItems(items){if(librarySettings.sort==='manual')return items;const record=item=>libraryRecords.find(r=>r.path&&samePath(r.path,item.path));return [...items].sort((a,b)=>a.type!==b.type?a.type==='directory'?-1:1:librarySettings.sort==='title'?a.name.localeCompare(b.name):(record(b)?.[librarySettings.sort==='created'?'created':'modified']||'').localeCompare(record(a)?.[librarySettings.sort==='created'?'created':'modified']||''));}
@@ -147,7 +147,32 @@
     projectWrites.set(project.id,write);
     return write;
   }
-  function saveWorkspaces(){const project=currentProject();project.folders=roots;showWorkspace();return persistProject(project);}
+  // The top section (unsaved drafts, then attached files) is one list. project.topOrder holds its order as tokens: 'draft:<noteId>' or an
+  // attached file's path (compared case-insensitively); project.files is kept in the same relative order for anything that reads it alone.
+  const attachedFiles=()=>(currentProject().files||[]).filter(file=>!hiddenFiles.has(file)&&!deletedPaths.some(path=>descendant(file,path))&&!roots.some(folder=>descendant(file,folder)));
+  const topNatural=()=>{const pinned=new Set(libraryRecords.filter(r=>r.meta?.pinned).map(r=>r.id));return [...drafts.filter(d=>!pinned.has(d.noteId)).map(d=>'draft:'+d.noteId),...attachedFiles()];};
+  const topTokens=()=>window.sidebarOrder.arrange(topNatural(),currentProject().topOrder||[]);
+  const dragToken=d=>d.kind==='draft'?'draft:'+d.id:d.path;
+  // Over a draft or attached-file row: where a dragged draft or attached file would land (manual sort only, not while searching or filtering).
+  function topIntent(event,el,token){
+    if(!dragging||!['draft','attached'].includes(dragging.kind)||librarySettings.sort!=='manual'||search||libraryFilter||currentProject().readOnly||currentProject().container)return null;
+    if(dragToken(dragging).toLowerCase()===token.toLowerCase())return null;
+    const rect=el.getBoundingClientRect();return (event.clientY-rect.top)/Math.max(1,rect.height)<.5?'before':'after';
+  }
+  function reorderTop(source,target,after){
+    const project=currentProject(),next=window.sidebarOrder.reorder(topTokens(),source,target,after);
+    project.topOrder=next;project.files=window.sidebarOrder.syncFiles(project.files||[],next);saveWorkspaces();render();
+  }
+  // Drop handlers of a draft row (an attached file's row has them in row()).
+  function topDropZone(el,token){
+    const clear=()=>el.classList.remove('drop-before','drop-after');
+    el.addEventListener('dragover',event=>{const operation=topIntent(event,el,token);if(!operation)return;event.preventDefault();event.dataTransfer.dropEffect='move';clear();el.classList.add('drop-'+operation);});
+    el.addEventListener('dragleave',clear);
+    el.addEventListener('drop',event=>{const operation=topIntent(event,el,token),moving=dragging;if(!operation||!moving)return;event.preventDefault();event.stopPropagation();endDrag();reorderTop(dragToken(moving),token,operation==='after');});
+  }
+  function saveWorkspaces(){const project=currentProject();project.folders=roots;
+    if(project.topOrder&&!project.container){const live=topNatural();if(!draftsKnown)live.push(...project.topOrder.filter(window.sidebarOrder.isDraft));project.topOrder=window.sidebarOrder.prune(project.topOrder,live);}
+    showWorkspace();return persistProject(project);}
 
   function dismissMenu() { if (menu) menu.remove(); menu = null; }
 
@@ -400,12 +425,13 @@
     }
 
     const intent = event => {
-      if (dragging?.kind === 'draft') return directory && !currentProject().readOnly ? 'inside' : null;
+      if (dragging?.kind === 'draft') return directory ? (!currentProject().readOnly ? 'inside' : null) : kind === 'attached' ? topIntent(event, button, item.path) : null;
       if (!dragging?.canMove || samePath(dragging.path,item.path)) return null;
+      if (kind === 'attached' && dragging.kind === 'attached') return topIntent(event, button, item.path);
       const rect = button.getBoundingClientRect(), fraction = (event.clientY - rect.top) / Math.max(1, rect.height);
       const manual = librarySettings.sort === 'manual';
       // Reordering means something only among rows that really are siblings: folders of the project, attached files, or one folder's content.
-      const siblings = manual && !search && ((kind === 'root' && dragging.kind === 'root') || (kind === 'attached' && dragging.kind === 'attached') || (kind === 'child' && dragging.kind === 'child' && samePath(parentOf(item.path),parentOf(dragging.path))));
+      const siblings = manual && !search && ((kind === 'root' && dragging.kind === 'root') || (kind === 'child' && dragging.kind === 'child' && samePath(parentOf(item.path),parentOf(dragging.path))));
       if (siblings && (item.type !== 'directory' || dragging.isRoot || fraction < .25 || fraction > .75)) return fraction < .5 ? 'before' : 'after';
       if (!dragging.isRoot && item.type === 'directory' && !descendant(item.path, dragging.path) && !samePath(parentOf(dragging.path), item.path)) return 'inside';
       return null;
@@ -415,7 +441,7 @@
 
     button.addEventListener('dragleave', () => button.classList.remove('drop-target','drop-before','drop-after'));
 
-    button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); endDrag(); try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else if (kind === 'attached') { const workspace = workspaces.find(w => w.id === workspaceId); workspace.files = window.sidebarOrder.reorder(workspace.files || [], moving.path, item.path, operation === 'after'); } else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } await moveInto(moving, item.path); } catch (error) { byId('status').textContent = error.message; } });
+    button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); endDrag(); try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else if (kind === 'attached') { reorderTop(dragToken(moving), item.path, operation === 'after'); return; } else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } await moveInto(moving, item.path); } catch (error) { byId('status').textContent = error.message; } });
 
     if(!directory){
       paintTagDots(button,(item.meta||recordsByPath.get(notePathKey(physicalNotePath(item.path)))?.meta)?.tags);
@@ -529,7 +555,7 @@
     }
     tree.replaceChildren();const count=drafts.length+new Set([...contents.values()].flat().filter(e=>e.type==='file').map(e=>e.path).concat((workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!hiddenFiles.has(file))).filter(file=>!deletedPaths.some(path=>descendant(file,path)))).size;byId('note-count').textContent=String(count);byId('note-count').title=count+(count===1?' Notepad':' Notepads');byId('note-count').setAttribute('aria-label',byId('note-count').title);
 
-    const attached=(workspaces.find(w=>w.id===workspaceId).files||[]).filter(file=>!hiddenFiles.has(file)&&!deletedPaths.some(path=>descendant(file,path))&&!roots.some(folder=>descendant(file,folder)));
+    const attached=attachedFiles();
 
     if (!roots.length && !attached.length && !drafts.length && !libraryFilter) {const empty=document.createElement('div');empty.className='sidebar-empty';empty.innerHTML='<div class=title>No Notepads yet</div><div class=detail>Use + above for a new Notepad, or add files from the project menu below.</div>';tree.append(empty);return;}
 
@@ -540,8 +566,9 @@
     if(pinned.length){const title=document.createElement('div');title.className='library-section';title.textContent='Pinned';tree.append(title);for(const record of pinned)libraryRow(record);}
     for(const folder of librarySettings.smartFolders){const item=document.createElement('div');item.className='tree-row section-row smart-folder-row';item.innerHTML=iconMarkup('folder',15,'row-icon')+'<span class="name"></span>';item.querySelector('.name').textContent=folder.name;item.tabIndex=0;item.setAttribute('role','treeitem');item.onclick=()=>applyLibraryFilter({smartId:folder.id});item.onkeydown=e=>{if(e.key==='Enter')item.click();};item.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showMenu([{label:'Edit Smart Folder…',run:()=>window.NoteMindLibrary.smartFolder(folder)},{label:'Remove Smart Folder',run:()=>window.notemind.notes.settings({remove:folder.id})}],e.clientX,e.clientY);};tree.append(item);}
 
-    for(const draft of drafts.filter(d=>!pinned.some(r=>r.id===d.noteId)))libraryRow({id:draft.noteId,title:draft.title});
-    for(const file of orderItems(attached.map(path=>({path,name:basename(path),type:'file'}))).map(i=>i.path))row({name:basename(file),path:file,type:'file',attached:true},0);
+    const attachedRow=file=>row({name:basename(file),path:file,type:'file',attached:true},0);
+    if(librarySettings.sort==='manual'){const byNote=new Map(drafts.map(d=>[d.noteId,d]));for(const token of topTokens()){if(window.sidebarOrder.isDraft(token)){const draft=byNote.get(token.slice(6));if(draft)libraryRow({id:draft.noteId,title:draft.title},true);}else attachedRow(token);}}
+    else{for(const draft of drafts.filter(d=>!pinned.some(r=>r.id===d.noteId)))libraryRow({id:draft.noteId,title:draft.title});for(const file of orderItems(attached.map(path=>({path,name:basename(path),type:'file'}))).map(i=>i.path))attachedRow(file);}
 
     for (const root of roots) if (!hiddenFolders.has(root)) row({ name: basename(root), path: root, type: 'directory' }, 0, true);
 
@@ -631,7 +658,7 @@
   window.addEventListener('resize',applySidebar);applySidebar();
 
   setTimeout(()=>window.dispatchEvent(new Event('notemind-document-request')),0);
-  window.addEventListener('notemind-document', event => { drafts=event.detail?.drafts||[];activeId=event.detail?.activeId;activeNoteId=event.detail?.noteId;const path = event.detail?.path || null; const changed = !samePath(activePath, path) && path !== activePath; activePath = path; render(); if (changed && path) void refresh(); });
+  window.addEventListener('notemind-document', event => { drafts=event.detail?.drafts||[];draftsKnown=true;activeId=event.detail?.activeId;activeNoteId=event.detail?.noteId;const path = event.detail?.path || null; const changed = !samePath(activePath, path) && path !== activePath; activePath = path; render(); if (changed && path) void refresh(); });
 
   window.addEventListener('tablet-visibility', event => { byId('paneResize').hidden = !event.detail; });
 

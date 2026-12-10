@@ -181,7 +181,7 @@ async function readContainerProject(file,known){
   const {format,version,id,created,items,external,...extra}=container.project;
   const project={id:known?.id||idFor(file),name:projects.projectName(file),folders:[],files:[],excluded:[],file,version:container.project.version,container:true,projectId:id,extra,readOnly:container.readOnly};
   project.fileRevision={path:keyPath(file),hash:revisionOf(Buffer.from(container.archive.cdHash+':'+stat.size))};
-  if(known?.order)project.order=known.order;
+  if(known?.order)project.order=known.order;if(known?.topOrder)project.topOrder=known.topOrder;
   return project;
  }finally{await container.archive.close();}
 }
@@ -190,7 +190,7 @@ async function readProject(file,known){
  if(await nmproject.sniff(file)==='container')return readContainerProject(file,known);
  const bytes=await fs.readFile(file),project=projects.read(bytes.toString('utf8'),path.resolve(file),known?.id||idFor(file));
  project.fileRevision={path:keyPath(file),hash:revisionOf(bytes)};freshProjects.add(project);
- if(known?.order)project.order=known.order;
+ if(known?.order)project.order=known.order;if(known?.topOrder)project.topOrder=known.topOrder;
  return project;
 }
 

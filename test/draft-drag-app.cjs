@@ -5,7 +5,8 @@ const cp = require('node:child_process');
 const {dragDriver} = require('./helpers/drag-driver.cjs');
 
 // An unsaved Notepad (a draft) in the sidebar drags onto a folder section and is saved there as a .nm without a dialog; a second one
-// with the same title gets a free name; a draft shows nothing over a file row.
+// with the same title gets a free name; a draft shows nothing over a file row. Drafts and attached files are one reorderable list
+// (workspace.topOrder, workspace.files in the same relative order).
 const root = path.resolve('test-results', 'draft-drag-' + Date.now());
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
@@ -28,8 +29,10 @@ dialog.showSaveDialog = async () => { report.unexpectedDialogs.push('save dialog
 
 (async () => {
   for (const dir of [work, section]) fs.mkdirSync(dir, {recursive: true});
+  const fileA = path.join(root, 'Attached.md'), fileB = path.join(root, 'Second.md');
+  fs.writeFileSync(fileA, '# Attached\n'); fs.writeFileSync(fileB, '# Second\n');
   fs.writeFileSync(path.join(work, 'One.md'), '# One\n\nbody\n');
-  fs.writeFileSync(path.join(data, 'workspace.json'), JSON.stringify({id: 'default', name: 'Default Workspace', folders: [work], files: []}));
+  fs.writeFileSync(path.join(data, 'workspace.json'), JSON.stringify({id: 'default', name: 'Default Workspace', folders: [work], files: [fileA, fileB]}));
 
   app.once('browser-window-created', (_, win) => {
     win.setContentSize(1240, 860);
@@ -87,6 +90,49 @@ dialog.showSaveDialog = async () => { report.unexpectedDialogs.push('save dialog
         await until('the second file', async () => fs.existsSync(second));
         check(/second body/.test(documentText(second)) && /EDITED-LAST/.test(documentText(file)), 'a second draft with the same title gets a new name and clobbers nothing');
         await until('the second draft row gone', async () => !(await drafts()).includes('Drag Draft'));
+        // One list of drafts and attached files, reordered by dragging.
+        const top = async () => (await names()).split('|').filter(Boolean).join('|').split('|Work')[0].split('|');
+        const stored = () => js(() => { const w = JSON.parse(localStorage.getItem('notemind.workspaces')).items.find(item => item.id === 'default'); return {topOrder: w.topOrder, files: w.files}; });
+        const moved = (list, src, target, after) => { const rest = list.filter(x => x !== src); rest.splice(rest.indexOf(target) + (after ? 1 : 0), 0, src); return rest; };
+        await newDraft('Alpha\nbody'); await newDraft('Beta\nbody');
+        let order = await top();
+        check(order.length === 5 && order.slice(3).join() === 'Attached.md,Second.md' && order.includes('Alpha') && order.includes('Beta'), 'drafts come first, attached files follow: ' + order.join());
+        const step = async (src, target, fraction, mark) => {
+          await pause(700);
+          const seen = await dragRow(src, at(target, fraction));
+          check(seen.marks.join() === mark, src + ' over ' + target + ' shows ' + mark + ': ' + seen.marks.join());
+          const want = moved(order, src, target, mark === 'drop-after'); await pause(300);
+          await until('the list ' + want.join(), async () => (await top()).join() === want.join());
+          order = want; check(true, src + ' moved ' + mark.slice(5) + ' ' + target);
+        };
+        await step('Alpha', 'Second.md', .8, 'drop-after');
+        await step('Second.md', 'Beta', .2, 'drop-before');
+        await step('Alpha', 'Attached.md', .2, 'drop-before');
+        let keep = await stored();
+        const draftTokens = keep.topOrder.filter(t => t.startsWith('draft:')).length;
+        check(keep.topOrder.length === 5 && draftTokens === 3 && keep.topOrder.filter(t => !t.startsWith('draft:')).join() === [fileB, fileA].join(), 'topOrder holds both drafts and the files in their order: ' + keep.topOrder.join());
+        check(keep.topOrder.indexOf(fileB) < keep.topOrder.indexOf(fileA) && keep.files.join() === [fileB, fileA].join(), 'workspace.files follows the same relative order: ' + keep.files.join());
+        const listed = await js(async () => (await window.notemind.workspaceList()).find(w => w.id === 'default'));
+        check(listed.topOrder.join() === keep.topOrder.join() && listed.files.join() === keep.files.join(), 'the saved registry holds the order');
+        await js(() => window.dispatchEvent(new CustomEvent('sidebar-edit', {detail: false})));
+        check((await top()).join() === order.join(), 'the order survives a redraw');
+
+        // A draft saved into a folder leaves the order; the next save prunes its token and nothing breaks.
+        await pause(700);
+        await dragRow('Alpha', at('Section', .5));
+        order = order.filter(x => x !== 'Alpha');
+        await until('Alpha gone from the list', async () => (await top()).join() === order.join());
+        await step('Beta', 'Attached.md', .8, 'drop-after');
+        keep = await stored();
+        check(keep.topOrder.length === 4 && keep.topOrder.filter(t => t.startsWith('draft:')).length === 2, 'the saved draft is pruned from topOrder: ' + keep.topOrder.join());
+
+        // Another sort order: no reorder indicators and the list is still there.
+        await js(() => window.notemind.notes.settings({sort: 'title'}));
+        await pause(600);
+        seen = await dragRow('Beta', at('Attached.md', .8), {release: false});
+        check(seen.marks.length === 0, 'no reorder indicators with a sorted list: ' + seen.marks.join());
+        seen = await dragRow('Attached.md', at('Beta', .8), {release: false});
+        check(seen.marks.length === 0, 'no reorder indicators for a file either: ' + seen.marks.join());
         check(report.unexpectedDialogs.length === 0, 'no dialogs: ' + report.unexpectedDialogs.join('; '));
         report.ok = true;
       } catch (error) {
