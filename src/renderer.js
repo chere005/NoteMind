@@ -196,7 +196,7 @@ async function save(saveAs=false){if(window.NoteMindNotes)return window.NoteMind
 // Failures nobody can act on (a busy or stale library, a file that is gone) go to the status line; the rest still stop and say what went wrong.
 const quietFailure=/library is busy|no longer in the library|no longer there|no such file|ENOENT/i;
 async function action(fn) { try { await fn(); } catch (e) { const message=e.message || String(e); if (quietFailure.test(message)) $('status').textContent = message; else alert(message); } }
-window.notemind.notes.onStatus?.(text=>{if(typeof text==='string')$('status').textContent=text;});
+window.notemind?.notes?.onStatus?.(text=>{if(typeof text==='string')$('status').textContent=text;});
 
 window.addEventListener('notemind-document-request',()=>{documentSignature='';updateTitle();});
 window.addEventListener('notemind-select-tab',e=>{const tab=tabs.find(t=>t.id===e.detail);if(tab)activateTab(tab)});

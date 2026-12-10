@@ -64,10 +64,10 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
         const kept = filesUnder(path.join(data, 'originals')).some(file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).folders.includes('Linked'); } catch { return false; } });
         check(kept, 'the original JSON project is in version history');
         check(fs.existsSync(path.join(linked, 'Alpha.md')), 'the linked originals were not touched');
-        await until('the notice', () => report.notices > 0, 3000);
+        await until('the notice in the status line', () => js(() => /Project converted/.test(document.getElementById('status').textContent)), 3000);
         await js(() => window.dispatchEvent(new CustomEvent('notemind-path-renamed', {detail: {from: '/nowhere/b', to: '/nowhere/c'}})));
         await pause(600);
-        check(report.notices === 1, 'the notice was shown once');
+        check(report.notices === 0 && report.unexpectedDialogs.length === 0, 'the conversion notice is a status line, not a dialog');
 
         // a .nm dropped on the sidebar of the container project is imported
         const point = await js(() => { const rect = document.getElementById('sidebarTree').getBoundingClientRect(); return {x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + Math.min(rect.height - 5, 200))}; });
