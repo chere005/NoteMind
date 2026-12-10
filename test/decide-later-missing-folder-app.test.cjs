@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');
 
-test('Decide Later shows one dialog and a status line; a missing project folder is a dimmed row, not an error', {
+test('Decide Later shows one dialog and a status line; a missing project folder leaves the project quietly', {
   skip: process.platform !== 'darwin' && 'the hidden app check needs the Mac app',
   timeout: 65000,
 }, () => {

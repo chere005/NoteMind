@@ -3,8 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const nmdoc = require('../src/archive/nm-document.cjs');
 
-// "Decide Later" in the file-changed dialog is followed by a status line, never a second popup; a project folder that is gone is a dimmed
-// row with one status line, not an error on every refresh.
+// "Decide Later" in the file-changed dialog is followed by a status line, never a second popup; a project folder that is gone leaves the
+// project with one status line, an unmounted one is hidden quietly; no error on every refresh.
 const root = path.resolve('test-results', 'decide-later-missing-folder-' + Date.now());
 const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(documents, 'NoteMind');
 const shots = process.env.NOTEMIND_SHOTS || '';
@@ -28,7 +28,8 @@ dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + 
   const doomed = path.join(notes, 'Doomed.nm');
   await nmdoc.write({id: '11111111-1111-4111-8111-111111111111', text: '# Doomed\n\nbody\n', assets: {}, meta: {}}, doomed, {workRoot: path.join(root, 'w')});
   const missing = path.join(root, 'Archive of the northern harbour survey 2019 (moved to the old server)');
-  fs.writeFileSync(path.join(data, 'workspace.json'), JSON.stringify({id: 'default', name: 'Default Workspace', folders: [notes, missing], files: []}));
+  const offline = '/Volumes/NoNotemindTestDrive-' + Date.now() + '/Offline drive archive';
+  fs.writeFileSync(path.join(data, 'workspace.json'), JSON.stringify({id: 'default', name: 'Default Workspace', folders: [notes, missing, offline], files: []}));
 
   app.once('browser-window-created', (_, win) => {
     win.setContentSize(1240, 860);
@@ -47,18 +48,20 @@ dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + 
       try {
         await js(() => { window.__alerts = []; window.alert = text => { window.__alerts.push(String(text)); }; window.confirm = () => true; });
 
-        // F11: a folder that is gone
-        await until('the missing folder row', () => js(() => [...document.querySelectorAll('#sidebarTree .tree-row')].some(row => row.textContent.includes('Archive of the northern'))));
-        const rowOf = () => js(() => { const row = [...document.querySelectorAll('#sidebarTree .tree-row')].find(r => r.textContent.includes('Archive of the northern')); return row ? {cls: row.className, text: row.textContent} : null; });
-        if (!(await rowOf()).cls.includes('unavailable')) { await js(() => [...document.querySelectorAll('#sidebarTree .tree-row')].find(r => r.textContent.includes('Archive of the northern')).click()); }
-        await until('the row to be dimmed', async () => (await rowOf()).cls.includes('unavailable'));
-        check(/not found/.test((await rowOf()).text), 'the row says not found: ' + (await rowOf()).text);
-        const first = await until('the status line', async () => { const text = await status(); return /is not available/.test(text) ? text : null; });
-        check(!/Error invoking|ENOENT|ENOTDIR/.test(first), 'the status line is a sentence: ' + first);
+        // F11: a project folder that is gone leaves the project (one status line); one on an unmounted volume is hidden quietly. Never dimmed.
+        const rows = () => js(() => [...document.querySelectorAll('#sidebarTree .tree-row')].map(r => ({cls: r.className, text: r.textContent})));
+        await until('the status line', async () => /^Removed .Archive of the northern/.test(await status()));
+        const first = await status();
+        check(!/Error invoking|ENOENT|ENOTDIR|not found|not available/.test(first), 'the status line is a sentence: ' + first);
+        check(!(await rows()).some(r => /Archive of the northern|Offline drive archive/.test(r.text)), 'no row for a gone or unmounted folder');
+        check(!(await rows()).some(r => /unavailable/.test(r.cls) || /not found|not available/.test(r.text)), 'nothing is dimmed or says not found');
         await js(() => { document.getElementById('status').textContent = 'SENTINEL'; });
         for (let i = 0; i < 3; i++) { await js(() => document.getElementById('sidebarRefresh').click()); await pause(700); }
         check(await status() === 'SENTINEL', 'three refreshes do not repeat the message: ' + await status());
         check((await js(() => window.__alerts)).length === 0 && report.dialogs.length === 0, 'no alert or dialog for a missing folder');
+        const saved = {folders: await js(() => JSON.parse(localStorage.getItem('notemind.workspaces')).items.find(w => w.id === 'default').folders)};
+        check(!saved.folders.includes(missing) && saved.folders.includes(notes), 'the gone folder was dropped from the saved project: ' + JSON.stringify(saved.folders));
+        check(saved.folders.includes(offline), 'the folder on an unmounted volume stays in the project');
         await shot('missing-folder');
 
         // F10: the file is deleted behind an open tab, then saved with "Decide Later"

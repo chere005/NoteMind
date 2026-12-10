@@ -369,8 +369,7 @@
     if(directory)name.textContent=item.name;
     else {const title=document.createElement('div');title.className='title';title.textContent=item.name.replace(/\.(nm|wm)$/i,'');name.append(title);if(item.excerpt){const snippet=document.createElement('div');snippet.className='snippet';snippet.textContent=item.excerpt;name.append(snippet);}}
     button.append(name);
-    if(directory&&unavailable.has(item.path)){button.classList.add('unavailable');const note=document.createElement('span');note.className='missing-note';note.textContent=unavailable.get(item.path)==='ENOENT'||unavailable.get(item.path)==='ENOTDIR'?'not found':'not available';button.append(note);button.title=item.path+' ('+note.textContent+')';}
-    if(directory&&!unavailable.has(item.path)){const count=document.createElement('span');count.className='count';count.textContent=String((contents.get(item.path)||[]).filter(i=>i.type==='file').length);button.append(count);}
+    if(directory){const count=document.createElement('span');count.className='count';count.textContent=String((contents.get(item.path)||[]).filter(i=>i.type==='file').length);button.append(count);}
 
     if (item.type === 'directory') { button.setAttribute('aria-expanded', String(expanded.has(item.path))); button.onclick = async () => { if (expanded.has(item.path)) { expanded.delete(item.path); render(); return; } expanded.add(item.path); await read(item.path); render(); }; }
 
@@ -535,20 +534,34 @@
     for(const draft of drafts.filter(d=>!pinned.some(r=>r.id===d.noteId)))libraryRow({id:draft.noteId,title:draft.title});
     for(const file of orderItems(attached.map(path=>({path,name:basename(path),type:'file'}))).map(i=>i.path))row({name:basename(file),path:file,type:'file',attached:true},0);
 
-    for (const root of roots) row({ name: basename(root), path: root, type: 'directory' }, 0, true);
+    for (const root of roots) if (!hiddenFolders.has(root)) row({ name: basename(root), path: root, type: 'directory' }, 0, true);
 
   }
 
-  const unavailable = new Map(), announced = new Set();
+  const hiddenFolders = new Set();
+
+  async function settleVanishedFolder(path, code) {
+    if (!roots.some(root => samePath(root, path))) return;
+    hiddenFolders.add(path);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') return;
+    let found; try { found = await window.notemind.notes.filesPresence([path]); } catch { return; }
+    const project = currentProject();
+    if (!found.gone.includes(path) || !project || project.readOnly || !registryReady) return;
+    roots = roots.filter(root => !samePath(root, path)); expanded.delete(path); contents.delete(path); hiddenFolders.delete(path);
+    saveWorkspaces();
+    byId('status').textContent = `Removed “${basename(path)}” from the project: the folder is gone.`;
+  }
+
 
   async function read(path) {
 
     if (!window.notemind.listFolder) return;
 
     try { const items = await window.notemind.listFolder(path);
-      // A folder that is gone or unreadable comes back as one marker row: the row is dimmed and says so once, never an error on each refresh.
-      if (Array.isArray(items) && items[0]?.type === 'unavailable') { contents.set(path, []); unavailable.set(path, items[0].code); if (!announced.has(path)) { announced.add(path); byId('status').textContent = `“${basename(path)}” is not available.`; } return; }
-      unavailable.delete(path); announced.delete(path);
+      // A folder that is gone or unreadable comes back as one marker row. Same rule as a linked file: a project folder confirmed gone leaves the
+      // project (one status line); one on an unmounted volume, or one that is unreadable, is only hidden. Nothing is shown dimmed.
+      if (Array.isArray(items) && items[0]?.type === 'unavailable') { contents.set(path, []); await settleVanishedFolder(path, items[0].code); return; }
+      hiddenFolders.delete(path);
       const workspace = workspaces.find(w => w.id === workspaceId); const orderEntry = Object.entries(workspace.order || {}).find(([folder]) => samePath(folder, path)); contents.set(path, window.sidebarOrder.sortItems(Array.isArray(items) ? items : [], orderEntry?.[1] || [])); }
 
     catch (error) { contents.set(path, []); byId('status').textContent = `Could not open folder: ${error.message}`; }

@@ -28,4 +28,3 @@ aside{width:460px;min-width:280px;max-width:75vw;background:#1e1e20;color:#e8e8e
 
 .shell-dialog input[type=checkbox]{width:auto;padding:0}
 
-.tree-row.unavailable{opacity:.55}.tree-row .missing-note{margin-left:auto;font-size:11px;color:var(--wm-faint,currentColor);white-space:nowrap}
