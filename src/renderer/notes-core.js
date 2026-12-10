@@ -101,7 +101,7 @@
    if(startupRun&&!ready)await startupRun;
    for(;;){const generation=job.generation,reopened=job.reopened&&tabs.includes(tab),latest=reopened?captureDurable(tab):{...(job.saved||job.captured),dirty:tab.dirty};if(!reopened)window.NoteMindPDFReferences?.copyCapture(job.saved||job.captured,latest);for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(tab.doc,key))latest[key]=tab.doc[key];
     const held=pinDurable(latest);try{const preparedEdit=tab.editVersion||0,prepared=await prepareDurable(tab,held);if(generation!==job.generation)continue;if(!reopened||preparedEdit===(tab.editVersion||0)){tab.doc={...prepared};if(reopened&&tab===activeTab)doc=tab.doc;}const saved=assertDraftDurable(await api.draft(prepared));adoptDraft(tab,saved);if(generation!==job.generation)continue;job.persisted=true;
-    await session();if(generation===job.generation){if(!tabs.includes(tab)){closedDrafts.set(tab,{document:tab.doc,stamp:closeStamp(tab)});if(tab.doc.path&&/[.](nm|wm)$/i.test(tab.doc.path))void Promise.resolve(window.notemind.documentClosed?.(tab.doc.path)).catch(error=>{$('status').textContent='Could not finish saving '+tab.doc.path+': '+error.message;});}return saved;}job.persisted=false;}finally{window.NoteMindDocumentSync?.releaseDocument?.(held);}
+    await session();if(generation===job.generation){if(!tabs.includes(tab)){closedDrafts.set(tab,{document:tab.doc,stamp:closeStamp(tab)});if(tab.doc.path&&/[.](nm|wm)$/i.test(tab.doc.path))void Promise.resolve(window.notemind.documentClosed?.(tab.doc.path)).catch(error=>{$('status').textContent='Could not finish saving '+NoteMindNames.name(tab.doc)+': '+error.message;});}return saved;}job.persisted=false;}finally{window.NoteMindDocumentSync?.releaseDocument?.(held);}
    }
   }catch(error){tab.saveError=error.message;job.onFailure?.(error);throw error;}finally{closingDrafts.delete(tab);window.NoteMindDocumentSync?.releaseDocument?.(job.captured);window.NoteMindDocumentSync?.releaseDocument?.(job.saved);}});
   return job.promise;
@@ -132,7 +132,7 @@
  function scheduleImageIndex(tab,{inputsUnchanged=false}={}){if(!inputsUnchanged)invalidateImageIndex(tab);clearTimeout(indexTimers.get(tab));indexTimers.set(tab,setTimeout(()=>{indexTimers.delete(tab);if(!ready||!tabs.includes(tab)||!tab.doc.id||!tab.hadImageAssets)return;const inputs=indexInputs(tab),manual=manualIndexes.get(tab);if(manual&&!manual.controller.signal.aborted&&(!manual.inputs||manual.id===tab.doc.id&&sameIndexInputs(manual.inputs,inputs)))return;const previous=indexStates.get(tab);if(previous&&previous.id===tab.doc.id&&(previous.running||previous.success)&&previous.inputs.length===inputs.length&&inputs.every(([name,data],i)=>name===previous.inputs[i][0]&&data===previous.inputs[i][1]))return;previous?.controller.abort();const controller=new AbortController(),state={id:tab.doc.id,inputs,controller,running:true,success:false};indexStates.set(tab,state);void api.indexImages(tab.doc,{background:true,signal:controller.signal}).then(result=>{if(indexStates.get(tab)!==state||controller.signal.aborted)return;state.success=!result.errors.length;if(tab===activeTab)$('status').textContent=result.errors.length?'Image search: '+result.errors.join('; '):'Image search updated';}).catch(error=>{if(indexStates.get(tab)===state&&!controller.signal.aborted&&tab===activeTab&&!/capacity is busy|Archive work is busy|images are busy|waiting for memory/i.test(error.message||''))$('status').textContent='Image search: '+error.message;}).finally(()=>{state.running=false;});},3500));}
  function changed(tab,{history=true,titleOverride,scheduleSave=true,textOnly=false}={}){sourceCaret(tab);if(tab===activeTab)window.NoteMindFooter?.update();closedDrafts.delete(tab);textOnly=!!textOnly&&!!window.NoteMindHistory?.isTextInput?.(tab);if(!textOnly)tab.hadImageAssets ||= Object.keys(tab.doc.assets||{}).some(n=>NoteMindDocument.mime(n)||/\.pdf$/i.test(n));tab.placeholder=false;let capturedText;if(history)window.NoteMindHistory?.record(tab,false,{onCapture:text=>{capturedText=text;}});tab.saveError=null;tab.editVersion=(tab.editVersion||0)+1;if(history)window.NoteMindHistory?.confirmRevision?.(tab);updateAutomaticTitle(tab,titleOverride,capturedText);if(scheduleSave)schedule();scheduleImageIndex(tab,{inputsUnchanged:textOnly});}
  async function saveActive(saveAs=false){if(startupRun&&!ready)await startupRun;ensureActiveTab();return saveTab(activeTab,saveAs);}
- function resolveReplacedTabs(tab,file){const others=tabs.filter(t=>t!==tab&&t.doc.path&&notePathKey(t.doc.path)===notePathKey(file));if(!others.length)return;const closing=[];for(const other of others){if(!other.dirty||confirm('Another tab has unsaved edits to “'+file.split(/[\\/]/).pop()+'”, which you just replaced. Discard those edits and close that tab? Cancel keeps them as a separate unsaved Notepad.'))closing.push(other);else{other.doc.path=null;other.doc.revision=undefined;other.dirty=true;}}if(closing.length)removeTrashedTabs(closing);}
+ function resolveReplacedTabs(tab,file){const others=tabs.filter(t=>t!==tab&&t.doc.path&&notePathKey(t.doc.path)===notePathKey(file));if(!others.length)return;const closing=[];for(const other of others){if(!other.dirty||confirm('Another tab has unsaved edits to “'+NoteMindNames.pathName(file)+'”, which you just replaced. Discard those edits and close that tab? Cancel keeps them as a separate unsaved Notepad.'))closing.push(other);else{other.doc.path=null;other.doc.revision=undefined;other.dirty=true;}}if(closing.length)removeTrashedTabs(closing);}
  async function saveTab(tab,saveAs=false,into=null){if(!tabs.includes(tab))return false;clearTimeout(timer);try{return await serial(async()=>{
   await persist(tab,false);const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
   let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,...(into?{saveInto:into}:{}),otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){adoptCommitted(tab,error);throw error}if(!saved)return false;try{
@@ -194,8 +194,8 @@
  api.onChanged?.(()=>{reconcileTrashed().catch(()=>{});});
  const pendingTrash=new Set();
  async function trash(target,ask=true){
-  const key=target.path||target.id;if(!key||pendingTrash.has(key))return false;
-  const name=target.path?(target.name||target.path.split(/[\\/]/).pop()):(target.title||'Untitled');
+  const key=target.path||target.id;if(!key||pendingTrash.has(key)||NoteMindNames.isProjectNote(target.path))return false;
+  const name=target.path?(target.name||NoteMindNames.pathName(target.path)):(target.title||'Untitled');
   if(ask&&!confirm((target.path?'Move “'+name+'” to Trash?':'Delete draft “'+name+'”?')+' You can restore it from Recently Deleted.'))return false;
   pendingTrash.add(key);clearTimeout(timer);
   try{return await serial(async()=>{
@@ -206,6 +206,21 @@
    window.dispatchEvent(new Event('notes-files-changed'));await window.NoteMindLibrary?.refresh();
    $('status').textContent=already?'':target.path?'Moved to Trash':'Draft moved to Recently Deleted';if(already)window.dispatchEvent(new CustomEvent('notemind-file-missing',{detail:target.path}));return true;
   });}finally{pendingTrash.delete(key);schedule();}
+ }
+ // Delete on a project note's tab is the project's own Delete…: the tab closes only when the item was deleted.
+ async function deleteProjectNote(tab){
+  const entries=await window.NoteMindProjectTree?.noteActions(tab.doc.path)||[],entry=entries.find(item=>item.label==='Delete…');
+  if(!entry)return false;
+  const name=NoteMindNames.name(tab.doc),deleted=await entry.run();
+  if(!deleted)return false;
+  return serial(async()=>{
+   if(!tabs.includes(tab))return true;
+   cancelImageIndex(tab);cancelTitle(tab);closedDrafts.delete(tab);clearTimeout(timer);
+   removeTrashedTabs([tab]);await session();
+   window.dispatchEvent(new Event('notes-files-changed'));
+   $('status').textContent='Deleted “'+name+'” from the project.';
+   return true;
+  });
  }
  async function permanentlyDeleteDraft(tab){
   clearTimeout(timer);
@@ -226,7 +241,7 @@
  async function saveDraft(record,folder=null){await openRecord(record);if(!folder)return saveActive(true);const tab=activeTab;return await saveTab(tab,true,folder)?tab.doc.path:null;}
  async function indexCurrent(){ensureActiveTab();const tab=activeTab;cancelImageIndex(tab);const controller=new AbortController(),state={controller,inputs:null,id:tab.doc.id,running:true};manualIndexes.set(tab,state);const cancelled=()=>({count:0,errors:[],cancelled:true});try{await flush();if(!tabs.includes(tab)||controller.signal.aborted)return cancelled();state.id=tab.doc.id;state.inputs=indexInputs(tab);if(tab===activeTab)$('status').textContent='Reading images for search…';const result=await api.indexImages(tab.doc,{signal:controller.signal});if(controller.signal.aborted||manualIndexes.get(tab)!==state)return cancelled();indexStates.set(tab,{...state,running:false,success:!result.errors.length});if(tab===activeTab)$('status').textContent=result.errors.length?'Indexed '+result.count+' images · '+result.errors.join('; '):'Image and handwriting search is up to date';return result;}catch(error){if(controller.signal.aborted&&error.name==='AbortError')return cancelled();throw error;}finally{if(manualIndexes.get(tab)===state)manualIndexes.delete(tab);}}
  window.addEventListener('camera-flush',e=>e.detail.promises.push(flush({requireDurable:e.detail.requireDurable===true})));
- window.addEventListener('notemind-command',e=>{if(e.detail==='quickNote'){$('new').click();rich.focus();}if(e.detail==='indexImages')action(indexCurrent);if(e.detail==='deleteNote'){const focused=window.NoteMindSidebar?.focusedDelete();if(focused)action(focused);else if(!activeTab.placeholder)action(()=>trash({path:doc.path,id:doc.id,title:doc.title}));}});
+ window.addEventListener('notemind-command',e=>{if(e.detail==='quickNote'){$('new').click();rich.focus();}if(e.detail==='indexImages')action(indexCurrent);if(e.detail==='deleteNote'){const focused=window.NoteMindSidebar?.focusedDelete();if(focused)action(focused);else if(!activeTab.placeholder)action(()=>NoteMindNames.isProjectNote(doc.path)?deleteProjectNote(activeTab):trash({path:doc.path,id:doc.id,title:doc.title}));}});
  api.onIndexProgress(value=>{const tab=activeTab;if(!tab||value.id!==tab.doc.id)return;const pending=[manualIndexes.get(tab),indexStates.get(tab)].filter(state=>state?.running&&state.inputs&&!state.controller.signal.aborted&&state.id===tab.doc.id);if(pending.length){const inputs=indexInputs(tab);if(pending.some(state=>sameIndexInputs(state.inputs,inputs)))$('status').textContent='Indexing image text…';}});
  window.NoteMindNotes={detachDeletedTab,reconcileTrashed,session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
 })();

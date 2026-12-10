@@ -206,7 +206,7 @@
 
       '-',...(current.container?[{label:'Import Folder…',disabled:current.readOnly,run:()=>window.notemind.project.importDialog(current.file,[],true).then(()=>render())},{label:'Import Files…',disabled:current.readOnly,run:()=>window.notemind.project.importDialog(current.file,[],false).then(()=>render())}]:[{label:'Add Folder…',run:addFolder},{label:'Add Files…',run:projectAddFiles}]),
 
-      {label:'Keep Open Notepad in Project',disabled:!activePath,run:()=>addWorkspaceFile(activePath)},
+      {label:'Keep Open Notepad in Project',disabled:!activePath||!!NoteMindNames.isProjectNote(activePath),run:()=>addWorkspaceFile(activePath)},
 
       {label:'Hidden Sections…',disabled:!current.excluded?.length,run:()=>showMenu(current.excluded.map(folder=>({label:'Show '+basename(folder),run:()=>{trackProject('Show Hidden Section',()=>{current.excluded=current.excluded.filter(p=>p!==folder);saveWorkspaces();});render();}})),rect.left,rect.top-180)});
 
@@ -215,7 +215,7 @@
     const addTo=async id=>{const w=workspaces.find(w=>w.id===id);if(!w||!activePath||w.readOnly)return;w.files||=[];if(!w.files.some(p=>samePath(p,activePath))){w.files.push(activePath);await persistProject(w);}};
     const recents=recent.filter(r=>!current.file||!samePath(r.path,current.file));
     items.splice(items.findIndex(i=>i?.label==='Save Project As…'),0,{label:'Open Recent',submenu:recents.length?recents.map(r=>({label:r.name+(r.exists?'':' (not found)'),disabled:!r.exists,run:()=>openProject(r.path)})):[{label:'No Recent Projects',disabled:true}]});
-    items.push({label:'Add to Project',disabled:!activePath,submenu:others.length?others.map(w=>({label:w.name,run:()=>addTo(w.id)})):[{label:'No Other Projects',disabled:true}]});
+    items.push({label:'Add to Project',disabled:!activePath||!!NoteMindNames.isProjectNote(activePath),submenu:others.length?others.map(w=>({label:w.name,run:()=>addTo(w.id)})):[{label:'No Other Projects',disabled:true}]});
     const removals=[...roots.map(folder=>({label:basename(folder),icon:'folder',run:()=>{trackProject('Remove Folder from Project',()=>{roots=roots.filter(p=>!samePath(p,folder));expanded.delete(folder);saveWorkspaces();});render();}})),...(current.files||[]).map(file=>({label:basename(file),icon:'doc',run:()=>{trackProject('Remove File from Project',()=>{current.files=current.files.filter(p=>!samePath(p,file));saveWorkspaces();});render();}}))];
     if(removals.length)items.push({label:'Remove from Project',submenu:removals});
     items.push('-',{label:'Reveal in File Manager',disabled:!current.file&&!roots.length,run:()=>window.notemind.revealPath(current.file||roots[0])},{label:'Clean Up Unused Images…',run:()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'cleanAssets'}))});
@@ -223,9 +223,18 @@
 
   }
 
+  // A container project lists its own items; an older save could have put its own .nmpr or a note's virtual path into its folders or files. Drop them once.
+  function repairContainerLists(){
+    const project=currentProject(),stray=item=>typeof item!=='string'||/\.nmpr([\\/]|$)/i.test(item);
+    if(!project?.container||project.readOnly||!(project.folders||[]).concat(project.files||[]).some(stray))return;
+    roots=project.folders=(project.folders||[]).filter(item=>!stray(item));project.files=(project.files||[]).filter(item=>!stray(item));
+    expanded.clear();roots.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();
+  }
+
   function addWorkspaceFile(file,{recordHistory=true}={}){
     if(!file||roots.some(folder=>descendant(file,folder)))return;
     const current=currentProject();
+    if(current.container||NoteMindNames.isProjectNote(file))return;
     const link=()=>{current.files ||= [];if(!current.files.some(f=>samePath(f,file)))current.files.push(file);saveWorkspaces();};
     if(recordHistory)trackProject('Add File to Project',link);
     else link();
@@ -233,7 +242,7 @@
   }
 
   function adoptSavedSection(file){
-    const current=currentProject();if(!file||!current.file||current.readOnly||workspaceId==='default')return false;
+    const current=currentProject();if(!file||!current.file||current.readOnly||workspaceId==='default'||current.container||NoteMindNames.isProjectNote(file))return false;
     const section=window.sidebarOrder.sectionFor(file,parentOf(current.file));
     if(!section||roots.some(folder=>descendant(file,folder))||(current.excluded||[]).some(folder=>descendant(file,folder)))return false;
     trackProject('Add Section to Project',()=>{roots.push(section);expanded.add(section);saveWorkspaces();});
@@ -652,7 +661,7 @@
   function keepLayout(){try{localStorage.setItem('notemind.layout',JSON.stringify({sidebar:sidebar.getBoundingClientRect().width||parseFloat(getComputedStyle(sidebar).width)||240,pane:pane.getBoundingClientRect().width||460}));}catch{}}
   window.addEventListener('pointerup',keepLayout);byId('sidebarResize').addEventListener('keyup',keepLayout);
 
-  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent='Could not load workspaces: '+error.message;}})();
+  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;repairContainerLists();if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent='Could not load workspaces: '+error.message;}})();
 
   window.notemind.onFoldersChanged(()=>{if(search)byId('sidebarSearch').dispatchEvent(new Event('input'));else void refresh();});
   showWorkspace(); render(); void refresh();

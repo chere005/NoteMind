@@ -2,7 +2,7 @@
 // that collapse and hide, notes named by the project (or titled from their text), files, and any entries without an item last.
 // The shell hands over the tree element and a few helpers; every change goes through window.notemind.project.* to the main process.
 (function(){
- let showHidden=false,serial=0,drag=null,deferred=null;
+ let showHidden=false,serial=0,drag=null,deferred=null,tabCtx=null;
  const rowType='application/x-notemind-row';
  const api=()=>window.notemind.project;
  const el=(tag,className,text)=>{const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
@@ -20,14 +20,32 @@
   if(mine!==serial)return;
   const readOnly=!!data.readOnly,after=async job=>{try{await job();}catch(error){say(error.message||String(error));}await refresh();};
   const groups=groupsOf(data.rows||[]);
+  // Every note's name goes to the one display-name layer, so the tab, window title and tooltips of an open note follow the tree.
+  let renamedOpen=false;
+  {
+   const seen=(path,name)=>{if(path&&window.NoteMindNames?.set(path,{name,project:project.name})&&tabs.some(tab=>tab.doc.path&&notePathKey(tab.doc.path)===notePathKey(path)))renamedOpen=true;};
+   (function walk(rows){for(const row of rows||[])if(row.type==='group')walk(row.children);else if(row.type==='note')seen(row.path,row.name);})(data.rows);
+   for(const hit of data.hits||[])seen(hit.path,hit.name);
+  }
   const importFiles=(parent,folders)=>after(async()=>{const result=await api().importDialog(file,parent,folders);if(result)say('Imported into the project.');});
-  const noteMenu=row=>[
+  // The entries a project note offers (from its sidebar row and from its tab): one builder. `known` is the row when the tree has it; otherwise the
+  // row is looked up when an entry runs.
+  const entriesFor=(known,id)=>{
+   const resolve=async()=>known||await rowById(file,id),gone=()=>{say('That note is no longer in the project.');},off=readOnly||!!known?.orphan;
+   let deleted=false;
+   return {
+    rename:{label:'Rename…',disabled:off,run:async()=>{const row=await resolve();if(!row?.addr)return gone();const name=await askText('Note name',row.name);if(name&&name.trim()){await after(()=>api().renameItem(file,row.addr,name.trim()));if(window.NoteMindNames?.set(row.path,{name:name.trim(),project:project.name})&&typeof updateTitle==='function')updateTitle();}}},
+    export:{label:'Export as .nm…',run:async()=>{const row=await resolve();if(!row)return gone();await after(()=>api().exportNote(file,row.id,row.name));}},
+    // Resolves true only when the item was deleted (the project's own confirm answered Delete).
+    del:{label:'Delete…',danger:true,disabled:off,run:async()=>{deleted=false;const row=await resolve();if(!row?.addr){gone();return false;}await after(async()=>{deleted=(await api().deleteItem(file,row.addr,row.name))!==null;});return deleted;}}
+   };
+  };
+  const noteMenu=row=>{const entry=entriesFor(row,row.id);return [
    {label:'Open',run:()=>window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:row.path}))},
-   {label:'Rename…',disabled:readOnly||row.orphan,run:async()=>{const name=await askText('Note name',row.name);if(name&&name.trim())await after(()=>api().renameItem(file,row.addr,name.trim()));}},
-   {label:'Export as .nm…',run:()=>after(()=>api().exportNote(file,row.id,row.name))},
+   entry.rename,entry.export,
    ...moveItems(row),
    {label:row.hidden?'Show in Sidebar':'Hide from Sidebar',disabled:readOnly||row.orphan,run:()=>after(()=>api().hide(file,row.addr,!row.hidden))},
-   '-',{label:'Delete…',danger:true,disabled:readOnly||row.orphan,run:()=>after(()=>api().deleteItem(file,row.addr,row.name))}];
+   '-',entry.del];};
   const moveItems=row=>{
    if(readOnly||!row.addr)return row.orphan?[{label:'Add to Project',disabled:readOnly,run:()=>after(()=>api().adopt(file,row.type==='note'?'note':'file',row.type==='note'?row.id:row.file))}]:[];
    const targets=[{addr:[],label:'Project'},...groups].filter(g=>!(row.type==='group'&&startsWith(g.addr,row.addr)));
@@ -166,7 +184,9 @@
   const count=document.getElementById('note-count'),notes=(function walk(rows){return rows.reduce((n,row)=>n+(row.type==='group'?walk(row.children||[]):row.type==='note'&&!row.missing?1:0),0);})(data.rows||[]);
   if(count&&!query){count.textContent=String(notes);count.title=notes+(notes===1?' Notepad':' Notepads');count.setAttribute('aria-label',count.title);}
   tree.oncontextmenu=e=>{if(e.target===tree){e.preventDefault();showMenu(rootMenu(),e.clientX,e.clientY);}};
-  window.NoteMindProjectTree.last={project:file,rows:data.rows||[],readOnly};
+  if(!query)window.NoteMindProjectTree.last={project:file,rows:data.rows||[],readOnly};
+  tabCtx={file,entriesFor};
+  if(renamedOpen&&typeof updateTitle==='function')updateTitle();
  }
 
  // Files dropped on the sidebar or on the window outside the editor: .nm notes, Markdown and other files are imported (copied in).
@@ -184,5 +204,20 @@
    refresh();
   },true);
  }
- window.NoteMindProjectTree={render,installDrop,last:null};
+
+ // The row of a note by id: from the last unfiltered listing, else a fresh one.
+ const findNote=(rows,id)=>{for(const row of rows||[]){if(row.type==='group'){const found=findNote(row.children,id);if(found)return found;}else if(row.type==='note'&&row.id===id)return row;}return null;};
+ async function rowById(file,id){
+  const last=window.NoteMindProjectTree.last,cached=last&&last.project===file?findNote(last.rows,id):null;
+  if(cached)return cached;
+  try{return findNote((await api().tree(file)).rows,id);}catch{return null;}
+ }
+ // Rename… / Export as .nm… / Delete… for the tab of an open project note (the same entries as its sidebar row); none when the project is not this window's.
+ function noteActions(path){
+  const note=window.NoteMindNames?.isProjectNote(path);
+  if(!note||!tabCtx||tabCtx.file!==note.file)return [];
+  const last=window.NoteMindProjectTree.last,known=last&&last.project===note.file?findNote(last.rows,note.id):null,entry=tabCtx.entriesFor(known,note.id);
+  return [entry.rename,entry.export,'-',entry.del];
+ }
+ window.NoteMindProjectTree={render,installDrop,noteActions,last:null};
 })();
