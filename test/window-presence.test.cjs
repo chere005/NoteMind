@@ -37,3 +37,9 @@ test('the Welcome hand-off restores the first process environment and asks for W
   assert.deepEqual(launchArgs({isPackaged: false, getAppPath: () => '/opt/app'}, {}), ['/opt/app']);
   assert.equal(originFor({NOTEMIND_DATA: '/opt/p', NOTEMIND_ORIGIN: '{"data":"/opt/m"}'}), '{"data":"/opt/m"}');
 });
+
+test('a test run never starts a Welcome process', () => {
+  let called = false;
+  assert.equal(startWelcome({app: {isPackaged: true}, env: {NOTEMIND_NO_WELCOME_HANDOFF: '1'}, spawnProcess: () => { called = true; return {}; }}), null);
+  assert.equal(called, false);
+});

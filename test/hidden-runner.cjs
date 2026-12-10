@@ -1,4 +1,6 @@
 require('./disable-native-pen.cjs');
+// Closing a test's last window must not start a real Welcome process (only the close-rule test, which names its launch, may).
+if(!process.env.NOTEMIND_LAUNCH_ARGS)process.env.NOTEMIND_NO_WELCOME_HANDOFF='1';
 // Run an Electron test without showing or focusing any of its windows.
 const electron=require('electron'),Module=require('node:module'),path=require('node:path');
 if(process.platform==='darwin')electron.app.dock.hide();

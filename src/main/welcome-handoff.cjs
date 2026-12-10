@@ -23,8 +23,9 @@ function launchArgs(app, env = process.env) {
 // Starts the main NoteMind with its Welcome screen. The single-instance lock makes a running main NoteMind show it
 // (and a second request exit), so racing callers still produce exactly one Welcome window.
 function startWelcome({app, env = process.env, execPath = process.execPath, spawnProcess = spawn}) {
+  if (env.NOTEMIND_NO_WELCOME_HANDOFF) return null;
   const next = {...env};
-  for (const key of ['NOTEMIND_WORKSPACE_STARTED', 'NOTEMIND_ORIGIN', ...Object.values(ORIGIN_KEYS)]) delete next[key];
+  for (const key of ['NOTEMIND_WORKSPACE_STARTED', 'NOTEMIND_NO_WELCOME_HANDOFF', 'NOTEMIND_ORIGIN', ...Object.values(ORIGIN_KEYS)]) delete next[key];
   const origin = readOrigin(env) || {};
   for (const [name, key] of Object.entries(ORIGIN_KEYS)) if (typeof origin[name] === 'string') next[key] = origin[name];
   const child = spawnProcess(execPath, [...launchArgs(app, env), '--welcome'], {detached: true, stdio: 'ignore', windowsHide: true, env: next});
