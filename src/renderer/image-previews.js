@@ -75,16 +75,32 @@
     }finally{if(entry.loading===loading)entry.loading=null;}})();return loading.promise;
   }
   const displayed=img=>!!host&&!host.hidden&&img.isConnected!==false&&(typeof img.getClientRects!=='function'||img.getClientRects().length>0);
-  // A drawing preview from before previews carried a dark look is a light sheet; the stylesheet recolours it under a dark theme.
-  const LEGACY=/^\s*<svg[^>]*>(?:<g transform="translate\(|<path d=|<image href="data:image\/png;base64,)/;
-  const legacyText=bytes=>{try{return new TextDecoder().decode(bytes.subarray(0,1024));}catch{return '';}};
+  // A drawing preview from before previews carried a dark look (no nm-dark style) is shown recoloured under a dark theme (notes.css, data-legacy-light),
+  // but only when it is a LIGHT sheet: a paper rect that is light, an ink-only drawing whose strokes are mostly dark, a PNG that is light paper or dark ink.
+  const LEGACY=/^\s*<svg[^>]*>(?:<g transform="translate\(|<path d=|<image href="data:image\/png;base64,)/,DARK_LUMINANCE=0.18;
+  const luminance=hex=>{const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];};
+  const svgText=bytes=>{try{return new TextDecoder().decode(bytes);}catch{return '';}};
+  function legacyVerdict(text){
+    if(text.includes('nm-dark')||!LEGACY.test(text))return false;
+    const paper=/^\s*<svg[^>]*><g transform="translate\([^"]*"[^>]*><rect [^>]*fill="(#[0-9a-fA-F]{6})"/.exec(text);
+    if(paper)return luminance(paper[1])>=DARK_LUMINANCE;
+    if(/^\s*<svg[^>]*><path d=/.test(text)){let dark=0,light=0;for(const m of text.matchAll(/stroke="(#[0-9a-fA-F]{6})"/g))luminance(m[1])<DARK_LUMINANCE?dark++:light++;return dark>light;}
+    return null; // a PNG picture: look at its pixels
+  }
+  async function pngVerdict(text){
+    const href=/<image href="data:image\/png;base64,([a-zA-Z0-9+/=\r\n]+)"/.exec(text);if(!href||typeof createImageBitmap!=='function'||typeof document==='undefined')return false;
+    const bitmap=await createImageBitmap(new Blob([decode(href[1].replace(/[\r\n]/g,''))],{type:'image/png'})),canvas=document.createElement('canvas');canvas.width=canvas.height=24;const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,24,24);bitmap.close?.();
+    const pixels=ctx.getImageData(0,0,24,24).data;let opaque=0,sum=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i+3]>128){opaque++;sum+=luminance('#'+[pixels[i],pixels[i+1],pixels[i+2]].map(v=>v.toString(16).padStart(2,'0')).join(''));}
+    if(!opaque)return false;const mean=sum/opaque;return opaque>0.9*576?mean>=DARK_LUMINANCE:mean<DARK_LUMINANCE;
+  }
   function markLegacy(img,entry){
     if(entry.type!=='image/svg+xml'||!img.closest?.('.graphics-pane'))return;
     const set=value=>{entry.legacy=value;if(value)img.dataset.legacyLight='1';else delete img.dataset.legacyLight;};
     if(entry.legacy!==undefined){set(entry.legacy);return;}
+    const settle=text=>{const verdict=legacyVerdict(text);if(verdict!==null){set(verdict);return;}if(entry.reference||entry.bytes>8*1024*1024){set(false);return;}void pngVerdict(text).then(set,()=>set(false));};
     try{
-      if(!entry.reference){set(LEGACY.test(legacyText(decode(entry.data.slice(0,1368))))&&true);return;}
-      void(async()=>{const controller=new AbortController();for await(const bytes of options.readChunks(entry.sourceAssets,entry.name,{signal:controller.signal})){const text=legacyText(bytes);if(options.ownedSourceChunks)discard(bytes);controller.abort();set(LEGACY.test(text));return;}})().catch(()=>{});
+      if(!entry.reference){settle(svgText(decode(entry.data.length>8*1024*1024?entry.data.slice(0,65536):entry.data)));return;}
+      void(async()=>{const controller=new AbortController();let text='';for await(const bytes of options.readChunks(entry.sourceAssets,entry.name,{signal:controller.signal})){text+=svgText(bytes);if(options.ownedSourceChunks)discard(bytes);if(text.length>=65536)break;}controller.abort();set(legacyVerdict(text)===true);})().catch(()=>{});
     }catch{}
   }
   function sourceForVisible(img,entry){

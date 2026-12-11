@@ -25,7 +25,8 @@ const bundled = file => {
 const { snapshotDrawing, svgDrawing } = bundled('src/tablet/renderer/drawingSnapshot.ts');
 
 // (a) white paper: black, blue, red, amber and a yellow highlighter's stored (pre-mixed) tint; (b) the same black ink without paper; (c) a preview written before previews had a dark look.
-const inks = ['#000000', '#2D7DD2', '#F2542D', '#F5B700', '#fbe9a4'];
+// The fifth is a real highlighter's stored tint (amber at 0.38 over white); the sixth a pale pink PEN colour, which is not a highlight.
+const inks = ['#000000', '#2D7DD2', '#F2542D', '#F5B700', '#fbe49e', '#ffd0e0'];
 const strokes = inks.map((colorHex, index) => ({ colorHex, width: 14, points: [{ x: .1, y: .1 + index * .1 }, { x: .6, y: .1 + index * .1 }] }));
 const paper = { kind: 'blank', spacing: 'medium', colour: 'white' };
 const sheetA = { name: 'Paper drawing', aspect: 2, strokes, paper };
@@ -33,18 +34,21 @@ const svgA = svgDrawing(snapshotDrawing(sheetA));
 const sheetB = { name: 'Ink only', aspect: 2, strokes: [strokes[0]], paper };
 const svgB = svgDrawing(snapshotDrawing(sheetB), false);
 const svgC = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500"><g transform="translate(0 0) scale(1 1)"><rect x="0" y="0" width="1000" height="500" fill="#ffffff"/></g><path d="M100 250 L600 250" fill="none" stroke="#000000" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const names = { a: 'assets/paper.svg', b: 'assets/inkonly.svg', c: 'assets/old.svg' };
+// (d) an old preview on DARK paper and (e) an old ink-only preview with light strokes: neither may be inverted in a dark theme.
+const svgD = svgC.replace('fill="#ffffff"', 'fill="#1e2025"').replace('stroke="#000000"', 'stroke="#f2f2f7"');
+const svgE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500"><path d="M100 250 L600 250" fill="none" stroke="#f2f2f7" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const names = { a: 'assets/paper.svg', b: 'assets/inkonly.svg', c: 'assets/old.svg', d: 'assets/old-dark.svg', e: 'assets/old-light-ink.svg' };
 const b64 = text => Buffer.from(text).toString('base64');
 const noteFile = path.join(root, 'Theme.nm');
-const text = `![Paper](${names.a})\n\n![Ink only](${names.b})\n\n![Old preview](${names.c})\n`;
+const text = `![Paper](${names.a})\n\n![Ink only](${names.b})\n\n![Old preview](${names.c})\n\n![Old dark paper](${names.d})\n\n![Old light ink](${names.e})\n`;
 const note = {
   id: 'ink-theme-fixture', text,
   assets: {
     [names.a]: b64(svgA), [names.a + '.json']: graphics.encodeBase64({ ...sheetA, backdrop: null }),
     [names.b]: b64(svgB), [names.b + '.json']: graphics.encodeBase64({ ...sheetB, backdrop: null }),
-    [names.c]: b64(svgC),
+    [names.c]: b64(svgC), [names.d]: b64(svgD), [names.e]: b64(svgE),
   },
-  meta: { graphicsPanes: { [names.a]: { version: 1 }, [names.b]: { version: 1, inkOnly: true }, [names.c]: { version: 1 } }, imageWidths: { [names.a]: 600, [names.b]: 600, [names.c]: 600 } },
+  meta: { graphicsPanes: { [names.a]: { version: 1 }, [names.b]: { version: 1, inkOnly: true }, [names.c]: { version: 1 }, [names.d]: { version: 1 }, [names.e]: { version: 1, inkOnly: true } }, imageWidths: { [names.a]: 600, [names.b]: 600, [names.c]: 600, [names.d]: 600, [names.e]: 600 } },
 };
 fs.writeFileSync(noteFile, format.encode(note));
 const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -102,7 +106,7 @@ app.on('browser-window-created', (_, window) => {
       await theme('light');
       await JS(file => window.dispatchEvent(new CustomEvent('notemind-open-path', { detail: file })), noteFile);
       await until('the Notepad to open', () => JS(file => doc.path === file, noteFile));
-      await until('three previews', () => JS(selector => { const list = [...document.querySelectorAll(selector)]; return list.length === 3 && list.every(i => i.complete && i.naturalWidth > 0 && /^blob:/.test(i.src)); }, img), 20000);
+      await until('five previews', () => JS(selector => { const list = [...document.querySelectorAll(selector)]; return list.length === 5 && list.every(i => i.complete && i.naturalWidth > 0 && /^blob:/.test(i.src)); }, img), 20000);
       await JS(() => document.fonts?.ready);
 
       // ---- light: white paper, the authored colours
@@ -115,6 +119,10 @@ app.on('browser-window-created', (_, window) => {
       let [oldPaper, oldInk] = await sample(img, 2, [paperSpot, [.35, .5]], 'light-3-old-preview');
       check(near(oldPaper, [255, 255, 255], 2) && near(oldInk, [0, 0, 0], 6), 'light: the old preview is untouched ' + hex(oldPaper) + ' ' + hex(oldInk));
 
+      let [darkOldPaper, darkOldInk] = await sample(img, 3, [paperSpot, [.35, .5]], 'light-4-old-dark-paper'), [lightInkPage, lightInk] = await sample(img, 4, [paperSpot, [.35, .5]], 'light-5-old-light-ink');
+      check(near(darkOldPaper, parse('#1e2025'), 3) && near(darkOldInk, parse('#f2f2f7'), 6), 'light: an old dark-paper preview is as written ' + hex(darkOldPaper) + ' ' + hex(darkOldInk));
+      check(near(lightInk, parse('#f2f2f7'), 6), 'light: an old ink-only preview with light strokes is as written ' + hex(lightInk));
+
       // ---- dark: the paper follows the theme, ink is adapted
       await theme('dark');
       await pause(800);
@@ -124,7 +132,8 @@ app.on('browser-window-created', (_, window) => {
       inks.forEach((ink, i) => {
         const expected = palette.displayInk(ink, '#ffffff', '#1e2025');
         check(near(inkPx[i], parse(expected), 6), 'dark: stroke ' + ink + ' shows as ' + expected + ' (got ' + hex(inkPx[i]) + ')');
-        if (i < 4) check(palette.contrast(hex(inkPx[i]), hex(paperPx)) >= 3, 'dark: stroke ' + ink + ' has contrast >= 3 (' + palette.contrast(hex(inkPx[i]), hex(paperPx)).toFixed(2) + ')');
+        if (i === 5) check(!near(inkPx[i], parse(palette.mixToward('#ffd0e0', '#1e2025')), 8) && palette.contrast(hex(inkPx[i]), hex(paperPx)) >= 3 && near(inkPx[i], parse(palette.adapt(ink, '#1e2025')), 6), 'dark: the pale pink pen is adapted, not re-mixed dim ' + hex(inkPx[i]));
+        else if (i < 4) check(palette.contrast(hex(inkPx[i]), hex(paperPx)) >= 3, 'dark: stroke ' + ink + ' has contrast >= 3 (' + palette.contrast(hex(inkPx[i]), hex(paperPx)).toFixed(2) + ')');
         else check(palette.contrast(hex(inkPx[i]), hex(paperPx)) > 1.15 && !near(inkPx[i], [255, 255, 255], 40), 'dark: the highlighter band is visible and not pale ' + hex(inkPx[i]));
       });
       [onlyPaper, onlyInk] = await sample(img, 1, [paperSpot, strokeSpot], 'dark-2-ink-only');
@@ -133,7 +142,11 @@ app.on('browser-window-created', (_, window) => {
       [oldPaper, oldInk] = await sample(img, 2, [paperSpot, [.35, .5]], 'dark-3-old-preview');
       check(palette.luminance(hex(oldPaper)) < .06, 'dark: an old preview shows a dark paper ' + hex(oldPaper));
       check(palette.contrast(hex(oldInk), hex(oldPaper)) >= 3, 'dark: an old preview stroke reads ' + hex(oldInk));
-      check(await JS(selector => [...document.querySelectorAll(selector)].map(i => i.hasAttribute('data-legacy-light')).join() === 'false,false,true', img), 'only the old preview is recoloured by the stylesheet');
+      [darkOldPaper, darkOldInk] = await sample(img, 3, [paperSpot, [.35, .5]], 'dark-3b-old-dark-paper');
+      [lightInkPage, lightInk] = await sample(img, 4, [paperSpot, [.35, .5]], 'dark-3c-old-light-ink');
+      check(near(darkOldPaper, parse('#1e2025'), 3) && near(darkOldInk, parse('#f2f2f7'), 6), 'dark: an old preview on dark paper is NOT inverted ' + hex(darkOldPaper) + ' ' + hex(darkOldInk));
+      check(near(lightInk, parse('#f2f2f7'), 6) && palette.luminance(hex(lightInkPage)) < .06, 'dark: an old ink-only preview with light strokes is NOT inverted ' + hex(lightInk));
+      check(await JS(selector => [...document.querySelectorAll(selector)].map(i => i.hasAttribute('data-legacy-light')).join() === 'false,false,true,false,false', img), 'only the old preview is recoloured by the stylesheet');
 
       // ---- the open drawing (live pane) follows the theme and switches while open
       await JS(() => document.querySelector('#rich .graphics-pane [data-edit-graphics]')?.click());

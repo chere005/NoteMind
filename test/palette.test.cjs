@@ -20,7 +20,7 @@ test('adapt: palette pairs, readable colours and lifted colours',()=>{
  assert.ok(palette.isDarkBg('#1e2025')&&!palette.isDarkBg('#f7f0dc'));
 });
 test('remix round trip and the NoteMind highlight share',()=>{
- const stored='#fbe9a4',dark=palette.remix(stored,'#ffffff','#1e2025',1-palette.HIGHLIGHT_INK_SHARE);
+ const stored=palette.mixToward('#F5B700','#ffffff'),dark=palette.remix(stored,'#ffffff','#1e2025',1-palette.HIGHLIGHT_INK_SHARE);
  assert.notEqual(dark,stored);
  const back=palette.remix(dark,'#1e2025','#ffffff',1-palette.HIGHLIGHT_INK_SHARE);
  const channel=(h,i)=>parseInt(h.slice(1+2*i,3+2*i),16);for(let i=0;i<3;i++)assert.ok(Math.abs(channel(back,i)-channel(stored,i))<=2);
@@ -34,7 +34,12 @@ test('displayInk: light stays, the app inks lift, a highlight is re-mixed, never
  assert.equal(palette.displayInk('#2D7DD2','#ffffff','#1e2025'),'#6da9f0');
  assert.equal(palette.displayInk('#000000','#ffffff','#1e2025'),'#f2f2f7');
  assert.equal(palette.displayInk('#1c1c1e','#1e2025','#1e2025'),'#f2f2f7');
- const tint='#fbe9a4',shown=palette.displayInk(tint,'#ffffff','#1e2025');
+ const tint=palette.mixToward('#F5B700','#ffffff'),shown=palette.displayInk(tint,'#ffffff','#1e2025');
  assert.equal(shown,palette.remix(tint,'#ffffff','#1e2025',0.62));assert.ok(palette.contrast(shown,'#1e2025')<3,'a highlight stays close to the paper');
- assert.equal(palette.displayInk(tint,'#1e2025','#1e2025'),tint,'a tint on dark paper is shown as it is');
+ assert.equal(palette.displayInk(palette.mixToward('#2D7DD2','#1e2025'),'#1e2025','#1e2025'),palette.mixToward('#2D7DD2','#1e2025'),'a tint on dark paper is shown as it is');
+ assert.equal(palette.displayInk(tint.toUpperCase(),'#ffffff','#1e2025'),shown,'letter case does not matter');
+ // a pale pen colour the person chose is not a highlight: it is adapted, never re-mixed dim
+ for(const pale of ['#ffd0e0','#ffe9a0','#fbe9a4','#ffffff']){assert.equal(palette.displayInk(pale,'#ffffff','#1e2025'),palette.adapt(pale,'#1e2025'));assert.ok(palette.contrast(palette.displayInk(pale,'#ffffff','#1e2025'),'#1e2025')>=3,pale);}
+ assert.ok(palette.isHighlightTint(tint,'#ffffff')&&!palette.isHighlightTint('#ffd0e0','#ffffff'));
+ assert.ok(palette.isHighlightTint(palette.mixToward('#2FBF71','#f7f0dc'),'#f7f0dc'),'on cream paper too');
 });

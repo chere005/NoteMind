@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),{buildSyn
 function load(file){const built=buildSync({entryPoints:[file],bundle:true,platform:'node',format:'cjs',write:false,external:['react'],alias:{'@notemind/core':path.resolve('src/tablet/core.js')}}),module={exports:{}};vm.runInNewContext(built.outputFiles[0].text,{module,exports:module.exports,require});return module.exports;}
 const {snapshotDrawing,svgDrawing,pngDrawingSvg,rasterDrawing}=load('src/tablet/renderer/drawingSnapshot.ts'),paperModule=load('src/tablet/renderer/tabletPaper.ts');
 const stroke=(colorHex,y)=>({colorHex,width:3,points:[{x:.1,y},{x:.6,y}]}),png='data:image/png;base64,aGVsbG8=';
-const colours=['#000000','#2D7DD2','#F2542D','#F5B700','#fbe9a4'];
+const highlight='#fbe49e',colours=['#000000','#2D7DD2','#F2542D','#F5B700',highlight,'#ffd0e0'];
 const sheet=(colour,strokes=colours.map((c,i)=>stroke(c,.1+i*.1)))=>snapshotDrawing({name:'T',aspect:2,strokes,paper:{kind:'lines',spacing:'medium',colour}});
 
 test('a light-paper preview keeps its light literals and carries its dark look in a style',()=>{
@@ -12,7 +12,9 @@ test('a light-paper preview keeps its light literals and carries its dark look i
  assert.match(style[1],/\.pp\{fill:#1e2025\}\.pm\{fill:#3b4049\}\.ps\{fill:#5f6676\}/);
  assert.match(style[1],/\.c0\{stroke:#f2f2f7\}/,'black becomes the light ink');assert.match(style[1],/\.c1\{stroke:#6da9f0\}/,'blue lifts to its dark variant');
  assert.match(style[1],/stroke:#ff8a6e/);assert.match(style[1],/stroke:#f5c542/);
- assert.match(svg,/stroke="#fbe9a4" class="c4"/,'the highlighter tint is switched too');
+ assert.match(svg,/stroke="#fbe49e" class="c4"/,'the highlighter tint is switched too');
+ assert.match(style[1],/\.c4\{stroke:#705a17\}/,'a real highlighter is re-mixed with the dark paper');
+ assert.doesNotMatch(svg,/stroke="#ffd0e0" class=/,'a pale pink pen is adapted, readable as it is: no switch');
  assert.ok(svg.indexOf('<style')<svg.indexOf('<rect'));
 });
 test('dark paper previews need no switch and an ink-only preview switches its strokes only',()=>{

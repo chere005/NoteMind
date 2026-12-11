@@ -77,11 +77,17 @@ const HIGHLIGHT_INK_SHARE = 0.38;
 const PAPER_COLOURS = { white: '#ffffff', cream: '#f7f0dc', dark: '#1e2025' };
 /** The paper colour name that is shown: white and cream follow a dark theme; dark stays dark. */
 const displayPaper = (name, dark) => dark && (name === 'white' || name === 'cream') ? 'dark' : name;
-/** Could `stored` have been made by mixing some colour toward `paperHex` at HIGHLIGHT_INK_SHARE, and is it too close to the paper to be ink? (A highlighter stroke is stored pre-mixed.) */
+/** The mix NoteMind's highlighter stores (tintToward): the pen colour at HIGHLIGHT_INK_SHARE over the paper, per channel. */
+const mixToward = (ink, paper, share = HIGHLIGHT_INK_SHARE) => { const i = parseHex(ink), p = parseHex(paper); return toHex(i.map((v, n) => Math.round(v * share + p[n] * (1 - share)))); };
+/**
+ * Is `stored` a highlighter stroke's pre-mixed tint on the AUTHORED paper? The stroke model carries no tool (the desktop app writes tool 0 and the
+ * stroke reader drops it), so a highlight is recognised by being EXACTLY the tint of one of the app's own pen presets (palette ink, either variant) on
+ * that paper. A pale pen colour the person chose is never an exact tint of a preset, so it is adapted like any ink. A highlighter drawn with a custom
+ * (picker) colour is not recognised and is adapted too.
+ */
 function isHighlightTint(stored, paperHex) {
-  if (contrast(stored, paperHex) >= MIN_CONTRAST) return false;
-  const s = parseHex(stored), p = parseHex(paperHex), keep = 1 - HIGHLIGHT_INK_SHARE;
-  return s.every((v, i) => v >= Math.round(p[i] * keep) && v <= Math.round(p[i] * keep + 255 * HIGHLIGHT_INK_SHARE));
+  const hex = lower(stored);
+  return Object.values(DEFAULT_PALETTE.ink).some(e => [e.light, e.dark].some(base => mixToward(base, paperHex) === hex));
 }
 /**
  * How a stored stroke colour is SHOWN: `authoredPaper` is the paper the person chose, `displayedPaper` what the theme shows.
@@ -91,8 +97,7 @@ function displayInk(stored, authoredPaper, displayedPaper) {
   const hex = lower(stored);
   if (!isDarkBg(displayedPaper)) return String(stored);
   if (hex === '#000000') return lower(DEFAULT_PALETTE.ink.black.dark); // pure black pen: the black preset's light variant, as before
-  if (!palettePair(hex) && isHighlightTint(hex, authoredPaper)) return lower(authoredPaper) === lower(displayedPaper) ? String(stored) : remix(hex, authoredPaper, displayedPaper, 1 - HIGHLIGHT_INK_SHARE);
+  if (isHighlightTint(hex, authoredPaper)) return lower(authoredPaper) === lower(displayedPaper) ? String(stored) : remix(hex, authoredPaper, displayedPaper, 1 - HIGHLIGHT_INK_SHARE);
   return adapt(hex, displayedPaper);
 }
-const palettePair = hex => [...Object.values(DEFAULT_PALETTE.ink), ...Object.values(DEFAULT_PALETTE.colors)].some(e => lower(e.light) === hex);
-module.exports = { DEFAULT_PALETTE, PAPER_COLOURS, HIGHLIGHT_INK_SHARE, luminance, contrast, isDarkBg, adapt, remix, displayPaper, displayInk, isHighlightTint, toOklch, fromOklch };
+module.exports = { DEFAULT_PALETTE, PAPER_COLOURS, HIGHLIGHT_INK_SHARE, luminance, contrast, isDarkBg, adapt, remix, displayPaper, displayInk, isHighlightTint, mixToward, toOklch, fromOklch };
