@@ -7,6 +7,7 @@ main{container-type:inline-size;container-name:editor}
 #sidebarResize:hover,#sidebarResize:focus-visible{background:var(--wm-accent)}
 .sidebar-footer #projectMenu{max-width:none;flex:1;min-width:0;padding:0 4px}
 .sidebar-footer .note-count{padding:2px 6px;border-radius:5px;background:var(--bar-fill);font-size:11px}
+#documentTabs .document-tab.preview .name{font-style:italic}
 #documentTabs .document-tab.selected{flex-shrink:0;min-width:min(84px,100%);max-width:min(190px,100%)}
 #toolbar{overflow:hidden;gap:3px}
 #toolbar #writingTools{flex:none}

@@ -89,7 +89,7 @@
   }
   function libraryRow(record,top){
     if(record.path){row({name:record.title,path:record.path,type:'file',library:true,excerpt:record.excerpt,meta:record.meta},0);return;}
-    const item=document.createElement('div');item.className='tree-row note-row'+(search?' hit-row':'')+(record.id===activeNoteId?' open':'');item.tabIndex=0;item.dataset.noteId=record.id;item.setAttribute('role','treeitem');if(search)item.id='sidebar-hit-'+searchResults.indexOf(record);item.innerHTML=iconMarkup('doc',15,'row-icon')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';item.querySelector('.title').textContent=record.title;item.querySelector('.snippet').textContent=record.excerpt||'Unsaved Notepad';item.onclick=()=>window.NoteMindNotes.openRecord(record).catch(error=>byId('status').textContent=error.message);item.onkeydown=event=>{if(event.target===item&&(event.key==='Enter'||event.key===' ')){event.preventDefault();item.click();}};
+    const item=document.createElement('div');item.className='tree-row note-row'+(search?' hit-row':'')+(record.id===activeNoteId?' open':'');item.tabIndex=0;item.dataset.noteId=record.id;item.setAttribute('role','treeitem');if(search)item.id='sidebar-hit-'+searchResults.indexOf(record);item.innerHTML=iconMarkup('doc',15,'row-icon')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';item.querySelector('.title').textContent=record.title;item.querySelector('.snippet').textContent=record.excerpt||'Unsaved Notepad';item.onclick=()=>window.dispatchEvent(new CustomEvent('notemind-open-preview',{detail:{record}}));item.onkeydown=event=>{if(event.target===item&&(event.key==='Enter'||event.key===' ')){event.preventDefault();item.click();}};
     paintTagDots(item,(record.meta||recordsById.get(record.id)?.meta)?.tags);
     if(!currentProject().readOnly){item.draggable=true;item.addEventListener('dragstart',event=>{dragging={kind:'draft',id:record.id,record};setTimeout(()=>{item.classList.add('dragging-row');if(search)showFolderStrip();},0);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',record.title);});item.addEventListener('dragend',endDrag);if(top)topDropZone(item,'draft:'+record.id);}
     rowControls(item,record.title,()=>draftActions(record));tree.append(item);
@@ -423,7 +423,7 @@
 
     if (item.type === 'directory') { button.setAttribute('aria-expanded', String(expanded.has(item.path))); button.onclick = async () => { if (expanded.has(item.path)) { expanded.delete(item.path); render(); return; } expanded.add(item.path); await read(item.path); render(); }; }
 
-    else button.onclick = () => window.dispatchEvent(new CustomEvent('notemind-open-path', { detail: item.path }));
+    else button.onclick = () => window.dispatchEvent(new CustomEvent('notemind-open-preview', { detail: { path: item.path } }));
 
     // Every row with a path can be dragged: a library note, an attached file or a search result as well as a folder's content.
     const canMove=!currentProject().readOnly,kind=isRoot?'root':item.attached?'attached':(item.library||search)?'loose':'child';

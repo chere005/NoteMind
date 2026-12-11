@@ -159,7 +159,7 @@
     return;
    }
    if(row.type==='note'){
-    line.onclick=()=>{if(!row.missing)window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:row.path}));};
+    line.onclick=()=>{if(!row.missing)window.dispatchEvent(new CustomEvent('notemind-open-preview',{detail:{path:row.path}}));};
     line.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showMenu(noteMenu(row),e.clientX,e.clientY);};
    }else{
     line.onclick=()=>fileMenu(row)[0].run?.();
@@ -171,7 +171,7 @@
   };
   if(query){
    if(!data.hits.length)frag.append(el('div','empty-tree','No matching notes.'));
-   for(const hit of data.hits){const line=el('div','tree-row project-row');makeDraggable(line,hit);line.tabIndex=0;line.dataset.path=hit.path;line.dataset.noteId=hit.id;line.classList.add('note-row','hit-row');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup('doc',15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=hit.name;line.querySelector('.snippet').textContent=hit.snippet||'';line.title=hit.name;line.onclick=()=>window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:hit.path}));frag.append(line);}
+   for(const hit of data.hits){const line=el('div','tree-row project-row');makeDraggable(line,hit);line.tabIndex=0;line.dataset.path=hit.path;line.dataset.noteId=hit.id;line.classList.add('note-row','hit-row');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup('doc',15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=hit.name;line.querySelector('.snippet').textContent=hit.snippet||'';line.title=hit.name;line.onclick=()=>window.dispatchEvent(new CustomEvent('notemind-open-preview',{detail:{path:hit.path}}));frag.append(line);}
   }else{
    const items=data.rows||[],inTree=items.filter(row=>!row.orphan),orphans=items.filter(row=>row.orphan);
    if(!inTree.length&&!orphans.length){const empty=el('div','sidebar-empty');empty.append(el('div','title','No notes yet'),el('div','detail','Use + above for a new note, or import notes and files from the project menu.'));frag.append(empty);}
