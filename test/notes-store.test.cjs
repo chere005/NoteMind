@@ -162,3 +162,11 @@ test('a tab detached from a deleted Notepad saves as a new file under a fresh id
  const target=path.join(root,'new.wm'),saved=await store.register({...fresh,path:target,text:'edited',assets:{}},{adoptDraft:true});assert.equal(saved.path,target);
  assert.equal((await store.deleted()).length,1);
 });
+test('a draft keeps each drawing\'s ink-only, docked and ink fields across reopening',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-store-panes-')),store=new NotesStore(root);
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const ink='0f8fad5b-d9cb-469f-a165-70867728950e';
+ const panes={'assets/drawing-1.svg':{version:1,inkOnly:true,docked:false},'assets/drawing-2.svg':{version:1,docked:true,ink},'assets/drawing-3.svg':{version:1,inkOnly:'yes',ink:'../x',extra:1}};
+ const note=await store.register({text:'![Drawing](assets/drawing-1.svg)',assets:{},meta:{graphicsPanes:panes}});
+ assert.deepEqual((await new NotesStore(root).record(note.id)).meta.graphicsPanes,{'assets/drawing-1.svg':{version:1,inkOnly:true,docked:false},'assets/drawing-2.svg':{version:1,ink,docked:true},'assets/drawing-3.svg':{version:1}});
+});
