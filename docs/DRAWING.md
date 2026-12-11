@@ -19,3 +19,12 @@ Committed strokes and their points are immutable. New samples paint incrementall
 Use the orientation icon beside Paper to turn a normal sheet between landscape, portrait and their reversed orientations. Imported pictures retain their original aspect ratio while pen mapping follows the selected orientation.
 
 The capture source menu switches Drawing, Camera and Document without closing their pages. Drawing options holds Save Drawing As, Open Drawing and project copies. Camera options retains rotation and ink actions when the pane is narrow; Insert names the capture format.
+
+## Paper follows the theme
+
+The paper and ink on disk are authored values: `pages.paper` and each stroke's `color` (letter case kept) never change with the theme. What is shown follows `prefers-color-scheme`:
+
+- White and cream paper show as the dark paper in a dark theme; dark paper stays dark. A page with a picture backdrop (camera, PDF reference) keeps its look.
+- Ink is adapted to the shown paper by `src/shared/palette.cjs` (the AgentSuite palette rule, `palette/palette.json`): the app's own inks take their dark variants, a colour that would not read is lightened, a highlighter's stored tint is re-mixed with the shown paper. On light paper nothing changes. `inkOn(paper, hex, dark)` in `tabletPaper.ts` is the one entry; workers get `dark` in their job.
+- Preview SVGs (`img/*.svg`) hold the light look as literal colours and an embedded `<style id="nm-dark">` that switches paper and strokes under a dark scheme. Dense previews hold a light and a dark PNG. Previews written before this (no `nm-dark` style) are recoloured by a stylesheet filter in the editor (`data-legacy-light`).
+- Print, PDF and Word stay light: the print page pins `color-scheme: light`. Pictures (Page, selection, text reading) are painted light.

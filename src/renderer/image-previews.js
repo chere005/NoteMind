@@ -75,7 +75,20 @@
     }finally{if(entry.loading===loading)entry.loading=null;}})();return loading.promise;
   }
   const displayed=img=>!!host&&!host.hidden&&img.isConnected!==false&&(typeof img.getClientRects!=='function'||img.getClientRects().length>0);
+  // A drawing preview from before previews carried a dark look is a light sheet; the stylesheet recolours it under a dark theme.
+  const LEGACY=/^\s*<svg[^>]*>(?:<g transform="translate\(|<path d=|<image href="data:image\/png;base64,)/;
+  const legacyText=bytes=>{try{return new TextDecoder().decode(bytes.subarray(0,1024));}catch{return '';}};
+  function markLegacy(img,entry){
+    if(entry.type!=='image/svg+xml'||!img.closest?.('.graphics-pane'))return;
+    const set=value=>{entry.legacy=value;if(value)img.dataset.legacyLight='1';else delete img.dataset.legacyLight;};
+    if(entry.legacy!==undefined){set(entry.legacy);return;}
+    try{
+      if(!entry.reference){set(LEGACY.test(legacyText(decode(entry.data.slice(0,1368))))&&true);return;}
+      void(async()=>{const controller=new AbortController();for await(const bytes of options.readChunks(entry.sourceAssets,entry.name,{signal:controller.signal})){const text=legacyText(bytes);if(options.ownedSourceChunks)discard(bytes);controller.abort();set(LEGACY.test(text));return;}})().catch(()=>{});
+    }catch{}
+  }
   function sourceForVisible(img,entry){
+    markLegacy(img,entry);
     if(!canOwn(entry)&&!entry.reference){const src=materialize(entry);img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;return;}
     void materializeAsync(entry).then(src=>{if(displayed(img)&&bound.get(img)===entry&&entry.visible?.has(img)&&host?.contains(img)&&assetsFor?.()?.[img.dataset.asset]===entry.data){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{
       if(error.name==='AbortError')return;if(entry.retired||!displayed(img)||bound.get(img)!==entry||!entry.visible?.has(img)||!host?.contains(img)||assetsFor?.()?.[img.dataset.asset]!==entry.data)return;if(!entry.workerFallback){entry.workerFallback=true;workerFallbacks++;}if(entry.reference){void materializeAsync(entry).then(src=>{if(displayed(img)&&bound.get(img)===entry&&entry.visible?.has(img)&&host?.contains(img)&&assetsFor?.()?.[img.dataset.asset]===entry.data){img.loading='eager';img.src=src;}}).catch(()=>{if(bound.get(img)===entry)img.title='The picture could not be loaded.'});}else{const src=materialize(entry);img.loading='eager';img.src=src;}

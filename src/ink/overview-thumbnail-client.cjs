@@ -19,6 +19,7 @@ function thumbnailMetadata(source) {
   if(source?.camera!==undefined){const camera=require('../camera/camera-schema.cjs').cameraMetadata({...source.camera,name:'Overview'}).camera;out.camera={rotation:camera.rotation,aspect:camera.aspect,inkRotation:camera.inkRotation,inkAspect:camera.inkAspect};}
   return out;
 }
+const prefersDark = () => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
 class OverviewThumbnailClient {
   constructor({ workerFactory = () => new Worker(new URL("../generated/overview-thumbnail-worker.js", document.baseURI)), timeout = 3e4, idleMs = 1e4 } = {}) {
     Object.assign(this, { workerFactory, timeout, idleMs });
@@ -64,7 +65,7 @@ class OverviewThumbnailClient {
     job.timer = setTimeout(() => this.stop(Error("Page thumbnail timed out.")), this.timeout);
     try {
       let total = 0;
-      const packet = { metadata: thumbnailMetadata(input.metadata) }, transfers = [];
+      const packet = { metadata: thumbnailMetadata(input.metadata), dark: prefersDark() }, transfers = [];
       for (const key of ["bytes", "backdropBytes"]) {
         const value = input[key];
         if (value == null) continue;

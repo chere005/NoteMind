@@ -12,7 +12,7 @@ test('inserted SVG contains the chosen paper colour and marks below the backdrop
  const graphics=require('../src/shared/graphics-pane.js'),stroke={colorHex:'#123456',width:3,points:[{x:.2,y:.3}]},backdrop='data:image/png;base64,aGVsbG8=';
  for(const [kind,mark]of [['dots','<circle'],['lines','height="1"'],['grid','height="1"'],['isometric','<circle'],['cornell','height="2"'],['blank',null]]){
   const paper={kind,spacing:'medium',colour:'cream'},sheet={name:'Brought in page',aspect:2,strokes:[stroke],backdrop,paper},snapshot=snapshotDrawing(sheet),svg=svgDrawing(snapshot);
-  assert.match(svg,/viewBox="0 0 1000 500"/);assert.match(svg,/<rect x="0" y="0" width="1000" height="500" fill="#f7f0dc"\/>/);
+  assert.match(svg,/viewBox="0 0 1000 500"/);assert.match(svg,/<rect x="0" y="0" width="1000" height="500" fill="#f7f0dc" class="pp"\/>/);
   if(mark)assert.ok(svg.includes(mark),kind+' paper marks are visible in the preview');else assert.doesNotMatch(svg,/<circle/);
   assert.ok(svg.indexOf('<rect')<svg.indexOf('<image')&&svg.indexOf('<image')<svg.indexOf('<path'),'paper, image and ink keep their layer order');
   const restored=graphics.decode(graphics.encode(sheet));assert.deepEqual(restored.paper,paper);assert.equal(restored.backdrop,backdrop);assert.equal(svgDrawing(snapshotDrawing(restored)),svg,'editable storage and its visible preview retain the same page');
@@ -21,7 +21,7 @@ test('inserted SVG contains the chosen paper colour and marks below the backdrop
 
 test('cropped SVG keeps the original paper alignment and dark paper keeps its visible ink',()=>{
  const snapshot=snapshotDrawing({name:'Dark dots',aspect:2,strokes:[{colorHex:'#000000',width:3,points:[{x:.2,y:.3}]}],paper:{kind:'dots',spacing:'medium',colour:'dark'}},{x:.1,y:.2,width:.4,height:.5}),svg=svgDrawing(snapshot);
- assert.match(svg,/viewBox="100 100 400 250"/);assert.match(svg,/translate\(100 100\) scale\(1 1\)/);assert.match(svg,/width="400" height="250" fill="#1e2025"/);assert.match(svg,/<circle cx="17.5"/);assert.match(svg,/stroke="#F2F2F7"/);
+ assert.match(svg,/viewBox="100 100 400 250"/);assert.match(svg,/translate\(100 100\) scale\(1 1\)/);assert.match(svg,/width="400" height="250" fill="#1e2025"/);assert.match(svg,/<circle cx="17.5"/);assert.match(svg,/stroke="#f2f2f7"/);
  const transparent=svgDrawing(snapshot,false);assert.doesNotMatch(transparent,/<rect|<circle/);assert.match(transparent,/stroke="#000000"/,'the explicit paper-free export keeps its original ink');
 });
 
@@ -45,5 +45,5 @@ test('Writing omits paper from its image and keeps the active sheet paper in the
  const svg=Buffer.from(events[0].detail.data,'base64').toString();assert.match(svg,/stroke="#000000"/);assert.doesNotMatch(svg,/<rect|<image/);
  assert.deepEqual(JSON.parse(JSON.stringify(events[0].detail.sheet.paper)),context.sheets[0].paper);assert.equal(events[0].detail.sheet.backdrop,null);
  const firstSvg=Buffer.from(context.savedDrawing(true,first),'base64').toString();assert.match(firstSvg,/fill="#f7f0dc"/);assert.match(firstSvg,/height="1"/);assert.match(firstSvg,/<image/);
- const otherSvg=Buffer.from(context.savedDrawing(true,other),'base64').toString();assert.match(otherSvg,/fill="#1e2025"/);assert.match(otherSvg,/stroke="#F2F2F7"/,'saving another sheet uses that sheet’s own paper instead of the active paper');
+ const otherSvg=Buffer.from(context.savedDrawing(true,other),'base64').toString();assert.match(otherSvg,/fill="#1e2025"/);assert.match(otherSvg,/stroke="#f2f2f7"/,'saving another sheet uses that sheet’s own paper instead of the active paper');
 });
