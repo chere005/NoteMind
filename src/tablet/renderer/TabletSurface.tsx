@@ -43,7 +43,7 @@ import {useInkSelection} from "./useInkSelection"
 import {InkSelectionActions} from "./InkSelectionActions"
 import {certifyFreshStroke,prepareFreshStroke} from "../../ink/drawing-history.js"
 import {lineStroke,constrainedEnd} from "../../ink/ink-constraints.cjs"
-import {HIGHLIGHT_SHARE,createNib,kindOn,kindWidth,nibLineScale,nibTaper,nibTaperEnd,tintToward,type Nib} from "./penKinds"
+import {HIGHLIGHT_SHARE,createNib,kindOn,kindWidth,nibLineScale,nibTaper,nibTaperEnd,normalizeNib,tintToward,type Nib,type NibSettings} from "./penKinds"
 import {placeBeneath} from "./inkBeneath"
 import {usePrecisionView} from "./usePrecisionView"
 import {PrecisionControls} from "./PrecisionControls"
@@ -117,7 +117,7 @@ type Gesture = { pointerId: number } & (
   // begins where it comes back in (nothing is drawn outside the region, nothing is pinned to its border).
   | { kind: "draw"; stroke: InkStroke; drawn: number; pen: boolean; page: TabletPage; reservation:ReturnType<typeof reserveInkStroke>;constraint?:{enabled:boolean;stepDegrees?:number;metric:Point;frame?:Rect|null};full?:boolean;out?: boolean;bounds:{x:number;y:number;right:number;bottom:number}
     // A kind of pen that is not drawn straight onto the ink (penKinds.ts): the nib makes its own pressures, the highlighter goes under the ink.
-    look?:{kind:'fountain';nib:Nib;at:{x:number;y:number;t:number};taper:number;base:number}|{kind:'highlighter';ink:string} }
+    look?:{kind:'fountain';nib:Nib;settings:NibSettings;at:{x:number;y:number;t:number};taper:number;base:number}|{kind:'highlighter';ink:string} }
   | { kind: "erase"; marked: boolean; page: TabletPage }
   | {
     kind: "box"; mode: "new" | "move" | "resize"
@@ -217,7 +217,7 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
     try{const operation=beginInkMutation(g.page,(_strokes:any,signal:AbortSignal)=>transformDrawingInk(source,from,to,{signal}),{onCommit:()=>{if(g.page===latest.current.page)schedule(true);latest.current.onEdited(g.page)}});void operation.done.catch((error:any)=>{if(g.page===latest.current.page){schedule(true);latest.current.onBox(g.origin)}reportError(error)})}catch(error){restorePreview(g);latest.current.onBox(g.origin);reportError(error)}
   }
 
-  const linePreview=(g:Extract<Gesture,{kind:'draw'}>):InkStroke=>{const stroke=g.stroke,first=stroke.points[0]!,last=stroke.points.at(-1)!,target=constrainedEnd(first,last,{stepDegrees:g.constraint?.stepDegrees,metric:g.constraint?.metric,frame:g.constraint?.frame});return{colorHex:stroke.colorHex,width:g.look?.kind==='fountain'?g.look.base*nibLineScale((target.x-first.x)*pageSize().width,(target.y-first.y)*pageSize().height):stroke.width,points:stroke.points.length===1?[first]:[first,target],...(stroke.pressures?{pressures:stroke.points.length===1?[stroke.pressures[0]!]:[stroke.pressures[0]!,stroke.pressures.at(-1)!]}:{})}}
+  const linePreview=(g:Extract<Gesture,{kind:'draw'}>):InkStroke=>{const stroke=g.stroke,first=stroke.points[0]!,last=stroke.points.at(-1)!,target=constrainedEnd(first,last,{stepDegrees:g.constraint?.stepDegrees,metric:g.constraint?.metric,frame:g.constraint?.frame});return{colorHex:stroke.colorHex,width:g.look?.kind==='fountain'?g.look.base*nibLineScale((target.x-first.x)*pageSize().width,(target.y-first.y)*pageSize().height,g.look.settings):stroke.width,points:stroke.points.length===1?[first]:[first,target],...(stroke.pressures?{pressures:stroke.points.length===1?[stroke.pressures[0]!]:[stroke.pressures[0]!,stroke.pressures.at(-1)!]}:{})}}
 
   // Shown on the layer above the ink until it is made: a ruled line, a nib's stroke (its tip thin, as it will end), a highlighter's band (translucent: the writing under the pen shows).
   const over=(g:Extract<Gesture,{kind:'draw'}>)=>!!g.constraint?.enabled||!!g.look
@@ -704,7 +704,8 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
       const pressure = event.pressure > 0 ? event.pressure : 0.5
       // What this kind of pen captures (penKinds.ts); a stroke is stored the same way for all of them.
       const kind=kindOn(penSettings().kind,latest.current.page.backdrop?'picture':'sheet'),ruled=precision.line||event.shiftKey,wide=kindWidth(kind,latest.current.width),base=wide * SHEET_REF / Math.max(1, pageSize().width)
-      const look=kind==='fountain'?{kind,nib:createNib(nibTaper(wide)),at:{x:px.x,y:px.y,t:event.timeStamp},taper:nibTaper(wide),base}:kind==='highlighter'?{kind,ink:latest.current.colour}:undefined
+      const nibSettings=normalizeNib(penSettings().nib)
+      const look=kind==='fountain'?{kind,nib:createNib(nibTaper(wide),nibSettings),settings:nibSettings,at:{x:px.x,y:px.y,t:event.timeStamp},taper:nibTaper(wide)*nibSettings.exit,base}:kind==='highlighter'?{kind,ink:latest.current.colour}:undefined
       gesture.current = {
         look,reservation,constraint:{enabled:ruled,stepDegrees:event.shiftKey?(precision.angle||15):precision.angle||undefined,frame:latest.current.regionBox?{...latest.current.regionBox}:null,metric:{x:Math.max(1,pageSize().width),y:Math.max(1,pageSize().height)}},kind: "draw", pointerId: event.pointerId, drawn: 0, pen, page: latest.current.page,bounds:{x:point.x,y:point.y,right:point.x,bottom:point.y},
         stroke: certifyFreshStroke({

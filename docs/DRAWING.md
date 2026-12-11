@@ -10,6 +10,8 @@ Choose **Edit in Wacom** on a pane, or **Edit with Tablet** in its context menu.
 
 The drawing bar has Pen, Eraser and Select tools, colour swatches and a width dropdown. Tap a stroke or drag a box to select ink. Drag inside the selection to move it. Undo reverses a move or Clear Sheet. See the default held-button gestures and Undo/Redo in [Drawing pen buttons](PEN-BUTTONS.md).
 
+The pen menu's kinds are Pen, Marker, Fountain Pen and Highlighter. With the Fountain Pen chosen, **Nib** opens its settings beside it, over a live preview: Angle (the direction of the hairline), Edge (how thin the hairline is), Contrast (light touch against full press), Pressure (how firmly to press), Entry and Exit tapers, and Flow (wetter ink swells and blends). Each row's tooltip says what it does; Reset returns the classic nib. The nib is remembered with the pen settings and shapes only the pressures a new stroke captures, so the stored stroke format is unchanged and strokes already made stay as they are.
+
 Readers reject unsupported database versions, invalid numeric data and excessive point counts, and say so while opening everything else. Saving, autosave and Notepad undo preserve both the preview and the editable data.
 
 The drawing-location icon toggles In this window or Wacom screen. The Wacom pane covers the entire extended display, including the menu and Dock area. Only an extended Wacom display can own a separate pane; a mirrored screen draws directly in the application window. The location is remembered and switching retains sheets, strokes and selections.

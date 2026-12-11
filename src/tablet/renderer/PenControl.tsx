@@ -6,6 +6,7 @@ import { PEN_SWATCHES, PEN_WIDTHS, dotSize, sameInk } from './penLook';
 import { PEN_KINDS, kindOff, kindOn, type InkSurface } from './penKinds';
 import { setPenKind, setPenTool, usePenSettings, useSheetTools, setSheetEraser, setSheetSelect } from './penSettings';
 import { useToolPresetMenu } from './ToolPresetControl';
+import { NibControl } from './NibControl';
 
 interface Props {
   colour: string
@@ -40,6 +41,8 @@ export function PenControl({ colour, width, onColour, onWidth, presets, presetsE
       const off = kindOff(one.value, surface);
       return { label: one.label, icon: one.value, checked: kind === one.value, disabled: off !== null, title: off ?? undefined, dataBar: 'pen-kind-' + one.value, onClick: () => { setPenKind(one.value); pen(); } };
     }),
+    // The fountain pen's nib opens beside its row: a live preview and its settings.
+    ...(kind === 'fountain' ? [{ label: 'Nib', icon: 'fountain', dataBar: 'pen-nib', title: 'Fountain nib: angle, contrast, pressure, tapers and flow', submenu: [{ custom: <NibControl penWidth={width} /> }] } as MenuItem] : []),
     '-',
     { header: 'Width' },
     { custom: <span className="pen-widths" role="radiogroup" aria-label="Pen width">

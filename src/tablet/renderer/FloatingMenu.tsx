@@ -109,6 +109,8 @@ function MenuLevel({items,doc,token,id,label,dataBar,point,anchor,initialFocus="
     onKeyDown={event=>{
       if(unavailableKey(event))return
       const list=buttons(),index=list.indexOf(doc.activeElement as HTMLElement)
+      // A slider in a submenu (the nib's) takes ArrowLeft itself; Escape still goes back.
+      if(event.key==='ArrowLeft'&&(event.target as Element).matches('input[type=range]'))return
       if(event.key==='Escape'||(event.key==='ArrowLeft'&&onBack)){event.preventDefault();event.stopPropagation();onBack?onBack():onClose("dismiss");return}
       if(event.key==='Tab'){onTab(event);event.stopPropagation();return}
       if((event.target as Element).matches('input,select,textarea'))return

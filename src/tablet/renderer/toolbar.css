@@ -70,3 +70,14 @@
 }
 .bar-context .heading { color: var(--wm-faint); margin-bottom: 4px; }
 .bar-context label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+
+/* The fountain pen's Nib submenu (NibControl.tsx): a live preview over compact sliders. */
+.float-custom:has(> .nib-control) { padding: 4px 10px 8px; }
+.nib-control { display: flex; flex-direction: column; gap: 1px; width: 230px; color: var(--wm-text); }
+.nib-control .nib-preview { display: block; width: 228px; height: 60px; margin: 0 0 6px; border: 1px solid var(--wm-rule); border-radius: 6px; background: var(--wm-page); box-sizing: border-box; }
+.nib-control .nib-row { display: grid; grid-template-columns: 58px 1fr 36px; align-items: center; gap: 6px; height: 24px; margin: 0; font-size: 11px; color: var(--wm-faint); }
+.nib-control .nib-row input { width: 100%; margin: 0; accent-color: var(--wm-accent); }
+.nib-control .nib-row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--wm-faint); }
+.nib-control .nib-reset { align-self: flex-end; margin-top: 3px; padding: 2px 8px; min-height: 22px; border-radius: 5px; font-size: 11px; color: var(--wm-faint); background: transparent; }
+.nib-control .nib-reset:hover:not(:disabled) { background: var(--bar-fill); color: var(--wm-text); }
+.nib-control .nib-reset:disabled { opacity: .45; }

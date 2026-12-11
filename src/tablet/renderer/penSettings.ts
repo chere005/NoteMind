@@ -30,7 +30,7 @@ import {
   BUTTON_LAYOUT, DEFAULT_BUTTONS, SLOTS, hasDoubleTap, holdMap, migrateButtons,
   type HoldAction, type PenButtonMap, type Slot, type TapAction,
 } from "./penButtons"
-import { isPenKind, type PenKind } from "./penKinds"
+import { isDefaultNib, isPenKind, normalizeNib, type NibSettings, type PenKind } from "./penKinds"
 
 export type PenSeen = "none" | "pen" | "pressure"
 
@@ -48,6 +48,8 @@ export interface PenSettings {
   tool: PenTool
   /** Which pen the pen is on a drawing sheet: Pen, Marker, Fountain Pen or Highlighter (penKinds.ts). Remembered. */
   kind: PenKind
+  /** The fountain pen's nib (penKinds.ts): angle, edge, contrast, pressure, tapers and flow. Remembered. */
+  nib: NibSettings
   /** The Erase tool is on: a press rubs out strokes, whatever the pointer. */
   eraser: boolean
   /** The Select tool is on: a press picks up / moves objects or pulls a marquee. */
@@ -59,36 +61,46 @@ const KEY = "notemind.pen"
 
 const sideOf = (buttons: PenButtonMap): SideButton => (buttons.lower.hold === "erase" ? "erases" : "selects")
 
-function load(): Pick<PenSettings, "penDraws" | "pressure" | "sideButton" | "buttons" | "tool" | "kind"> {
+function load(): Pick<PenSettings, "penDraws" | "pressure" | "sideButton" | "buttons" | "tool" | "kind" | "nib"> {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<PenSettings> & { slots?: unknown }
     const buttons = migrateButtons(raw)
     return {
       penDraws: raw.penDraws ?? true, pressure: raw.pressure ?? true, buttons, sideButton: sideOf(buttons),
-      tool: raw.tool === "eraser" ? "eraser" : "pen", kind: isPenKind(raw.kind) ? raw.kind : "pen",
+      tool: raw.tool === "eraser" ? "eraser" : "pen", kind: isPenKind(raw.kind) ? raw.kind : "pen", nib: normalizeNib(raw.nib),
     }
   } catch {
-    return { penDraws: true, pressure: true, buttons: { ...DEFAULT_BUTTONS }, sideButton: sideOf(DEFAULT_BUTTONS), tool: "pen", kind: "pen" }
+    return { penDraws: true, pressure: true, buttons: { ...DEFAULT_BUTTONS }, sideButton: sideOf(DEFAULT_BUTTONS), tool: "pen", kind: "pen", nib: normalizeNib(null) }
   }
 }
 
 let state: PenSettings = { ...load(), eraser: false, selectTool: false, seen: "none" }
+/**
+ * What this window wrote to the shared preference. The file watcher echoes every write back, and an echo can arrive
+ * after a newer write (a slider sends many): a value this window wrote in the last few seconds is not taken back.
+ */
+const ownWrites = new Map<string, number>()
+const OWN_ECHO_MS = 5000
 let preferenceRevision = 0
 const listeners = new Set<() => void>()
 
 function set(next: Partial<PenSettings>): void {
-  const persisted = (["penDraws", "pressure", "tool", "kind", "buttons"] as const)
+  const persisted = (["penDraws", "pressure", "tool", "kind", "buttons", "nib"] as const)
     .some(key => next[key] !== undefined && next[key] !== state[key])
   if (persisted) preferenceRevision++
   state = { ...state, ...next }
   if (persisted) try {
     localStorage.setItem(KEY, JSON.stringify({
       penDraws: state.penDraws, pressure: state.pressure, tool: state.tool, kind: state.kind,
+      // The classic nib is not written, so a profile that never changed it reads as before.
+      ...(isDefaultNib(state.nib) ? {} : { nib: state.nib }),
       buttonLayout: BUTTON_LAYOUT, slots: state.buttons,
       // For an older NoteMind on the same profile.
       buttons: holdMap(state.buttons), sideButton: state.sideButton,
     }))
-    window.notemind.preferenceSet('pen',localStorage.getItem(KEY)).catch(()=>{})
+    const written=localStorage.getItem(KEY)!
+    ownWrites.set(written,Date.now());if(ownWrites.size>32)ownWrites.delete(ownWrites.keys().next().value!)
+    window.notemind.preferenceSet('pen',written).catch(()=>{})
   } catch { /* private window: the setting lasts the session */ }
   listeners.forEach((listener) => listener())
 }
@@ -112,6 +124,9 @@ export function resetButtons(): void {
 /** The selected pen or eraser is stored alongside the pen kind. */
 export const setPenTool = (tool: PenTool) => set({ tool })
 export const setPenKind = (kind: PenKind) => set({ kind })
+/** Some of the nib's settings; the rest are kept. */
+export const setNib = (change: Partial<NibSettings>) => set({ nib: normalizeNib({ ...state.nib, ...change }) })
+export const resetNib = () => set({ nib: normalizeNib(null) })
 
 // MARK: - The tablet sheet's own tools
 
@@ -173,7 +188,7 @@ export function usePenSettings(): PenSettings {
   )
 }
 
-const receivePen=value=>{if(typeof value!=='string'||localStorage.getItem(KEY)===value)return;preferenceRevision++;localStorage.setItem(KEY,value);state={...state,...load()};listeners.forEach(listener=>listener())};
+const receivePen=value=>{if(typeof value!=='string'||localStorage.getItem(KEY)===value||Date.now()-(ownWrites.get(value)??-Infinity)<OWN_ECHO_MS)return;preferenceRevision++;localStorage.setItem(KEY,value);state={...state,...load()};listeners.forEach(listener=>listener())};
 // A delayed startup read must not replace a button choice made while that read was in flight.
 const startupRevision=preferenceRevision;
 window.notemind.preferenceGet('pen').then(value=>{if(preferenceRevision===startupRevision)receivePen(value)}).catch(()=>{});

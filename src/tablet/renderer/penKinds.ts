@@ -97,20 +97,57 @@ const PACE_MS = 12
 const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value))
 
 /**
+ * The person's nib (the pen menu's Nib settings, kept with the pen settings). The defaults are the fountain pen as it
+ * always wrote, exactly. A nib only shapes the pressures a NEW stroke captures; strokes already made never change.
+ *
+ *   angle     degrees of the nib's edge, counter-clockwise from the right: 45 is "/" (the hairline), 135 is "\".
+ *   edge      the pressure of the hairline along the edge (the full width across it is NIB_THICK).
+ *   contrast  how much the pen's own pressure matters: 0 none, 0.45 as before, 0.9 a light touch is a hairline.
+ *   curve     the pen's pressure raised to this: above 1 needs a firmer press, below 1 swells early.
+ *   entry     the swell at the start, as a share of the usual length (0 none, 1 as before, up to 3).
+ *   exit      the thinning at the end, the same way.
+ *   flow      ink flow: wetter (toward 1) swells a little and turns thick into thin more slowly; 0.5 as before.
+ */
+export interface NibSettings { angle: number; edge: number; contrast: number; curve: number; entry: number; exit: number; flow: number }
+export const DEFAULT_NIB: Readonly<NibSettings> = Object.freeze({ angle: 45, edge: NIB_THIN, contrast: 0.45, curve: 1, entry: 1, exit: 1, flow: 0.5 })
+export const NIB_LIMITS: Readonly<Record<keyof NibSettings, readonly [number, number]>> = Object.freeze({
+  angle: [0, 180], edge: [0.02, 0.6], contrast: [0, 0.9], curve: [0.4, 3], entry: [0, 3], exit: [0, 3], flow: [0, 1],
+})
+
+/** A complete nib from anything stored: each setting kept when it is a number in range, the default otherwise. */
+export function normalizeNib(value: unknown): NibSettings {
+  const given = value && typeof value === "object" ? value as Record<string, unknown> : {}
+  const nib = { ...DEFAULT_NIB }
+  for (const name of Object.keys(NIB_LIMITS) as (keyof NibSettings)[]) {
+    const [low, high] = NIB_LIMITS[name], one = given[name]
+    if (typeof one === "number" && Number.isFinite(one) && one >= low && one <= high) nib[name] = one
+  }
+  return nib
+}
+
+export const isDefaultNib = (nib: NibSettings): boolean =>
+  (Object.keys(DEFAULT_NIB) as (keyof NibSettings)[]).every((name) => nib[name] === DEFAULT_NIB[name])
+
+/**
  * How far ACROSS the nib a movement goes: 0 along its edge, 1 square to it. The edge of a 45 degree nib runs from
  * lower left to upper right on the screen (`y` grows downward), so "/" is the hairline and "\" the full width.
  * No movement is 0.5.
  */
-export function nibAcross(dx: number, dy: number): number {
+export function nibAcross(dx: number, dy: number, angle = 45): number {
   const length = Math.hypot(dx, dy)
-  return length > 0 ? Math.abs(dx + dy) / (Math.SQRT2 * length) : 0.5
+  if (!(length > 0)) return 0.5
+  if (angle === 45) return Math.abs(dx + dy) / (Math.SQRT2 * length)
+  // The edge's direction on the screen, where y grows downward: (cos a, -sin a).
+  const radians = angle * Math.PI / 180
+  return Math.min(1, Math.abs(Math.cos(radians) * dy + Math.sin(radians) * dx) / length)
 }
 
 /** The pressure the nib writes going that way, before the hand's own pressure and pace. */
-export const nibPressure = (dx: number, dy: number): number => NIB_THIN + (NIB_THICK - NIB_THIN) * nibAcross(dx, dy)
+export const nibPressure = (dx: number, dy: number, nib: NibSettings = DEFAULT_NIB): number =>
+  nib.edge + (NIB_THICK - nib.edge) * nibAcross(dx, dy, nib.angle)
 
 /** A ruled line by the nib is one even width: this times the stroke's width, for the way the line goes. */
-export const nibLineScale = (dx: number, dy: number): number => pressureScale(nibPressure(dx, dy))
+export const nibLineScale = (dx: number, dy: number, nib: NibSettings = DEFAULT_NIB): number => pressureScale(nibPressure(dx, dy, nib))
 
 /** Pixels over which a nib's stroke swells from its start and thins to its end, for a stroke `width` pixels wide. */
 export const nibTaper = (width: number): number => clamp(width * 2.5, 6, 28)
@@ -127,10 +164,13 @@ export interface Nib {
 }
 
 /** One stroke's nib. The same samples always give the same pressures. */
-export function createNib(taper: number): Nib {
+export function createNib(taper: number, nib: NibSettings = DEFAULT_NIB): Nib {
   let fresh = true, pressure = 0, travelled = 0, pace = 0, run = 0, span = 0
   let heading = { x: 0, y: 0 }
-  const reach = Math.max(1, taper)
+  const reach = Math.max(1, taper * nib.entry), start = nib.entry > 0 ? NIB_START : 1
+  // Ink flow: 0.5 is the usual ink; wetter settles more slowly, swells a little and steps less.
+  const settle = SETTLE_PX * 4 ** (nib.flow - 0.5), maxStep = NIB_MAX_STEP * 4 ** (0.5 - nib.flow), wet = 1 + 0.2 * (nib.flow - 0.5)
+  const floor = 1 - nib.contrast, range = 2 * nib.contrast
   return {
     restart() { fresh = true },
     next(dx, dy, dt, device) {
@@ -141,7 +181,7 @@ export function createNib(taper: number): Nib {
         run = 0
         span = 0
         heading = { x: 0, y: 0 }
-        pressure = nibPressure(0, 0) * NIB_START
+        pressure = nibPressure(0, 0, nib) * start
         return pressure
       }
       const length = Math.hypot(dx, dy)
@@ -156,13 +196,13 @@ export function createNib(taper: number): Nib {
         run = 0
         span = 0
       }
-      const hand = device === null || !Number.isFinite(device) ? 1 : 0.55 + 0.9 * clamp(device, 0, 1)
+      const hand = device === null || !Number.isFinite(device) ? 1 : floor + range * clamp(device, 0, 1) ** nib.curve
       const quick = 1 - FAST_THINNER * clamp(pace / FAST_PX_MS, 0, 1)
       travelled += length
-      const swell = NIB_START + (1 - NIB_START) * clamp(travelled / reach, 0, 1)
-      const wanted = clamp(nibPressure(heading.x, heading.y) * hand * quick * swell, 0, 1)
-      const step = (wanted - pressure) * (1 - Math.exp(-length / SETTLE_PX))
-      pressure = clamp(pressure + clamp(step, -NIB_MAX_STEP, NIB_MAX_STEP), 0, 1)
+      const swell = start + (1 - start) * clamp(travelled / reach, 0, 1)
+      const wanted = clamp(nibPressure(heading.x, heading.y, nib) * hand * quick * swell * wet, 0, 1)
+      const step = (wanted - pressure) * (1 - Math.exp(-length / settle))
+      pressure = clamp(pressure + clamp(step, -maxStep, maxStep), 0, 1)
       return pressure
     },
   }
@@ -175,6 +215,8 @@ export function createNib(taper: number): Nib {
  */
 export function nibTaperEnd(pressures: number[], points: { x: number; y: number }[],
   sheet: { width: number; height: number }, taper: number): number[] {
+  // A nib set to no exit taper (taper 0) ends at full width.
+  if (!(taper > 0)) return pressures
   const reach = Math.max(1, taper)
   let fromEnd = 0
   for (let at = Math.min(pressures.length, points.length) - 1; at >= 0 && fromEnd < reach; at--) {

@@ -377,3 +377,33 @@ test('a ruled line keeps the kind: the nib one even width, the highlighter a str
   assert.equal(band.colorHex, kinds.tintToward('#123456', '#ffffff'));
   assert.equal(band.width, 18 * 2);
 });
+
+test('the default nib writes exactly what the fountain pen always wrote', () => {
+  const {DEFAULT_NIB, normalizeNib, isDefaultNib} = kinds;
+  assert.deepEqual({...normalizeNib(undefined)}, {...DEFAULT_NIB});
+  assert.equal(isDefaultNib(normalizeNib({angle: 'x', flow: 9})), true, 'anything out of range is the default');
+  const moves = Array.from({length: 80}, (_, at) => [Math.cos(at / 9) * 3, Math.sin(at / 7) * 3, at % 3 ? 8 : 0, at % 5 ? .2 + (at % 7) / 10 : null]);
+  const a = kinds.createNib(12), b = kinds.createNib(12, normalizeNib({}));
+  for (const [dx, dy, dt, device] of moves) assert.equal(a.next(dx, dy, dt, device), b.next(dx, dy, dt, device));
+  for (const [dx, dy] of moves) assert.equal(kinds.nibAcross(dx, dy), kinds.nibAcross(dx, dy, 45));
+});
+
+test('nib angle, edge, contrast, curve, tapers and flow change the pressures a new stroke captures', () => {
+  const {normalizeNib} = kinds;
+  const settle = (nib, dx, dy, device = null) => { const pen = kinds.createNib(10, normalizeNib(nib)); pen.next(0, 0, 0, null); return run(pen, dx, dy, 60, device).at(-1); };
+  // The hairline follows the angle: at 135 degrees "\" is thin and "/" thick.
+  assert.ok(settle({angle: 135}, 3, 3) < settle({angle: 135}, 3, -3) / 4);
+  assert.ok(settle({}, 3, -3) < settle({}, 3, 3) / 4);
+  assert.ok(settle({edge: .3}, 3, -3) > settle({edge: .04}, 3, -3) * 3, 'a wider edge, a heavier hairline');
+  assert.ok(settle({contrast: .9}, 3, 3, .1) < settle({contrast: 0}, 3, 3, .1) * .5, 'contrast thins a light touch');
+  assert.ok(settle({curve: 2.5}, 3, 3, .5) < settle({curve: .5}, 3, 3, .5), 'a firmer curve needs more pressure');
+  // No entry taper: the first point is already full.
+  const first = nib => kinds.createNib(10, normalizeNib(nib)).next(0, 0, 0, null);
+  assert.ok(first({entry: 0}) > first({}) * 3);
+  const pressures = Array(20).fill(.8), points = Array.from({length: 20}, (_, at) => ({x: at / 100, y: .5}));
+  assert.deepEqual(kinds.nibTaperEnd(pressures.slice(), points, {width: 100, height: 100}, 0), pressures, 'no exit taper');
+  assert.ok(kinds.nibTaperEnd(pressures.slice(), points, {width: 100, height: 100}, 10).at(-1) < .8 * .5);
+  // Wetter ink turns thick into thin more slowly.
+  const turn = flow => { const pen = kinds.createNib(10, normalizeNib({flow})); pen.next(0, 0, 0, null); run(pen, 3, 3, 40); return run(pen, 3, -3, 3).at(-1); };
+  assert.ok(turn(1) > turn(0));
+});
