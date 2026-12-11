@@ -1,3 +1,4 @@
+// Twin of ScrollMind's src/core/stroke-outline.mjs: keep the two, and their tests, in step.
 // Smooth SVG geometry for a stroke picture (display only: the stored points never change).
 // A plain stroke is one path through the midpoints of its samples (quadratic curves), so pen samples do not show as corners.
 // A pressure stroke is one filled outline: both edges offset by the smoothed half width, round ends, curves through
