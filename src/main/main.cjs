@@ -914,6 +914,7 @@ const codeRunner=require('./code-runner.cjs');
 const runSaved=file=>codeRunner.runCode(file,{userData:app.getPath('userData'),onOutput:text=>{if(win&&!win.isDestroyed())win.webContents.send('python:output',text)}});
 ipcMain.handle('run-python',(_,file)=>runSaved(file));
 ipcMain.handle('run-code',(_,file)=>runSaved(file));
+ipcMain.handle('run-code-block',(event,language,text,notePath)=>{const sender=event.sender,cwd=typeof notePath==='string'&&path.isAbsolute(notePath)?path.dirname(notePath.replace(/[\\/]notes[\\/][^\\/]+\.nm$/i,'').replace(/\.nmpr$/i,'.nmpr')):null;return codeRunner.runSnippet(language,text,{userData:app.getPath('userData'),cwd,onOutput:text=>{if(!sender.isDestroyed())sender.send('code-block:output',text)}});});
 ipcMain.handle('python-stop',()=>{stopPython();codeRunner.stopCode();});
 ipcMain.handle('code-environments',()=>codeRunner.detect(app.getPath('userData')));
 ipcMain.handle('code-environment-choose',async(_,id)=>{const lang=codeRunner.LANGUAGES.find(l=>l.id===id);if(!lang)throw Error('Unknown language.');const r=await dialog.showOpenDialog(win,{title:'Choose the '+lang.label+(id==='python'?' interpreter':' compiler'),properties:['openFile','treatPackageAsDirectory'],defaultPath:process.platform==='win32'?undefined:'/usr/bin'});if(r.canceled||!r.filePaths[0])return null;await codeRunner.writeEnvironment(app.getPath('userData'),id,r.filePaths[0]);return r.filePaths[0];});

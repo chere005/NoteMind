@@ -96,11 +96,11 @@ async function detect(userData) {
 }
 
 /** Runs a saved file by its extension. Returns {output, code, language}; code null when nothing could start. */
-async function runCode(file, { userData, onOutput = () => {} } = {}) {
+async function runCode(file, { userData, onOutput = () => {}, cwd = null } = {}) {
   const lang = languageOf(file);
   if (!file || !lang) throw Error('Save the document as a .py, .c, .cpp or .rs file before running it.');
   if (running) throw Error('Code is already running. Stop it before starting another.');
-  const chosen = (await readEnvironments(userData))[lang.id], dir = path.dirname(file);
+  const chosen = (await readEnvironments(userData))[lang.id], dir = cwd || path.dirname(file);
   if (lang.id === 'python') {
     const commands = chosen ? [[chosen, ['-u', file]]] : win ? [['py', ['-3', '-u', file]], ['python', ['-u', file]]] : [['python3', ['-u', file]], ['python', ['-u', file]]];
     for (const [command, args] of commands) { const result = await exec(command, args, dir, onOutput); if (!result.missing) return { output: result.output, code: result.code, language: lang.id }; }
@@ -127,4 +127,20 @@ async function runCode(file, { userData, onOutput = () => {} } = {}) {
   }
 }
 
-module.exports = { LANGUAGES, CODE_EXTENSIONS, languageOf, runCode, stopCode, detect, readEnvironments, writeEnvironment, toolEnv };
+/** Runs a code block's text: written to a private temporary file, run in `cwd` (the note's folder) or the temporary one. */
+const SNIPPET_EXT = Object.freeze({ python: '.py', c: '.c', cpp: '.cpp', rust: '.rs' });
+async function runSnippet(language, text, { userData, onOutput = () => {}, cwd = null } = {}) {
+  const ext = SNIPPET_EXT[language];
+  if (!ext) throw Error('Only Python, C, C++ and Rust blocks run.');
+  if (typeof text !== 'string' || text.length > 2 * 1024 * 1024) throw Error('This code block is too large to run.');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notemind-block-'));
+  try {
+    const file = path.join(dir, (language === 'rust' ? 'main' : 'block') + ext);
+    await fs.writeFile(file, text.endsWith('\n') ? text : text + '\n');
+    let workDir = dir;
+    if (cwd) { try { if ((await fs.stat(cwd)).isDirectory()) workDir = cwd; } catch {} }
+    return await runCode(file, { userData, onOutput, cwd: workDir });
+  } finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {}); }
+}
+
+module.exports = { runSnippet, SNIPPET_EXT,  LANGUAGES, CODE_EXTENSIONS, languageOf, runCode, stopCode, detect, readEnvironments, writeEnvironment, toolEnv };

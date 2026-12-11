@@ -17,7 +17,35 @@
   let button=pre.querySelector(':scope > [data-code-language]');
   if(!button){button=document.createElement('button');button.type='button';button.className='code-language';button.dataset.codeLanguage='';button.dataset.editorControl='code-language';button.contentEditable='false';button.onmousedown=e=>e.preventDefault();button.onclick=()=>{const current=syntax.resolve(language(code)),r=button.getBoundingClientRect();window.notemindMenu([{label:'Plain Text',checked:!current,run:()=>choose(code,'')},'-',...syntax.languages.map(item=>({label:item.label,checked:current===item.id,run:()=>choose(code,item.id)}))],r.left,r.bottom,{trigger:button,label:'Code language'});};pre.append(button);}
   button.textContent=syntax.label(language(code))+' ▾';button.setAttribute('aria-label','Code language: '+syntax.label(language(code)));button.title='Choose the language for syntax highlighting';
+  runButton(pre,code);
  }
+ // Run: Python, C, C++ and Rust blocks run in place; the output shows under the code and is never saved (data-editor-control).
+ const RUNNABLE=new Set(['python','c','cpp','rust']);let runningBlock=null;
+ const runnable=code=>RUNNABLE.has(syntax.resolve(language(code)));
+ function runButton(pre,code){
+  let run=pre.querySelector(':scope > [data-code-run]');
+  if(!runnable(code)){run?.remove();return;}
+  if(!run){run=document.createElement('button');run.type='button';run.className='code-run';run.dataset.codeRun='';run.dataset.editorControl='code-run';run.contentEditable='false';run.onmousedown=e=>e.preventDefault();run.onclick=()=>runningBlock?.code===code?window.notemind.stopCode():runBlock(code);pre.append(run);}
+  const busy=runningBlock?.code===code;run.textContent=busy?'■ Stop':'▶ Run';run.title=busy?'Stop this code':'Run this code block (F5 with the caret in it)';run.setAttribute('aria-label',run.title);run.disabled=!!runningBlock&&!busy;
+ }
+ function outputOf(pre){
+  let out=pre.querySelector(':scope > [data-code-output]');
+  if(!out){out=document.createElement('div');out.className='code-output';out.dataset.codeOutput='';out.dataset.editorControl='code-output';out.contentEditable='false';
+   const head=document.createElement('div');head.className='code-output-head';const label=document.createElement('span');label.className='code-output-label';const close=document.createElement('button');close.type='button';close.className='code-output-close';close.textContent='×';close.title='Hide the output';close.setAttribute('aria-label','Hide the output');close.onmousedown=e=>e.preventDefault();close.onclick=()=>{if(runningBlock?.pre!==pre)out.remove();};head.append(label,close);
+   const text=document.createElement('pre');text.className='code-output-text';out.append(head,text);pre.append(out);}
+  return {out,label:out.querySelector('.code-output-label'),text:out.querySelector('.code-output-text')};
+ }
+ function refreshRunButtons(){for(const code of rich.querySelectorAll('pre > code'))if(code.parentElement.classList.contains('code-block'))runButton(code.parentElement,code);}
+ async function runBlock(code){
+  if(runningBlock||!rich.contains(code)||!runnable(code))return false;
+  const pre=code.parentElement,lang=syntax.resolve(language(code)),view=outputOf(pre);
+  runningBlock={code,pre,view};refreshRunButtons();view.out.dataset.state='running';view.label.textContent='Running…';view.text.textContent='';
+  try{const result=await window.notemind.runCodeBlock(lang,code.textContent,activeTab?.doc?.path||null);view.text.textContent=result.output.replace(/\s+$/,'');view.label.textContent=result.code===0?'Output':result.code===null?'Could not run':'Exit '+result.code;view.out.dataset.state=result.code===0?'ok':'failed';}
+  catch(error){view.label.textContent='Could not run';view.text.textContent=error.message;view.out.dataset.state='failed';}
+  finally{runningBlock=null;refreshRunButtons();}
+  return true;
+ }
+ window.notemind.onCodeBlockOutput?.(text=>{if(!runningBlock)return;const t=runningBlock.view.text;t.textContent=(t.textContent+text).slice(-200000);});
  function decorate(){for(const code of rich.querySelectorAll('pre > code'))decorateBlock(code);}
  const activeCode=()=>{const s=getSelection(),node=s?.anchorNode,el=node?.nodeType===1?node:node?.parentElement;return el?.closest('pre > code');};
  let frame=0,composing=false;const pending=new Set();
@@ -36,5 +64,5 @@
   if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();insert(code,'    ');}
   if(e.key==='Enter'){e.preventDefault();const point=selection(code),before=code.textContent.slice(0,point?.anchor||0),indent=e.shiftKey?'':(before.split('\n').at(-1).match(/^\s*/)?.[0]||'');insert(code,'\n'+indent);}
  });
- window.NoteMindCode={decorate,paint,choose};decorate();
+ window.NoteMindCode={decorate,paint,choose,runActive:()=>{const code=activeCode();return code&&rich.contains(code)&&runnable(code)?(runBlock(code),true):false;}};decorate();
 })();
