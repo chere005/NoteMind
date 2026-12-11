@@ -72,8 +72,8 @@ app.once('browser-window-created', (_, window) => {
       assert.deepEqual(nativeLabels('View', 'Capture', 'Camera Aspect Ratio'), ['Free', '4:3', '16:9', 'Square']);
       assert.ok(nativeLabels('File').includes('Read Images for Search'));
       assert.ok(!nativeLabels('File').includes('Notepad'));
-      assert.deepEqual(nativeLabels('File', 'Python'), ['Run Python', 'Stop Python', 'Python Interpreter…']);
-      assert.equal(nativeItem('File', 'Python', 'Run Python').accelerator, 'F5');
+      assert.deepEqual(nativeLabels('File', 'Run'), ['Run File', 'Stop', 'Code Environments…']);
+      assert.equal(nativeItem('File', 'Run', 'Run File').accelerator, 'F5');
       assert.ok(!nativeLabels('Projects').includes('Project Menu…'));
       assert.ok(await js(`!!document.querySelector('#projectMenu') && !!document.querySelector('#writingTools')`));
       assert.ok(nativeLabels('File').includes('Close Window') && !nativeLabels('Window').includes('Close Window'));
@@ -93,7 +93,7 @@ app.once('browser-window-created', (_, window) => {
       }`);
       for (const route of [['Drawing', 'Sheets', 'Next Sheet'], ['Drawing', 'Insert', 'Picture'], ['Drawing', 'Tablet Settings…'],
         ['View', 'Capture', 'Camera Aspect Ratio', '4:3'], ['View', 'Capture', 'Turn Input Off'],
-        ['File', 'Read Images for Search'], ['File', 'Python', 'Run Python'], ['File', 'Python', 'Python Interpreter…']]) {
+        ['File', 'Read Images for Search'], ['File', 'Run', 'Run File'], ['File', 'Run', 'Code Environments…']]) {
         const item = nativeItem(...route);
         item.click(item, window, {});
       }

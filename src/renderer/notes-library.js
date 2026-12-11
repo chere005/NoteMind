@@ -29,7 +29,7 @@
    if(assign===alreadyAssigned)return;
    if(assign&&assigned.length>=100)throw Error('A Notepad can hold up to 100 tags.');
    const meta={...note.meta,tags:assign?[...assigned,tag]:remaining};
-   if(/\.(txt|py)$/i.test(note.path||'')){
+   if(/\.(txt|py|c|h|cc|cpp|cxx|hpp|hh|rs)$/i.test(note.path||'')){
     await api.meta(note.id,{tags:meta.tags});
     if(tab?.doc===note)note.meta=meta;
    }else if(tab){

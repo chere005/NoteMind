@@ -3,7 +3,7 @@ const path=require('node:path');
 const {fileURLToPath}=require('node:url');
 const WEB=['https:','http:','mailto:'];
 const LAUNCHABLE=new Set(['.app','.command','.sh','.bash','.zsh','.tool','.scpt','.scptd','.terminal','.workflow','.pkg','.mpkg','.dmg','.action','.exe','.bat','.cmd','.com','.msi','.ps1','.vbs','.js','.jar','.scr','.lnk','.reg','.pl','.rb','.run','.appimage','.desktop']);
-const NOTEPAD=new Set(['.nm','.wm','.md','.markdown','.txt','.py']);
+const NOTEPAD=new Set(['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs']);
 const DOCUMENT=new Set(['.pdf','.png','.jpg','.jpeg','.gif','.webp','.bmp','.svg','.avif','.heic','.tif','.tiff','.csv','.tsv','.json','.xml','.html','.htm','.rtf','.doc','.docx','.xls','.xlsx','.ppt','.pptx','.pages','.numbers','.key','.odt','.ods','.odp','.mp3','.m4a','.wav','.mp4','.mov','.m4v','.log','.epub','.zip']);
 const schemeOf=href=>/^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1].toLowerCase()||'';
 const isDrive=href=>/^[a-zA-Z]:[\\/]/.test(href);

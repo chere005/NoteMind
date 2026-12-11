@@ -16,7 +16,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   check([1,2,3,4,5,6].every(n=>accelerators['Heading '+n]==='CmdOrCtrl+'+n)&&accelerators.Body==='CmdOrCtrl+7'&&accelerators['Code Block']==='CmdOrCtrl+8','Ctrl+1 to 6 are headings, Ctrl+7 body, Ctrl+8 code block');
   const every=require('../src/main/shortcuts.cjs').fromMenu(Menu.getApplicationMenu()).map(item=>item.keys);
   check(new Set(every).size===every.length,'No two menu items share a shortcut');
-  check(submenu('File').find(i=>i.label==='Python')?.submenu.items.find(i=>i.label==='Run Python')?.accelerator==='F5','File → Python keeps F5 for Run Python');
+  check(submenu('File').find(i=>i.label==='Run')?.submenu.items.find(i=>i.label==='Run File')?.accelerator==='F5','File → Run keeps F5 for Run File');
 
   await set('hello world today',true);
   await selectWord('world');await chooseFormat('Bold');

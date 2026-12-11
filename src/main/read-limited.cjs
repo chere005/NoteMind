@@ -37,7 +37,7 @@ async function readLimited(file,maxBytes,message,{signal}={}){
  finally{discard(probe);if(failed)discard(data);try{await handle?.close();}catch(error){if(!failed){discard(data);throw error;}}}
  try{signal?.throwIfAborted();}catch(error){discard(data);throw error;}return data;
 }
-// Text Notepads (.md, .markdown, .txt, .py) are UTF-8. Bytes that are not are shown with replacement characters (exact:false) and
+// Text Notepads (.md, .markdown, .txt, .py and code files) are UTF-8. Bytes that are not are shown with replacement characters (exact:false) and
 // must never be written back, which would replace what could not be read. A byte order mark stays in the text, as before.
 function decodeUtf8(bytes){try{return {text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),exact:true};}catch{return {text:new TextDecoder('utf-8',{ignoreBOM:true}).decode(bytes),exact:false};}}
 const notUtf8Message=file=>'"'+require('node:path').basename(file)+'" is not UTF-8 text, so NoteMind will not save over it: characters it could not read would be replaced. Use Save As to keep your version in a new file.';

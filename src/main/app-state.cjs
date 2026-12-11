@@ -23,7 +23,7 @@ const hiddenFolderName=genericHidden;
 const stateName=name=>LEGACY_NAMES.has(String(name).toLowerCase());
 const strayTemp=name=>/\.tmp$/i.test(name)||/^recovered\b.*\.tmp$/i.test(name);
 // A file the library may index: a NoteMind document type that is not inside a copy, a bundle or app state.
-const DOCUMENT_TYPE=/\.(nm|wm|md|markdown|txt|py)$/i;
+const DOCUMENT_TYPE=/\.(nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs)$/i;
 // True when any folder on the way to the file is hidden.
 function inHiddenFolder(file){
  let dir=path.dirname(String(file));

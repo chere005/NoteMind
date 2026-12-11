@@ -99,7 +99,7 @@ function addTabOwned(next,{placeholder=false,historyView}={}) {
  if(next.path&&tabs.length===1&&activeTab&&!activeTab.dirty&&!doc.path&&!currentText().trim()&&!Object.keys(doc.assets||{}).length){tabs=[];activeTab=null;}
  const tab={id:++nextTabId,doc:next,placeholder,dirty:!!next.imported||!!next.dirty,
   hadImageAssets:Object.keys(next.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name)),
-  visual:historyView?.visual??next.visual??!/\.py$/i.test(next.path||''),ignoredExternalRevision,externalRevisionChecked,externalCheckHandled};
+  visual:historyView?.visual??next.visual??!/\.(py|c|h|cc|cpp|cxx|hpp|hh|rs)$/i.test(next.path||''),ignoredExternalRevision,externalRevisionChecked,externalCheckHandled};
  if(historyView?.scroll)tab.scroll=historyView.scroll;
  tabs.push(tab);return show(tab);
 }
@@ -286,7 +286,7 @@ function insertAsset(name, data, sheet=null, sidecar=null,sidecarChunks=null,ima
 
 $('insertImage').onclick = () => action(async () => { const target=window.NoteMindNotes?.captureInsertion();const image = await(window.NoteMindDocumentSync?.image?window.NoteMindDocumentSync.image():window.notemind.image()); if(image){const chunks=image.assets&&window.NoteMindDocumentSync?.assetChunks(image.assets,image.name);if(target)window.NoteMindNotes.insertAssetFor(target,image.name,image.data,null,null,null,chunks);else insertAsset(image.name,image.data,null,null,null,chunks);} });
 
-$('run').onclick = () => action(async () => { const target = activeTab; if (!target.doc.path || !/\.py$/i.test(target.doc.path)) { alert('Save this document as a .py file before running it.'); return; } if (target.dirty && !await save()) return; if (target.dirty) { alert('The document changed while it was being saved. Save it again before running.'); return; } $('output').hidden = false; $('outputText').textContent = 'Running…'; const result = await window.notemind.runPython(target.doc.path); $('outputText').textContent = `${result.output}\n[Exit: ${result.code ?? 'could not start'}]`; },{asked:true});
+$('run').onclick = () => action(async () => { const target = activeTab; if (!target.doc.path || !/\.(py|c|cc|cpp|cxx|rs)$/i.test(target.doc.path)) { alert('Save this document as a .py, .c, .cpp or .rs file before running it.'); return; } if (target.dirty && !await save()) return; if (target.dirty) { alert('The document changed while it was being saved. Save it again before running.'); return; } $('output').hidden = false; $('outputText').textContent = 'Running…'; const result = await window.notemind.runCode(target.doc.path); $('outputText').textContent = `${result.output}\n[Exit: ${result.code ?? 'could not start'}]`; },{asked:true});
 
 $('closeOutput').onclick = () => $('output').hidden = true; $('paneToggle').onclick = () => { $('pane').hidden = !$('pane').hidden; window.dispatchEvent(new CustomEvent('tablet-visibility', { detail: !$('pane').hidden })); };
 
@@ -348,7 +348,7 @@ window.addEventListener('DOMContentLoaded',()=>window.NoteMindNotes.startup(star
 
 
 
-window.addEventListener('notemind-command',e=>{const id=e.detail;if(id==='closeTab')requestCloseTab(activeTab);if(id==='importMarkdown')action(async()=>{const next=await window.notemind.open();if(next){if(next.path&&NoteMindDocument.markdownMode.isMarkdownPath(next.path)){const parsed=NoteMindDocument.metadata.parse(next.text,{assetNames:Object.keys(next.assets||{})});next.text=parsed.text;next.meta={...next.meta,...parsed.meta};}next.path=null;await addTab(next);markDirty();}});if(id==='pythonSetup')action(async()=>{const file=await window.notemind.pythonSelect();if(file)$('status').textContent='Python: '+file;});});
+window.addEventListener('notemind-command',e=>{const id=e.detail;if(id==='closeTab')requestCloseTab(activeTab);if(id==='importMarkdown')action(async()=>{const next=await window.notemind.open();if(next){if(next.path&&NoteMindDocument.markdownMode.isMarkdownPath(next.path)){const parsed=NoteMindDocument.metadata.parse(next.text,{assetNames:Object.keys(next.assets||{})});next.text=parsed.text;next.meta={...next.meta,...parsed.meta};}next.path=null;await addTab(next);markDirty();}});if(id==='pythonSetup')window.NoteMindCodeEnvironments?.open();});
 
 document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229||!(e.ctrlKey||e.metaKey))return;if(e.key==='Tab'){e.preventDefault();activateTab(tabs[(tabs.indexOf(activeTab)+(e.shiftKey?tabs.length-1:1))%tabs.length]);}if(e.shiftKey&&e.key.toLowerCase()==='t'&&closedTabs.length){e.preventDefault();window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:closedTabs.pop()}));}});
 

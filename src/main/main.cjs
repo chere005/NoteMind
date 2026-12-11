@@ -180,7 +180,7 @@ const instance = app.requestSingleInstanceLock();
 const closeOnly=process.argv.includes('--close-window');
 if (!instance||closeOnly) {quitSent=true;app.quit();}
 
-const documentExtension = /\.(nm|wm|nmpr|wmpr|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
+const documentExtension = /\.(nm|wm|nmpr|wmpr|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
 const documentArg = args => args.slice(1).find(arg => !arg.startsWith('-') && documentExtension.test(arg));
 
 const firstDocument=documentArg(process.argv),startupFiles=firstDocument?[path.resolve(firstDocument)]:[];
@@ -319,10 +319,10 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {label:'Import',submenu:[{label:'Markdown as Notepad…',click:command('importMarkdown')},{label:'Word or PDF…',click:command('importDocument')},{label:'Read Text from Image…',click:command('readImage')}]},
       {label:'Export',submenu:[{label:'Export as PDF…',accelerator:'CmdOrCtrl+Shift+E',click:command('exportPDF')},{label:'Word…',click:command('exportWord')},{label:'Drawing…',click:command('exportDrawing')}]},
       {label:'Read Images for Search',click:command('indexImages')},
-      {label:'Python',submenu:[
-        {label:'Run Python',accelerator:'F5',click:command('run')},
-        {label:'Stop Python',click:()=>stopPython()},
-        {label:'Python Interpreter…',click:command('pythonSetup')},
+      {label:'Run',submenu:[
+        {label:'Run File',accelerator:'F5',click:command('run')},
+        {label:'Stop',click:()=>{stopPython();require('./code-runner.cjs').stopCode();}},
+        {label:'Code Environments…',click:command('pythonSetup')},
       ]},
       {type:'separator'},
       {label:'Close Tab',accelerator:'CmdOrCtrl+W',click:command('closeTab')},
@@ -462,7 +462,7 @@ ipcMain.handle('dirty', (event,value,canDelete) => {const window=BrowserWindow.f
 const MISSING_FILE_REVISION='missing-file';
 async function checkExternalFile(file,expected,ignoredRevision,parent){
  if(require('../archive/nm-project.cjs').parseNotePath(file))return {action:'same',revision:expected||null};   // a note inside a project is judged by the project's working copy
- if(typeof file!=='string'||!path.isAbsolute(file)||!/[.](nm|wm|md|markdown|txt|py)$/i.test(file))throw Error('Choose a saved Notepad to check.');
+ if(typeof file!=='string'||!path.isAbsolute(file)||!/[.](nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs)$/i.test(file))throw Error('Choose a saved Notepad to check.');
  await settleDocumentWrites(file);
  const current=await require('./file-revision-cache.cjs').shared.current(file,expected);
  if(!current.changed)return {action:'same',revision:current.revision};
@@ -492,7 +492,7 @@ async function openPath(file, recover = true) {
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
   const ext = path.extname(file).toLowerCase();
   let recoveryToReload=null;
-  if(recover&&['.nm','.wm','.md','.markdown','.txt','.py'].includes(ext)){
+  if(recover&&['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext)){
     const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));
     if(known){
       let kept;try{kept=await notesStore.loadDraft(known.id);}catch{}
@@ -511,7 +511,7 @@ async function openPath(file, recover = true) {
 
   if(ext==='.nmpr'||ext==='.wmpr')return {workspace:await projectService.open(file)};
   if(['.docx','.pdf','.png','.jpg','.jpeg','.webp','.gif','.bmp','.svg','.avif'].includes(ext))return {preview:{path:file,name:path.basename(file)}};
-  if (!['.nm', '.wm', '.md', '.markdown', '.txt', '.py'].includes(ext)) throw Error('Unsupported file type.');
+  if (!['.nm', '.wm', '.md', '.markdown', '.txt', '.py', '.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.hh', '.rs'].includes(ext)) throw Error('Unsupported file type.');
 
   if(['.nm','.wm'].includes(ext)&&await require('../archive/nm-document.cjs').kind(file)==='v2'){
     // Section 7.4: whatever an earlier run left behind for this file is settled first. Section 7.1: only manifest.json and
@@ -562,7 +562,7 @@ async function openPath(file, recover = true) {
 
 ipcMain.handle('open', async event => {
 
-  const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Documents', extensions: ['nm','wm', 'md', 'markdown', 'txt', 'py','docx','pdf','png','jpg','jpeg','webp','gif','bmp','svg','avif'] }] });
+  const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Documents', extensions: ['nm','wm', 'md', 'markdown', 'txt', 'py','c','h','cc','cpp','cxx','hpp','hh','rs','docx','pdf','png','jpg','jpeg','webp','gif','bmp','svg','avif'] }] });
 
   if (result.canceled) return null;
   return notesIPC.scope(event,async()=>{const opened=await openPath(result.filePaths[0]);if(opened&&!opened.workspace)await projectService.recents.remember(result.filePaths[0],'file').catch(()=>{});return opened;});
@@ -584,7 +584,7 @@ ipcMain.handle('list-folder', async (_, folder) => {
   // A folder that is gone or unreadable answers with one marker row instead of an error: the sidebar dims the folder and says so once.
   let entries;try{entries = await fs.readdir(folder, { withFileTypes: true });}catch(error){if(['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code))return [{type:'unavailable',code:error.code,name:path.basename(folder),path:folder}];throw error;}
 
-  return entries.filter(e => !e.name.startsWith('.') && !require('./app-state.cjs').strayTemp(e.name) && !(e.isDirectory() && require('./app-state.cjs').hiddenFolder(folder,e.name)) && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
+  return entries.filter(e => !e.name.startsWith('.') && !require('./app-state.cjs').strayTemp(e.name) && !(e.isDirectory() && require('./app-state.cjs').hiddenFolder(folder,e.name)) && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
 
     .map(e => ({ name: e.name, path: path.join(folder, e.name), type: e.isDirectory() ? 'directory' : 'file' }))
 
@@ -612,7 +612,7 @@ ipcMain.handle('search-folder', async (_, folder, query) => {
 
       if (entry.isDirectory()) { pending.push(file); continue; }
 
-      if (!entry.isFile() || !/\.(nm|wm|md|markdown|txt|py|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name)) continue;
+      if (!entry.isFile() || !/\.(nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name)) continue;
 
       if (++seen > 5000) break;
 
@@ -848,11 +848,11 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  if(automatic&&!file)throw Error('Choose a file before saving.');
  if(!file&&saveAs&&typeof doc.saveInto==='string'&&path.isAbsolute(doc.saveInto)){const stem=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-').trim()||'Untitled';for(let i=1;;i++){file=path.join(doc.saveInto,i===1?stem+'.nm':`${stem} (${i}).nm`);if(!await fs.access(file).then(()=>true,()=>false))break;if(i>9999)throw Error('Could not find an available name.');}}
  delete doc.saveInto;
- if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:await saveAsDefault(doc,suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md','markdown']},{name:'Python',extensions:['py']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
+ if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:await saveAsDefault(doc,suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md','markdown']},{name:'Python',extensions:['py']},{name:'C',extensions:['c','h']},{name:'C++',extensions:['cpp','cc','cxx','hpp','hh']},{name:'Rust',extensions:['rs']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
  file=physicalPath(file);
  const key=keyPath(file);
  const write=async()=>{
-  const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.markdown','.txt','.py'].includes(ext))throw Error('Choose a .nm, .md, .txt, or .py file.');const isMd=ext==='.md'||ext==='.markdown',wasNote=!!doc.path&&!/\.(md|markdown)$/i.test(doc.path)||!doc.path;
+  const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext))throw Error('Choose a .nm, .md, .txt or code (.py, .c, .cpp, .rs) file.');const isMd=ext==='.md'||ext==='.markdown',wasNote=!!doc.path&&!/\.(md|markdown)$/i.test(doc.path)||!doc.path;
   if(!saveAs&&(doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
   if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected,held=null;
@@ -910,13 +910,14 @@ ipcMain.handle('compact-file',async()=>{
 const imagePickerIPC=require('./image-picker-ipc.cjs').installImagePicker(ipcMain,{scope:(event,run)=>notesIPC.scope(event,run),services:{storage:require('../archive/archive-codec.cjs'),documentIO,dialog,getWin:()=>win,tempRoot:app.getPath('temp')}});
 
 
-ipcMain.handle('run-python', async (_, file) => {
-
-  let executable; try{executable=JSON.parse(await fs.readFile(path.join(app.getPath('userData'),'python.json'),'utf8')).executable;}catch{} return runPython(file,process.platform,executable,text=>{if(win&&!win.isDestroyed())win.webContents.send('python:output',text)});
-
-});
-
-
-ipcMain.handle('python-stop',()=>stopPython());
+const codeRunner=require('./code-runner.cjs');
+const runSaved=file=>codeRunner.runCode(file,{userData:app.getPath('userData'),onOutput:text=>{if(win&&!win.isDestroyed())win.webContents.send('python:output',text)}});
+ipcMain.handle('run-python',(_,file)=>runSaved(file));
+ipcMain.handle('run-code',(_,file)=>runSaved(file));
+ipcMain.handle('python-stop',()=>{stopPython();codeRunner.stopCode();});
+ipcMain.handle('code-environments',()=>codeRunner.detect(app.getPath('userData')));
+ipcMain.handle('code-environment-choose',async(_,id)=>{const lang=codeRunner.LANGUAGES.find(l=>l.id===id);if(!lang)throw Error('Unknown language.');const r=await dialog.showOpenDialog(win,{title:'Choose the '+lang.label+(id==='python'?' interpreter':' compiler'),properties:['openFile','treatPackageAsDirectory'],defaultPath:process.platform==='win32'?undefined:'/usr/bin'});if(r.canceled||!r.filePaths[0])return null;await codeRunner.writeEnvironment(app.getPath('userData'),id,r.filePaths[0]);return r.filePaths[0];});
+ipcMain.handle('code-environment-reset',(_,id)=>codeRunner.writeEnvironment(app.getPath('userData'),id,null).then(()=>true));
+ipcMain.handle('code-environment-install',async(_,id)=>{const lang=codeRunner.LANGUAGES.find(l=>l.id===id);if(!lang)throw Error('Unknown language.');if(lang.install.xcode){require('node:child_process').spawn('xcode-select',['--install'],{stdio:'ignore',detached:true}).unref();return 'xcode';}await shell.openExternal(lang.install.url);return 'url';});
 
 ipcMain.handle('close-sheet-choice',async(event,name,fromPad=false)=>{const pad=padController?.contents(),parent=(fromPad&&pad&&!pad.isDestroyed()?BrowserWindow.fromWebContents(pad):null)||BrowserWindow.fromWebContents(event.sender)||win;const r=await dialog.showMessageBox(parent,{type:'question',message:'Save changes to '+name+'?',buttons:['Save','Don’t Save','Cancel'],defaultId:0,cancelId:2});return ['save','discard','cancel'][r.response]});

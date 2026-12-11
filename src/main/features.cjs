@@ -52,7 +52,7 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  ipcMain.handle('workspace-reload',(_,workspace)=>outputWrite(()=>projectService.reload(workspace)));
  ipcMain.handle('workspace-recent',async()=>{const all=await recents.read();return Promise.all(all.projects.map(async x=>({path:x.path,name:path.basename(x.path,path.extname(x.path)),exists:await fs.access(x.path).then(()=>true,()=>false)})));});
  ipcMain.handle('workspace-open',()=>outputWrite(async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile'],filters:[{name:'Project',extensions:['nmpr','wmpr','wm']}]});return result.canceled?null:projectService.open(result.filePaths[0]);}));
- ipcMain.handle('choose-files',async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile','multiSelections'],filters:[{name:'Notepads and text files',extensions:['nm','wm','md','txt','py']}]});return result.canceled?[]:result.filePaths;});
+ ipcMain.handle('choose-files',async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile','multiSelections'],filters:[{name:'Notepads and text files',extensions:['nm','wm','md','txt','py','c','h','cc','cpp','cxx','hpp','hh','rs']}]});return result.canceled?[]:result.filePaths;});
  ipcMain.handle('workspace-seed', () => outputWrite(async()=>{
   const profile=app.getPath('userData');let seed;
   try{seed=JSON.parse(await fs.readFile(path.join(profile,'workspace.json'),'utf8'));}catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error;}
