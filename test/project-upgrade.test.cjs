@@ -94,3 +94,13 @@ test('registry-only projects migrate to .nmpr, and an older .wmpr conversion is 
  const again=await s.open(path.join(dir,'Old.wm'));
  assert.equal(again.file,path.join(dir,'Old.nmpr'));assert.equal(again.id,'legacy');await assert.rejects(()=>fs.access(path.join(dir,'Old 2.nmpr')));
 });
+
+test('listing the projects upgrades every registered .wmpr, without opening its window',async t=>{
+ const {dir,service:s}=await fixture(t,true),old=path.join(dir,'Listed.wmpr'),next=path.join(dir,'Listed.nmpr'),notes=path.join(dir,'Notes');
+ await fs.writeFile(old,text(notes));
+ await s.registry.put({id:'listed',name:'Listed',folders:[notes],files:[],excluded:[],file:old});
+ const listed=await s.registry.migrate();
+ assert.equal(listed.find(x=>x.id==='listed').file,next);
+ await assert.rejects(()=>fs.access(old));await fs.access(next);
+ assert.equal((await s.registry.list()).find(x=>x.id==='listed').file,next);
+});

@@ -255,6 +255,19 @@
     roots=project.folders=(project.folders||[]).filter(item=>!stray(item));project.files=(project.files||[]).filter(item=>!stray(item));
     expanded.clear();roots.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();
   }
+  // Before 1.53, New Section in a container project made a folder beside the .nmpr and linked it, which the project never shows.
+  // Bring each such folder in as a group of the project (its content is copied in, then the folder goes to the Trash), and unlink it.
+  async function adoptContainerFolders(){
+    const project=currentProject(),folders=[...new Set([...(project?.strandedFolders||[]),...(project?.folders||[])])];
+    if(project)delete project.strandedFolders;
+    if(!project?.container||project.readOnly||!project.file||!folders.length)return;
+    for(const folder of folders){
+      // Imported (old-format notes become notes): the copy beside the .nmpr goes to the Trash.
+      try{await window.notemind.project.importPaths(project.file,[folder],[]);await window.notemind.trashEntry(folder).catch(()=>{});}
+      catch{try{await window.notemind.project.newGroup(project.file,basename(folder),[]);}catch(error){byId('status').textContent=error.message;continue;}}
+    }
+    roots=project.folders=[];expanded.clear();contents.clear();saveWorkspaces();render();
+  }
 
   function addWorkspaceFile(file,{recordHistory=true}={}){
     if(!file||roots.some(folder=>descendant(file,folder)))return;
@@ -277,7 +290,10 @@
   const sectionFolder=()=>activePath&&roots.some(folder=>descendant(activePath,folder))&&!(currentProject().excluded||[]).some(folder=>descendant(activePath,folder))?parentOf(activePath):roots[0];
   function newNotepad(){const folder=sectionFolder();if(folder)window.dispatchEvent(new CustomEvent('notemind-new-in-folder',{detail:{folder}}));else byId('new').click();}
   async function newSection(folder=sectionFolder()){
-    if(!folder&&currentProject().readOnly)return;
+    // A container project (.nmpr) lists only its own items: its section is a group inside the project, never a folder beside it.
+    const current=currentProject();
+    if(current.container){if(current.readOnly)return;const name=(await askText('New section name')||'').trim();if(!name)return;await window.notemind.project.newGroup(current.file,name,[]);if(search)searchClear.click();render();return;}
+    if(!folder&&current.readOnly)return;
     const name=await askText('New section name');
     if(!name)return;
     if(folder){
@@ -688,7 +704,7 @@
   function keepLayout(){try{localStorage.setItem('notemind.layout',JSON.stringify({sidebar:sidebar.getBoundingClientRect().width||parseFloat(getComputedStyle(sidebar).width)||240,pane:pane.getBoundingClientRect().width||460}));}catch{}}
   window.addEventListener('pointerup',keepLayout);byId('sidebarResize').addEventListener('keyup',keepLayout);
 
-  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;repairContainerLists();if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent=window.NoteMindErrors.prefixed('Could not load workspaces',error);}})();
+  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;repairContainerLists();adoptContainerFolders().catch(error=>byId('status').textContent=error.message);if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent=window.NoteMindErrors.prefixed('Could not load workspaces',error);}})();
 
   window.notemind.onFoldersChanged(()=>{if(search)byId('sidebarSearch').dispatchEvent(new Event('input'));else void refresh();});
   showWorkspace(); render(); void refresh();

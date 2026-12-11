@@ -109,8 +109,10 @@ function store(root,defaultFile,migrationDir){
   if(!migrationDir)return list();
   await fs.mkdir(root,{recursive:true});const guard=await lock();
   try{
-   const items=await list();let changed=false;
+   let items=await list(),changed=false;
    await adopt(items,null);
+   // Every registered `.wmpr` becomes its `.nmpr` now, not only when its window next opens.
+   for(const project of [...items])if(project.file&&/\.wmpr$/i.test(project.file)){const result=await adopt(items,project.file);if(result.moved){items=result.items;changed=true;}}
    for(const project of items){
     if(project.id==='default'||project.file)continue;
     await fs.mkdir(migrationDir,{recursive:true});

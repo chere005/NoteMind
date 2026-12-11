@@ -36,7 +36,14 @@ module.exports=function projects(home,root,migrationDir){
   const id=workspace?.id||'default',known=(await registry.list()).find(item=>item.id===id);
   if(id==='default'){
    try{return await registry.open(defaultFile,{id});}catch(error){if(error.code!=='ENOENT')throw error;}
-  }else if(known?.file||workspace?.file){const from=known?.file||workspace.file;return upgraded(from,await registry.open(from,known||workspace));}
+  }else if(known?.file||workspace?.file){
+   const from=known?.file||workspace.file,state=await upgraded(from,await registry.open(from,known||workspace));
+   // Before 1.53, New Section in a container project linked a folder beside the .nmpr, which a container never shows. Hand those
+   // folders to the window once (it brings them in as groups); reading the container already dropped them from the project.
+   const stranded=state?.container&&!state.readOnly?(known?.folders||[]).filter(folder=>typeof folder==='string'&&path.isAbsolute(folder)&&!/\.nmpr([\\/]|$)/i.test(folder)):[];
+   if(stranded.length)state.strandedFolders=stranded;
+   return state;
+  }
   return known||workspace||null;
  }
  async function reload(workspace){

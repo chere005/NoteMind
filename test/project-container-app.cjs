@@ -77,6 +77,13 @@ async function entriesOf() {
         await until('the imported note in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.textContent.includes('Incoming note'))));
         const entries = await entriesOf();
         check([...entries].some(([name, body]) => name.endsWith('/document.md') && body && body.includes('Imported body.')), 'the imported .nm is a note of the project');
+        const before = new Set(fs.readdirSync(root));
+        await js(() => { window.notemindPrompt = async () => 'Topics'; window.dispatchEvent(new CustomEvent('notemind-command', {detail: 'newSection'})); });
+        await until('the new section in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.textContent.includes('Topics'))));
+        check(true, 'New Section shows the section in the project sidebar');
+        check(!fs.readdirSync(root).some(name => !before.has(name) && name === 'Topics'), 'New Section makes no folder beside the .nmpr');
+        const tree = await js(file => window.notemind.project.tree(file), projectFile);
+        check((tree.rows || []).some(row => row.type === 'group' && row.name === 'Topics'), 'the section is a group inside the project');
         check(report.unexpectedDialogs.length === 0, 'no unrelated dialogs: ' + report.unexpectedDialogs.join('; '));
         report.ok = true;
       } catch (error) {
