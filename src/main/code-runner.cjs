@@ -143,4 +143,4 @@ async function runSnippet(language, text, { userData, onOutput = () => {}, cwd =
   } finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {}); }
 }
 
-module.exports = { runSnippet, SNIPPET_EXT,  LANGUAGES, CODE_EXTENSIONS, languageOf, runCode, stopCode, detect, readEnvironments, writeEnvironment, toolEnv };
+module.exports = { macSdk, runSnippet, SNIPPET_EXT, LANGUAGES, CODE_EXTENSIONS, languageOf, runCode, stopCode, detect, readEnvironments, writeEnvironment, toolEnv };

@@ -140,5 +140,5 @@
    if(!e.shiftKey&&point.anchor===point.focus&&PAIRS[text[at-1]]===text[at]&&'([{'.includes(text[at-1])){replaceRange(code,at,at,'\n'+indent+'    '+'\n'+indent,at+1+indent.length+4);return;}
    insert(code,'\n'+indent);}
  });
- window.NoteMindCode={decorate,paint,choose,multi:()=>multi&&{ranges:multi.ranges.map(r=>[...r])},runActive:()=>{const code=activeCode();return code&&rich.contains(code)&&runnable(code)?(runBlock(code),true):false;}};decorate();
+ window.NoteMindCode={decorate,paint,choose,active:()=>{const code=activeCode();if(!code||!rich.contains(code))return null;const point=selection(code);if(!point||point.anchor!==point.focus)return null;return {code,lang:syntax.resolve(language(code)),text:code.textContent,offset:point.anchor};},replace:(code,start,end,text)=>replaceRange(code,start,end,text,start+text.length),multi:()=>multi&&{ranges:multi.ranges.map(r=>[...r])},runActive:()=>{const code=activeCode();return code&&rich.contains(code)&&runnable(code)?(runBlock(code),true):false;}};decorate();
 })();

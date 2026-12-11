@@ -910,7 +910,11 @@ ipcMain.handle('compact-file',async()=>{
 const imagePickerIPC=require('./image-picker-ipc.cjs').installImagePicker(ipcMain,{scope:(event,run)=>notesIPC.scope(event,run),services:{storage:require('../archive/archive-codec.cjs'),documentIO,dialog,getWin:()=>win,tempRoot:app.getPath('temp')}});
 
 
-const codeRunner=require('./code-runner.cjs');
+const codeRunner=require('./code-runner.cjs'),codeComplete=require('./code-complete.cjs');
+ipcMain.handle('code-complete',(_event,language,text,offset)=>codeComplete.complete(language,text,offset,{userData:app.getPath('userData')}));
+app.on('will-quit',()=>codeComplete.stopAll());
+ipcMain.handle('code-completion-engines',()=>codeComplete.engines({userData:app.getPath('userData')}));
+ipcMain.handle('code-completion-install',(_event,name)=>codeComplete.installEngine(name));
 const runSaved=file=>codeRunner.runCode(file,{userData:app.getPath('userData'),onOutput:text=>{if(win&&!win.isDestroyed())win.webContents.send('python:output',text)}});
 ipcMain.handle('run-python',(_,file)=>runSaved(file));
 ipcMain.handle('run-code',(_,file)=>runSaved(file));
