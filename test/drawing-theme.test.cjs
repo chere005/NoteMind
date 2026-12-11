@@ -5,17 +5,12 @@ const stroke=(colorHex,y)=>({colorHex,width:3,points:[{x:.1,y},{x:.6,y}]}),png='
 const highlight='#fbe49e',colours=['#000000','#2D7DD2','#F2542D','#F5B700',highlight,'#ffd0e0'];
 const sheet=(colour,strokes=colours.map((c,i)=>stroke(c,.1+i*.1)))=>snapshotDrawing({name:'T',aspect:2,strokes,paper:{kind:'lines',spacing:'medium',colour}});
 
-test('a light-paper preview keeps its light literals and carries its dark look in a style',()=>{
- const svg=svgDrawing(sheet('white'));
- assert.match(svg,/fill="#ffffff" class="pp"/);for(const c of colours)assert.ok(svg.includes(`stroke="${c}"`),c+' stays literal');
- const style=/<style id="nm-dark">@media \(prefers-color-scheme: dark\)\{([^<]*)\}<\/style>/.exec(svg);assert.ok(style,'a dark style');
- assert.match(style[1],/\.pp\{fill:#1e2025\}\.pm\{fill:#3b4049\}\.ps\{fill:#5f6676\}/);
- assert.match(style[1],/\.c0\{stroke:#f2f2f7\}/,'black becomes the light ink');assert.match(style[1],/\.c1\{stroke:#6da9f0\}/,'blue lifts to its dark variant');
- assert.match(style[1],/stroke:#ff8a6e/);assert.match(style[1],/stroke:#f5c542/);
- assert.match(svg,/stroke="#fbe49e" class="c4"/,'the highlighter tint is switched too');
- assert.match(style[1],/\.c4\{stroke:#705a17\}/,'a real highlighter is re-mixed with the dark paper');
- assert.doesNotMatch(svg,/stroke="#ffd0e0" class=/,'a pale pink pen is adapted, readable as it is: no switch');
- assert.ok(svg.indexOf('<style')<svg.indexOf('<rect'));
+test('a light-paper preview stays light in a dark scheme: no switch for its paper or ink',()=>{
+ for(const colour of ['white','cream']){
+  const svg=svgDrawing(sheet(colour));
+  assert.match(svg,/class="pp"/);for(const c of colours)assert.ok(svg.includes(`stroke="${c}"`),c+' stays literal on '+colour);
+  assert.match(svg,/<style id="nm-dark"><\/style>/,'no dark switch on '+colour);
+ }
 });
 test('dark paper previews need no switch and an ink-only preview switches its strokes only',()=>{
  const dark=svgDrawing(sheet('dark'));assert.match(dark,/<style id="nm-dark"><\/style>/);assert.match(dark,/fill="#1e2025"/);assert.match(dark,/stroke="#f2f2f7"/);
@@ -35,15 +30,15 @@ test('a dense preview holds a light and a dark picture shown per scheme',()=>{
 });
 test('inkOn and the raster follow the theme while the stored colours never change',async()=>{
  const {inkOn,shownPaper}=paperModule,white={colour:'white'},cream={colour:'cream'},dark={colour:'dark'};
- assert.equal(inkOn(white,'#2D7DD2',false),'#2D7DD2');assert.equal(inkOn(white,'#2D7DD2',true),'#6da9f0');
- assert.equal(inkOn(cream,'#1C1C1E',true),'#f2f2f7');
+ assert.equal(inkOn(white,'#2D7DD2',false),'#2D7DD2');assert.equal(inkOn(white,'#2D7DD2',true),'#2D7DD2');
+ assert.equal(inkOn(cream,'#1C1C1E',true),'#1C1C1E');assert.equal(inkOn(white,'#6da9f0',true),'#2d7dd2','a dark variant left from a dark sheet takes its light one');
  // the old dark-paper results are kept
  for(const dark_ of [false,true]){assert.equal(inkOn(dark,'#2D7DD2',dark_),'#6da9f0');assert.equal(inkOn(dark,'#1c1c1e',dark_),'#f2f2f7');assert.equal(inkOn(dark,'#000000',dark_),'#f2f2f7');}
- assert.equal(shownPaper('white',true),'dark');assert.equal(shownPaper('dark',false),'dark');
+ assert.equal(shownPaper('white',true),'white');assert.equal(shownPaper('cream',true),'cream');assert.equal(shownPaper('dark',false),'dark');
  const s=sheet('white'),before=JSON.stringify(s.strokes),fills=[],tints=[];
  const ctx={save(){},scale(){},translate(){},restore(){}},canvas={getContext:()=>ctx};
  for(const dark_ of [false,true]){fills.length=0;tints.length=0;
   await rasterDrawing(s,true,{canvas:()=>canvas,dark:dark_,paintPaper:(_c,_p,_s,_a,_z,_r,d)=>fills.push(d),inkOn:(p,c,d)=>{tints.push(d);return paperModule.inkOn(p,c,d)},paintStrokes:(_c,_s,_t,_u,_k,_f,tint)=>tints.push(tint('#000000'))});
-  assert.deepEqual(fills,[dark_]);assert.equal(tints.at(-1),dark_?'#f2f2f7':'#000000');}
+  assert.deepEqual(fills,[dark_]);assert.equal(tints.at(-1),'#000000');}
  assert.equal(JSON.stringify(s.strokes),before);
 });

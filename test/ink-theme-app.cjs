@@ -123,19 +123,13 @@ app.on('browser-window-created', (_, window) => {
       check(near(darkOldPaper, parse('#1e2025'), 3) && near(darkOldInk, parse('#f2f2f7'), 6), 'light: an old dark-paper preview is as written ' + hex(darkOldPaper) + ' ' + hex(darkOldInk));
       check(near(lightInk, parse('#f2f2f7'), 6), 'light: an old ink-only preview with light strokes is as written ' + hex(lightInk));
 
-      // ---- dark: the paper follows the theme, ink is adapted
+      // ---- dark: white paper stays white (chosen paper is shown as chosen), its ink as drawn
       await theme('dark');
       await pause(800);
       const darkPaper = parse('#1e2025');
       [paperPx, ...inkPx] = await sample(img, 0, [paperSpot, ...strokeSpots], 'dark-1-paper-drawing');
-      check(near(paperPx, darkPaper, 3), 'dark: white paper shows as the dark paper ' + hex(paperPx));
-      inks.forEach((ink, i) => {
-        const expected = palette.displayInk(ink, '#ffffff', '#1e2025');
-        check(near(inkPx[i], parse(expected), 6), 'dark: stroke ' + ink + ' shows as ' + expected + ' (got ' + hex(inkPx[i]) + ')');
-        if (i === 5) check(!near(inkPx[i], parse(palette.mixToward('#ffd0e0', '#1e2025')), 8) && palette.contrast(hex(inkPx[i]), hex(paperPx)) >= 3 && near(inkPx[i], parse(palette.adapt(ink, '#1e2025')), 6), 'dark: the pale pink pen is adapted, not re-mixed dim ' + hex(inkPx[i]));
-        else if (i < 4) check(palette.contrast(hex(inkPx[i]), hex(paperPx)) >= 3, 'dark: stroke ' + ink + ' has contrast >= 3 (' + palette.contrast(hex(inkPx[i]), hex(paperPx)).toFixed(2) + ')');
-        else check(palette.contrast(hex(inkPx[i]), hex(paperPx)) > 1.15 && !near(inkPx[i], [255, 255, 255], 40), 'dark: the highlighter band is visible and not pale ' + hex(inkPx[i]));
-      });
+      check(near(paperPx, [255, 255, 255], 3), 'dark: white paper stays white ' + hex(paperPx));
+      inks.forEach((ink, i) => check(near(inkPx[i], parse(ink), 6), 'dark: stroke ' + ink + ' on white paper is as drawn (got ' + hex(inkPx[i]) + ')'));
       [onlyPaper, onlyInk] = await sample(img, 1, [paperSpot, strokeSpot], 'dark-2-ink-only');
       check(palette.luminance(hex(onlyPaper)) < .06, 'dark: the ink-only drawing sits on the dark page ' + hex(onlyPaper));
       check(palette.contrast(hex(onlyInk), hex(onlyPaper)) >= 3 && near(onlyInk, parse('#f2f2f7'), 6), 'dark: the ink-only black reads on the page ' + hex(onlyInk));
@@ -166,9 +160,8 @@ app.on('browser-window-created', (_, window) => {
         return { bg, has, corner };
       };
       let liveDark = await live('dark-4-live-pane');
-      check(liveDark.bg === 'rgb(30, 32, 37)' && near(liveDark.corner, darkPaper, 3), 'dark: the open sheet is on dark paper ' + hex(liveDark.corner));
-      check(liveDark.has('#f2f2f7') && liveDark.has('#6da9f0') && liveDark.has('#ff8a6e') && liveDark.has('#f5c542'), 'dark: the open sheet shows the adapted inks');
-      check(!liveDark.has('#000000') && !liveDark.has('#2d7dd2'), 'dark: no original dark ink left on the dark sheet');
+      check(liveDark.bg === 'rgb(255, 255, 255)' && near(liveDark.corner, [255, 255, 255], 2), 'dark: the open white sheet stays white ' + hex(liveDark.corner));
+      check(liveDark.has('#000000') && liveDark.has('#2d7dd2') && liveDark.has('#f5b700'), 'dark: the open white sheet shows the inks as drawn');
       await theme('light');
       await pause(900);
       const liveLight = await live('light-4-live-pane');
@@ -176,7 +169,7 @@ app.on('browser-window-created', (_, window) => {
       await theme('dark');
       await pause(900);
       liveDark = await live('dark-5-live-pane-switched-back');
-      check(near(liveDark.corner, darkPaper, 3) && liveDark.has('#f2f2f7'), 'switching back to dark repaints the open sheet ' + hex(liveDark.corner));
+      check(near(liveDark.corner, [255, 255, 255], 2) && liveDark.has('#000000'), 'switching back to dark keeps the white sheet and its ink ' + hex(liveDark.corner));
 
       // ---- stored data never changes
       check(sha(noteFile) === originalSha, 'the .nm file is byte for byte unchanged');

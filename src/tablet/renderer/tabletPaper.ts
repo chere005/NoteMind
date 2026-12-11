@@ -186,20 +186,23 @@ export const contrastRatio = (a: string, b: string): number => contrast(a, b)
 
 /**
  * The colour a stroke is SHOWN in. The stroke keeps its own colour and the sheet its authored paper; this is only the look,
- * and the Page picture's. `paper` is the AUTHORED paper; `dark` says the theme is dark, which shows white and cream paper as the
- * dark paper (dark paper stays dark). Ink is then adapted to the shown paper by the shared palette rule (src/shared/palette.cjs):
- * the app's own inks take their dark variants, a colour that would not read is lightened, a highlighter's pre-mixed tint is
- * re-mixed with the shown paper. On paper that is shown light the colour is returned as it is.
+ * and the Page picture's. `paper` is the paper the person chose, shown as chosen in either theme. On dark paper ink is adapted by
+ * the shared palette rule (src/shared/palette.cjs): the app's own inks take their dark variants, a colour that would not read is
+ * lightened, a highlighter's tint is re-mixed. On light paper ink is shown as drawn, except a dark variant (its light one) and ink
+ * that all but vanishes into the paper (darkened), left from when the sheet was dark.
  */
 export function inkOn(paper: Pick<Paper, "colour">, colourHex: string, dark: boolean = darkMode): string {
   const shown = shownPaper(paper.colour, dark)
-  if (shown === paper.colour && shown !== "dark") return colourHex
   return displayInk(colourHex, colourOfPaper(paper.colour).paper, colourOfPaper(shown).paper)
 }
 
+/** Ink with no paper of its own (an ink-only insert) sits on the note: drawn for a light note, adapted to a dark one. */
+export const inkOnNote = (colourHex: string, dark: boolean = darkMode): string =>
+  dark ? displayInk(colourHex, colourOfPaper("white").paper, colourOfPaper("dark").paper) : colourHex
+
 // MARK: - The theme
 
-/** The paper that is shown for the authored one: white and cream follow a dark theme, dark stays dark. */
+/** The paper that is shown for the authored one: always the one chosen (displayPaper, src/shared/palette.cjs). */
 export const shownPaper = (colour: PaperColour, dark: boolean): PaperColour => displayPaperName(colour, dark) as PaperColour
 
 const SCHEME = "(prefers-color-scheme: dark)"

@@ -1,6 +1,6 @@
 import type { InkStroke } from './tabletPage'
 import { pressureScale } from '@notemind/core'
-import { colourOfPaper, inkOn, paintPaper, parsePaper, shownPaper, type Paper } from './tabletPaper'
+import { colourOfPaper, inkOn, inkOnNote, paintPaper, parsePaper, shownPaper, type Paper } from './tabletPaper'
 import {knownImmutableInk} from '../../ink/drawing-history.js'
 import {inkBox} from '../../ink/stroke-bounds.js'
 import {DRAWING_WIDTH} from '../../ink/precision-view.cjs'
@@ -60,9 +60,9 @@ export function svgDrawing(snapshot: ReturnType<typeof snapshotDrawing>, withPap
   const w=1000,h=1000/aspect,paper=parsePaper(snapshot.paper),darkRules:string[]=[],classOf=new Map<string,string>()
   // The file always holds the LIGHT look as literal colours (other viewers, print, Word); a style switches it for a dark scheme.
   // A page with a backdrop picture keeps its look: ink on a photo is not adapted.
-  const adapting=!backdrop,authored=withPaper?paper:{colour:'white' as const}
+  const adapting=!backdrop
   const paths=strokes.map(stroke=>{
-    const runs=new Map<number,string[]>(),colour=withPaper?inkOn(paper,stroke.colorHex,false):stroke.colorHex,shown=inkOn(authored,stroke.colorHex,true)
+    const runs=new Map<number,string[]>(),colour=withPaper?inkOn(paper,stroke.colorHex,false):stroke.colorHex,shown=withPaper?inkOn(paper,stroke.colorHex,true):inkOnNote(stroke.colorHex,true)
     let cls=''
     if(adapting&&shown.toLowerCase()!==colour.toLowerCase()){let name=classOf.get(colour+'>'+shown);if(!name){name='c'+classOf.size;classOf.set(colour+'>'+shown,name);darkRules.push(`.${name}{stroke:${shown}}`)}cls=` class="${name}"`}
     if(!stroke.points.length)return ''
@@ -116,6 +116,6 @@ export async function rasterDrawing(snapshot: ReturnType<typeof snapshotDrawing>
   if (withPaper) deps.paintPaper(ctx, paper, sheet, area, size, 1, dark)
   if (backdrop) { const image = await deps.backdropReady(backdrop);if (!image) throw Error('Could not load the drawing background.');deps.paintBackdrop(ctx, image, sheet, area, size) }
   ctx.save();ctx.scale(canvas.width / area.width, canvas.height / area.height);ctx.translate(-area.x, -area.y)
-  await deps.paintStrokes(ctx, strokes, (point: any) => ({ x: point.x * w, y: point.y * h }), 1, undefined, 0, withPaper ? (colour: string) => deps.inkOn(paper, colour, dark) : dark ? (colour: string) => deps.inkOn({ colour: 'white' }, colour, true) : undefined)
+  await deps.paintStrokes(ctx, strokes, (point: any) => ({ x: point.x * w, y: point.y * h }), 1, undefined, 0, withPaper ? (colour: string) => deps.inkOn(paper, colour, dark) : dark ? (colour: string) => inkOnNote(colour, true) : undefined)
   ctx.restore();return canvas
 }

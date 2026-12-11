@@ -3,6 +3,8 @@
 // Plus the NoteMind drawing glue: which paper is displayed, and how a stored stroke colour is shown on it.
 const DEFAULT_PALETTE = require('./palette-data.cjs');
 const DARK_LUMINANCE = 0.18, MIN_CONTRAST = 3, STEP = 0.02, TARGET_CONTRAST = 4.5;
+/** Below this, ink on light paper is all but invisible (white ink left from a dark sheet); the palette's own amber on cream is 1.58. */
+const LOST_CONTRAST = 1.3, LOST_CHROMA = 0.04; // only near-white greys: a highlighter's pale tint has colour and stays
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const lower = hex => String(hex).toLowerCase();
 function parseHex(hex) {
@@ -75,8 +77,8 @@ function remix(stored, authoredPaper, displayedPaper, share) {
 /** NoteMind's HIGHLIGHT_SHARE is the INK's share (tintToward); the reference remix takes the paper's share, 1 - this. */
 const HIGHLIGHT_INK_SHARE = 0.38;
 const PAPER_COLOURS = { white: '#ffffff', cream: '#f7f0dc', dark: '#1e2025' };
-/** The paper colour name that is shown: white and cream follow a dark theme; dark stays dark. */
-const displayPaper = (name, dark) => dark && (name === 'white' || name === 'cream') ? 'dark' : name;
+/** The paper colour name that is shown: every paper is shown as chosen, in either theme (white and cream stay light in a dark theme). */
+const displayPaper = (name, dark) => name;
 /** The mix NoteMind's highlighter stores (tintToward): the pen colour at HIGHLIGHT_INK_SHARE over the paper, per channel. */
 const mixToward = (ink, paper, share = HIGHLIGHT_INK_SHARE) => { const i = parseHex(ink), p = parseHex(paper); return toHex(i.map((v, n) => Math.round(v * share + p[n] * (1 - share)))); };
 /**
@@ -95,7 +97,17 @@ function isHighlightTint(stored, paperHex) {
  */
 function displayInk(stored, authoredPaper, displayedPaper) {
   const hex = lower(stored);
-  if (!isDarkBg(displayedPaper)) return String(stored);
+  if (!isDarkBg(displayedPaper)) {
+    // Light paper: ink drawn on light paper is shown as drawn; ink drawn on dark paper is translated back (its light variant, or darkened until it reads).
+    if (!isDarkBg(authoredPaper)) {
+      // Kept from a dark sheet before it was made light: a palette ink's dark variant takes its light one, and near-white grey ink that all but vanishes into the paper is darkened.
+      const entry = [...Object.values(DEFAULT_PALETTE.ink), ...Object.values(DEFAULT_PALETTE.colors ?? {})].find(e => lower(e.dark) === hex && lower(e.light) !== hex);
+      if (entry) return lower(entry.light);
+      return /^#[0-9a-f]{6}$/.test(hex) && contrast(hex, displayedPaper) < LOST_CONTRAST && toOklch(hex)[1] < LOST_CHROMA && !isHighlightTint(hex, authoredPaper) ? adapt(hex, displayedPaper) : String(stored);
+    }
+    if (isHighlightTint(hex, authoredPaper)) return remix(hex, authoredPaper, displayedPaper, 1 - HIGHLIGHT_INK_SHARE);
+    return adapt(hex, displayedPaper);
+  }
   if (hex === '#000000') return lower(DEFAULT_PALETTE.ink.black.dark); // pure black pen: the black preset's light variant, as before
   if (isHighlightTint(hex, authoredPaper)) return lower(authoredPaper) === lower(displayedPaper) ? String(stored) : remix(hex, authoredPaper, displayedPaper, 1 - HIGHLIGHT_INK_SHARE);
   return adapt(hex, displayedPaper);

@@ -23,8 +23,8 @@ test('remix round trip and the NoteMind highlight share',()=>{
  const channel=(h,i)=>parseInt(h.slice(1+2*i,3+2*i),16);for(let i=0;i<3;i++)assert.ok(Math.abs(channel(back,i)-channel(stored,i))<=2);
  assert.equal(palette.remix(stored,'#ffffff','#1e2025',1),stored);
 });
-test('displayPaper: white and cream follow the theme, dark stays',()=>{
- for(const [name,dark,shown] of [['white',false,'white'],['cream',false,'cream'],['dark',false,'dark'],['white',true,'dark'],['cream',true,'dark'],['dark',true,'dark']])assert.equal(palette.displayPaper(name,dark),shown);
+test('displayPaper: every paper is shown as chosen in either theme',()=>{
+ for(const [name,dark,shown] of [['white',false,'white'],['cream',false,'cream'],['dark',false,'dark'],['white',true,'white'],['cream',true,'cream'],['dark',true,'dark']])assert.equal(palette.displayPaper(name,dark),shown);
 });
 test('displayInk: light stays, the app inks lift, a highlight is re-mixed, never flipped',()=>{
  assert.equal(palette.displayInk('#F5B700','#ffffff','#ffffff'),'#F5B700');
@@ -39,4 +39,13 @@ test('displayInk: light stays, the app inks lift, a highlight is re-mixed, never
  for(const pale of ['#ffd0e0','#ffe9a0','#fbe9a4','#ffffff']){assert.equal(palette.displayInk(pale,'#ffffff','#1e2025'),palette.adapt(pale,'#1e2025'));assert.ok(palette.contrast(palette.displayInk(pale,'#ffffff','#1e2025'),'#1e2025')>=3,pale);}
  assert.ok(palette.isHighlightTint(tint,'#ffffff')&&!palette.isHighlightTint('#ffd0e0','#ffffff'));
  assert.ok(palette.isHighlightTint(palette.mixToward('#2FBF71','#f7f0dc'),'#f7f0dc'),'on cream paper too');
+});
+
+test('ink left from a dark sheet is translated on light paper; ordinary ink is not',()=>{
+ const ink=palette.DEFAULT_PALETTE.ink;
+ assert.equal(palette.displayInk(ink.blue.dark,'#ffffff','#ffffff'),ink.blue.light.toLowerCase(),'a dark variant takes its light one');
+ const white=palette.displayInk('#ffffff','#f7f0dc','#f7f0dc');
+ assert.ok(palette.contrast(white,'#f7f0dc')>=3,'white ink on cream is darkened until it reads: '+white);
+ for(const e of Object.values(ink))assert.equal(palette.displayInk(e.light,'#f7f0dc','#f7f0dc'),e.light,'the palette ink '+e.light+' stays on cream');
+ assert.equal(palette.displayInk('#ffd0e0','#ffffff','#ffffff'),'#ffd0e0','a pale chosen colour that still shows is kept');
 });
