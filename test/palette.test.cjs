@@ -52,7 +52,7 @@ test('the nine colour names are the ones the text colour grammar accepts',()=>{
  assert.equal(Object.keys(json.colors).length,9);
 });
 
-test('a colour over a highlight stays readable at 3:1 in both modes (4.5:1 is not reached by every dark colour; reported to the palette owner)',()=>{
- for(const mode of ['light','dark'])for(const [name,value] of Object.entries(json.colors))
-  assert.ok(contrast(value[mode],json.roles['highlight-background'][mode])>=3,name+' on highlight-background in '+mode);
+test('every colour reads at 4.5:1 or better over the highlight and over the selection, in both modes',()=>{
+ for(const mode of ['light','dark'])for(const [name,value] of Object.entries(json.colors))for(const role of ['highlight-background','selection-background'])
+  assert.ok(contrast(value[mode],json.roles[role][mode])>=4.5,name+' on '+role+' in '+mode+': '+contrast(value[mode],json.roles[role][mode]).toFixed(2));
 });

@@ -7,6 +7,8 @@ const table=[
  {id:'fmtStrike',label:'Strikethrough',key:'CmdOrCtrl+Shift+X'},
  {id:'fmtCode',label:'Inline Code'},
  {id:'fmtHighlight',label:'Highlight'},
+ // Text colour (docs/NM-FORMAT-v2.md §4.17): Default plus the palette's nine names; the renderer reads `fmtColour:<name>`.
+ {id:'fmtColour',label:'Text Colour',submenu:[{id:'fmtColour:default',label:'Default'},'-',...Object.keys(require('../shared/palette-data.cjs').colors).map(name=>({id:'fmtColour:'+name,label:name[0].toUpperCase()+name.slice(1)}))]},
  {id:'fmtLink',label:'Link…',key:'CmdOrCtrl+K'},
  '-',
  ...[1,2,3,4,5,6].map(n=>({id:'fmtHeading'+n,label:'Heading '+n,key:'CmdOrCtrl+'+n})),
@@ -25,5 +27,5 @@ const table=[
  {id:'collapseSubsections',label:'Collapse Subsections',key:'CmdOrCtrl+;'}
 ];
 const accelerator=(item,platform=process.platform)=>platform==='darwin'&&item.mac?item.mac:item.key;
-const menu=(command,platform=process.platform)=>table.map(item=>item==='-'?{type:'separator'}:{label:item.label,...(accelerator(item,platform)?{accelerator:accelerator(item,platform)}:{}),click:command(item.id)});
+const menu=(command,platform=process.platform,items=table)=>items.map(item=>item==='-'?{type:'separator'}:item.submenu?{label:item.label,submenu:menu(command,platform,item.submenu)}:{label:item.label,...(accelerator(item,platform)?{accelerator:accelerator(item,platform)}:{}),click:command(item.id)});
 module.exports={table,accelerator,menu};

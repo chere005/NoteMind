@@ -1,7 +1,7 @@
 // Hidden desktop check of the palette colours and text colour (docs/NM-FORMAT-v2.md §3, §4.17, §8.1): headings, links, code, highlight and
 // each colour span in light and dark against the palette, contrast against the page, applying a colour from the Format menu by mouse and by
 // keyboard, the saved file text, and Markdown mode (no control, no spans). Pictures go to NOTEMIND_TEXT_SHOTS (default: the report folder).
-const {app, nativeTheme} = require('electron');
+const {app, nativeTheme, Menu} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const nmdoc = require('../src/archive/nm-document.cjs');
@@ -123,8 +123,7 @@ app.on('browser-window-created', (_, window) => {
         }, palette, mode);
         const wrong = found.rows.filter(row => row.actual !== row.expected);
         check(!wrong.length, mode + ': every colour equals the palette (' + found.rows.length + ' probes)' + (wrong.length ? ' ' + JSON.stringify(wrong) : ''));
-        // A colour over a highlight reads at 3:1 or better in dark (the palette's dark highlight is not tuned for the nine colours: reported to the palette owner).
-        const dim = found.rows.filter(row => row.contrast < (row.label.startsWith('highlight inside') ? 3 : 4.5));
+        const dim = found.rows.filter(row => row.contrast < 4.5);
         check(!dim.length, mode + ': every text colour reads at 4.5:1 or better' + (dim.length ? ' ' + JSON.stringify(dim) : ''));
         await shot(mode);
       }
@@ -145,7 +144,7 @@ app.on('browser-window-created', (_, window) => {
       check(rows.every(row => !row.disabled && row.title), 'every row is enabled and has a tooltip');
       await shot('menu-light');
       check(rows.find(row => row.label === 'Default').checked === 'true', 'Default is ticked on uncoloured text');
-      let text;
+      let text, beforePurple;
       const swatches = await js(palette => { const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1; const context = canvas.getContext('2d', {willReadFrequently: true}); const hex = text => { context.fillStyle = text; context.fillRect(0, 0, 1, 1); return '#' + [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(n => n.toString(16).padStart(2, '0')).join(''); }; return [...document.querySelectorAll('.float-menu.sub button[data-menu-label]')].slice(1).map(button => [button.dataset.menuLabel.toLowerCase(), hex(getComputedStyle(button.querySelector('.float-label')).color), palette.colors[button.dataset.menuLabel.toLowerCase()].light]); }, palette);
       check(swatches.every(([name, actual, expected]) => actual === expected), 'each name is drawn in its light colour: ' + JSON.stringify(swatches.filter(([, a, e]) => a !== e)));
       await js(() => [...document.querySelectorAll('.float-menu.sub button[data-menu-label]')].find(button => button.dataset.menuLabel === 'Red').click());
@@ -177,6 +176,7 @@ app.on('browser-window-created', (_, window) => {
       text = await saved(file, 'TARGET [alpha]{color=blue} beta [gamma]{color=blue}.');
       check(text.includes('TARGET [alpha]{color=blue} beta [gamma]{color=blue}.'), 'Default takes the colour off the selection only: ' + text.split('\n').find(line => line.startsWith('TARGET')));
 
+      beforePurple = text;
       // The keyboard: Format button, arrow keys, Enter.
       await theme('dark');
       check(await select('epsilon'), 'selected "epsilon"');
@@ -200,6 +200,54 @@ app.on('browser-window-created', (_, window) => {
       check(text.includes('[`coloured code`]{color=red}') && text.includes('[[coloured link](https://example.com)]{color=green}') && text.includes('[Coloured heading]{color=purple}') && text.includes('[==coloured highlight==]{color=blue}') && /\\?\[x\\?\]\{color=chartreuse\}/.test(text), 'coloured code, link, highlight and heading, and the plain-text lookalike, survive the save');
       for (const name of names) check(text.includes('[' + name + ' text]{color=' + name + '}'), 'saved: ' + name);
 
+      // Undo and redo step a colour like typing: Ctrl+Z / Ctrl+Y (Cmd on a Mac), in the rendered page and in the Markdown view.
+      const press = (name, mods = {}) => js((name, mods) => { const el = visual ? rich : source; el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true, ...mods})); }, name, mods);
+      const savedIs = async exact => { await js(() => NoteMindNotes.flush({requireDurable: true})); await js(() => document.getElementById('save').click()); let now = ''; for (let i = 0; i < 80; i++) { await pause(100); now = (await nmdoc.read(file, {assets: 'inline'})).text; if (now === exact) break; } return now; };
+      const stepped = async (label, before, after, mods = {ctrlKey: true}) => {
+        check(await savedIs(before) === before, label + ': undo restores the exact file text');
+        await press('y', mods);
+        check(await savedIs(after) === after, label + ': redo reapplies it');
+        await press('z', mods);
+        check(await savedIs(before) === before, label + ': undo again');
+        await press('y', mods);
+        check(await savedIs(after) === after, label + ': and redo again');
+      };
+      const snap = async () => { await js(() => NoteMindNotes.flush({requireDurable: true})); await js(() => document.getElementById('save').click()); await pause(1200); return (await nmdoc.read(file, {assets: 'inline'})).text; };
+      await theme('light');
+      const withPurple = text;
+      await press('z', {ctrlKey: true});
+      await stepped('colour (rendered page)', beforePurple, withPurple);
+      check(await select('epsilon'), 'selected "epsilon" to remove its colour');
+      await js(() => NoteMindColour.apply(null)); await pause(200);
+      const removed = await snap();
+      check(removed.includes('KEYBOARD delta epsilon zeta.'), 'removing the colour is saved');
+      await press('z', {ctrlKey: true});
+      await stepped('removing a colour', withPurple, removed);
+      check(await select('zeta'), 'selected "zeta"');
+      await js(() => NoteMindWriting.format('highlight')); await pause(200);
+      const marked = await snap();
+      check(marked.includes('==zeta=='), 'highlight is saved');
+      await press('z', {ctrlKey: true});
+      await stepped('highlight', removed, marked);
+      await press('z', {ctrlKey: true});
+      check(await savedIs(removed) === removed, 'back to the text before the highlight');
+      // The Markdown view, with Cmd (metaKey) as on a Mac.
+      await js(() => switchMode(false)); await pause(300);
+      await js(() => { const at = source.value.indexOf('zeta'); source.focus(); source.setSelectionRange(at, at + 4); });
+      check(await js(() => NoteMindColour.apply('green')), 'applied a colour in the Markdown view');
+      const green = await snap();
+      check(green.includes('[zeta]{color=green}'), 'the Markdown view wrote [zeta]{color=green}');
+      await press('z', {metaKey: true});
+      await stepped('colour (Markdown view)', removed, green, {metaKey: true});
+      await js(() => switchMode(true)); await pause(300);
+
+      // The application menu (the native Format menu on a Mac) carries the same list and sends the same command.
+      const formatMenu = () => Menu.getApplicationMenu().items.find(item => item.label === 'Format').submenu.items.find(item => item.label === 'Text Colour');
+      check(formatMenu() && formatMenu().submenu.items.filter(item => item.label).length === 10, 'the application Format menu has Text Colour with Default and nine names');
+      check(await select('zeta'), 'selected "zeta" for the menu');
+      formatMenu().submenu.items.find(item => item.label === 'Pink').click(); await pause(300);
+      check((await snap()).includes('[zeta]{color=pink}'), 'Format ▸ Text Colour ▸ Pink from the application menu is saved');
+
       // 3. Markdown mode: no control, no spans, nothing written.
       await theme('light');
       const md = path.join(notes, 'Plain.md');
@@ -212,6 +260,7 @@ app.on('browser-window-created', (_, window) => {
       const mdTop = await menuRows();
       check(!mdTop.some(row => row.label === 'Text Colour' || row.label === 'Highlight'), 'Markdown mode hides Text Colour: ' + mdTop.map(row => row.label).join(', '));
       await closeMenus();
+      check(formatMenu().visible === false, 'the application menu hides Text Colour in Markdown mode');
       check(await js(() => window.NoteMindColour.apply('red') === false && !rich.querySelector('.nm-color')), 'applying a colour in Markdown mode does nothing');
       await js(() => { rich.focus(); const selection = getSelection(), range = document.createRange(); range.selectNodeContents(rich.lastElementChild); range.collapse(false); selection.removeAllRanges(); selection.addRange(range); document.execCommand('insertText', false, ' More.'); });
       await js(() => NoteMindNotes.flush({requireDurable: true}));

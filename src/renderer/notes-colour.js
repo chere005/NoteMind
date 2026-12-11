@@ -110,5 +110,11 @@
   ];
  }
  const menuItem = () => available() ? [{ label: 'Text Colour', submenu: items() }] : [];
+ // The native Format menu (macOS) sends fmtColour:<name> or fmtColour:default.
+ window.addEventListener('notemind-command', event => {
+  const match = /^fmtColour:([a-z]+)$/.exec(String(event.detail)); if (!match) return;
+  const name = match[1] === 'default' ? null : match[1];
+  if (name === null || NAMES.includes(name)) apply(name);
+ });
  window.NoteMindColour = { available, hasSelection, current, apply, items, menuItem, names: NAMES };
 })();
