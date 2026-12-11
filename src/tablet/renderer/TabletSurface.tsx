@@ -29,7 +29,7 @@ import {
 } from "./tabletPage"
 import { backdropImage, backdropRect, paintBackdrop, watchBackdrop } from "./tabletBackdrop"
 import { doubleClickBox } from "./doubleClickBox"
-import { colourOfPaper, inkOn, paintPaper, usePaper, type Paper } from "./tabletPaper"
+import { colourOfPaper, inkOn, paintPaper, shownPaper, useDarkMode, usePaper, type Paper } from "./tabletPaper"
 import { BoxActions, type BoxButtons } from "./BoxActions"
 import { elementPoint, elementSize } from "./padCoordinates"
 import { pagePixelSize, pointOnPage, pointOnView, rectOnView, UNIT_SHEET } from './sheetViewport'
@@ -177,8 +177,10 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
   // The sheet's OWN Erase / Select (the pen's Erase Tool toggle, the header's Select), never the document toolbar's (penSettings.ts).
   const tools = useSheetTools()
   const rememberedPaper = usePaper(),paper = paperOverride||rememberedPaper
-  const latest = useRef({ colour, width, onBox, onEdited, page, box, paper, regionBox })
-  latest.current = { colour, width, onBox, onEdited, page, box, paper, regionBox }
+  // A dark theme shows white and cream paper as the dark paper and adapts the ink to it (stored colours never change); a page with a picture keeps its look.
+  const dark = useDarkMode() && !page.backdrop
+  const latest = useRef({ colour, width, onBox, onEdited, page, box, paper, regionBox, dark })
+  latest.current = { colour, width, onBox, onEdited, page, box, paper, regionBox, dark }
 
   useEffect(()=>()=>{paintVersion.current++;raster.current?.dispose();raster.current=null},[])
 
@@ -198,9 +200,9 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
   /** Pixels per reference unit: a stroke's width is kept in units of the sheet, not of the screen. */
   const unit = () => pageSize().width / SHEET_REF
   /** How a stroke's colour looks on this paper. */
-  const tint = (hex: string): string => inkOn(latest.current.paper, hex)
-  const rasterConfig=()=>{const ratio=displayRatio(size.current,canvas.current?.ownerDocument.defaultView?.devicePixelRatio||1);return {width:Math.max(1,Math.floor(size.current.width*ratio)),height:Math.max(1,Math.floor(size.current.height*ratio)),paintWidth:size.current.width*ratio,paintHeight:size.current.height*ratio,ratio,region:{...viewport.current},paper:{...latest.current.paper}}}
-  const rasterKey=()=>{const config=rasterConfig();return JSON.stringify([config.width,config.height,config.paintWidth,config.paintHeight,config.ratio,config.region,config.paper.colour])}
+  const tint = (hex: string): string => inkOn(latest.current.paper, hex, latest.current.dark)
+  const rasterConfig=()=>{const ratio=displayRatio(size.current,canvas.current?.ownerDocument.defaultView?.devicePixelRatio||1);return {width:Math.max(1,Math.floor(size.current.width*ratio)),height:Math.max(1,Math.floor(size.current.height*ratio)),paintWidth:size.current.width*ratio,paintHeight:size.current.height*ratio,ratio,region:{...viewport.current},paper:{...latest.current.paper},dark:latest.current.dark}}
+  const rasterKey=()=>{const config=rasterConfig();return JSON.stringify([config.width,config.height,config.paintWidth,config.paintHeight,config.ratio,config.region,config.paper.colour,config.dark])}
   const releasePreview=(g:Extract<Gesture,{kind:'box'}>)=>{if(g.preview){g.preview.fixed.width=g.preview.ink.width=1;g.preview.fixed.height=g.preview.ink.height=1;g.preview=undefined}}
   const restorePreview=(g:Extract<Gesture,{kind:'box'}>)=>{const preview=g.preview,element=canvas.current;if(!preview||!element||g.page!==latest.current.page||preview.paper!==rasterKey())return;const ctx=element.getContext('2d');if(!ctx)return;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,element.width,element.height);ctx.drawImage(preview.fixed,0,0);ctx.drawImage(preview.ink,0,0);const ratio=rasterConfig().ratio;ctx.setTransform(ratio,0,0,ratio,0,0);paintedInk.current={page:g.page,strokes:g.strokes,key:preview.paper}}
   const dirtyPreview=(g:Extract<Gesture,{kind:'box'}>)=>{if(!g.preview||!g.origin||!g.next)return;const bounds=g.preview.inkBounds||{x:0,y:0,width:g.preview.width,height:g.preview.height},from=toPixel(g.origin),to=toPixel(g.next),ratio=rasterConfig().ratio,sx=g.next.width/g.origin.width,sy=g.next.height/g.origin.height,tx=(to.x-from.x*sx)*ratio,ty=(to.y-from.y*sy)*ratio;extraDirty.current.push({x:tx+bounds.x*sx-3,y:ty+bounds.y*sy-3,width:bounds.width*sx+6,height:bounds.height*sy+6});if(extraDirty.current.length>32){const left=Math.min(...extraDirty.current.map(r=>r.x)),top=Math.min(...extraDirty.current.map(r=>r.y)),right=Math.max(...extraDirty.current.map(r=>r.x+r.width)),bottom=Math.max(...extraDirty.current.map(r=>r.y+r.height));extraDirty.current=[{x:left,y:top,width:right-left,height:bottom-top}]}}
@@ -461,16 +463,16 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
     if (!ctx) return
     const units: Size = { width: SHEET_REF, height: SHEET_REF / page.aspect }
     const view = fit.viewport, area = { x: view.x * units.width, y: view.y * units.height, width: view.width * units.width, height: view.height * units.height }
-    paintPaper(ctx, paper, units, area, { width: w, height: h }, ratio)
+    paintPaper(ctx, paper, units, area, { width: w, height: h }, ratio, dark)
     // A picture sent here by Edit with Tablet is under the ink, on the paper (tabletBackdrop.ts).
     if(loadedBackdrop.current?.file!==page.backdrop)loadedBackdrop.current=null
     const file=page.backdrop
     const under=file?(loadedBackdrop.current?.image||backdropImage(file)):null
     if (under) paintBackdrop(ctx, under, units, area, { width: w, height: h })
-    if(!page.backdrop||under)paintedPaper.current={backdrop:page.backdrop||null,paper:JSON.stringify([paper.kind,paper.spacing,paper.colour]),viewport:{...view}}
-  }, [paper, page, page.backdrop, backdropTick, fit, dpr])
+    if(!page.backdrop||under)paintedPaper.current={backdrop:page.backdrop||null,paper:JSON.stringify([paper.kind,paper.spacing,paper.colour,dark]),viewport:{...view}}
+  }, [paper, page, page.backdrop, backdropTick, fit, dpr, dark])
   // The ink's look follows the paper (dark paper lifts the default ink).
-  useEffect(() => { schedule(true) }, [paper.colour, schedule])
+  useEffect(() => { schedule(true) }, [paper.colour, dark, schedule])
 
   // Undo and redo, for the keys and for the buttons.
   const hovered = useRef(false)
@@ -563,11 +565,11 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
     preview: snapshot => {
       const current=latest.current,ink=canvas.current,paperLayer=backdrop.current,shown=viewport.current,painted=paintedPaper.current
       const ready=paintedInk.current
-      if(!ink||!paperLayer||gesture.current||pendingStrokes.current.get(current.page)?.size||!ready||ready.page!==current.page||ready.strokes!==current.page.strokes||ready.key!==rasterKey()||snapshot.aspect!==current.page.aspect
+      if(!ink||!paperLayer||current.dark||gesture.current||pendingStrokes.current.get(current.page)?.size||!ready||ready.page!==current.page||ready.strokes!==current.page.strokes||ready.key!==rasterKey()||snapshot.aspect!==current.page.aspect
         ||snapshot.backdrop!==current.page.backdrop||snapshot.strokes.length!==current.page.strokes.length
         ||snapshot.strokes!==current.page.strokes&&snapshot.strokes.some((stroke,index)=>stroke!==current.page.strokes[index])
         ||snapshot.paper.kind!==current.paper.kind||snapshot.paper.spacing!==current.paper.spacing||snapshot.paper.colour!==current.paper.colour
-        ||!painted||painted.backdrop!==(snapshot.backdrop||null)||painted.paper!==JSON.stringify([snapshot.paper.kind,snapshot.paper.spacing,snapshot.paper.colour])
+        ||!painted||painted.backdrop!==(snapshot.backdrop||null)||painted.paper!==JSON.stringify([snapshot.paper.kind,snapshot.paper.spacing,snapshot.paper.colour,latest.current.dark])
         ||painted.viewport.x!==shown.x||painted.viewport.y!==shown.y||painted.viewport.width!==shown.width||painted.viewport.height!==shown.height)return null
       const region=snapshot.region,sx=(region.x-shown.x)/shown.width,sy=(region.y-shown.y)/shown.height,sw=region.width/shown.width,sh=region.height/shown.height
       if(![sx,sy,sw,sh].every(Number.isFinite)||sx< -1e-9||sy< -1e-9||sw<=0||sh<=0||sx+sw>1+1e-9||sy+sh>1+1e-9)return null
@@ -707,7 +709,7 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
       gesture.current = {
         look,reservation,constraint:{enabled:ruled,stepDegrees:event.shiftKey?(precision.angle||15):precision.angle||undefined,frame:latest.current.regionBox?{...latest.current.regionBox}:null,metric:{x:Math.max(1,pageSize().width),y:Math.max(1,pageSize().height)}},kind: "draw", pointerId: event.pointerId, drawn: 0, pen, page: latest.current.page,bounds:{x:point.x,y:point.y,right:point.x,bottom:point.y},
         stroke: certifyFreshStroke({
-          colorHex: kind==='highlighter'?tintToward(tint(latest.current.colour),colourOfPaper(latest.current.paper.colour).paper):latest.current.colour,
+          colorHex: kind==='highlighter'?tintToward(inkOn(latest.current.paper,latest.current.colour,false),colourOfPaper(latest.current.paper.colour).paper):latest.current.colour,
           width: base,
           points: [point],
           ...(look?.kind==='fountain' ? (ruled ? {} : { pressures: [look.nib.next(0, 0, 0, null)] }) : kind==='pen' && pen && penSettings().pressure ? { pressures: [pressure] } : {}),
@@ -912,7 +914,7 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
       <div className="tablet" ref={wrap} tabIndex={0} data-tablet={dockedView ? 'docked-surface' : 'surface'} data-docked-surface={dockedView ? '' : undefined} data-paper={paper.kind} data-paper-colour={paper.colour}
            data-sheet-viewport={JSON.stringify(fit.viewport)} data-precision-zoom={precision.zoom}
            style={{ cursor: precision.panning?"grabbing":precision.panArmed?"grab":"crosshair", left: fit.x, top: fit.y, width: fit.width, height: fit.height,
-             backgroundColor: colourOfPaper(paper.colour).paper }}
+             backgroundColor: colourOfPaper(shownPaper(paper.colour, dark)).paper }}
            onPointerEnter={(event) => enter(event)}
            onPointerLeave={() => { hovered.current = false }}
            onPointerDown={(event: React.PointerEvent) => { quietAt.current = null; hovered.current = true; down(event.nativeEvent) }}

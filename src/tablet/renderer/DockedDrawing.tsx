@@ -110,8 +110,8 @@ export function DockedDrawing({colour, width}: {colour: string; width: number}) 
           };
           let draft;
           if (denseDrawing(snapshot)) {
-            const result = await exportDrawingAssets(snapshot, {sidecar: true, crop: true, withPaper, maxPixels: 4 * 1024 * 1024, maxDimension: 4096, signal: session.controller.signal});
-            draft = {name, data: encode(pngDrawingSvg(snapshot, result.png)), sidecar: result.sidecar, sidecarChunks: result.sidecarChunks};
+            const result = await exportDrawingAssets(snapshot, {sidecar: true, crop: true, withPaper, pngPair: true, maxPixels: 4 * 1024 * 1024, maxDimension: 4096, signal: session.controller.signal});
+            draft = {name, data: encode(pngDrawingSvg(snapshot, result.png, result.pngDark)), sidecar: result.sidecar, sidecarChunks: result.sidecarChunks};
           } else {
             // The crop keeps the visible cell and its editable preview in the same coordinate system.
             const svg = svgDrawing(snapshot, withPaper) || `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 ${1000 * view.height / (page.aspect * view.width)}"/>`;

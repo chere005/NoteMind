@@ -27,6 +27,8 @@ async function editable(source:any,region:any,signal:AbortSignal,pause:()=>Promi
  }
  return result
 }
+/** The looks to paint for an export: the light one and the dark one (a pair), or the one asked for. A picture backdrop keeps its look. */
+const variants=(job:any,backdrop:boolean):boolean[]=>backdrop?[false]:job.pngPair?[false,true]:[job.dark===true]
 const ink=new InkRaster();let activeInk:any=null,pendingInk:any=null
 async function pumpInk(){
  if(activeInk)return
@@ -60,15 +62,15 @@ async function runJob(job:any){
   if(!job||!Number.isSafeInteger(job.id)||!job.bytes||!job.region||![job.region.x,job.region.y,job.region.width,job.region.height].every(Number.isFinite)||job.region.width<=0||job.region.height<=0)throw Error('Invalid drawing export request.')
   if(graphics.isBinary(job.bytes)&&new DataView(job.bytes.buffer,job.bytes.byteOffset,job.bytes.byteLength).getUint32(16,true)>=50000){
    const source=await inspectBinaryDrawing(job.bytes,{signal:controller.signal,yieldControl:pause}),snapshot=snapshotDrawing({...source.metadata,strokes:[],viewport:job.region}),result:any={id:job.id}
-   if(job.png){if(source.metadata.backdrop&&!job.bitmap)throw Error('Could not load the drawing background.');canvas=await rasterDrawing(snapshot,job.withPaper!==false,{canvas:()=>new OffscreenCanvas(1,1),paintPaper,paintBackdrop,paintStrokes:(ctx:any)=>paintBinaryDrawing(ctx,source,(x:number,y:number)=>({x:x*1000,y:y*1000/source.metadata.aspect}),1,job.withPaper!==false?(colour:string)=>inkOn(source.metadata.paper,colour):null,pressureScale,{signal:controller.signal,yieldControl:pause}),inkOn,backdropReady:async()=>job.bitmap,maxPixels:job.maxPixels,maxDimension:job.maxDimension});if(controller.signal.aborted)throw Error('Drawing export cancelled.');result.png=await pngOf(canvas!)}
+   if(job.png){if(source.metadata.backdrop&&!job.bitmap)throw Error('Could not load the drawing background.');for(const dark of variants(job,!!source.metadata.backdrop)){canvas=await rasterDrawing(snapshot,job.withPaper!==false,{canvas:()=>new OffscreenCanvas(1,1),paintPaper,paintBackdrop,dark,paintStrokes:(ctx:any)=>paintBinaryDrawing(ctx,source,(x:number,y:number)=>({x:x*1000,y:y*1000/source.metadata.aspect}),1,job.withPaper!==false?(colour:string)=>inkOn(source.metadata.paper,colour,dark&&!source.metadata.backdrop):dark?(colour:string)=>inkOn({colour:'white'},colour,true):null,pressureScale,{signal:controller.signal,yieldControl:pause}),inkOn,backdropReady:async()=>job.bitmap,maxPixels:job.maxPixels,maxDimension:job.maxDimension});if(controller.signal.aborted)throw Error('Drawing export cancelled.');if(dark&&job.pngPair)result.pngDark=await pngOf(canvas!);else result.png=await pngOf(canvas!);canvas.width=canvas.height=1}}
    if(job.sidecar){const bytes=job.crop?await cropBinaryDrawing(source,job.region,{signal:controller.signal,yieldControl:pause}):source.bytes;let index=0,length=0;for(let at=0;at<bytes.length;at+=196608){await pause();const text=graphics.bytesBase64(bytes.subarray(at,at+196608));length+=text.length;await sidecarChunk(job,index++,text,controller.signal)}result.sidecarLength=length}
    self.postMessage(result);return
   }
   const source=await graphics.decodeAsync(job.bytes,{signal:controller.signal,yieldControl:pause}),snapshot=snapshotDrawing({...source,viewport:job.region}),result:any={id:job.id}
   if(job.png){
    if(source.backdrop&&!job.bitmap)throw Error('Could not load the drawing background.')
-   canvas=await rasterDrawing(snapshot,job.withPaper!==false,{canvas:()=>new OffscreenCanvas(1,1),paintPaper,paintBackdrop,paintStrokes:(...args:any[])=>paintStrokesYielding(args[0],args[1],args[2],args[3],args[4],args[5],args[6],{cancelled:()=>controller.signal.aborted,yieldControl:pause}),inkOn,backdropReady:async()=>job.bitmap,maxPixels:job.maxPixels,maxDimension:job.maxDimension})
-   if(controller.signal.aborted)throw Error('Drawing export cancelled.');result.png=await pngOf(canvas!)
+   for(const dark of variants(job,!!source.backdrop)){canvas=await rasterDrawing(snapshot,job.withPaper!==false,{canvas:()=>new OffscreenCanvas(1,1),paintPaper,paintBackdrop,dark,paintStrokes:(...args:any[])=>paintStrokesYielding(args[0],args[1],args[2],args[3],args[4],args[5],args[6],{cancelled:()=>controller.signal.aborted,yieldControl:pause}),inkOn,backdropReady:async()=>job.bitmap,maxPixels:job.maxPixels,maxDimension:job.maxDimension})
+   if(controller.signal.aborted)throw Error('Drawing export cancelled.');if(dark&&job.pngPair)result.pngDark=await pngOf(canvas!);else result.png=await pngOf(canvas!);canvas.width=canvas.height=1}
   }
   if(job.sidecar){
    const selected=job.crop?await editable(source,job.region,controller.signal,pause):source,bytes=await graphics.encodeBytesAsync(selected,{signal:controller.signal,yieldControl:pause});let index=0,length=0

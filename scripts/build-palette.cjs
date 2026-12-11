@@ -29,7 +29,7 @@ function css(palette) {
 }
 function data(palette) {
   const pick = group => Object.fromEntries(Object.entries(palette[group]).map(([name, value]) => [name, { light: value.light, dark: value.dark }]));
-  return `'use strict';\n// ${NOTE}\nmodule.exports = ${JSON.stringify({ roles: pick('roles'), colors: pick('colors') }, null, 2)};\n`;
+  return `'use strict';\n// ${NOTE}\nmodule.exports = ${JSON.stringify({ roles: pick('roles'), colors: pick('colors'), ink: pick('ink') }, null, 2)};\n`;
 }
 function build(file = source) { const palette = load(file); return { css: css(palette), data: data(palette) }; }
 function write() { const out = build(); fs.writeFileSync(cssFile, out.css); fs.writeFileSync(dataFile, out.data); return out; }

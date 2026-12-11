@@ -96,5 +96,31 @@ module.exports = {
       "light": "#b0306a",
       "dark": "#f59ac4"
     }
+  },
+  "ink": {
+    "black": {
+      "light": "#1C1C1E",
+      "dark": "#F2F2F7"
+    },
+    "red": {
+      "light": "#F2542D",
+      "dark": "#FF8A6E"
+    },
+    "amber": {
+      "light": "#F5B700",
+      "dark": "#F5C542"
+    },
+    "green": {
+      "light": "#2FBF71",
+      "dark": "#5FD896"
+    },
+    "blue": {
+      "light": "#2D7DD2",
+      "dark": "#6DA9F0"
+    },
+    "purple": {
+      "light": "#8E44AD",
+      "dark": "#C08FE0"
+    }
   }
 };
