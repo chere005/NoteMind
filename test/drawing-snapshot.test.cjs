@@ -30,8 +30,13 @@ test('a blank brought-in page still contains its paper while an empty ink-only e
  assert.match(svg,/fill="#f7f0dc"/);assert.match(svg,/height="1"/);assert.doesNotMatch(svg,/<path|<image/);assert.equal(svgDrawing(snapshot,false),null);
 });
 
-test('small vector previews use the live mean pressure and retain exact point coordinates',()=>{
- const strokes=[{colorHex:'#123456',width:3,points:[{x:.12345678901234567,y:.2},{x:.6,y:.7}],pressures:[.1,.9]},{colorHex:'#234567',width:3,points:[{x:.2,y:.3}],pressures:[0]}],svg=svgDrawing(snapshotDrawing({name:'Pressure',aspect:1,strokes,paper:{kind:'blank',spacing:'medium',colour:'white'}}));assert.equal((svg.match(/<path/g)||[]).length,2);assert.match(svg,/M123\.45678901234567 200 L600 700/);assert.equal((svg.match(/stroke-width="3"/g)||[]).length,2,'the segment uses mean pressure and the dot uses its unscaled pen width');assert.doesNotMatch(svg,/stroke-width="0\.6"|stroke-width="4\.92"/);
+test('vector previews draw a pressure stroke as one smooth filled outline and a plain stroke as one curve',()=>{
+ const wavy=Array.from({length:12},(_,i)=>({x:.1+i*.05,y:.5+Math.sin(i)*.05})),strokes=[{colorHex:'#123456',width:3,points:[{x:.12345678901234567,y:.2},{x:.6,y:.7}],pressures:[.1,.9]},{colorHex:'#234567',width:3,points:[{x:.2,y:.3}],pressures:[0]},{colorHex:'#345678',width:2,points:wavy}],svg=svgDrawing(snapshotDrawing({name:'Pressure',aspect:1,strokes,paper:{kind:'blank',spacing:'medium',colour:'white'}}));
+ assert.equal((svg.match(/<path/g)||[]).length,4,'outline + spine, the dot, the plain stroke');
+ assert.match(svg,/<path d="M[^"]* A[^"]* A[^"]* Z" fill="#123456" stroke="none"\/>/,'the pressure stroke is one closed outline with round ends');
+ assert.match(svg,/stroke="#234567" stroke-width="3"/,'a dot keeps its unscaled pen width');
+ const plain=/<path d="([^"]*)" fill="none" stroke="#345678"/.exec(svg)[1];assert.match(plain,/^M\S+ \S+ L\S+ \S+( Q\S+ \S+ \S+ \S+){10} L/,'a plain stroke curves through its samples');
+ assert.ok(!/\d\.\d{3,}/.test(svg.replace(/<style[^]*?<\/style>/,'')),'coordinates are rounded to hundredths');
 });
 
 test('Writing omits paper from its image and keeps the active sheet paper in the editable payload',()=>{

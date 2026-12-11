@@ -1,5 +1,6 @@
 import type { InkStroke } from './tabletPage'
 import { pressureScale } from '@notemind/core'
+import { smoothLine, strokeOutline } from './strokeOutline'
 import { colourOfPaper, inkOn, inkOnNote, paintPaper, parsePaper, shownPaper, type Paper } from './tabletPaper'
 import {knownImmutableInk} from '../../ink/drawing-history.js'
 import {inkBox} from '../../ink/stroke-bounds.js'
@@ -64,12 +65,17 @@ export function svgDrawing(snapshot: ReturnType<typeof snapshotDrawing>, withPap
   const paths=strokes.map(stroke=>{
     const runs=new Map<number,string[]>(),colour=withPaper?inkOn(paper,stroke.colorHex,false):stroke.colorHex,shown=withPaper?inkOn(paper,stroke.colorHex,true):inkOnNote(stroke.colorHex,true)
     let cls=''
-    if(adapting&&shown.toLowerCase()!==colour.toLowerCase()){let name=classOf.get(colour+'>'+shown);if(!name){name='c'+classOf.size;classOf.set(colour+'>'+shown,name);darkRules.push(`.${name}{stroke:${shown}}`)}cls=` class="${name}"`}
+    if(adapting&&shown.toLowerCase()!==colour.toLowerCase()){let name=classOf.get(colour+'>'+shown);if(!name){name='c'+classOf.size;classOf.set(colour+'>'+shown,name);darkRules.push(`.${name}{stroke:${shown}}.f.${name}{fill:${shown}}`)}cls=` class="${name}"`}
     if(!stroke.points.length)return ''
     const at=(point:any)=>`${point.x*w} ${point.y*h}`
     if(stroke.points.length===1){const point=stroke.points[0]!;runs.set(Math.max(.5,stroke.width),[`M${at(point)} L${point.x*w+.01} ${point.y*h}`])}
-    else if(stroke.pressures?.length===stroke.points.length){for(let index=1;index<stroke.points.length;index++){const previous=stroke.points[index-1]!,point=stroke.points[index]!,thickness=Math.max(.25,stroke.width*pressureScale((stroke.pressures[index-1]!+stroke.pressures[index]!)/2));let segments=runs.get(thickness);if(!segments){segments=[];runs.set(thickness,segments)}segments.push(`M${at(previous)} L${at(point)}`)}}
-    else runs.set(Math.max(.5,stroke.width),['M'+stroke.points.map(at).join(' L')])
+    else if(stroke.pressures?.length===stroke.points.length){
+      // One smooth filled outline (strokeOutline.ts) and a thin spine under it, not a chain of short pieces.
+      const pts=stroke.points.map((point:any)=>({x:point.x*w,y:point.y*h})),widths=stroke.pressures.map((pressure:number)=>Math.max(.25,stroke.width*pressureScale(pressure)))
+      const spine=Math.max(.25,Math.min(...widths)*.6)
+      return `<path d="${strokeOutline(pts,widths)}" fill="${attribute(colour)}"${cls.replace('class="','class="f ')} stroke="none"/><path d="${smoothLine(pts)}" fill="none" stroke="${attribute(colour)}"${cls} stroke-width="${Math.round(spine*100)/100}" stroke-linecap="round" stroke-linejoin="round"/>`
+    }
+    else runs.set(Math.max(.5,stroke.width),[smoothLine(stroke.points.map((point:any)=>({x:point.x*w,y:point.y*h})))])
     return [...runs].map(([thickness,segments])=>`<path d="${segments.join(' ')}" fill="none" stroke="${attribute(colour)}"${cls} stroke-width="${thickness}" stroke-linecap="round" stroke-linejoin="round"/>`).join('')
   }).join('')
   if(adapting&&withPaper&&shownPaper(paper.colour,true)!==paper.colour){const dark=colourOfPaper(shownPaper(paper.colour,true));darkRules.unshift(`.pp{fill:${dark.paper}}.pm{fill:${dark.mark}}.ps{fill:${dark.strong}}`)}
