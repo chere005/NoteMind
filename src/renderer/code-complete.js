@@ -2,7 +2,8 @@
 // Code completion in code blocks (rendered view) and code files (source view). Typing a name, or ".", "->" or "::",
 // asks the language's engine (main process: clangd, rust-analyzer, Python/jedi); Ctrl+Space asks at once. The list
 // merges the engine's answer with the language's keywords and the words already in the code. ↑↓ choose, Enter or Tab
-// accepts, Esc closes; clicking an entry accepts it.
+// accepts, Esc closes; clicking an entry accepts it. Resting the pointer on a name in a code block shows its documentation;
+// inside a call's parentheses the signature shows above the line with the current parameter in bold.
 (()=>{
  const KEYWORDS={
   python:'False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case print len range enumerate zip list dict set tuple str int float bool open isinstance super self'.split(' '),
@@ -39,6 +40,7 @@
  function at(ctx){const before=ctx.text.slice(0,ctx.offset),word=(before.match(IDENT)||[''])[0],start=ctx.offset-word.length,lead=before.slice(0,start);
   return {word,start,member:/(\.|->|::)$/.test(lead)&&!/\d\.$/.test(lead),digit:/[0-9]$/.test(lead)};}
  function score(item,word){
+  if((item.filter||item.label).startsWith('__')&&!word.startsWith('_'))return -1;
   if(!word)return 0;const f=item.filter||item.label;if(f.startsWith(word))return f===word?3:0;const lf=f.toLowerCase(),lw=word.toLowerCase();if(lf.startsWith(lw))return 1;
   let i=0;for(const ch of lf){if(ch===lw[i])i++;if(i===lw.length)return 2;}return -1;
  }
@@ -107,5 +109,64 @@
  },true);
  document.addEventListener('mousedown',e=>{if(box&&!box.contains(e.target))hide();},true);
  document.addEventListener('scroll',e=>{if(box&&!box.contains(e.target))hide();},true);window.addEventListener('blur',hide);window.addEventListener('resize',hide);
- window.NoteMindCodeComplete={ask,hide,state:()=>state&&{word:state.word,index:state.index,labels:state.list.map(i=>i.label)},accept};
+
+ // ---------- Documentation: a small Markdown subset (fenced code, `code`, **bold**, headings), built as DOM ----------
+ function inline(parent,text){for(const part of text.split(/(`[^`]+`|\*\*[^*]+\*\*)/)){if(!part)continue;if(/^`[^`]+`$/.test(part)){const c=document.createElement('code');c.textContent=part.slice(1,-1);parent.append(c);}else if(/^\*\*[^*]+\*\*$/.test(part)){const b=document.createElement('b');b.textContent=part.slice(2,-2);parent.append(b);}else parent.append(part.replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|$|[.,;:])/g,'$1$2').replace(/\\([\\`*_{}\[\]()#+\-.!])/g,'$1'));}}
+ function docNodes(markdown){
+  const out=[],lines=String(markdown||'').replace(/\r/g,'').split('\n');let para=[];
+  const flush=()=>{const text=para.join(' ').trim();para=[];if(!text)return;const p=document.createElement('p');inline(p,text);out.push(p);};
+  for(let i=0;i<lines.length;i++){const line=lines[i];
+   const fence=line.match(/^\s*(```|~~~)/);if(fence){flush();const body=[];for(i++;i<lines.length&&!lines[i].trim().startsWith(fence[1]);i++)body.push(lines[i]);const pre=document.createElement('pre');pre.textContent=body.join('\n');if(pre.textContent.trim())out.push(pre);continue;}
+   if(/^\s*(-{3,}|_{3,}|\*{3,})\s*$/.test(line)){flush();out.push(document.createElement('hr'));continue;}
+   const heading=line.match(/^\s*#{1,6}\s+(.*)$/);if(heading){flush();const h=document.createElement('p');h.className='code-doc-heading';inline(h,heading[1]);out.push(h);continue;}
+   if(!line.trim()){flush();continue;}
+   if(/^\s*([-*]|\d+\.)\s+/.test(line)){flush();const p=document.createElement('p');p.className='code-doc-item';inline(p,line.trim());out.push(p);continue;}
+   para.push(line.trim());}
+  flush();return out;
+ }
+ function place(el,rect,above){const h=el.offsetHeight,w=el.offsetWidth;let top=above?rect.top-h-6:rect.bottom+6;if(above&&top<8)top=rect.bottom+6;else if(!above&&top+h>innerHeight-8)top=Math.max(8,rect.top-h-6);el.style.top=top+'px';el.style.left=Math.max(8,Math.min(rect.left,innerWidth-w-8))+'px';}
+
+ // ---------- Hover documentation (code blocks) ----------
+ let hoverBox=null,hoverKey='',hoverTimer=0,hoverSeq=0;
+ function hideHover(){clearTimeout(hoverTimer);hoverSeq++;hoverKey='';hoverBox?.remove();hoverBox=null;}
+ function pointOffset(code,x,y){
+  let node,off;if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);node=p?.offsetNode;off=p?.offset;}else{const r=document.caretRangeFromPoint?.(x,y);node=r?.startContainer;off=r?.startOffset;}
+  if(!node||!code.contains(node))return -1;const r=document.createRange();r.selectNodeContents(code);r.setEnd(node,off);return r.toString().length;
+ }
+ rich.addEventListener('mousemove',e=>{
+  if(e.buttons||box)return;const code=e.target.closest?.('pre > code');if(hoverBox?.contains(e.target))return;
+  const info=code&&window.NoteMindCode?.info?.(code);if(!info||!KEYWORDS[info.lang]){if(hoverKey)hideHover();return;}
+  const at=pointOffset(code,e.clientX,e.clientY);if(at<0){if(hoverKey)hideHover();return;}
+  let a=at,b=at;while(a>0&&/[A-Za-z0-9_]/.test(info.text[a-1]))a--;while(b<info.text.length&&/[A-Za-z0-9_]/.test(info.text[b]))b++;
+  if(a===b||!/[A-Za-z_]/.test(info.text[a])){if(hoverKey)hideHover();return;}
+  const word=document.createRange(),walk=(n)=>{const w=document.createTreeWalker(code,NodeFilter.SHOW_TEXT);let x,o=n;while((x=w.nextNode())){if(o<=x.length)return[x,o];o-=x.length;}return[code,0];};
+  word.setStart(...walk(a));word.setEnd(...walk(b));const rect=word.getBoundingClientRect();if(e.clientX<rect.left-2||e.clientX>rect.right+2||e.clientY<rect.top-2||e.clientY>rect.bottom+2){if(hoverKey)hideHover();return;}
+  const key=info.lang+':'+a+':'+b+':'+info.text.length;if(key===hoverKey)return;hideHover();hoverKey=key;const id=++hoverSeq;
+  hoverTimer=setTimeout(async()=>{let doc=null;try{doc=await window.notemind.codeHover(info.lang,info.text,a+1);}catch{}if(id!==hoverSeq||!doc)return;
+   hoverBox=document.createElement('div');hoverBox.className='code-doc code-hover';hoverBox.setAttribute('role','tooltip');hoverBox.append(...docNodes(doc));document.body.append(hoverBox);place(hoverBox,word.getBoundingClientRect(),false);
+   hoverBox.addEventListener('mouseleave',ev=>{if(!rich.contains(ev.relatedTarget))hideHover();});},450);
+ });
+ rich.addEventListener('mouseleave',e=>{if(!hoverBox?.contains(e.relatedTarget))hideHover();});
+ document.addEventListener('keydown',()=>hideHover(),true);document.addEventListener('mousedown',e=>{if(!hoverBox?.contains(e.target))hideHover();},true);
+ document.addEventListener('scroll',e=>{if(!hoverBox?.contains(e.target))hideHover();},true);
+
+ // ---------- Signature help (code blocks and code files) ----------
+ let sigBox=null,sigTimer=0,sigSeq=0,sigOpen=false;
+ function hideSignature(){clearTimeout(sigTimer);sigSeq++;sigOpen=false;sigBox?.remove();sigBox=null;}
+ function askSignature(delay=90){
+  const ctx=context();if(!ctx){hideSignature();return;}const id=++sigSeq;clearTimeout(sigTimer);
+  sigTimer=setTimeout(async()=>{let sig=null;try{sig=await window.notemind.codeSignature(ctx.lang,ctx.text,ctx.offset);}catch{}
+   if(id!==sigSeq)return;const now=context();if(!now||now.text!==ctx.text||now.offset!==ctx.offset)return;if(!sig){hideSignature();return;}
+   sigOpen=true;if(!sigBox){sigBox=document.createElement('div');sigBox.className='code-doc code-signature';sigBox.setAttribute('role','status');document.body.append(sigBox);}
+   const head=document.createElement('pre');head.className='code-signature-label';const r=sig.params[Math.min(sig.active,sig.params.length-1)];
+   if(r&&sig.active<sig.params.length+1){head.append(sig.label.slice(0,r[0]));const b=document.createElement('b');b.textContent=sig.label.slice(r[0],r[1]);head.append(b,sig.label.slice(r[1]));}else head.textContent=sig.label;
+   const doc=sig.doc?docNodes(sig.doc.split(/\n\s*\n/)[0]):[];sigBox.replaceChildren(head,...doc);const rect=ctx.rect();if(!rect){hideSignature();return;}place(sigBox,rect,true);
+  },delay);
+ }
+ const onSigInput=e=>{if(applying&&!sigOpen)return;const data=e.data||'';if(/[(,]/.test(data))askSignature(0);else if(sigOpen)askSignature();};
+ rich.addEventListener('input',onSigInput);source.addEventListener('input',onSigInput);
+ document.addEventListener('selectionchange',()=>{if(sigOpen)askSignature(120);});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sigOpen&&!box){e.preventDefault();hideSignature();}if(e.key===' '&&e.ctrlKey&&e.shiftKey&&context()){e.preventDefault();e.stopImmediatePropagation();askSignature(0);}},true);
+ window.addEventListener('blur',()=>{hideSignature();hideHover();});
+ window.NoteMindCodeComplete={signature:()=>sigBox&&{label:sigBox.querySelector('.code-signature-label').textContent,active:sigBox.querySelector('.code-signature-label b')?.textContent||null},hover:()=>hoverBox?.textContent||null,askSignature,ask,hide,state:()=>state&&{word:state.word,index:state.index,labels:state.list.map(i=>i.label)},accept};
 })();

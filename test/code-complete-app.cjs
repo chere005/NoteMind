@@ -18,7 +18,7 @@ app.on('browser-window-created',(_,w)=>{if(started)return;started=true;w.setCont
   const type=t=>js(`document.execCommand('insertText',false,${JSON.stringify(t)})`);
   const key=k=>js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(k)},bubbles:true,cancelable:true}))`);
   const listed=()=>js(`NoteMindCodeComplete.state()?.labels||[]`);
-  // Python: module members after "."
+  // Python: module attributes after "."
   await caretIn(0,10);for(const ch of 'os.pa'){await type(ch);await pause(30);}
   await until('Python completions',async()=>(await listed()).includes('path'),15000);
   const labels=await listed();report.python=labels.slice(0,6);check(labels.slice(0,8).includes('path'),'os.pa lists path near the top');

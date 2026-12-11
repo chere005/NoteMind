@@ -38,3 +38,12 @@ pre code .hljs-emphasis{font-style:italic}pre code .hljs-strong{font-weight:700}
 @media(prefers-color-scheme:dark){.code-complete{box-shadow:0 8px 24px #0008}.code-complete-item:is([data-kind=function],[data-kind=method],[data-kind=constructor]) .code-complete-kind{color:#c4b5fd}.code-complete-item:is([data-kind=class],[data-kind=struct],[data-kind=interface],[data-kind=type],[data-kind=enum]) .code-complete-kind{color:#fcd34d}.code-complete-item:is([data-kind=variable],[data-kind=field],[data-kind=property],[data-kind=member],[data-kind=constant]) .code-complete-kind{color:#7dd3fc}.code-complete-item[data-kind=module] .code-complete-kind{color:#86efac}}
 .code-complete-label{overflow:hidden;text-overflow:ellipsis}.code-complete-label b{color:var(--wm-accent);font-weight:700}
 .code-complete-detail{margin-left:auto;padding-left:16px;color:var(--wm-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;max-width:240px}
+/* Documentation on hover and the signature above a call */
+.code-doc{position:fixed;z-index:61;max-width:min(560px,90vw);max-height:320px;overflow:auto;padding:8px 12px;border:1px solid var(--wm-rule);border-radius:8px;background:var(--wm-page);color:var(--wm-text);box-shadow:0 8px 24px #0003;font:13px/1.45 system-ui,sans-serif}
+.code-doc p{margin:6px 0}.code-doc p:first-child{margin-top:0}.code-doc p:last-child{margin-bottom:0}.code-doc .code-doc-heading{font-weight:600}.code-doc .code-doc-item{margin:2px 0 2px 8px}
+.code-doc pre{margin:6px 0;padding:6px 8px;border-radius:5px;background:color-mix(in srgb,var(--wm-muted) 12%,transparent);font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap}
+.code-doc pre:first-child{margin-top:0}.code-doc code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;padding:0 3px;border-radius:3px;background:color-mix(in srgb,var(--wm-muted) 14%,transparent)}
+.code-doc hr{border:0;border-top:1px solid var(--wm-rule);margin:8px 0}
+.code-signature{padding:6px 10px;max-height:160px}.code-signature .code-signature-label{margin:0;padding:0;background:none;font-size:13px}
+.code-signature .code-signature-label b{color:var(--wm-accent);text-decoration:underline;text-underline-offset:3px}
+@media(prefers-color-scheme:dark){.code-doc{box-shadow:0 8px 24px #0008}}

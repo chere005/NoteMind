@@ -913,6 +913,8 @@ const imagePickerIPC=require('./image-picker-ipc.cjs').installImagePicker(ipcMai
 const codeRunner=require('./code-runner.cjs'),codeComplete=require('./code-complete.cjs');
 ipcMain.handle('code-complete',(_event,language,text,offset)=>codeComplete.complete(language,text,offset,{userData:app.getPath('userData')}));
 app.on('will-quit',()=>codeComplete.stopAll());
+ipcMain.handle('code-hover',(_event,language,text,offset)=>codeComplete.hover(language,text,offset,{userData:app.getPath('userData')}));
+ipcMain.handle('code-signature',(_event,language,text,offset)=>codeComplete.signature(language,text,offset,{userData:app.getPath('userData')}));
 ipcMain.handle('code-completion-engines',()=>codeComplete.engines({userData:app.getPath('userData')}));
 ipcMain.handle('code-completion-install',(_event,name)=>codeComplete.installEngine(name));
 const runSaved=file=>codeRunner.runCode(file,{userData:app.getPath('userData'),onOutput:text=>{if(win&&!win.isDestroyed())win.webContents.send('python:output',text)}});

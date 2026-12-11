@@ -58,12 +58,37 @@ class LanguageServer {
   send(message) { if (this.dead) return; const body = Buffer.from(JSON.stringify(message), 'utf8'); this.child.stdin.write('Content-Length: ' + body.length + '\r\n\r\n'); this.child.stdin.write(body); }
   request(method, params, ms = 4000) { const id = ++this.seq; return new Promise((resolve, reject) => { const timer = setTimeout(() => { this.pending.delete(id); this.notify('$/cancelRequest', { id }); reject(Error('timeout')); }, ms); this.pending.set(id, { resolve, reject, timer }); this.send({ jsonrpc: '2.0', id, method, params }); }); }
   notify(method, params) { this.send({ jsonrpc: '2.0', method, params }); }
-  async complete(text, offset) {
+  async sync(text) {
     await this.start();
-    if (this.dead) return [];
+    if (this.dead) return false;
     if (!this.version) this.notify('textDocument/didOpen', { textDocument: { uri: this.uri, languageId: this.languageId, version: ++this.version, text } });
     else if (text !== this.text) this.notify('textDocument/didChange', { textDocument: { uri: this.uri, version: ++this.version }, contentChanges: [{ text }] });
     this.text = text;
+    return true;
+  }
+  // Asks again while the server is still reading the file (null answers) for a short while.
+  async ask(method, text, offset, extra = {}) {
+    if (!await this.sync(text)) return null;
+    const until = Date.now() + (this.warm ? 300 : 4000);
+    for (;;) {
+      const result = await this.request(method, { textDocument: { uri: this.uri }, position: lineCol(text, offset), ...extra });
+      if (result || Date.now() > until || this.dead) return result || null;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+  async hover(text, offset) {
+    const result = await this.ask('textDocument/hover', text, offset);
+    return result ? hoverText(result.contents) : null;
+  }
+  async signature(text, offset) {
+    const result = await this.ask('textDocument/signatureHelp', text, offset, { context: { triggerKind: 1, isRetrigger: false } });
+    const sig = result?.signatures?.[result.activeSignature ?? 0];
+    if (!sig) return null;
+    const label = String(sig.label || ''), active = sig.activeParameter ?? result.activeParameter ?? 0;
+    return { label, params: paramRanges(label, sig.parameters || []), active, doc: hoverText(sig.documentation) || '' };
+  }
+  async complete(text, offset) {
+    if (!await this.sync(text)) return [];
     // A server answers nothing (or "incomplete") until it has read the file and its headers: ask again for a short while.
     let result, until = Date.now() + (this.warm ? 600 : 4000);
     for (;;) {
@@ -81,6 +106,23 @@ class LanguageServer {
   stop() { if (this.dead || !this.child) { this.dead = true; return; } this.request('shutdown', null, 1500).catch(() => {}).finally(() => { this.notify('exit', null); setTimeout(() => this.fail(), 500); }); }
 }
 
+// Hover and documentation text: MarkupContent, MarkedString or a list of them, as Markdown.
+function hoverText(contents) {
+  if (!contents) return '';
+  if (Array.isArray(contents)) return contents.map(hoverText).filter(Boolean).join('\n\n');
+  if (typeof contents === 'string') return contents.trim();
+  if (contents.language) return '```' + contents.language + '\n' + contents.value + '\n```';
+  return String(contents.value || '').trim();
+}
+// Each parameter as [start, end) in the signature label (labels may be strings or offsets).
+function paramRanges(label, params) {
+  let from = label.indexOf('(') + 1;
+  return params.map(p => {
+    if (Array.isArray(p.label)) return p.label;
+    const at = label.indexOf(String(p.label), from); if (at < 0) return null;
+    from = at + String(p.label).length; return [at, from];
+  }).filter(Boolean);
+}
 const scratch = name => path.join(os.tmpdir(), 'notemind-complete-' + process.pid, name);
 const servers = new Map(), idle = new Map();
 function server(language) {
@@ -153,9 +195,94 @@ def fallback(code, offset):
     out += [{'label': k, 'kind': 'keyword', 'detail': ''} for k in keyword.kwlist]
     out += [{'label': n, 'kind': 'variable', 'detail': ''} for n, k in found.items() if k == 'text']
     return out
+def resolve(code, expr):
+    _, aliases = names(code)
+    head = expr.split('.')
+    try:
+        if head[0] in aliases: obj = importlib.import_module(aliases[head[0]])
+        elif hasattr(builtins, head[0]): obj = getattr(builtins, head[0])
+        else: return None
+        for part in head[1:]: obj = getattr(obj, part)
+        return obj
+    except Exception:
+        return None
+def call_at(code, offset):
+    depth = 0; i = offset - 1; commas = 0
+    while i >= 0:
+        ch = code[i]
+        if ch in ')]}': depth += 1
+        elif ch in '([{':
+            if depth == 0:
+                if ch != '(': return None, 0, -1
+                m = re.search(r'([A-Za-z_][A-Za-z0-9_.]*)\s*$', code[:i])
+                return (m.group(1) if m else None), commas, i
+            depth -= 1
+        elif ch == ',' and depth == 0: commas += 1
+        elif ch == '\n' and code[i-1:i] != '\\' and depth == 0 and i < offset - 400: return None, 0, -1
+        i -= 1
+    return None, 0, -1
+def ranges(label, params):
+    out, at = [], label.find('(') + 1
+    for p in params:
+        j = label.find(p, at)
+        if j < 0: continue
+        out.append([j, j + len(p)]); at = j + len(p)
+    return out
+def signature(code, offset):
+    if jedi is not None:
+        before = code[:offset]; row = before.count('\n') + 1; col = len(before) - (before.rfind('\n') + 1)
+        try:
+            sigs = jedi.Script(code).get_signatures(row, col)
+            if sigs:
+                s = sigs[0]; label = s.to_string(); params = [p.to_string() for p in s.params]
+                return {'label': label, 'params': ranges(label, params), 'active': s.index if s.index is not None else 0, 'doc': s.docstring(raw=True) or ''}
+        except Exception:
+            pass
+    name, active, _ = call_at(code, offset)
+    obj = resolve(code, name) if name else None
+    if obj is None: return None
+    import inspect
+    try: sig = str(inspect.signature(obj))
+    except Exception: return None
+    label = name.split('.')[-1] + sig
+    params = [p.strip() for p in sig[1:-1].split(',')] if sig != '()' else []
+    return {'label': label, 'params': ranges(label, params), 'active': active, 'doc': (inspect.getdoc(obj) or '').split('\n\n')[0]}
+def hover(code, offset):
+    if jedi is not None:
+        before = code[:offset]; row = before.count('\n') + 1; col = len(before) - (before.rfind('\n') + 1)
+        try:
+            for n in jedi.Script(code).help(row, col):
+                doc = n.docstring()
+                if doc:
+                    head, _, rest = doc.partition('\n\n')
+                    if not rest.strip():
+                        m = re.search(r'[A-Za-z_][A-Za-z0-9_.]*$', code[:offset]); e = re.match(r'[A-Za-z0-9_]*', code[offset:])
+                        obj = resolve(code, (m.group(0) if m else '') + (e.group(0) if e else ''))
+                        import inspect
+                        rest = (inspect.getdoc(obj) or '') if obj is not None else ''
+                        if rest.startswith(head.split('(')[0] + '('): rest = rest.partition('\n\n')[2]
+                    if '(' in head and '\n' not in head.strip(): head = '\x60\x60\x60python\n' + head.strip() + '\n\x60\x60\x60'
+                    return head + ('\n\n' + rest if rest.strip() else '')
+                if n.type in ('statement', 'instance', 'param'):
+                    t = ', '.join(x.name for x in n.infer())
+                    if t: return n.name + ': ' + t
+        except Exception:
+            pass
+    m = re.search(r'[A-Za-z_][A-Za-z0-9_.]*$', code[:offset]); e = re.match(r'[A-Za-z0-9_]*', code[offset:])
+    expr = (m.group(0) if m else '') + (e.group(0) if e else '')
+    obj = resolve(code, expr) if expr else None
+    if obj is None: return None
+    import inspect
+    try: head = expr.split('.')[-1] + str(inspect.signature(obj))
+    except Exception: head = expr
+    return '\x60\x60\x60python\n' + head + '\n\x60\x60\x60\n\n' + (inspect.getdoc(obj) or '')
 for line in sys.stdin:
     try:
         req = json.loads(line); code, offset = req['text'], req['offset']
+        if req.get('op') == 'hover':
+            print(json.dumps({'id': req['id'], 'hover': hover(code, offset)}), flush=True); continue
+        if req.get('op') == 'signature':
+            print(json.dumps({'id': req['id'], 'signature': signature(code, offset)}), flush=True); continue
         items = None
         if jedi is not None:
             before = code[:offset]; row = before.count('\n') + 1; col = len(before) - (before.rfind('\n') + 1)
@@ -175,23 +302,27 @@ async function pythonHelper(userData) {
   if (python && !python.dead && python.command === command) return python;
   python?.child?.kill();
   const helper = { command, dead: false, seq: 0, pending: new Map(), rest: '' };
-  try { helper.child = spawn(command, ['-I', '-u', '-c', PY_HELPER], { env: toolEnv(), windowsHide: true, cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'ignore'] }); }
+  try { const home = scratch('python'); fs.mkdirSync(home, { recursive: true });
+        helper.child = spawn(command, ['-E', '-u', '-c', PY_HELPER], { env: toolEnv(), windowsHide: true, cwd: home, stdio: ['pipe', 'pipe', 'ignore'] }); }
   catch { helper.dead = true; return helper; }
-  const fail = () => { helper.dead = true; for (const done of helper.pending.values()) done([]); helper.pending.clear(); };
+  const fail = () => { helper.dead = true; for (const done of helper.pending.values()) done({}); helper.pending.clear(); };
   helper.child.on('error', fail); helper.child.on('exit', fail); helper.child.stdin.on('error', fail);
-  helper.child.stdout.on('data', chunk => { helper.rest += chunk.toString(); let at; while ((at = helper.rest.indexOf('\n')) >= 0) { const line = helper.rest.slice(0, at); helper.rest = helper.rest.slice(at + 1); try { const reply = JSON.parse(line), done = helper.pending.get(reply.id); if (done) { helper.pending.delete(reply.id); done(reply.items || []); } } catch {} } });
+  helper.child.stdout.on('data', chunk => { helper.rest += chunk.toString(); let at; while ((at = helper.rest.indexOf('\n')) >= 0) { const line = helper.rest.slice(0, at); helper.rest = helper.rest.slice(at + 1); try { const reply = JSON.parse(line), done = helper.pending.get(reply.id); if (done) { helper.pending.delete(reply.id); done(reply); } } catch {} } });
   python = helper;
   return helper;
 }
-async function completePython(text, offset, userData) {
+async function askPython(request, userData) {
   const helper = await pythonHelper(userData);
-  if (helper.dead) return [];
+  if (helper.dead) return {};
   const id = ++helper.seq;
   return new Promise(resolve => {
-    const timer = setTimeout(() => { helper.pending.delete(id); resolve([]); }, 4000);
-    helper.pending.set(id, items => { clearTimeout(timer); resolve(items); });
-    helper.child.stdin.write(JSON.stringify({ id, text, offset }) + '\n');
-  }).then(items => items.slice(0, LIMIT * 2).map(item => ({ label: String(item.label), insert: String(item.label), kind: item.kind || 'text', detail: String(item.detail || ''), sort: item.label, filter: item.label })));
+    const timer = setTimeout(() => { helper.pending.delete(id); resolve({}); }, 4000);
+    helper.pending.set(id, reply => { clearTimeout(timer); resolve(reply || {}); });
+    helper.child.stdin.write(JSON.stringify({ id, ...request }) + '\n');
+  });
+}
+async function completePython(text, offset, userData) {
+  return askPython({ text, offset }, userData).then(reply => (reply.items || []).slice(0, LIMIT * 2).map(item => ({ label: String(item.label), insert: String(item.label), kind: item.kind || 'text', detail: String(item.detail || ''), sort: item.label, filter: item.label })));
 }
 
 /** Completions at `offset` in `text`, a whole block or file in `language` (python, c, cpp, rust). */
@@ -204,11 +335,31 @@ async function complete(language, text, offset, { userData } = {}) {
     return await entry.complete(text, offset);
   } catch (error) { if (process.env.NOTEMIND_COMPLETE_DEBUG) console.error('complete', language, error); return []; }
 }
+const valid = (text, offset) => typeof text === 'string' && Number.isInteger(offset) && offset >= 0 && offset <= text.length && text.length <= 2_000_000;
+function touch(language) { const entry = server(language); if (entry) { clearTimeout(idle.get(language)); idle.set(language, setTimeout(() => { entry.stop(); servers.delete(language); }, IDLE_MS)); } return entry; }
+/** Documentation for the name at `offset` as Markdown, or null. */
+async function hover(language, text, offset, { userData } = {}) {
+  if (!valid(text, offset)) return null;
+  try {
+    if (language === 'python') { const doc = (await askPython({ op: 'hover', text, offset }, userData)).hover; return typeof doc === 'string' && doc.trim() ? doc.trim().slice(0, 6000) : null; }
+    const entry = touch(language); if (!entry) return null;
+    const doc = await entry.hover(text, offset); return doc ? doc.slice(0, 6000) : null;
+  } catch { return null; }
+}
+/** The call around `offset`: {label, params:[[start,end]], active, doc}, or null outside a call. */
+async function signature(language, text, offset, { userData } = {}) {
+  if (!valid(text, offset)) return null;
+  try {
+    const sig = language === 'python' ? (await askPython({ op: 'signature', text, offset }, userData)).signature : await touch(language)?.signature(text, offset);
+    if (!sig || typeof sig.label !== 'string' || !sig.label) return null;
+    return { label: sig.label.slice(0, 400), params: (sig.params || []).filter(r => Array.isArray(r) && r.length === 2), active: Number.isInteger(sig.active) ? sig.active : 0, doc: String(sig.doc || '').slice(0, 2000) };
+  } catch { return null; }
+}
 // What completes each language here: {python|c|cpp|rust: {engine, ready, install}}. `install` names a one-step fix.
-function quiet(command, args) { return new Promise(resolve => { let out = '', child; try { child = spawn(command, args, { env: toolEnv(), windowsHide: true, cwd: os.tmpdir() }); } catch { resolve(null); return; } const timer = setTimeout(() => { child.kill(); resolve(null); }, 15000); child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; }); child.on('error', () => { clearTimeout(timer); resolve(null); }); child.on('close', code => { clearTimeout(timer); resolve({ code, out: out.trim() }); }); }); }
+function quiet(command, args) { return new Promise(resolve => { let out = '', child; try { const home = scratch('check'); fs.mkdirSync(home, { recursive: true }); child = spawn(command, args, { env: toolEnv(), windowsHide: true, cwd: home }); } catch { resolve(null); return; } const timer = setTimeout(() => { child.kill(); resolve(null); }, 15000); child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; }); child.on('error', () => { clearTimeout(timer); resolve(null); }); child.on('close', code => { clearTimeout(timer); resolve({ code, out: out.trim() }); }); }); }
 async function engines({ userData } = {}) {
   const py = (await readEnvironments(userData)).python || (win ? 'python' : 'python3');
-  const [jedi, clangd, ra, rustup] = await Promise.all([quiet(py, ['-I', '-c', 'import jedi;print(jedi.__version__)']), quiet('clangd', ['--version']), quiet('rust-analyzer', ['--version']), quiet('rustup', ['--version'])]);
+  const [jedi, clangd, ra, rustup] = await Promise.all([quiet(py, ['-E', '-c', 'import jedi;print(jedi.__version__)']), quiet('clangd', ['--version']), quiet('rust-analyzer', ['--version']), quiet('rustup', ['--version'])]);
   const clang = clangd?.code === 0 ? { engine: (clangd.out.split('\n')[0] || 'clangd').replace(/\s*\(.*$/, ''), ready: true } : { engine: 'keywords and names in the code (clangd not found)', ready: false };
   return {
     python: jedi?.code === 0 ? { engine: 'jedi ' + jedi.out.split('\n')[0], ready: true } : { engine: 'standard library and names in the code (add jedi to this Python for more)', ready: true },
@@ -231,4 +382,4 @@ function stopAll() {
   try { fs.rmSync(path.join(os.tmpdir(), 'notemind-complete-' + process.pid), { recursive: true, force: true }); } catch {}
 }
 
-module.exports = { complete, engines, installEngine, stopAll, plain, lineCol, LanguageServer };
+module.exports = { complete, hover, signature, hoverText, paramRanges, engines, installEngine, stopAll, plain, lineCol, LanguageServer };
