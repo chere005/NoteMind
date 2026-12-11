@@ -96,6 +96,8 @@ Applies to NoteMind documents and to Markdown mode (§8.1). Text is UTF-8; a wri
 
 A writer regenerating Markdown writes ATX headings, fenced code, `-` bullets, `*` emphasis, and backslash-escapes literal `<`, `>`, `~`. Fenced code, indented code and code spans are never read for extensions and never changed. Text the user did not edit MUST stay byte-identical.
 
+**Display colours.** Rendered text takes its colours from the application palette (`agentsuite-palette` version 1) for the current mode, light or dark: heading levels 1–3 from the roles `heading-1`, `heading-2`, `heading-3`, levels 4–6 from `heading-3`; links from `link`; code spans and code blocks from `code-text` on `code-background`; highlight (§4.8) from `highlight-background`. Print, PDF and Word export use the light variant. These are display rules for both modes: nothing is written to the file, and a writer MUST NOT store a resolved colour in the text.
+
 ## 4. Markdown: NoteMind extensions
 
 Complete list. NoteMind documents only; in Markdown mode only §4.9, §4.12 and §4.14 apply, and §4.10 is rendered but not offered. A reader MUST accept every spelling listed; a writer MUST emit the one marked *written* and only for text it changes. Anything failing an extension's rules is ordinary Markdown and is preserved.
@@ -132,7 +134,7 @@ bare       = 1*<any char but WSP, DQUOTE, "'", "{", "}">
 dq         = DQUOTE *(("\" CHAR) / <not DQUOTE, "\", LF>) DQUOTE       ; "\c" means c; sq likewise with "'"
 ```
 
-A block is metadata only when (1) it directly follows the `)` of an inline picture or link, or the `]` of a reference-style picture whose definition exists; (2) every attribute is one §4.3–§4.6 allow there, none repeats, every value is valid; (3) for a link, the destination is an entry of the document. Any other block MUST be preserved byte for byte as text. Text that would qualify is written `\{…}` and read back as `{…}`. Written order: `.drawing`, `ink`, `docked`, `ink-only`, `width`; link: `title`, `ink`. A value is written bare when it matches `^[\w./%+-]+$`, else double-quoted with `\` and `"` escaped.
+A block is metadata only when (1) it directly follows the `)` of an inline picture or link, or the `]` of a reference-style picture whose definition exists; (2) every attribute is one §4.3–§4.6 allow there, none repeats, every value is valid; (3) for a link, the destination is an entry of the document. The one other metadata block is the colour block of a colour span (§4.17). Any other block MUST be preserved byte for byte as text. Text that would qualify is written `\{…}` and read back as `{…}`. Written order: `.drawing`, `ink`, `docked`, `ink-only`, `width`; link: `title`, `ink`. A value is written bare when it matches `^[\w./%+-]+$`, else double-quoted with `\` and `"` escaped.
 
 ### 4.3 Picture width
 
@@ -252,6 +254,25 @@ comment     = (start-of-line / 1*WSP) "#" (WSP text / end-of-line)     ; "\#" is
 
 Month 1–12, day valid for the month, hour 0–23, minute 0–59. New dates are written zero-padded; existing date text is kept. A range covers its whole last period and a reversed range is drawn in order. Entries are drawn and saved sorted by start (ties keep file order, a point before a range); an unreadable date is drawn last as written. An unindented `key: value` after the first entry is an unread line (§4.15). A rewrite keeps unknown keys, comments with their preceding spacing, and unread lines in place, and writes header keys in the order `title`, `layout`, `scale`, `today`, `width`, others.
 
+### 4.17 Text colour
+
+`[overdue]{color=red}` — a bracketed span directly followed by a colour block.
+
+```abnf
+colour-span  = "[" span-text "]" colour-block               ; one line; nothing between "]" and "{"
+colour-block = "{" *WSP %s"color=" colour-value *WSP "}"    ; written: {color=red}
+colour-value = name / DQUOTE name DQUOTE / "'" name "'"
+name         = %i"black" / %i"gray" / %i"red" / %i"orange" / %i"amber" / %i"green" / %i"blue" / %i"purple" / %i"pink"     ; written lowercase
+```
+
+* **Names only.** The nine names are the palette's `colors`. Nothing else is a colour: not `#rrggbb`, not `rgb()`, not another CSS name, not `grey` or `colour=`. Every name has a light and a dark variant, so coloured text reads in both modes.
+* **`span-text`** is inline Markdown on one line containing at least one non-whitespace character. Its brackets balance as in CommonMark link text; a literal `[`, `]` or `\` is `\[`, `\]`, `\\`, and a writer escapes every one (as §4.5). A literal `{` or `}` needs no escape. Whitespace inside the brackets belongs to the span; a writer SHOULD leave leading and trailing whitespace outside it.
+* **Allowed inside:** emphasis, strikethrough, code spans, highlight (§4.8), underline (§4.10), inline links with their attribute blocks, document links (§4.7). **Not allowed:** a picture, a footnote of either kind (§3, §4.11), `<br>`, a line break; with one of these the brackets and block are text. Colour spans do not nest: the innermost is the span, and the brackets and block around it are text.
+* **Not a span:** a `[` directly preceded by an unescaped `!`, `^` or `]` (picture, inline footnote, `[a][b]`), or `span-text` beginning with `^`. A block after `)` belongs to the link (§4.2), where `color` is not allowed, so `[a](b){color=red}` is a link followed by text; a coloured link is `[[a](b)]{color=red}`. A valid colour span is never read as a shortcut reference link, even when a definition `[text]: …` exists.
+* **Anything else** (an unknown name, a second or repeated attribute, `color` without a value, a character between `]` and `{`) is not a span: it is ordinary text, shown as written and uncoloured; its text MUST be preserved, and a reader MUST NOT drop the block or the brackets. A writer that regenerates the Markdown of text the user edited MAY write that text's brackets escaped as in §4.5 (`\[a\]{color=teal}`), which reads back as the same text; text the user did not edit stays byte-identical (§3), and once written a second save changes nothing. A reader that does not implement this section, and any other Markdown application, shows `[overdue]{color=red}` literally. Literal text of this shape is written `[overdue]\{color=red}` (§4.2).
+* **Rendering.** The text is drawn in `colors.<name>` for the current mode; print, PDF and Word export use the light variant, and Word export sets it as the run colour. The span's colour replaces the role colour (§3) of a heading, link or code text inside or around it; backgrounds (code, highlight) are kept. The brackets and the block are not shown.
+* A writer adding, changing or removing a colour changes only the brackets, their escapes and the block.
+
 ## 5. Stroke databases
 
 ### 5.1 File
@@ -355,6 +376,16 @@ Per page 2,000,000 strokes and 2,000,000 points; per `pdf` database 10,000 pages
 
 A reader MUST open a database with extensions disabled and `trusted_schema=OFF`, then check in order: `application_id`; `user_version`; each table's columns exactly as §5.2 in order; `PRAGMA quick_check`. On failure that drawing is unreadable: the reader MUST still open everything else, tell the user, keep the entry byte for byte, and not replace it without the user's decision. A database with a higher `user_version` MUST NOT be written and MUST be preserved byte for byte. New `tool` values and `meta` keys do not raise `user_version`; a new `format`, column or table does.
 
+### 5.8 Display of ink and paper
+
+Display rules only; the format is unchanged. `strokes.color` and `pages.paper` are the authored values and MUST NOT be rewritten for display, for a mode change, or because a file was opened in dark mode.
+
+1. **Light mode, print, PDF and Word export:** paper and strokes are shown as authored.
+2. **Dark mode, paper.** A page whose `paper.colour` is `white` or `cream` is displayed on the application's dark paper colour. A page whose `paper.colour` is `dark` was chosen by the author and is displayed as authored, strokes included, in both modes.
+3. **Dark mode, strokes** on a page changed by rule 2. Each stroke colour is displayed as the first that applies: (a) a colour equal (ASCII case-insensitive) to a palette `ink` light value is shown as that entry's dark value; (b) a colour whose contrast ratio (WCAG 2) against the displayed paper is at least 3 is kept; (c) otherwise its OKLCH lightness is flipped (`L` to `1 − L`, chroma and hue kept) and moved further from the paper's until the ratio is at least 3. A highlighter stroke (`tool` 3) is first un-mixed from the authored paper colour, adapted, then re-mixed with the displayed one.
+4. **Previews.** A drawing preview (`img/*.svg`, §4.4) written by the application carries both appearances: the authored (light) colours as the default and the rule 2–3 colours in an embedded `<style>` under `@media (prefers-color-scheme: dark)`, as timeline graphics do, so a viewer that ignores the query shows the light version. A preview without that style (written by an earlier version) is adapted by rules 2–3 when displayed and is not rewritten for that reason alone.
+5. Pictures, camera and PDF backdrops (`pages.backdrop`) and PDF pages are never altered; ink over a backdrop or a PDF page is shown as authored.
+
 ## 6. Reading version 1 and converting
 
 A reader MUST read a `.nm` with manifest `version: 1`, a `.wm`, and an archive with `document.md` and no manifest, by the version 1 rules (including a manifest `meta` without `"markdownMetadata": 1`: `document.md` is all body and its metadata comes from `meta`; where both hold a value the Markdown wins). A writer MUST NOT write version 1. Conversion happens at the first pack, which is a full rewrite; before it replaces the file the original MUST be put byte for byte into version history. If a step would lose ink, conversion MUST fail and leave the file untouched.
@@ -438,7 +469,7 @@ A `.nm` or a project note is a NoteMind document (§3 + §4). A standalone `.md`
 | CommonMark | Drawings, PDF ink (§4.4, §4.6): the picture or link, then literal `{…}` |
 | GFM tables, strikethrough, autolinks | Attribute blocks, picture width, attachment title (§4.2, §4.3, §4.5): literal `{…}` |
 | Task items (§4.9) | Graphic blocks, timelines (§4.15, §4.16): a code block |
-| Footnotes `[^label]` (§3) | Highlight (§4.8), inline footnote (§4.11), page break (§4.13): literal text |
+| Footnotes `[^label]` (§3) | Highlight (§4.8), inline footnote (§4.11), page break (§4.13), text colour (§4.17): literal text |
 | Alerts `> [!NOTE]` … (§4.12) | Underline (§4.10): rendered, not offered |
 | `<br>` (§4.14) | `notemind:` links (§4.7): an ordinary link; none inserted; a `.md` has no id |
 | YAML front matter: shown as a block, editable as text | NoteMind's front-matter keys (§4.1): not read as settings, never written |
@@ -530,11 +561,11 @@ Version history, Recently Deleted, recovery drafts and caches are application st
 
 ## 9. Conformance
 
-**Reader MUST:** locate the authoritative CD and read only through it (§2.7); enforce §2.1, §2.4, §2.5 before using content and never write outside its extraction area; accept manifest versions 1 and 2 and reject others without modifying the file; parse per §3 and recognise every extension of §4 in every accepted spelling (NoteMind documents) or none of them (Markdown mode, §8.1); resolve `ink=<id>` per §5 and degrade per drawing (§5.6, §5.7); fetch no remote content on open; ignore unknown manifest members, front-matter keys and `meta` keys, orphans and dead space.
+**Reader MUST:** locate the authoritative CD and read only through it (§2.7); enforce §2.1, §2.4, §2.5 before using content and never write outside its extraction area; accept manifest versions 1 and 2 and reject others without modifying the file; parse per §3 and recognise every extension of §4 in every accepted spelling (NoteMind documents) or none of them (Markdown mode, §8.1); resolve `ink=<id>` per §5 and degrade per drawing (§5.6, §5.7); show a bracketed span whose block is not a valid colour block as uncoloured text (§4.17); fetch no remote content on open; ignore unknown manifest members, front-matter keys and `meta` keys, orphans and dead space.
 
-**Writer MUST:** produce archives satisfying §2 in every generation and databases satisfying §5.1–§5.6; write nothing when nothing was edited, and leave every unedited entry's content byte-identical; preserve what §3–§5 mark as preserved; write canonical spellings only for text it changes; never put stroke data, version 1 attributes, sidecar stroke files, or sync or cloud identifiers into a file; keep `id` and `created` (except §2.3 duplicates); change files only per §2.1(6) and §7.3.
+**Writer MUST:** produce archives satisfying §2 in every generation and databases satisfying §5.1–§5.6; write nothing when nothing was edited, and leave every unedited entry's content byte-identical; preserve what §3–§5 mark as preserved; write canonical spellings only for text it changes; write a text colour only as one of the nine names in lowercase, and never in Markdown mode (§4.17, §8.1); never store a display colour (§3, §5.8) in `document.md`, `strokes.color` or `pages.paper`; never put stroke data, version 1 attributes, sidecar stroke files, or sync or cloud identifiers into a file; keep `id` and `created` (except §2.3 duplicates); change files only per §2.1(6) and §7.3.
 
-**Editor MUST** additionally follow §7 (`.nm`), §8.2 (projects) and §8.1 (Markdown files), and put a version 1 original into version history before converting it (§6).
+**Editor MUST** additionally follow §7 (`.nm`), §8.2 (projects) and §8.1 (Markdown files), and put a version 1 original into version history before converting it (§6); it MUST take display colours from the palette for the current mode and use the light appearance for print, PDF and Word export (§3, §4.17, §5.8).
 
 A writer MAY remove unused entries and orphans only on an explicit cleanup.
 
@@ -542,3 +573,4 @@ A writer MAY remove unused entries and orphans only on an explicit cleanup.
 
 * The version 1 reader removes an attribute-shaped block after a link that is not an attachment (`[a](https://example.com){title="x"}`) and does not write it back. §4.2 requires it to be preserved; a version 2 implementation MUST NOT have this defect.
 * A version 1 application rejects a version 2 `.nm` by its manifest version and a container `.nmpr` as not JSON.
+* Text colour (§4.17) and the display rules for palette roles, ink and paper (§3, §5.8) were added without a version change: stored data is unchanged, and a version 2 reader written before them shows a colour span literally and preserves it (§4.2).

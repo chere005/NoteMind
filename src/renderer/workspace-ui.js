@@ -41,7 +41,7 @@
    }
   }));
  }
- const MARKDOWN_HIDDEN=new Set(['Citation…','Footnote…','Annotate Selection…','Page Break','Attachment…','Scan Pages…','Timeline…','Link to Notepad…','Highlight','Attachments…']);
+ const MARKDOWN_HIDDEN=new Set(['Citation…','Footnote…','Annotate Selection…','Page Break','Attachment…','Scan Pages…','Timeline…','Link to Notepad…','Highlight','Text Colour','Attachments…']);
  const plain=items=>window.NoteMindMode?.markdown()?items.filter(item=>!MARKDOWN_HIDDEN.has(item?.label)):items;
  function insertItems(insertion=null){return plain(insertItemsAll(insertion));}
  function insertItemsAll(insertion=null){
@@ -60,6 +60,7 @@
  const formatItemsAll=()=>[
   {label:'Strikethrough',checked:visual&&rich.contains(getSelection()?.anchorNode)&&document.queryCommandState('strikeThrough'),run:()=>window.NoteMindFormat.commands.fmtStrike()},
   {label:'Inline Code',run:()=>window.NoteMindFormat.commands.fmtCode()},{label:'Highlight',run:()=>window.NoteMindWriting.format('highlight')},
+  ...(window.NoteMindColour?.menuItem()||[]),
   ...window.NoteMindFormat.linkItems(),
   ...(!$('indentButton').getClientRects().length?['-',...['Indent','Outdent'].map(label=>({label,disabled:!window.NoteMindWriting.indentKind(),run:()=>window.NoteMindFormat.commands['fmt'+label]()}))]:[]),
   ...(getSelection()?.anchorNode?.parentElement?.closest('td,th')?['-',{label:'Table',submenu:window.NoteMindTables.items()}]:[]),'-',

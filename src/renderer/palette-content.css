@@ -1,0 +1,17 @@
+/* Content colours from the palette (palette.css, docs/NM-FORMAT-v2.md §3 "Display colours"): the rendered page and the read-only
+   version preview. The window chrome keeps its own --wm-* colours. Loaded last so it settles the role colours; the drawing pane
+   rules in notes.css are not touched. Syntax tokens keep their --syntax-* colours. */
+:is(#rich,.version-preview){color:var(--pal-text)}
+:is(#rich,.version-preview) :is(h1){color:var(--pal-heading-1)}
+:is(#rich,.version-preview) :is(h2){color:var(--pal-heading-2)}
+:is(#rich,.version-preview) :is(h3,h4,h5,h6){color:var(--pal-heading-3)}
+:is(#rich,.version-preview) a{color:var(--pal-link)}
+:is(#rich,.version-preview) :is(code,pre){color:var(--pal-code-text)}
+:is(#rich,.version-preview) pre{background:var(--pal-code-background)}
+:is(#rich,.version-preview) :not(pre,.notemind-graphic-problems)>code{background:var(--pal-code-background);border-radius:3px;padding:.08em .3em}
+:is(#rich,.version-preview) pre code{background:transparent;padding:0}
+:is(#rich,.version-preview) mark{background:var(--pal-highlight-background);color:inherit}
+:is(#rich,.version-preview) ::selection{background:var(--pal-selection-background)}
+:is(#rich,.version-preview) blockquote:not(.note-callout){color:var(--pal-text);border-left-color:var(--pal-border)}
+/* A text colour (§4.17) replaces the role colour of the heading, link or code text it holds; backgrounds stay. */
+:is(#rich,.version-preview) .nm-color :is(a,code,mark,u,strong,em,del,s){color:inherit}

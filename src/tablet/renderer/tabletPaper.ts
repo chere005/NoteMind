@@ -15,6 +15,7 @@
 
 import { useSyncExternalStore } from "react"
 import type { Point, Rect, Size } from "@notemind/core"
+import { displayPaper as displayPaperName, displayInk, contrast } from "../../shared/palette.cjs"
 
 export type PaperKind = "blank" | "dots" | "lines" | "grid" | "isometric" | "cornell"
 export type PaperSpacing = "small" | "medium" | "large"
@@ -138,8 +139,8 @@ export function paperMarks(paper: Paper, sheet: Size, view?: Rect, minimumPitch 
  * pixel ratio, so a hairline is one device pixel. Lines are filled rectangles on whole pixels (crisp), dots
  * are filled circles centred on pixel centres.
  */
-export function paintPaper(context: CanvasRenderingContext2D, paper: Paper, sheet: Size, view: Rect, px: Size, ratio = 1): void {
-  const colours = colourOfPaper(paper.colour)
+export function paintPaper(context: CanvasRenderingContext2D, paper: Paper, sheet: Size, view: Rect, px: Size, ratio = 1, dark: boolean = darkMode): void {
+  const colours = colourOfPaper(shownPaper(paper.colour, dark))
   context.setTransform(1, 0, 0, 1, 0, 0)
   context.fillStyle = colours.paper
   context.fillRect(0, 0, px.width, px.height)
@@ -180,33 +181,43 @@ const BLACKS = ["#1c1c1e", "#000000"]
 
 export const isDarkPaper = (colour: PaperColour): boolean => colour === "dark"
 
-function luminance(hex: string): number {
-  const value = /^#?([0-9a-f]{6})$/i.exec(hex)?.[1]
-  if (!value) return 0
-  const channel = (at: number): number => {
-    const c = parseInt(value.slice(at, at + 2), 16) / 255
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  }
-  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
-}
-
 /** WCAG contrast ratio between two #rrggbb colours (1...21). */
-export function contrastRatio(a: string, b: string): number {
-  const la = luminance(a), lb = luminance(b)
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
-}
+export const contrastRatio = (a: string, b: string): number => contrast(a, b)
 
 /**
- * The colour a stroke is SHOWN in on this paper (the stroke keeps its own colour; this is only the look, and the
- * Page picture's). On dark paper the app's own default blue is lifted to a lighter blue, and its black preset
- * becomes near-white, so what you write stays visible; a colour the person chose is shown as chosen.
+ * The colour a stroke is SHOWN in. The stroke keeps its own colour and the sheet its authored paper; this is only the look,
+ * and the Page picture's. `paper` is the AUTHORED paper; `dark` says the theme is dark, which shows white and cream paper as the
+ * dark paper (dark paper stays dark). Ink is then adapted to the shown paper by the shared palette rule (src/shared/palette.cjs):
+ * the app's own inks take their dark variants, a colour that would not read is lightened, a highlighter's pre-mixed tint is
+ * re-mixed with the shown paper. On paper that is shown light the colour is returned as it is.
  */
-export function inkOn(paper: Pick<Paper, "colour">, colourHex: string): string {
-  if (!isDarkPaper(paper.colour)) return colourHex
-  const hex = colourHex.toLowerCase()
-  if (hex === DEFAULT_PEN_COLOUR.toLowerCase()) return "#6DA9F0"
-  if (BLACKS.includes(hex)) return "#F2F2F7"
-  return colourHex
+export function inkOn(paper: Pick<Paper, "colour">, colourHex: string, dark: boolean = darkMode): string {
+  const shown = shownPaper(paper.colour, dark)
+  if (shown === paper.colour && shown !== "dark") return colourHex
+  return displayInk(colourHex, colourOfPaper(paper.colour).paper, colourOfPaper(shown).paper)
+}
+
+// MARK: - The theme
+
+/** The paper that is shown for the authored one: white and cream follow a dark theme, dark stays dark. */
+export const shownPaper = (colour: PaperColour, dark: boolean): PaperColour => displayPaperName(colour, dark) as PaperColour
+
+const SCHEME = "(prefers-color-scheme: dark)"
+let darkMode = false
+const themeListeners = new Set<() => void>()
+/** Workers have no matchMedia: they are told the theme with each job. */
+export function setDarkMode(dark: boolean): void {
+  if (darkMode === dark) return
+  darkMode = dark
+  themeListeners.forEach((listener) => listener())
+}
+export const isDarkMode = (): boolean => darkMode
+export const subscribeDarkMode = (listener: () => void): (() => void) => { themeListeners.add(listener); return () => { themeListeners.delete(listener) } }
+export const useDarkMode = (): boolean => useSyncExternalStore(subscribeDarkMode, isDarkMode)
+if (typeof matchMedia === "function") {
+  const query = matchMedia(SCHEME)
+  darkMode = query.matches
+  query.addEventListener?.("change", (event) => setDarkMode(event.matches))
 }
 
 // MARK: - Remembered per user

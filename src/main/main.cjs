@@ -434,7 +434,7 @@ app.on('window-all-closed', () => { globalShortcut.unregisterAll();pen?.dispose(
 
 // Markdown mode (docs/NM-FORMAT-v2.md §8.1): menu entries for NoteMind-only features are hidden while a standalone .md is active.
 let markdownMenu=false,rebuildMenu=()=>{};
-const MARKDOWN_HIDDEN_LABELS=new Set(['Highlight','Underline','Toggle Capture Pane','Capture','Drawing…']);
+const MARKDOWN_HIDDEN_LABELS=new Set(['Highlight','Text Colour','Underline','Toggle Capture Pane','Capture','Drawing…']);
 function applyMarkdownMenu(){
  const menu=Menu.getApplicationMenu();if(!menu)return;
  const walk=(items,top)=>{for(const item of items){

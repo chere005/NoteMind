@@ -143,6 +143,7 @@
   event.preventDefault();
   const cell=event.target.closest('td,th'),footnote=event.target.closest('sup[data-notemind-footnote]');
   const entries=[...items(event),...window.NoteMindFormat.linkItems(event)];
+  if(event.currentTarget===rich&&window.NoteMindColour?.hasSelection())entries.push('-',...window.NoteMindColour.menuItem());
   if(event.currentTarget===rich){
    const picture=window.NoteMindPicture,selection=picture.cleanupSelection(event.target);
    if(selection.length>1)entries.unshift({label:'Adjust Paper Cleanup…',run:()=>picture.adjustCleanup(selection)},'-');
