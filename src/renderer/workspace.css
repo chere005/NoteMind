@@ -15,15 +15,10 @@ main{container-type:inline-size;container-name:editor}
 #rich h1{font-size:1.65em;line-height:1.3;margin:1.1em 0 .65em}
 #rich h2{font-size:1.3em;line-height:1.35;margin:1.3em 0 .6em}
 #rich h3{font-size:1.1em;line-height:1.4;margin:1.2em 0 .55em}
-/* Automatic note colours (note-colors.js): one hue per note, display only. An inline color the note sets itself wins. */
-#rich{--nh:var(--note-hue,255)}
-#rich h1:not([style*=color]){color:light-dark(oklch(.47 .15 var(--nh)),oklch(.82 .11 var(--nh)))}
-#rich h2:not([style*=color]){color:light-dark(oklch(.50 .13 calc(var(--nh) + 30)),oklch(.80 .10 calc(var(--nh) + 30)))}
-#rich h3:not([style*=color]){color:light-dark(oklch(.52 .10 calc(var(--nh) + 60)),oklch(.78 .08 calc(var(--nh) + 60)))}
-#rich :is(h4,h5,h6):not([style*=color]){color:light-dark(oklch(.50 .06 var(--nh)),oklch(.76 .05 var(--nh)))}
-#rich :is(ul,ol)>li::marker{color:light-dark(oklch(.55 .12 var(--nh)),oklch(.74 .10 var(--nh)))}
-#rich blockquote:not(.note-callout){border-color:light-dark(oklch(.62 .12 var(--nh) / .7),oklch(.70 .10 var(--nh) / .7))}
-#rich hr:not(.notemind-page-break){border:0;border-top:2px solid light-dark(oklch(.62 .12 var(--nh) / .45),oklch(.70 .10 var(--nh) / .45))}
+/* List markers, quote bars and rules follow the palette's heading colour (display only; palette-content.css colours the headings). */
+#rich :is(ul,ol)>li::marker{color:var(--pal-heading-1)}
+#rich blockquote:not(.note-callout){border-color:color-mix(in srgb,var(--pal-heading-1) 60%,transparent)}
+#rich hr:not(.notemind-page-break){border:0;border-top:2px solid color-mix(in srgb,var(--pal-heading-1) 40%,transparent)}
 #rich p{margin:.8em 0}
 /* Picture-only paragraphs have no text baseline or nested pane margin. */
 #rich>p.image-paragraph{line-height:0}

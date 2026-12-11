@@ -3,7 +3,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');
 
-test('headings and markers take the note\'s automatic colour, display only', {
+test('headings and markers take the palette colours, display only', {
   skip: process.platform === 'darwin' ? false : 'the hidden app check needs the Mac app',
   timeout: 90000,
 }, () => {

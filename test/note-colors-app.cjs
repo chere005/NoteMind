@@ -1,5 +1,5 @@
-// Hidden app check: automatic note colours in the real editor, light and dark. Headings, list markers, quotes and rules take the
-// note's hue; a colour the note sets inline wins; callouts keep their own. Writes light and dark pictures.
+// Hidden app check: automatic note colours in the real editor, light and dark. Headings take the palette colours and list markers,
+// quotes and rules follow them; a colour the note sets inline wins; callouts keep their own. Writes light and dark pictures.
 const {app, nativeTheme} = require('electron'), fs = require('node:fs'), path = require('node:path');
 const root = path.resolve('test-results/note-colors-app-' + Date.now());
 fs.mkdirSync(root, {recursive: true});
@@ -51,7 +51,6 @@ app.on('browser-window-created', (_, w) => {
       await pause(800);
       await js(`(()=>{addTab({path:null,text:${JSON.stringify(NOTE)},assets:{},meta:{}});switchMode(true);})()`);
       await pause(800);
-      check(await js(`!!document.getElementById('rich').style.getPropertyValue('--note-hue')`), 'the opened note has a hue');
       const body = await colorOf('p');
       for (const theme of ['light', 'dark']) {
         nativeTheme.themeSource = theme;
@@ -61,6 +60,7 @@ app.on('browser-window-created', (_, w) => {
         report.colors[theme] = colors;
         check(colors.h1 !== colors.p && colors.h2 !== colors.p && colors.h3 !== colors.p, theme + ': headings are coloured');
         check(new Set([colors.h1, colors.h2, colors.h3]).size === 3, theme + ': each heading level has its own colour');
+        check(colors.marker === colors.h1, theme + ': list markers match the first heading colour');
         const file = path.join(root, 'note-colors-' + theme + '.png');
         fs.writeFileSync(file, (await w.webContents.capturePage()).toPNG());
         report.pictures.push(file);
@@ -68,15 +68,11 @@ app.on('browser-window-created', (_, w) => {
       check(report.colors.light.h1 !== report.colors.dark.h1, 'light and dark use different shades');
       nativeTheme.themeSource = 'light';
       await pause(300);
-      const a = await js(`(NoteMindNoteColors.apply(rich,'note-a'),getComputedStyle(rich.querySelector('h1')).color)`);
-      let other = 'note-b';for (let i = 0; i < 50 && await js(`NoteMindNoteColors.hueFor(${JSON.stringify(other)})===NoteMindNoteColors.hueFor('note-a')`); i++) other = 'note-b' + i;
-      const b = await js(`(NoteMindNoteColors.apply(rich,${JSON.stringify(other)}),getComputedStyle(rich.querySelector('h1')).color)`);
-      check(a !== b, 'another note gets another colour');
       const own = await js(`(()=>{const h=rich.querySelector('h2');h.style.color='rgb(200, 0, 0)';const c=getComputedStyle(h).color;h.style.color='';return c})()`);
       check(own === 'rgb(200, 0, 0)', 'a colour the note sets wins');
       const callout = await js(`(()=>{const q=rich.querySelector('blockquote.note-callout');return q?getComputedStyle(q).borderLeftColor:null})()`);
       if (callout) check(callout !== report.colors.light.quote, 'a callout keeps its own colour');
-      check(!(await js('currentText()')).includes('note-hue'), 'nothing is written into the note');
+      check(!(await js('currentText()')).includes('pal-'), 'nothing is written into the note');
       nativeTheme.themeSource = 'system';
       report.ok = true;
     } catch (error) {
