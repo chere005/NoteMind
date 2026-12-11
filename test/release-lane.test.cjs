@@ -306,8 +306,11 @@ test('installing quits a running NoteMind first, and rolls the old app back when
   running = false;
   assert.throws(() => installApp({sh: shFor(false), app, version: VERSION, team: 'TEAMID0000', spawn: goodSpawn, destination, log() {}, sleep() {}}), /no stapled ticket/);
   assert.equal(fs.readFileSync(path.join(destination, 'old'), 'utf8'), 'old');
-  installApp({sh: shFor(), app, version: VERSION, team: 'TEAMID0000', spawn: goodSpawn, destination, log() {}, sleep() {}});
+  const registered = [];
+  const sh = shFor();
+  installApp({sh: (command, args, options) => { if (command.endsWith('lsregister')) registered.push(args.join(' ')); return sh(command, args, options); }, app, version: VERSION, team: 'TEAMID0000', spawn: goodSpawn, destination, extraCopies: ['/build/NoteMind.app'], log() {}, sleep() {}});
   assert.equal(fs.readFileSync(path.join(destination, 'new'), 'utf8'), 'new');
+  assert.deepEqual(registered, ['-u ' + app, '-u ' + destination + '.installing', '-u ' + destination + '.previous', '-u /build/NoteMind.app', '-f ' + destination], 'only the installed copy stays registered');
   assert.ok(!fs.existsSync(path.join(destination, 'old')));
   assert.ok(!fs.existsSync(destination + '.previous'));
 });

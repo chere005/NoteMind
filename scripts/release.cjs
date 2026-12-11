@@ -295,7 +295,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
 
         if (!options.noInstall) {
           step('Installing into /Applications');
-          installApp({ sh, app: downloaded.app, version, spawn, fileSystem, log, team, destination: installDestination });
+          installApp({ sh, app: downloaded.app, version, spawn, fileSystem, log, team, destination: installDestination, extraCopies: [path.join(root, 'dist', 'NoteMind', 'NoteMind.app')] });
         }
       } catch (error) {
         if (published) throw error;
@@ -418,7 +418,7 @@ async function verifyLatestFeed({ sh, root, repo, tag, version, previous, sleep,
 }
 
 /** Replace /Applications/NoteMind.app with the verified app: quit the running copy, stage beside, swap, verify, relaunch. */
-function installApp({ sh, app, version, spawn, team, fileSystem = fs, log = console.log, destination = '/Applications/NoteMind.app', sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }) {
+function installApp({ sh, app, version, spawn, team, fileSystem = fs, log = console.log, destination = '/Applications/NoteMind.app', extraCopies = [], sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }) {
   const running = () => sh('/usr/bin/pgrep', ['-f', `${destination}/Contents/MacOS/NoteMind`], { allowFail: true }).status === 0;
   const wasRunning = running();
   if (wasRunning) {
@@ -455,6 +455,10 @@ function installApp({ sh, app, version, spawn, team, fileSystem = fs, log = cons
     throw new ReleaseError(`The installed app failed verification and was rolled back: ${problems.join('; ')}`, 4);
   }
   fileSystem.rmSync(previous, { recursive: true, force: true });
+  // Only the installed copy stays known to Launch Services: a build or download copy it remembers can open .nm files as an old NoteMind.
+  const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+  for (const stale of [app, staging, previous, ...(extraCopies || [])]) sh(lsregister, ['-u', stale], { allowFail: true });
+  sh(lsregister, ['-f', destination], { allowFail: true });
   if (wasRunning) sh('/usr/bin/open', [destination], { allowFail: true });
   log(`installed ${destination} ${version}`);
 }
