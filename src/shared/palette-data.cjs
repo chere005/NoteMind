@@ -52,11 +52,11 @@ module.exports = {
     },
     "highlight-background": {
       "light": "#fff1a8",
-      "dark": "#5a4a0a"
+      "dark": "#3d3410"
     },
     "selection-background": {
-      "light": "#cfe0f7",
-      "dark": "#2f4a6e"
+      "light": "#e6effc",
+      "dark": "#28384f"
     }
   },
   "colors": {

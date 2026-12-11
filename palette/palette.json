@@ -14,8 +14,8 @@
     "accent":                { "light": "#2d7dd2", "dark": "#6aa9f0" },
     "code-text":             { "light": "#1c1c1e", "dark": "#e8e8ea" },
     "code-background":       { "light": "#eef0f3", "dark": "#2c2e33" },
-    "highlight-background":  { "light": "#fff1a8", "dark": "#5a4a0a" },
-    "selection-background":  { "light": "#cfe0f7", "dark": "#2f4a6e" }
+    "highlight-background":  { "light": "#fff1a8", "dark": "#3d3410" },
+    "selection-background":  { "light": "#e6effc", "dark": "#28384f" }
   },
   "colors": {
     "black":  { "light": "#1c1c1e", "dark": "#f2f2f7" },
