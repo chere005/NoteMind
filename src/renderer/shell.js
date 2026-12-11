@@ -42,6 +42,7 @@
     else if(libraryFilter)void applyLibraryFilter(libraryFilter);
     else render();
   });
+  window.NoteMindTagDots=(row,tags)=>paintTagDots(row,tags);
   function paintTagDots(row,tags) {
     if(!tags?.length)return;
     const names=[...new Map(tags.map(tag=>[tag.toLowerCase(),tag])).values()];

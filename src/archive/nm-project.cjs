@@ -157,7 +157,8 @@ function stripFrontMatter(text){
 function summarize(text){
  const body=stripFrontMatter(String(text||'')),title=titleOf(body);
  const lines=body.split(/\r?\n/).map(line=>line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i,'').replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/[*_`=]/g,'').trim()).filter(Boolean);
- return {title,excerpt:(lines.slice(1,3).join(' ')||'').slice(0,140)};
+ let tags=[];try{const found=require('./markdown-metadata.cjs').read(String(text||''),{}).meta?.tags;if(Array.isArray(found))tags=found.filter(tag=>typeof tag==='string').slice(0,100);}catch{}
+ return {title,excerpt:(lines.slice(1,3).join(' ')||'').slice(0,140),tags};
 }
 const HEAD_BYTES=16*1024,cache=new Map();
 // The first part of a note's text. `overlay` (name -> file path or null) lets a note that is open and edited show its working copy.
@@ -189,7 +190,7 @@ async function listing({archive,project,catalog:held,overlay,extra={}}){
    const key=kind+':'+item[kind];if(seen.has(key))continue;seen.add(key);
    if(kind==='note'){
     const id=item.note,entries=held.notes.get(id),isNew=extra.newNotes?.has(id),summary=await noteSummary(project.id,archive,entries,id,overlay);
-    out.push({type:'note',addr,id,name:item.name||summary?.title||'Untitled',named:typeof item.name==='string',hidden:item.hidden===true,missing:!summary&&!isNew&&!(entries&&entries.has('document.md')),title:summary?.title||'Untitled',excerpt:summary?.excerpt||''});
+    out.push({type:'note',addr,id,name:item.name||summary?.title||'Untitled',named:typeof item.name==='string',hidden:item.hidden===true,missing:!summary&&!isNew&&!(entries&&entries.has('document.md')),title:summary?.title||'Untitled',excerpt:summary?.excerpt||'',tags:summary?.tags||[]});
    }else{
     const ref=item.file,entry=held.files.get(ref);
     out.push({type:'file',addr,file:ref,name:item.name||fileLabel(ref),hidden:item.hidden===true,missing:!entry&&!extra.newFiles?.has(ref),size:entry?.size??null});

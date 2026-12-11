@@ -40,9 +40,12 @@
     del:{label:'Delete…',danger:true,disabled:off,run:async()=>{deleted=false;const row=await resolve();if(!row?.addr){gone();return false;}await after(async()=>{deleted=(await api().deleteItem(file,row.addr,row.name))!==null;});return deleted;}}
    };
   };
+  // A project note's tags live in its own front matter (row.tags); the Tags menu changes them there, then the list redraws.
+  const tagMenu=row=>(window.NoteMindLibrary?.tagItems({id:row.id,path:row.path,meta:{tags:row.tags||[]}})||[]).map(item=>typeof item==='object'&&typeof item.run==='function'?{...item,run:()=>after(()=>item.run())}:item);
   const noteMenu=row=>{const entry=entriesFor(row,row.id);return [
    {label:'Open',run:()=>window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:row.path}))},
    entry.rename,entry.export,
+   ...(row.path&&!row.missing?[{label:'Tags',submenu:tagMenu(row)}]:[]),
    ...moveItems(row),
    {label:row.hidden?'Show in Sidebar':'Hide from Sidebar',disabled:readOnly||row.orphan,run:()=>after(()=>api().hide(file,row.addr,!row.hidden))},
    '-',entry.del];};
@@ -148,7 +151,7 @@
    const icon=row.type==='group'?'folder':'doc';
    const label=row.type==='group'?(row.collapsed?'▸ ':'▾ ')+row.name:row.orphan?row.name+' (not in the project list)':row.name;
    if(row.type==='group'){line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<span class="name"></span>';line.querySelector('.name').textContent=label;}
-   else{line.classList.add('note-row');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=label;line.querySelector('.snippet').textContent=row.excerpt||'';}
+   else{line.classList.add('note-row');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=label;line.querySelector('.snippet').textContent=row.excerpt||'';if(row.tags?.length)window.NoteMindTagDots?.(line,row.tags);}
    line.title=row.name;
    if(row.type==='group'){
     line.onclick=()=>{if(!readOnly)after(()=>api().collapse(file,row.addr,!row.collapsed));};
