@@ -23,20 +23,20 @@ module.exports = {
       "dark": "#a0a4ab"
     },
     "heading-1": {
-      "light": "#23408e",
-      "dark": "#a9bdf5"
+      "light": "#41508f",
+      "dark": "#a6b0e0"
     },
     "heading-2": {
-      "light": "#1f6378",
-      "dark": "#7fd0e6"
+      "light": "#55618f",
+      "dark": "#b0b8de"
     },
     "heading-3": {
-      "light": "#5b4a9e",
-      "dark": "#c3b5f5"
+      "light": "#73609a",
+      "dark": "#c4b1e2"
     },
     "link": {
-      "light": "#1d64c4",
-      "dark": "#78aef5"
+      "light": "#4a63b0",
+      "dark": "#9cb0ec"
     },
     "accent": {
       "light": "#2d7dd2",
@@ -51,8 +51,8 @@ module.exports = {
       "dark": "#2c2e33"
     },
     "highlight-background": {
-      "light": "#fff1a8",
-      "dark": "#3d3410"
+      "light": "#eef3ff",
+      "dark": "#27304a"
     },
     "selection-background": {
       "light": "#e6effc",
