@@ -17,7 +17,7 @@
   let button=pre.querySelector(':scope > [data-code-language]');
   if(!button){button=document.createElement('button');button.type='button';button.className='code-language';button.dataset.codeLanguage='';button.dataset.editorControl='code-language';button.contentEditable='false';button.onmousedown=e=>e.preventDefault();button.onclick=()=>{const current=syntax.resolve(language(code)),r=button.getBoundingClientRect();window.notemindMenu([{label:'Plain Text',checked:!current,run:()=>choose(code,'')},'-',...syntax.languages.map(item=>({label:item.label,checked:current===item.id,run:()=>choose(code,item.id)}))],r.left,r.bottom,{trigger:button,label:'Code language'});};pre.append(button);}
   button.textContent=syntax.label(language(code))+' ▾';button.setAttribute('aria-label','Code language: '+syntax.label(language(code)));button.title='Choose the language for syntax highlighting';
-  runButton(pre,code);
+  runButton(pre,code);wireOutput(pre);
  }
  // Run: Python, C, C++ and Rust blocks run in place; the output shows under the code and is never saved (data-editor-control).
  const RUNNABLE=new Set(['python','c','cpp','rust']);let runningBlock=null;
@@ -31,17 +31,20 @@
  function outputOf(pre){
   let out=pre.querySelector(':scope > [data-code-output]');
   if(!out){out=document.createElement('div');out.className='code-output';out.dataset.codeOutput='';out.dataset.editorControl='code-output';out.contentEditable='false';
-   const head=document.createElement('div');head.className='code-output-head';const label=document.createElement('span');label.className='code-output-label';const close=document.createElement('button');close.type='button';close.className='code-output-close';close.textContent='×';close.title='Hide the output';close.setAttribute('aria-label','Hide the output');close.onmousedown=e=>e.preventDefault();close.onclick=()=>{if(runningBlock?.pre!==pre)out.remove();};head.append(label,close);
+   const head=document.createElement('div');head.className='code-output-head';const label=document.createElement('span');label.className='code-output-label';const close=document.createElement('button');close.type='button';close.className='code-output-close';close.textContent='×';close.title='Remove the output';close.setAttribute('aria-label','Remove the output');head.append(label,close);
    const text=document.createElement('pre');text.className='code-output-text';out.append(head,text);pre.append(out);}
+  wireOutput(pre);
   return {out,label:out.querySelector('.code-output-label'),text:out.querySelector('.code-output-text')};
  }
+ // The output is part of the note (§4.18): removing it is an edit.
+ function wireOutput(pre){const out=pre.querySelector(':scope > [data-code-output]'),close=out?.querySelector('.code-output-close');if(!close||close.onclick)return;close.onmousedown=e=>e.preventDefault();close.onclick=()=>{if(runningBlock?.pre===pre||!rich.contains(out))return;NoteMindHistory.transaction(()=>{out.remove();richChanged=true;markDirty();});};}
  function refreshRunButtons(){for(const code of rich.querySelectorAll('pre > code'))if(code.parentElement.classList.contains('code-block'))runButton(code.parentElement,code);}
  async function runBlock(code){
   if(runningBlock||!rich.contains(code)||!runnable(code))return false;
   const pre=code.parentElement,lang=syntax.resolve(language(code)),view=outputOf(pre);
   runningBlock={code,pre,view};refreshRunButtons();view.out.dataset.state='running';view.label.textContent='Running…';view.text.textContent='';
-  try{const result=await window.notemind.runCodeBlock(lang,code.textContent,activeTab?.doc?.path||null);view.text.textContent=result.output.replace(/\s+$/,'');view.label.textContent=result.code===0?'Output':result.code===null?'Could not run':'Exit '+result.code;view.out.dataset.state=result.code===0?'ok':'failed';}
-  catch(error){view.label.textContent='Could not run';view.text.textContent=error.message;view.out.dataset.state='failed';}
+  try{const result=await window.notemind.runCodeBlock(lang,code.textContent,activeTab?.doc?.path||null);view.text.textContent=result.output.replace(/\s+$/,'');view.label.textContent=result.code===0?'Output':result.code===null?'Could not run':'Exit '+result.code;view.out.dataset.state=result.code===0?'ok':result.code===null?'error':'failed';if(Number.isInteger(result.code))view.out.dataset.exit=String(result.code);else delete view.out.dataset.exit;if(rich.contains(view.out)&&!globalThis.NoteMindMode?.markdown?.()){richChanged=true;markDirty();}}
+  catch(error){view.label.textContent='Could not run';view.text.textContent=error.message;view.out.dataset.state='error';delete view.out.dataset.exit;}
   finally{runningBlock=null;refreshRunButtons();}
   return true;
  }

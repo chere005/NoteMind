@@ -3,7 +3,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');
 
-test('Python and C code blocks run inline and their output is never saved', {
+test('Python and C code blocks run inline and keep their output', {
   skip: process.platform === 'darwin' ? false : 'the hidden app check needs the Mac app',
   timeout: 150000,
 }, () => {

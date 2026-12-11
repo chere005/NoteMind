@@ -1,5 +1,5 @@
-// Hidden app check: Python and C code blocks run inline from their Run button, the output shows under the block and is
-// never saved into the note. Writes light and dark pictures.
+// Hidden app check: Python and C code blocks run inline from their Run button; the output shows under the block, is
+// kept as an `output` fence (§4.18), reappears when the note is read again, and × removes it. Writes light and dark pictures.
 const {app,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/code-block-run-app-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=path.join(root,'data');process.env.NOTEMIND_HOME=path.join(root,'home');app.setPath('documents',root);app.disableHardwareAcceleration();
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),report={root,checks:[],pictures:[]};let started=false;
@@ -21,7 +21,14 @@ app.on('browser-window-created',(_,w)=>{if(started)return;started=true;w.setCont
   await js(`document.querySelectorAll('#rich [data-code-run]')[1].click()`);
   await until('the C output',async()=>(await js(`document.querySelectorAll('#rich pre.code-block')[1].querySelector('.code-output')?.dataset.state`))==='ok',60000);
   check((await js(`document.querySelectorAll('#rich pre.code-block')[1].querySelector('.code-output-text').textContent`)).includes('c 42'),'the C block compiles and runs inline');
-  check(await js(`NoteMindDocument.toMarkdown(rich.innerHTML)`)===before,'the output is never saved into the note');
+  const saved=await js(`NoteMindDocument.toMarkdown(rich.innerHTML)`);report.saved=saved;
+  check(saved.includes('print("python", 2+3)\n```\n\n```output\npython 5\n```')&&saved.includes('```output\nc 42\n```')&&!saved.includes('▶')&&!saved.includes('×'),'the output is kept as an output fence after its block');
+  check(await js(`activeTab.dirty===true`),'a finished run is an edit');
+  await js(`(()=>{const t=NoteMindDocument.toMarkdown(rich.innerHTML);rich.innerHTML=NoteMindDocument.render(t,{});NoteMindCode.decorate();})()`);await pause(300);
+  check((await js(`[...document.querySelectorAll('#rich .code-output-text')].map(e=>e.textContent).join('|')`))==='python 5|c 42','reopened, each block shows its kept output');
+  await js(`document.querySelector('#rich .code-output-close').click()`);await pause(200);
+  check(!(await js(`NoteMindDocument.toMarkdown(rich.innerHTML)`)).includes('python 5'),'× removes the output from the note');
+  check(await js(`NoteMindDocument.toMarkdown(rich.innerHTML)`)!==before&&(await js(`NoteMindDocument.toMarkdown(rich.innerHTML)`)).includes('c 42'),'the other block keeps its output');
   for(const theme of ['light','dark']){nativeTheme.themeSource=theme;await pause(500);const f=path.join(root,'run-'+theme+'.png');fs.writeFileSync(f,(await w.webContents.capturePage()).toPNG());report.pictures.push(f);}
   nativeTheme.themeSource='system';report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;}

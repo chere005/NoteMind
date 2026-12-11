@@ -32,7 +32,11 @@ md.renderer.rules.notemind_callout_label=(tokens,index)=>'<span class="notemind-
 const fenceRule=md.renderer.rules.fence;
 // An unclosed graphic fence stays ordinary code, so it never hides the rest of the note.
 md.core.ruler.push('notemind_graphic_fences',state=>{for(const t of state.tokens)if(t.type==='fence'&&graphics.kindOf(t.info)&&!graphics.closed(t,state.src))t.meta={...t.meta,unclosedGraphic:true};});
-md.renderer.rules.fence=(tokens,index,options,env,self)=>{const t=tokens[index],kind=!env.markdownMode&&!t.meta?.unclosedGraphic&&graphics.kindOf(t.info);return kind?graphics.html(kind,t.content,t.markup,{theme:env.graphicTheme,maxWidth:env.graphicMaxWidth},t.info):fenceRule(tokens,index,options,env,self);};
+// §4.18 Code output: an `output` fence right after a Python, C, C++ or Rust block is that block's last run, shown under it.
+const RUNNABLE_CODE=new Set(['python','c','cpp','rust']),OUTPUT_INFO=/^output(?:[ \t]+exit=(-?\d{1,9}))?[ \t]*$/;
+md.core.ruler.push('notemind_code_output',state=>{if(state.env?.markdownMode)return;const tokens=state.tokens;for(let i=1;i<tokens.length;i++){const t=tokens[i],prev=tokens[i-1],found=t.type==='fence'&&OUTPUT_INFO.exec(t.info.trim());if(!found||prev.type!=='fence'||prev.meta?.output||!RUNNABLE_CODE.has(syntax.resolve(prev.info.trim().split(/\s+/)[0]||'')))continue;prev.meta={...prev.meta,output:{text:t.content.replace(/\n$/,''),exit:found[1]===undefined?0:Number(found[1])}};tokens.splice(i,1);i--;}});
+const codeOutputHtml=output=>'<div class="code-output" data-code-output="" data-editor-control="code-output" contenteditable="false" data-state="'+(output.exit===0?'ok':'failed')+'" data-exit="'+output.exit+'"><div class="code-output-head"><span class="code-output-label">'+(output.exit===0?'Output':'Exit '+output.exit)+'</span><button type="button" class="code-output-close" title="Remove the output" aria-label="Remove the output">×</button></div><pre class="code-output-text">'+md.utils.escapeHtml(output.text)+'</pre></div>';
+md.renderer.rules.fence=(tokens,index,options,env,self)=>{const t=tokens[index],kind=!env.markdownMode&&!t.meta?.unclosedGraphic&&graphics.kindOf(t.info);if(kind)return graphics.html(kind,t.content,t.markup,{theme:env.graphicTheme,maxWidth:env.graphicMaxWidth},t.info);const html=fenceRule(tokens,index,options,env,self),output=t.meta?.output;if(!output)return html;const end=html.lastIndexOf('</pre>');return end<0?html:html.slice(0,end)+codeOutputHtml(output)+html.slice(end);};
 // Markdown normalizes destinations; storage keeps the exact owned filename.
 function resolveAssetName(name,...owners){
  if(typeof name!=='string')return null;
@@ -76,6 +80,10 @@ const graphicNode=n=>n.nodeType===1&&n.hasAttribute('data-graphic')&&n.hasAttrib
 // A graphic without any text is still a block, never blank.
 const blankGraphic=td.rules.blankRule.replacement;td.rules.blankRule.replacement=(content,n)=>graphicNode(n)?graphicMarkdown(content,n):blankGraphic(content,n);
 td.addRule('editorControls',{filter:n=>n.hasAttribute('data-editor-control'),replacement:()=>''});
+// A code block with a kept run writes its fence, then the `output` fence (§4.18).
+const keptOutput=n=>{if(n.nodeName!=='PRE'||n.firstChild?.nodeName!=='CODE')return null;for(const child of n.childNodes)if(child.nodeType===1&&child.hasAttribute('data-code-output')&&/^(ok|failed)$/.test(child.getAttribute('data-state')||'')&&/^-?\d{1,9}$/.test(child.getAttribute('data-exit')||''))return child;return null;};
+const fenceFor=(text,char='`')=>{let size=3;for(const m of text.matchAll(new RegExp('^'+char+'{3,}','gm')))size=Math.max(size,m[0].length+1);return char.repeat(size);};
+td.addRule('codeWithOutput',{filter:n=>!td.markdownMode&&!!keptOutput(n),replacement:(_,n,options)=>{const code=n.firstChild,language=((code.getAttribute('class')||'').match(/language-(\S+)/)||[null,''])[1],text=code.textContent,out=keptOutput(n),exit=Number(out.getAttribute('data-exit')),result=(out.querySelector('.code-output-text')?.textContent||'').replace(/\n$/,''),fence=fenceFor(text,(options.fence||'```').charAt(0)),outFence=fenceFor(result);return '\n\n'+fence+language+'\n'+text.replace(/\n$/,'')+'\n'+fence+'\n\n'+outFence+'output'+(exit===0?'':' exit='+exit)+'\n'+result+(result?'\n':'')+outFence+'\n\n';}});
 td.addRule('stackedImageJoin',{
  filter:n=>n.nodeName==='SPAN'&&n.classList.contains('image-join-line')&&n.classList.contains('stacked'),
  replacement:content=>content.trim()?'\n\n'+content.trim()+'\n\n':''

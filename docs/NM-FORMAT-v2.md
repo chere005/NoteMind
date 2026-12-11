@@ -273,6 +273,28 @@ name         = %i"black" / %i"gray" / %i"red" / %i"orange" / %i"amber" / %i"gree
 * **Rendering.** The text is drawn in `colors.<name>` for the current mode; print, PDF and Word export use the light variant, and Word export sets it as the run colour. The span's colour replaces the role colour (§3) of a heading, link or code text inside or around it; backgrounds (code, highlight) are kept. The brackets and the block are not shown.
 * A writer adding, changing or removing a colour changes only the brackets, their escapes and the block.
 
+### 4.18 Code output
+
+````markdown
+```python
+print("hi")
+```
+
+```output
+hi
+```
+````
+
+```abnf
+code-output = runnable-fence *blank-line output-fence
+output-info = %s"output" [ 1*WSP %s"exit=" ["-"] 1*9DIGIT ]   ; exit omitted when 0
+```
+
+* An `output` fence is the last run of the fenced code block directly before it (only blank lines between) whose language resolves to Python, C, C++ or Rust (§3 code block languages). Its content is that run's standard output and error, as text; `exit=N` is the non-zero exit status.
+* Anything else (an `output` fence after another kind of block, a second `output` fence, an info string with other words) is an ordinary code block with language `output`.
+* **Writing.** An editor writes the output fence only for a run that finished (an exit status); a run that could not start is not written. The fence is backticks, at least three and longer than any backtick run at a line start inside. Removing the output removes the fence. Not in Markdown mode (§8.1).
+* **Rendering.** Shown under the code as the block's output, labelled with its status; it is never executed and never treated as Markdown. Other Markdown applications show a second code block.
+
 ## 5. Stroke databases
 
 ### 5.1 File
@@ -469,7 +491,7 @@ A `.nm` or a project note is a NoteMind document (§3 + §4). A standalone `.md`
 | CommonMark | Drawings, PDF ink (§4.4, §4.6): the picture or link, then literal `{…}` |
 | GFM tables, strikethrough, autolinks | Attribute blocks, picture width, attachment title (§4.2, §4.3, §4.5): literal `{…}` |
 | Task items (§4.9) | Graphic blocks, timelines (§4.15, §4.16): a code block |
-| Footnotes `[^label]` (§3) | Highlight (§4.8), inline footnote (§4.11), page break (§4.13), text colour (§4.17): literal text |
+| Footnotes `[^label]` (§3) | Highlight (§4.8), inline footnote (§4.11), page break (§4.13), text colour (§4.17), code output (§4.18): literal text |
 | Alerts `> [!NOTE]` … (§4.12) | Underline (§4.10): rendered, not offered |
 | `<br>` (§4.14) | `notemind:` links (§4.7): an ordinary link; none inserted; a `.md` has no id |
 | YAML front matter: shown as a block, editable as text | NoteMind's front-matter keys (§4.1): not read as settings, never written |
@@ -573,4 +595,5 @@ A writer MAY remove unused entries and orphans only on an explicit cleanup.
 
 * The version 1 reader removes an attribute-shaped block after a link that is not an attachment (`[a](https://example.com){title="x"}`) and does not write it back. §4.2 requires it to be preserved; a version 2 implementation MUST NOT have this defect.
 * A version 1 application rejects a version 2 `.nm` by its manifest version and a container `.nmpr` as not JSON.
+* Code output (§4.18) was added without a version change: an older reader shows it as a second code block and preserves it.
 * Text colour (§4.17) and the display rules for palette roles, ink and paper (§3, §5.8) were added without a version change: stored data is unchanged, and a version 2 reader written before them shows a colour span literally and preserves it (§4.2).
