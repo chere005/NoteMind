@@ -681,9 +681,8 @@ export const TabletSurface = forwardRef<SurfaceHandle, Props>(function TabletSur
     if(action==='zoom'){precision.beginZoom(event,px);return}
     // A bound sheet: the shaded margin round the region takes no stroke.
     if (action === "draw" && !inside) return
-    const mouseSelection=input.pointerType==='mouse'&&(input.button===2||(input.buttons&2)!==0)
-    if(action==='select'&&!latest.current.box&&!mouseSelection){if(inkSelect.begin(event,{point:latest.current.regionBox?raw:point,px},press)){latest.current.onBox(null);return}}
-    if(action==='select'&&mouseSelection)inkSelect.clear()
+    // A mouse right-click drag selects ink exactly as the pen's selection button does: one selection bar for both.
+    if(action==='select'&&!latest.current.box){if(inkSelect.begin(event,{point:latest.current.regionBox?raw:point,px},press)){latest.current.onBox(null);return}}
     if((action==='erase'||action==='select')&&(action==='erase'&&denseInk(latest.current.page.strokes)||hasPendingInkMutations(latest.current.page)||deferredInputs.current.length)){
       if(deferredInputs.current.length>=8){reportError(Error('Several pen gestures are still finishing. Please try again shortly.'));return}
       let resolve!:()=>void,reject!:(error:any)=>void,rejectProject!:(error:any)=>void,project!:(map:any)=>void;const done=new Promise<void>((a,b)=>{resolve=a;reject=b}),ready=new Promise<any>((a,b)=>{project=a;rejectProject=b});ready.catch(()=>{});done.catch(()=>{});const barrier=flushInkMutations(latest.current.page)||Promise.resolve();registerInkProjection(latest.current.page,ready,done,{capture:()=>{const cutoff=input.erased.length;return ready.then(projection=>action==='erase'?{eraseOccurrences:projection.eraseOccurrences.slice(cutoff)}:projection)}});
