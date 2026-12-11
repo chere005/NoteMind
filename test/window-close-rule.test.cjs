@@ -25,7 +25,7 @@ function fixture(t) {
     NOTEMIND_LAUNCH_ARGS: JSON.stringify(['test/hidden-runner.cjs', 'window-close-rule-app'])};
   delete env.ELECTRON_RUN_AS_NODE;
   const start = (name, role) => {
-    const child = cp.spawn(require('electron'), ['test/hidden-runner.cjs', 'window-close-rule-app'], {windowsHide: true, cwd: repo, stdio: 'ignore',
+    const child = cp.spawn(require('./helpers/electron-bin.cjs').electronBin(), ['test/hidden-runner.cjs', 'window-close-rule-app'], {windowsHide: true, cwd: repo, stdio: 'ignore',
       env: {...env, RULE_NAME: name, RULE_ROLE: role, NOTEMIND_DATA: path.join(dir, role === 'main' ? 'data-main' : 'data-' + name)}});
     children.set(name, child);
     return child;

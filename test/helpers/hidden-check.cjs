@@ -10,7 +10,7 @@ function hiddenCheck(name, timeout) {
   fs.rmSync(report, {force: true});
   const env = {...process.env};
   delete env.ELECTRON_RUN_AS_NODE;
-  const run = cp.spawnSync(require('electron'), ['test/hidden-runner.cjs', name], {windowsHide:true,cwd: root, env, encoding: 'utf8', timeout});
+  const run = cp.spawnSync(require('./electron-bin.cjs').electronBin(), ['test/hidden-runner.cjs', name], {windowsHide:true,cwd: root, env, encoding: 'utf8', timeout});
   let result = null;
   try { result = JSON.parse(fs.readFileSync(report, 'utf8')); } catch { /* the run never got to write it */ }
   return {run, result};
