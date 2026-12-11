@@ -24,3 +24,5 @@ pre code .hljs-emphasis{font-style:italic}pre code .hljs-strong{font-weight:700}
 .code-output-close{border:0;background:transparent;color:var(--wm-muted);font:16px/20px system-ui,sans-serif;padding:0 6px;border-radius:4px;cursor:pointer}.code-output-close:hover{background:var(--wm-rule);color:var(--wm-text)}
 .code-output-text{margin:0;padding:2px 12px 10px;background:none;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;max-height:320px;overflow:auto}
 #rich pre.code-block:has(> .code-run)>.code-language{left:64px}
+::highlight(nm-code-multi){background-color:color-mix(in srgb,var(--wm-accent) 30%,transparent)}
+.code-multi-caret{position:fixed;width:2px;margin-left:-1px;background:var(--wm-text);pointer-events:none;z-index:50;animation:nm-caret-blink 1s steps(1) infinite}@keyframes nm-caret-blink{50%{opacity:0}}

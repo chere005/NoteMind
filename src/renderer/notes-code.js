@@ -60,12 +60,85 @@
  rich.addEventListener('paste',e=>{const code=activeCode(),text=e.clipboardData.getData('text/plain');if(!code||!selection(code)||!text)return;e.preventDefault();e.stopImmediatePropagation();insert(code,text.replace(/\r\n?/g,'\n'));},true);
  rich.addEventListener('beforeinput',e=>{if(e.isComposing)return;const code=activeCode();if(!code||!selection(code))return;if(e.inputType==='insertText'&&e.data?.includes('\n')){e.preventDefault();insert(code,e.data);}else if(['insertParagraph','insertLineBreak'].includes(e.inputType)){e.preventDefault();insert(code,'\n');}});
  rich.addEventListener('input',schedule);rich.addEventListener('compositionstart',()=>{composing=true;});rich.addEventListener('compositionend',()=>{composing=false;schedule();});
+
+ // ---------- Editing inside a code block (as Sublime Text): pairs, Cmd+D occurrences ----------
+ const PAIRS={'(':')','[':']','{':'}','"':'"',"'":"'",'`':'`'},CLOSERS=new Set([')',']','}']),QUOTES=new Set(['"',"'",'`']),WORD=/[\p{L}\p{N}_]/u;
+ const autoClosed=new WeakMap();
+ // Replaces [start,end) of the block's text and puts the caret (or a selection) at the given offsets.
+ function replaceRange(code,start,end,text,caret,caretEnd=caret){restore(code,{anchor:start,focus:end});insert(code,text);restore(code,{anchor:caret,focus:caretEnd});}
+ function pairKey(e,code){
+  if(e.key.length!==1)return false;const point=selection(code);if(!point)return false;
+  const text=code.textContent,a=Math.min(point.anchor,point.focus),b=Math.max(point.anchor,point.focus),key=e.key,next=text[b]??'',prev=text[a-1]??'';
+  // Typing a closer (or the quote) just before the same character steps over it.
+  if(a===b&&(CLOSERS.has(key)||QUOTES.has(key)&&(autoClosed.get(code)||0)>0)&&next===key){e.preventDefault();restore(code,{anchor:b+1,focus:b+1});autoClosed.set(code,Math.max(0,(autoClosed.get(code)||0)-1));return true;}
+  if(!PAIRS[key]||CLOSERS.has(key))return false;
+  // With a selection, wrap it.
+  if(a!==b){e.preventDefault();replaceRange(code,a,b,key+text.slice(a,b)+PAIRS[key],a+1,b+1);return true;}
+  // Pair only where it helps: not before a word, and a quote not touching a word (don't, x').
+  if(WORD.test(next)||QUOTES.has(key)&&(WORD.test(prev)||prev===key))return false;
+  e.preventDefault();replaceRange(code,a,a,key+PAIRS[key],a+1);autoClosed.set(code,(autoClosed.get(code)||0)+1);return true;
+ }
+ // Backspace between an empty pair removes both halves.
+ rich.addEventListener('keydown',e=>{if(e.key!=='Backspace'||e.defaultPrevented||e.isComposing||e.metaKey||e.ctrlKey||e.altKey)return;const code=activeCode();if(!code||!rich.contains(code)||multi&&multi.code===code)return;const p=selection(code);if(!p||p.anchor!==p.focus)return;const t=code.textContent,a=p.anchor;if(a>0&&PAIRS[t[a-1]]&&PAIRS[t[a-1]]===t[a]){e.preventDefault();replaceRange(code,a-1,a+1,'',a-1);}},true);
+
+ // Cmd+D: the word at the caret, then each next occurrence of the selection becomes another selection; typing edits all; Esc keeps one.
+ let multi=null,carets=[];
+ const highlights=typeof CSS!=='undefined'&&CSS.highlights&&typeof Highlight==='function';
+ function rangeAt(code,start,end){const r=document.createRange(),walker=document.createTreeWalker(code,NodeFilter.SHOW_TEXT);let node,offset=0,set=false;while((node=walker.nextNode())){const len=node.length;if(!set&&start<=offset+len){r.setStart(node,start-offset);set=true;}if(set&&end<=offset+len){r.setEnd(node,end-offset);return r;}offset+=len;}r.selectNodeContents(code);r.collapse(false);return r;}
+ function drawMulti(){
+  for(const c of carets)c.remove();carets=[];if(highlights)CSS.highlights.delete('nm-code-multi');
+  if(!multi||!rich.contains(multi.code)){multi=null;return;}
+  const others=multi.ranges.slice(0,-1);
+  if(highlights)CSS.highlights.set('nm-code-multi',new Highlight(...others.filter(([s,e])=>s!==e).map(([s,e])=>rangeAt(multi.code,s,e))));
+  for(const [s,e] of others)if(s===e){const r=rangeAt(multi.code,s,s),box=r.getClientRects()[0]||r.getBoundingClientRect();if(!box)continue;const c=document.createElement('div');c.className='code-multi-caret';c.style.left=box.left+'px';c.style.top=box.top+'px';c.style.height=(box.height||18)+'px';document.body.append(c);carets.push(c);}
+  const [s,e]=multi.ranges.at(-1);restore(multi.code,{anchor:s,focus:e});
+ }
+ function clearMulti(){if(!multi)return;multi=null;drawMulti();}
+ function addNextOccurrence(code){
+  const p=selection(code);if(!p)return;const text=code.textContent;let a=Math.min(p.anchor,p.focus),b=Math.max(p.anchor,p.focus);
+  if(!multi||multi.code!==code||!multi.needle){
+   if(a===b){while(a>0&&WORD.test(text[a-1]))a--;while(b<text.length&&WORD.test(text[b]))b++;if(a===b)return;multi={code,ranges:[[a,b]],needle:text.slice(a,b)};drawMulti();return;}
+   multi={code,ranges:[[a,b]],needle:text.slice(a,b)};
+  }
+  const needle=multi.needle,taken=new Set(multi.ranges.map(([s])=>s)),last=multi.ranges.at(-1)[1];
+  let at=text.indexOf(needle,last);if(at<0)at=text.indexOf(needle);
+  while(at>=0&&taken.has(at))at=text.indexOf(needle,at+1);
+  if(at<0){drawMulti();return;}multi.ranges.push([at,at+needle.length]);drawMulti();
+ }
+ // Applies one edit to every selection; returns true when it handled the key.
+ function multiKey(e){
+  const code=multi.code;
+  if(e.key==='Escape'){e.preventDefault();const last=multi.ranges.at(-1);multi=null;drawMulti();restore(code,{anchor:last[0],focus:last[1]});return true;}
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='d')return false;
+  if(e.metaKey||e.ctrlKey||e.altKey){clearMulti();return false;}
+  let kind=null,typed='';
+  if(e.key.length===1){kind='type';typed=e.key;}else if(e.key==='Enter'&&!e.shiftKey){kind='type';typed='\n';}else if(e.key==='Tab'){kind='type';typed='    ';}
+  else if(e.key==='Backspace'||e.key==='Delete'||e.key==='ArrowLeft'||e.key==='ArrowRight')kind=e.key;
+  else{if(!['Shift','Meta','Control','Alt','CapsLock'].includes(e.key))clearMulti();return false;}
+  e.preventDefault();
+  const text=code.textContent;
+  if(kind==='ArrowLeft'||kind==='ArrowRight'){multi.ranges=multi.ranges.map(([s,t])=>{const p=s!==t?(kind==='ArrowLeft'?s:t):Math.max(0,Math.min(text.length,s+(kind==='ArrowLeft'?-1:1)));return [p,p];});multi.needle='';drawMulti();return true;}
+  const order=multi.ranges.map((r,i)=>({s:r[0],e:r[1],i})).sort((x,y)=>x.s-y.s);
+  let out='',from=0,shift=0;const next=new Array(order.length);
+  for(const r of order){let s=r.s,t=r.e;if(s===t&&kind==='Backspace')s=Math.max(from,s-1);if(s===t&&kind==='Delete')t=Math.min(text.length,t+1);s=Math.max(s,from);out+=text.slice(from,s);const add=kind==='type'?typed:'';out+=add;const caret=s+shift+add.length;shift+=add.length-(t-s);next[r.i]=[caret,caret];from=Math.max(from,t);}
+  out+=text.slice(from);if(out===text)return true;
+  replaceRange(code,0,text.length,out,0);multi.ranges=next;multi.needle='';drawMulti();return true;
+ }
+ document.addEventListener('mousedown',e=>{if(multi)clearMulti();},true);
+ rich.addEventListener('scroll',()=>{if(multi)drawMulti();},{passive:true});window.addEventListener('resize',()=>{if(multi)drawMulti();});
  rich.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;const code=activeCode();if(!code||!rich.contains(code)||!selection(code))return;
   if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();const p=document.createElement('p');p.append(document.createElement('br'));code.parentElement.after(p);const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);richChanged=true;markDirty();return;}
+  if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='d'){e.preventDefault();addNextOccurrence(code);return;}
+  if(multi&&multi.code===code&&multiKey(e))return;
   if(e.ctrlKey||e.metaKey||e.altKey)return;
-  if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();insert(code,'    ');}
-  if(e.key==='Enter'){e.preventDefault();const point=selection(code),before=code.textContent.slice(0,point?.anchor||0),indent=e.shiftKey?'':(before.split('\n').at(-1).match(/^\s*/)?.[0]||'');insert(code,'\n'+indent);}
+  if(e.key==='Enter'&&e.shiftKey&&runnable(code)){e.preventDefault();runBlock(code);return;}
+  if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();insert(code,'    ');return;}
+  if(pairKey(e,code))return;
+  if(e.key==='Enter'){e.preventDefault();const point=selection(code),at=Math.min(point.anchor,point.focus),text=code.textContent,before=text.slice(0,at),indent=e.shiftKey?'':(before.split('\n').at(-1).match(/^\s*/)?.[0]||'');
+   // Between a bracket pair the closer goes to its own line and the caret to an indented line between (as Sublime Text).
+   if(!e.shiftKey&&point.anchor===point.focus&&PAIRS[text[at-1]]===text[at]&&'([{'.includes(text[at-1])){replaceRange(code,at,at,'\n'+indent+'    '+'\n'+indent,at+1+indent.length+4);return;}
+   insert(code,'\n'+indent);}
  });
- window.NoteMindCode={decorate,paint,choose,runActive:()=>{const code=activeCode();return code&&rich.contains(code)&&runnable(code)?(runBlock(code),true):false;}};decorate();
+ window.NoteMindCode={decorate,paint,choose,multi:()=>multi&&{ranges:multi.ranges.map(r=>[...r])},runActive:()=>{const code=activeCode();return code&&rich.contains(code)&&runnable(code)?(runBlock(code),true):false;}};decorate();
 })();

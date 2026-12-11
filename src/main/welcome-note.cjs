@@ -26,7 +26,7 @@ function document(){
   '- **Keep originals:** attach files inside a Notepad, crop or rotate pictures, and export to PDF or Word.',
   '- **Organize:** tabs, projects, folders, tags, pinned Notepads, saved filters, and full-text search.',
   '- **Recover:** autosave, recovered drafts, version history, Recently Deleted, and undo for file actions.',
-  '- **Run code:** a Python, C, C++ or Rust code block has ▶ Run in its header; the output appears under it and is saved with the note. Whole files saved as `.py`, `.c`, `.cpp` or `.rs` run with File → Run → Run File (F5). File → Run → Code Environments… finds Python, C, C++ and Rust and helps install what is missing.','',
+  '- **Run code:** a Python, C, C++ or Rust code block has ▶ Run in its header (Shift+Enter in the block); the output appears under it and is saved with the note. Whole files saved as `.py`, `.c`, `.cpp` or `.rs` run with File → Run → Run File (F5). File → Run → Code Environments… finds Python, C, C++ and Rust and helps install what is missing.','',
   '## Try writing','',
   '**Bold**, *italic*, <u>underline</u>, ~~strikethrough~~, ==highlight==, and `inline code` all work on the rendered page. Select some words and try the formatting bar.','',
   '> Keep a thought, a picture, and the source that helped you understand it together.','',

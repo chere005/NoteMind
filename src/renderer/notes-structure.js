@@ -57,24 +57,12 @@
   const value=source.value,next=value[end],previous=value[start-1];
   if(closers.has(e.key)&&e.key===next&&start===end){e.preventDefault();source.setSelectionRange(end+1,end+1);return;}
   if(pairs[e.key]){
-   if('"\'`'.includes(e.key)&&start===end&&/[\p{L}\p{N}_]/u.test(previous||''))return;
+   // As Sublime Text: no pair right before a word, and no quote pair touching a word.
+   if(start===end&&(/[\p{L}\p{N}_]/u.test(next||'')||'"\'`'.includes(e.key)&&(/[\p{L}\p{N}_]/u.test(previous||'')||previous===e.key)))return;
    e.preventDefault();const chosen=value.slice(start,end);source.setRangeText(e.key+chosen+pairs[e.key],start,end,'preserve');source.setSelectionRange(start+1,start+1+chosen.length);markDirty();return;
   }
   if(e.key==='Backspace'&&start===end&&pairs[previous]===next&&previous){e.preventDefault();source.setRangeText('',start-1,start+1,'end');markDirty();}
  });
- rich.addEventListener('keydown',e=>{
-  if(e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||e.defaultPrevented)return;
-  const selection=getSelection();if(!selection.rangeCount)return;const range=selection.getRangeAt(0),element=range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement;
-  if(!element?.closest('pre'))return;
-  const code=element.closest('pre > code');let text=range.startContainer.nodeType===3?range.startContainer.data:'',offset=range.startOffset;if(code){const prefix=document.createRange();prefix.selectNodeContents(code);prefix.setEnd(range.startContainer,range.startOffset);text=code.textContent;offset=prefix.toString().length;}const next=text[offset],previous=text[offset-1];
-  if(closers.has(e.key)&&e.key===next&&range.collapsed){e.preventDefault();selection.modify('move','forward','character');return;}
-  if(pairs[e.key]){
-   if('"\'`'.includes(e.key)&&range.collapsed&&/[\p{L}\p{N}_]/u.test(previous||''))return;
-   e.preventDefault();const chosen=selection.toString();document.execCommand('insertText',false,e.key+chosen+pairs[e.key]);selection.modify('move','backward','character');
-   if(chosen)for(let i=0;i<chosen.length;i++)selection.modify('extend','backward','character');
-   richChanged=true;markDirty();return;
-  }
-  if(e.key==='Backspace'&&range.collapsed&&previous&&pairs[previous]===next){e.preventDefault();selection.modify('move','forward','character');document.execCommand('delete');document.execCommand('delete');richChanged=true;markDirty();}
- });
+ // The rendered view's code blocks pair the same way in notes-code.js (with Cmd+D and Shift+Enter).
  window.NoteMindStructure={plan,moveSection,collapseSubsections};
 })();
