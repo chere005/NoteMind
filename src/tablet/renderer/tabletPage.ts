@@ -15,6 +15,7 @@
  * (`regionOf`, `resolveShape`, `shapeSize`, `placement`).
  */
 
+import { smoothLine, strokeOutline } from "./strokeOutline"
 import { rotateSheetPoint } from "../shared/orientation"
 import { newID, noTransform, pressureScale, type CanvasItem, type Point, type Rect, type Size } from "@notemind/core"
 import { includeInk, sheetViewport, UNIT_SHEET, validExtent } from './sheetViewport'
@@ -159,8 +160,17 @@ export function paintStrokes(context: CanvasRenderingContext2D, strokes: InkStro
       context.stroke()
       continue
     }
+    if (pressures && pressures.length === stroke.points.length && start === 0 && typeof Path2D === "function" && typeof context.fill === "function") {
+      // The whole stroke: one smooth filled outline (strokeOutline.ts) and a thin spine, as the note's pictures draw it.
+      const widths = pressures.map((p) => Math.max(0.25, stroke.width * scale * pressureScale(p)))
+      context.fillStyle = context.strokeStyle
+      context.fill(new Path2D(strokeOutline(points, widths)))
+      context.lineWidth = Math.max(0.25, Math.min(...widths) * 0.6)
+      context.stroke(new Path2D(smoothLine(points)))
+      continue
+    }
     if (pressures && pressures.length === stroke.points.length) {
-      // Each segment at the mean of its ends' pressure, as the notes page paints a pen stroke.
+      // A tail painted on its own (from > 0): each segment at the mean of its ends' pressure.
       for (let i = 1; i < points.length; i++) {
         context.lineWidth = Math.max(0.25,
           stroke.width * scale * pressureScale((pressures[start + i - 1]! + pressures[start + i]!) / 2))
@@ -172,6 +182,7 @@ export function paintStrokes(context: CanvasRenderingContext2D, strokes: InkStro
       continue
     }
     context.lineWidth = Math.max(0.5, stroke.width * scale)
+    if (start === 0 && typeof Path2D === "function") { context.stroke(new Path2D(smoothLine(points))); continue }
     context.beginPath()
     context.moveTo(points[0]!.x, points[0]!.y)
     for (let i = 1; i < points.length; i++) context.lineTo(points[i]!.x, points[i]!.y)

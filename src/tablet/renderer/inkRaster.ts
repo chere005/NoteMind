@@ -1,3 +1,4 @@
+import {smoothLine,strokeOutline} from './strokeOutline'
 import graphics from '../../shared/graphics-pane.js'
 import { pressureScale } from '@notemind/core'
 import { inkOn,parsePaper } from './tabletPaper'
@@ -47,6 +48,15 @@ export class InkRaster{
    ctx.strokeStyle=inkOn(config.paper,stroke.colour,config.dark)
    if(stroke.count===1){const line=Math.max(.5*ratio,stroke.width*unit);if(intersects(px,py,px,py,line/2+2,rect)){ctx.lineWidth=line;ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(px+.01*ratio,py);ctx.stroke()}if(++work%2048===0){await graphics.yieldTask();if(cancelled())return false}continue}
    const line=Math.max(.5*ratio,stroke.width*unit);let running=false,made=false;if(!stroke.pressure){ctx.lineWidth=line;ctx.beginPath()}
+   // Smooth: a stroke this tile touches is one outline (pressure) or one curve (plain), the same geometry as the note's pictures.
+   if(typeof Path2D==='function'){ // leafEntries(rect) already gives only the strokes near this tile
+    const pts=[{x:px,y:py}],widths=[stroke.pressure?Math.max(.25*ratio,stroke.width*unit*pressureScale(pressure)):line];let cursor=at
+    for(let i=1;i<stroke.count;i++){cursor+=stride;const p=stroke.pressure?view.getFloat64(cursor+16,true):.5;pts.push({x:x(view.getFloat64(cursor,true)),y:y(view.getFloat64(cursor+8,true))});widths.push(stroke.pressure?Math.max(.25*ratio,stroke.width*unit*pressureScale(p)):line)}
+    if(stroke.pressure){ctx.fillStyle=ctx.strokeStyle;ctx.fill(new Path2D(strokeOutline(pts,widths)));ctx.lineWidth=Math.max(.25*ratio,Math.min(...widths)*.6)}else ctx.lineWidth=line
+    ctx.stroke(new Path2D(smoothLine(pts)))
+    if(++work%256===0){await graphics.yieldTask();if(cancelled())return false}
+    continue
+   }
    for(let i=1;i<stroke.count;i++){at+=stride;const nx=x(view.getFloat64(at,true)),ny=y(view.getFloat64(at+8,true)),nextPressure=stroke.pressure?view.getFloat64(at+16,true):.5,thickness=stroke.pressure?Math.max(.25*ratio,stroke.width*unit*pressureScale((pressure+nextPressure)/2)):line
     if(intersects(px,py,nx,ny,thickness/2+2,rect)){if(stroke.pressure){ctx.lineWidth=thickness;ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(nx,ny);ctx.stroke()}else{if(!running)ctx.moveTo(px,py);ctx.lineTo(nx,ny);running=true;made=true}}else running=false
     px=nx;py=ny;pressure=nextPressure
