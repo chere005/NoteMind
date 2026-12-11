@@ -40,3 +40,14 @@ main{container-type:inline-size;container-name:editor}
  #toolbar #insertTable{display:none}
  #toolbar #heading{min-width:88px}
 }
+
+/* File → Run → Code Environments… */
+.code-env{min-width:min(520px,80vw)}.code-env-intro{margin:0 0 12px;color:var(--wm-muted)}
+.code-env-list{display:grid;gap:8px}
+.code-env-row{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;padding:10px 12px;border:1px solid var(--wm-rule);border-radius:8px}
+.code-env-head{display:flex;align-items:baseline;gap:8px}.code-env-exts{font-size:11px;color:var(--wm-muted)}
+.code-env-state{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px}.code-env-state.found{color:#2b8a4b;background:#2b8a4b1f}.code-env-state.missing{color:#b4532a;background:#b4532a1f}
+.code-env-detail{grid-column:1;display:flex;gap:8px;align-items:baseline;min-width:0;font-size:12px;color:var(--wm-muted)}.code-env-detail code{font-size:12px;color:var(--wm-text)}
+.code-env-version{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.code-env-actions{grid-column:2;grid-row:1/span 2;display:flex;gap:6px}
+@media(prefers-color-scheme:dark){.code-env-state.found{color:#6fd08f}.code-env-state.missing{color:#f0a07a}}

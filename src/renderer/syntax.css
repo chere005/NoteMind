@@ -9,6 +9,8 @@ pre code .hljs-comment,pre code .hljs-quote{color:var(--syntax-comment);font-sty
 pre code .hljs-meta,pre code .hljs-tag,pre code .hljs-name,pre code .hljs-attr{color:var(--syntax-meta)}
 pre code .hljs-addition{color:var(--syntax-added)}pre code .hljs-deletion{color:var(--syntax-removed)}
 pre code .hljs-emphasis{font-style:italic}pre code .hljs-strong{font-weight:700}
-#rich pre.code-block{position:relative;padding-top:34px;border-radius:6px}
-.code-language{position:absolute;top:4px;right:6px;font:11px/1.5 system-ui,sans-serif;color:var(--wm-muted);padding:2px 6px;border-radius:4px;user-select:none;white-space:nowrap}
+#rich pre.code-block{position:relative;padding-top:40px;border-radius:6px;overflow:hidden}
+/* The header strip: the language picker on the left, a rule under it. */
+#rich pre.code-block::before{content:"";position:absolute;inset:0 0 auto 0;height:28px;border-bottom:1px solid var(--wm-rule);background:#8881;pointer-events:none}
+.code-language{position:absolute;top:4px;left:6px;height:20px;font:500 11px/20px system-ui,sans-serif;color:var(--wm-muted);padding:0 7px;border:0;border-radius:4px;background:transparent;user-select:none;white-space:nowrap;cursor:pointer}
 .code-language:hover,.code-language:focus-visible{color:var(--wm-text);background:var(--wm-rule)}
