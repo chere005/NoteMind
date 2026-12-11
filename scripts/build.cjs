@@ -9,6 +9,7 @@ if (process.platform === 'darwin') {
   validateMacTarget(process.platform, process.arch, arch);
 }
 fs.writeFileSync(noticesFile, generateNotices());
+cp.execFileSync(process.execPath, ['scripts/build-palette.cjs'], { windowsHide: true, stdio: 'inherit' });
 cp.execFileSync(process.execPath, ['--check', 'src/camera/paper-cleanup.js'], { windowsHide: true, stdio: 'inherit' });
 if (process.platform === 'darwin') {
   fs.mkdirSync('src/helpers', { recursive: true });

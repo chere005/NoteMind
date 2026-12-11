@@ -5,7 +5,9 @@
   "description": "Markdown Notepads with drawing, camera and document panes, for desktop.",
   "main": "src/main/main.cjs",
   "scripts": {
+    "prestart": "node scripts/build-palette.cjs",
     "start": "electron .",
+    "palette": "node scripts/build-palette.cjs",
     "build": "node scripts/build.cjs",
     "package:update": "node scripts/package-update.cjs",
     "release": "node scripts/release.cjs",

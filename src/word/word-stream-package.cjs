@@ -1,6 +1,6 @@
 // Worker-only DOCX XML spools keep document-sized models out of the heap.
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path"), { createHash } = require("node:crypto");
-const {resolveAssetName,imageWidth}=require("../document/document-renderer.cjs");
+const {resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
 const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown } = require("./word-markdown.cjs");
 const CHUNK = 65536, MAX = 4294967295, identity = (s) => ["dev", "ino"].map((k) => String(s[k])).join(":"), stamp = (s) => ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((k) => String(s[k])).join(":");
 class XMLSpool {
@@ -146,6 +146,7 @@ function properties(style, hyperlink) {
   if (style.bold) xml += "<w:b/><w:bCs/>";
   if (style.italics) xml += "<w:i/><w:iCs/>";
   if (style.strike) xml += "<w:strike/>";
+  if (style.color) xml += '<w:color w:val="' + style.color + '"/>';
   if (style.highlight) xml += '<w:highlight w:val="yellow"/>';
   if (style.underline) xml += '<w:u w:val="single"/>';
   if (style.code) xml += '<w:rFonts w:ascii="Consolas" w:cs="Consolas" w:eastAsia="Consolas" w:hAnsi="Consolas"/><w:shd w:fill="F3F3F3" w:color="auto"/>';
@@ -244,10 +245,11 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       for (const token of tokens || []) {
         check();
         const type = token.type;
-        if (["mark_open", "u_open", "strong_open", "em_open", "s_open"].includes(type)) {
+        if (type === "nm_color_open") { stack.push(style); style = { ...style, color: textColour.lightHex(token.meta?.name).slice(1).toUpperCase() }; }
+        else if (["mark_open", "u_open", "strong_open", "em_open", "s_open"].includes(type)) {
           stack.push(style);
           style = { ...style, [{ mark_open: "highlight", u_open: "underline", strong_open: "bold", em_open: "italics", s_open: "strike" }[type]]: true };
-        } else if (["mark_close", "u_close", "strong_close", "em_close", "s_close"].includes(type)) style = stack.pop() || {};
+        } else if (["mark_close", "u_close", "strong_close", "em_close", "s_close", "nm_color_close"].includes(type)) style = stack.pop() || {};
         else if (type === "link_open") {
           const href = token.attrGet("href"), attachmentName=resolveAssetName(href,doc.meta?.attachments),attachment=attachmentName===null?undefined:doc.meta.attachments[attachmentName];
           if (attachment) {
