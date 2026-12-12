@@ -14,7 +14,7 @@ process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const shots = process.env.NOTEMIND_INK_SHOTS || 'C:\\Users\\S\\AppData\\Local\\Temp\\claude\\s\\073257852021\\scratchpad\\ink-shots';
+const shots = process.env.NOTEMIND_INK_SHOTS || path.join(root, 'shots');
 fs.mkdirSync(shots, { recursive: true });
 
 const bundled = file => {

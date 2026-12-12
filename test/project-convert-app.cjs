@@ -74,13 +74,14 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
         // a linked .nm is open and edited when the project converts: its tab must follow it into the project
         await js(p => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: p})), gammaFile);
         await until('Gamma to open', () => js(() => typeof rich !== 'undefined' && rich.textContent.includes('GAMMA-BEFORE')));
-        await js(() => { rich.focus(); document.execCommand('insertText', false, 'TYPED-BEFORE '); });
-        // a change the sidebar saves: the first save converts
-        await until('the first save to convert the project', async () => {
-          await js(() => window.dispatchEvent(new CustomEvent('notemind-path-renamed', {detail: {from: '/nowhere/a', to: '/nowhere/b'}})));
-          await pause(400);
-          return await nmproject.sniff(projectFile) === 'container';
+        // Send one sidebar save. Repeating it while the first is converting races the archive write and
+        // replaces the pending response that redirects the dirty tab into the project.
+        await js(() => {
+          rich.focus();
+          document.execCommand('insertText', false, 'TYPED-BEFORE ');
+          window.dispatchEvent(new CustomEvent('notemind-path-renamed', {detail: {from: '/nowhere/a', to: '/nowhere/b'}}));
         });
+        await until('the first save to convert the project', async () => await nmproject.sniff(projectFile) === 'container', 35000);
         check(true, 'the first save wrote the container');
         await until('the converted project in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.textContent.includes('Alpha'))));
         check(true, 'the linked note is a note of the project');
@@ -97,8 +98,11 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
         check(tabPath.startsWith(projectFile), 'the open linked note is now a note of the project: ' + tabPath);
         check(await js(() => rich.textContent.includes('TYPED-BEFORE')), 'the tab kept its text');
         await js(() => { rich.focus(); document.execCommand('insertText', false, 'TYPED-AFTER '); });
-        await js(() => document.getElementById('save').click());
-        const entry = await until('the container to hold the edit', async () => { const names = readArchive(projectFile).split(/\r?\n/).filter(n => /^notes\/.+\/document\.md$/.test(n)); return names.find(n => body(projectFile, n).includes('TYPED-AFTER')) || null; }, 8000);
+        // Wait for the Save handler, avoiding repeated unzip processes while the archive is being written.
+        await js(() => document.getElementById('save').onclick());
+        const names = readArchive(projectFile).split(/\r?\n/).filter(n => /^notes\/.+\/document\.md$/.test(n));
+        const entry = names.find(n => body(projectFile, n).includes('TYPED-AFTER'));
+        check(!!entry, 'the container holds the edit after Save');
         check(body(projectFile, entry).includes('TYPED-BEFORE'), 'the project note holds the text typed before the conversion');
         check(Buffer.compare(fs.readFileSync(gammaFile), gammaBytes) === 0, 'the original file is byte-identical');
 
@@ -127,5 +131,5 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 50000).unref();
+  setTimeout(() => app.exit(1), 90000).unref();
 })();

@@ -3,6 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
+const {pathToFileURL}=require('node:url');
 const path=require('node:path');
 const {classifyLink,resolveTarget,riskOf,createLinkOpener}=require('../src/main/link-target.cjs');
 
@@ -19,10 +20,11 @@ test('file: urls, absolute and relative paths are path targets',()=>{
 });
 
 test('paths resolve against the Notepad folder; drafts accept absolute paths only',()=>{
- assert.equal(resolveTarget('data/a%20b.csv','/home-a/n/note.nm').path,path.normalize('/home-a/n/data/a b.csv'));
- assert.equal(resolveTarget('../x.csv','/home-a/n/note.nm').path,path.normalize('/home-a/x.csv'));
- assert.equal(resolveTarget('file:///home-a/My%20Docs/a.csv',null).path,path.normalize('/home-a/My Docs/a.csv'));
- assert.equal(resolveTarget('/home-a/x.csv',null).path,path.normalize('/home-a/x.csv'));
+ const home=path.resolve('/home-a'),note=path.join(home,'n','note.nm'),csv=path.join(home,'My Docs','a.csv');
+ assert.equal(resolveTarget('data/a%20b.csv',note).path,path.join(home,'n','data','a b.csv'));
+ assert.equal(resolveTarget('../x.csv',note).path,path.join(home,'x.csv'));
+ assert.equal(resolveTarget(pathToFileURL(csv).href,null).path,csv);
+ assert.equal(resolveTarget(path.join(home,'x.csv'),null).path,path.join(home,'x.csv'));
  assert.equal(resolveTarget('x.csv',null).error,'needs-save');
  assert.equal(resolveTarget('file://remote/share/x',null).error,'bad');
 });
@@ -41,10 +43,16 @@ function harness(answer=true){
  const calls={external:[],paths:[],confirm:[]};
  const shell={openExternal:async u=>{calls.external.push(u);},openPath:async p=>{calls.paths.push(p);return '';}};
  const confirm=async f=>{calls.confirm.push(f);return answer;};
- return {calls,open:createLinkOpener({fs:fs.promises,shell,confirm})};
+ // Windows does not expose POSIX execute bits for the extensionless program fixture.
+ const files={realpath:fs.promises.realpath,stat:async file=>{
+  const stat=await fs.promises.stat(file);
+  if(process.platform==='win32'&&path.basename(file)==='prog')stat.mode|=0o111;
+  return stat;
+ }};
+ return {calls,open:createLinkOpener({fs:files,shell,confirm})};
 }
 
-test('main-side opener validates every kind of target',async()=>{
+test('main-side opener validates every kind of target',async t=>{
  const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'nm-link-')));
  try{
   fs.writeFileSync(path.join(dir,'a.csv'),'x');fs.writeFileSync(path.join(dir,'n.nm'),'x');fs.writeFileSync(path.join(dir,'t.command'),'x');fs.writeFileSync(path.join(dir,'prog'),'x',{mode:0o755});fs.mkdirSync(path.join(dir,'sub'));
@@ -55,7 +63,7 @@ test('main-side opener validates every kind of target',async()=>{
   assert.deepEqual(h.calls.external,['https://example.com','mailto:a@example.com']);
   assert.equal((await h.open('javascript:alert(1)',base)).status,'blocked');
   assert.equal((await h.open('a.csv',base)).status,'opened');
-  assert.equal((await h.open('file://'+dir+'/a.csv',null)).status,'opened');
+  assert.equal((await h.open(pathToFileURL(path.join(dir,'a.csv')).href,null)).status,'opened');
   assert.equal((await h.open('sub',base)).status,'opened');
   assert.deepEqual(h.calls.paths,[path.join(dir,'a.csv'),path.join(dir,'a.csv'),path.join(dir,'sub')]);
   assert.deepEqual(await h.open('n.nm',base),{status:'notepad',path:path.join(dir,'n.nm')});
@@ -68,6 +76,7 @@ test('main-side opener validates every kind of target',async()=>{
   h=harness(false);
   assert.equal((await h.open('t.command',base)).status,'cancelled');
   assert.equal(h.calls.paths.length,0,'declining never opens it');
+  if(!require('./helpers/symlinks.cjs').symlinkCases(t))return;
   fs.symlinkSync(path.join(dir,'t.command'),path.join(dir,'harmless.csv'));
   assert.equal((await h.open('harmless.csv',base)).status,'cancelled','a symlink is judged by its target');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
