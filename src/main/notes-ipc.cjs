@@ -51,14 +51,15 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  });
  ipcMain.handle('notes-files-presence',(_,files)=>require('./file-presence.cjs').presence(files));
  let scanning=null;
- ipcMain.handle('notes-scan',async(_,roots,{includeAliases=false}={})=>{
+ ipcMain.handle('notes-scan',async(_,roots,{includeAliases=false,skip=[]}={})=>{
   while(scanning)await scanning.catch(()=>{});
   scanning=(async()=>{
    await store.pruneStale({keep:isOpenFile}).catch(()=>{});
    let seen=0;
-   const pending=[...new Set(roots)],result=[],aliases=[];
+   const pending=[...new Set(roots)],excluded=new Set(skip),result=[],aliases=[];
    while(pending.length&&seen<5000){
     const p=pending.pop();
+    if(excluded.has(p))continue;
     let stat;
     try{stat=await fs.lstat(p);}catch{continue;}
     if(stat.isSymbolicLink())continue;

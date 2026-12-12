@@ -46,7 +46,7 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
   return convertedNotes?.length?saved.map(item=>item.id===stored.id?{...item,convertedNotes}:item):saved;
  }));
  ipcMain.handle('workspace-save',(_,workspace)=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:(workspace.id==='default'?'Project':workspace.name)+'.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});if(result.canceled)return null;const file=result.filePath.toLowerCase().endsWith('.nmpr')?result.filePath:result.filePath+'.nmpr';const saved={...workspace,id:require('./workspaces.cjs').idFor(file),name:path.basename(file,'.nmpr'),file,readOnly:false};await registry.put(saved);await recents.remember(file,'project');return saved;}));
- ipcMain.handle('workspace-new',()=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:'Project.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});return result.canceled?null:projectService.create(result.filePath);}));
+ ipcMain.handle('workspace-new',()=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:require('./project-folder.cjs').newProjectPath(app,home),filters:[{name:'Project',extensions:['nmpr']}]});return result.canceled?null:projectService.create(result.filePath);}));
  ipcMain.handle('workspace-rename',(event,workspace,name)=>outputWrite(()=>projectService.rename(workspace,name,{owner:event?.sender?.id})));
  ipcMain.handle('workspace-open-path',(_,file)=>outputWrite(()=>projectService.open(file)));
  ipcMain.handle('workspace-reload',(_,workspace)=>outputWrite(()=>projectService.reload(workspace)));

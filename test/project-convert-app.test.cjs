@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');
 
 test('a linking project converts at its first save inside the app, and a dropped .nm is imported', {
-  skip: process.platform !== 'darwin' && 'the hidden app check needs the Mac app',
+  skip: !['win32', 'darwin'].includes(process.platform) && 'the hidden app check needs the desktop app',
   timeout: 65000,
 }, () => {
   const {run, result} = hiddenCheck('project-convert-app', 60000);

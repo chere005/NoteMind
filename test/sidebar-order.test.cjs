@@ -79,3 +79,43 @@ test('adopt skips a folder that already holds a linked root',()=>{
  assert.equal(adopt({files:[],folders:['/home-a/Notes/Group/Inner'],excluded:[],deleted:[]},[{path:'/home-a/Notes/Group',type:'directory'}]),null);
  assert.deepEqual(adopt({files:[],folders:['/home-a/Notes/Group2'],excluded:[],deleted:[]},[{path:'/home-a/Notes/Group',type:'directory'}]).added.folders,['/home-a/Notes/Group']);
 });
+
+test('replace a whole-folder link and stale section links without losing hides or external links', () => {
+  const {reconcile} = require('../src/renderer/sidebar-order.js');
+  const given = 'C:/Documents/NoteMind', folder = 'G:/Sync/NoteMind';
+  const found = {given, folder, sections: [], projects: [
+    {folder: folder + '/Garden', path: folder + '/Garden/Journal.nmpr'},
+    {folder, path: folder + '/Sketches.nmpr'}
+  ], entries: [
+    {path: folder + '/Archive', type: 'directory'}, {path: folder + '/Hidden', type: 'directory'},
+    {path: folder + '/Readme.md', type: 'file'}, {path: folder + '/Deleted.md', type: 'file'}
+  ]};
+  const old = {folders: ['D:/Elsewhere', folder, given + '/Garden', given + '/Archive/Year'],
+    files: [given + '/Readme.md', folder + '/Readme.md', 'D:/Other.md', given + '/Garden/old.md'],
+    excluded: [given + '/Hidden'], deleted: [folder + '/Deleted.md']};
+  const result = reconcile(old, found);
+  assert.deepEqual(result.folders, ['D:/Elsewhere', folder + '/Archive']);
+  assert.deepEqual(result.files, [folder + '/Readme.md', 'D:/Other.md']);
+  assert.deepEqual(result.excluded, [folder + '/Hidden']);
+  assert.deepEqual(result.added, {folders: [folder + '/Archive'], files: []});
+  assert.equal(reconcile({...result, deleted: old.deleted}, found), null);
+  assert.equal(reconcile(old, {folder, entries: []}), null, 'an unavailable documents root changes nothing');
+});
+
+test('section counts use reachable, visible descendants and distinguish empty from unreadable', () => {
+  const {inventory} = require('../src/renderer/sidebar-order.js');
+  const dir = path => ({path, type:'directory'}), file = path => ({path, type:'file'});
+  const contents = new Map([
+    ['/a', [dir('/a/nested'), dir('/a/hidden'), file('/a/one.nm'), file('/a/gone.nm')]],
+    ['/a/nested', [file('/a/nested/two.nm'), dir('/a/nested/empty')]], ['/a/nested/empty', []],
+    ['/a/hidden', [file('/a/hidden/three.nm')]], ['/stale', [file('/stale/old.nm')]],
+    ['/offline', [dir('/offline/unavailable')]]
+  ]);
+  const result = inventory(['/a','/offline'], contents, ['/a/one.nm','/extra.md'], item => !/hidden|gone/.test(item.path));
+  assert.equal(result.total, 3);
+  assert.equal(result.counts.get('/a'), 2);
+  assert.equal(result.counts.get('/a/nested'), 1);
+  assert.equal(result.counts.get('/a/nested/empty'), 0);
+  assert.equal(result.counts.get('/offline'), null);
+  assert.equal(result.counts.has('/stale'), false);
+});

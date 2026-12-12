@@ -21,6 +21,42 @@ test('the Default Workspace folder follows the first process environment', () =>
   assert.equal(folder({NOTEMIND_ORIGIN: 'not json', NOTEMIND_DATA: '/d'}), path.join(home, 'NoteMind'));
 });
 
+test('the same document tree discovers the same projects on a new machine without a registry', async t => {
+  const {listing} = require('../src/main/project-folder.cjs');
+  const {readProject} = require('../src/main/workspaces.cjs');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-discover-')));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const first = path.join(dir, 'first'), second = path.join(dir, 'second');
+  const put = (relative, text = '') => {
+    const file = path.join(first, relative);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, text);
+  };
+  const links = JSON.stringify({version: 2, folders: ['Logs'], files: ['Base.md']});
+  put('Garden/Journal.nmpr', links);
+  put('Garden/Logs/log.md'); put('Garden/Base.md');
+  put('Section/Keep.md'); put('Section/Old/Journal.wmpr', links);
+  put('Section/Old/Logs/log.md'); put('Section/Old/Base.md');
+  put('Section/.hidden.nmpr'); put('Section/node_modules/Other.nmpr');
+  put('Section/half.nmpr.tmp'); put('Section/Not a project.nmpr/inner.md');
+  await require('../src/archive/nm-project.cjs').writeNew(path.join(first, 'Studio.nmpr'));
+  fs.cpSync(first, second, {recursive: true});
+  const inspect = async root => {
+    const {projects, entries, sections} = await listing(root);
+    assert.deepEqual(entries.map(e => e.name), ['Section']);
+    assert.deepEqual(new Map(sections).get(path.join(root, 'Section')).map(e => e.name), ['Not a project.nmpr','Keep.md']);
+    assert.deepEqual(projects.map(p => p.name), ['Journal','Journal','Studio']);
+    assert.equal(new Set(projects.map(p => p.label)).size, 3);
+    const project = await readProject(projects.find(p => p.name === 'Journal' && p.path.endsWith('.nmpr')).path);
+    assert.deepEqual(project.folders, [path.join(root, 'Garden', 'Logs')]);
+    assert.deepEqual(project.files, [path.join(root, 'Garden', 'Base.md')]);
+    assert.equal((await readProject(projects.find(p => p.name === 'Studio').path)).container, true);
+    assert.equal(fs.readFileSync(path.join(root, 'Section/Old/Journal.wmpr'), 'utf8'), links);
+    return projects.map(p => path.relative(root, p.path));
+  };
+  assert.deepEqual(await inspect(first), await inspect(second));
+});
+
 test('nothing is adopted where NoteMind keeps its own state', () => {
   assert.equal(adoptable({folder: '/home-a/Documents/NoteMind', projectHome: '/home-a/Library/NoteMind', userData: '/home-a/Library/NoteMind'}), true);
   assert.equal(adoptable({folder: '/home-a/Library/NoteMind', projectHome: '/home-a/Library/NoteMind', userData: '/home-a/Library/Other'}), false);
@@ -61,7 +97,7 @@ test('listing resolves a folder reached through a link and builds the entries fr
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   fs.mkdirSync(path.join(dir, 'real', 'Section'), {recursive: true});
   fs.writeFileSync(path.join(dir, 'real', 'a.md'), 'x');
-  fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'));
+  fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   configure({roots: [path.join(dir, 'real')]});
   const found = await listing(path.join(dir, 'link'));
   assert.equal(found.folder, path.join(dir, 'real'));
@@ -85,7 +121,7 @@ test('listing decides visibility with the folder as configured and builds paths 
   t.after(() => { configure({roots: []}); fs.rmSync(dir, {recursive: true, force: true}); });
   fs.mkdirSync(path.join(dir, 'real', 'Backups'), {recursive: true});
   fs.mkdirSync(path.join(dir, 'real', 'Ordinary'));
-  fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'));
+  fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   configure({roots: [path.join(dir, 'link')]});
   const found = await listing(path.join(dir, 'link'));
   assert.deepEqual(found.entries.map(entry => entry.path), [path.join(dir, 'real', 'Ordinary')]);

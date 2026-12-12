@@ -8,6 +8,25 @@ const fixture=async(t,migrationDir)=>{
 };
 const text=notes=>JSON.stringify({version:2,folders:[notes],files:[],excluded:[]},null,2)+'\n';
 
+test('a synced replacement never treats earlier project links as stranded folders',async t=>{
+ const {dir,service:s}=await fixture(t),file=path.join(dir,'Book.nmpr'),folder=path.join(dir,'Notes');
+ const archive=require('../src/archive/nm-project.cjs');
+ await fs.mkdir(folder);
+ await fs.writeFile(file,text('Notes'));
+ const old=await s.open(file);
+ await fs.rename(file,path.join(dir,'Old.nmpr'));
+ await archive.writeNew(file);
+ const next=await s.windowState(old);
+ assert.equal(next.container,true);
+ assert.equal(next.strandedFolders,undefined);
+ await s.registry.put({...next,folders:[folder]});
+ assert.deepEqual((await s.windowState(next)).strandedFolders,[folder],'same-container recovery still works');
+ await s.registry.put({...next,folders:[folder]});
+ await fs.rename(file,path.join(dir,'Previous.nmpr'));
+ await archive.writeNew(file);
+ assert.equal((await s.windowState(next)).strandedFolders,undefined);
+});
+
 test('opening a .wmpr renames it to .nmpr, keeping its id and order and updating the recents',async t=>{
  const {dir,service:s}=await fixture(t),old=path.join(dir,'Book.wmpr'),next=path.join(dir,'Book.nmpr'),notes=path.join(dir,'Notes');
  await fs.writeFile(old,text(notes));

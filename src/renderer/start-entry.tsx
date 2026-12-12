@@ -1,7 +1,7 @@
 
 
 import { useCallback, useEffect, useRef, useState } from "react"
-type RecentRow={path:string;name:string;folder:string;kind:string;exists:boolean};
+type RecentRow={path:string;name:string;folder:string;kind:string;exists:boolean;discovered?:boolean};
 
 
 
@@ -17,16 +17,16 @@ function Row({ row, onOpen, onForget }: { row: RecentRow; onOpen(row: RecentRow)
          onClick={() => { if (row.exists) onOpen(row) }}
          onKeyDown={(event) => {
            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); if (row.exists) onOpen(row) }
-           else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); onForget(row) }
+           else if (!row.discovered && (event.key === "Delete" || event.key === "Backspace")) { event.preventDefault(); onForget(row) }
          }}>
       <span className="start-row-text">
         <span className="start-row-name">{row.name}</span>
         <span className="start-row-folder">{row.exists ? row.folder : "not found"}</span>
       </span>
       <span className="start-row-kind" data-start="kind">{KIND_WORDS[row.kind]}</span>
-      <button type="button" className="start-forget" data-start="forget" title="Remove from Recent" aria-label={`Remove ${row.name} from Recent`}
+      {!row.discovered && <button type="button" className="start-forget" data-start="forget" title="Remove from Recent" aria-label={`Remove ${row.name} from Recent`}
               tabIndex={-1}
-              onClick={(event) => { event.stopPropagation(); onForget(row) }}>×</button>
+              onClick={(event) => { event.stopPropagation(); onForget(row) }}>×</button>}
     </div>
   )
 }
@@ -54,7 +54,7 @@ export function StartScreen() {
     const got = await window.notemind.start?.info().catch(() => null)
     if (got) setInfo(got)
   }, [])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load(); return window.notemind.onFoldersChanged(load) }, [load])
   useEffect(() => { workspace.current?.focus() }, [])
 
   const act = useCallback(async (work: () => Promise<unknown>) => {
@@ -68,7 +68,7 @@ export function StartScreen() {
   const openRow = useCallback((row: RecentRow) => act(() => window.notemind.start!.openPath(row.path)), [act])
   const forget = useCallback((row: RecentRow) => act(() => window.notemind.start!.forget(row.path)), [act])
 
-  // Return is Open Default Workspace (the default button); ⌘O / Ctrl+O is Open File or Workspace…; the arrows walk the
+  // Return is Open Default Workspace (the default button); ⌘O / Ctrl+O is Open File or Project…; the arrows walk the
   // rows (from the buttons, Down goes to the first). A row or a button with the keyboard answers Return itself.
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -105,10 +105,10 @@ export function StartScreen() {
             Open Default Workspace
           </button>
           <button type="button" className="start-button" data-start="open" onClick={() => { void openDialog() }}>
-            Open File or Workspace…<span className="start-key">{mac ? "⌘O" : "Ctrl+O"}</span>
+            Open File or Project…<span className="start-key">{mac ? "⌘O" : "Ctrl+O"}</span>
           </button>
           <button type="button" className="start-button" data-start="new-project" onClick={() => { void newProject() }}>
-            New Workspace…<span className="start-key">{mac ? "⇧⌘N" : "Ctrl+Shift+N"}</span>
+            New Project…<span className="start-key">{mac ? "⇧⌘N" : "Ctrl+Shift+N"}</span>
           </button>
           <button type="button" className="start-button" data-start="guide" onClick={() => { void openGuide() }}>
             Explore Features
@@ -116,7 +116,7 @@ export function StartScreen() {
         </div>
       </div>
       <div className="start-right">
-        <List title="Recent Workspaces" hook="projects" rows={info?.projects ?? null} onOpen={openRow} onForget={forget} />
+        <List title="Projects" hook="projects" rows={info?.projects ?? null} onOpen={openRow} onForget={forget} />
         <List title="Recent Files" hook="files" rows={info?.files ?? null} onOpen={openRow} onForget={forget} />
       </div>
     </div>

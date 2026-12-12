@@ -62,5 +62,49 @@
     }
     return added.files.length || added.folders.length ? { files: [...files, ...added.files], folders: [...folders, ...added.folders], added } : null;
   }
-  return { direct, adopt, sortItems, reorder, arrange, prune, syncFiles, isDraft, remap, sectionFor, swallowed };
+  // A local Default Workspace can predate automatic discovery. Replace a link to the entire documents folder with
+  // its children, and retire sections that have acquired a project file. Preserve order, unrelated links and hides.
+  function reconcile({files = [], folders = [], excluded = [], deleted = []}, found) {
+    if (!found?.sections) return null;
+    const {folder, given = folder, projects, entries} = found;
+    const resolve = p => within(p, given) ? folder + p.slice(given.length) : p;
+    const unique = list => [...new Map(list.map(p => [key(p), p])).values()];
+    const boundaries = projects.map(p => p.folder).filter(p => key(p) !== key(folder));
+    const belongs = p => !boundaries.some(dir => within(p, dir)) && !projects.some(project => key(p) === key(project.path));
+    const hidden = unique(excluded.map(resolve));
+    const children = entries.filter(e => e.type === 'directory' && !hidden.some(base => within(e.path, base)));
+    const keepRoot = p => key(p) !== key(folder) && belongs(p) && !children.some(e => key(e.path) !== key(p) && within(p, e.path));
+    const kept = {folders: unique(folders.map(resolve).filter(keepRoot)), files: unique(files.map(resolve).filter(belongs))};
+    const result = adopt({...kept, excluded: hidden, deleted}, entries);
+    const next = result || {...kept, added: {files: [], folders: []}};
+    const same = (a, b) => a.length === b.length && a.every((p, i) => p === b[i]);
+    if (same(next.folders, folders) && same(next.files, files) && same(hidden, excluded)) return null;
+    return {...next, excluded: hidden};
+  }
+
+  // Counts cover the same visible files as the rows, independently of expansion. An unreadable branch has no
+  // known count. A file linked twice or a stale directory from the previous refresh never inflates the total.
+  function inventory(roots, contents, attached, visible) {
+    const files = new Set(attached.map(key)), counts = new Map();
+    function visit(folder) {
+      if (counts.has(folder)) return counts.get(folder);
+      const children = contents.get(folder);
+      if (!children) return null;
+      let total = 0, complete = true;
+      for (const child of children) {
+        if (!visible(child)) continue;
+        if (child.type === 'file') { files.add(key(child.path)); total++; }
+        else {
+          const count = visit(child.path);
+          if (count == null) complete = false;
+          else total += count;
+        }
+      }
+      counts.set(folder, complete ? total : null);
+      return counts.get(folder);
+    }
+    for (const path of roots) if (visible({type: 'directory', path})) visit(path);
+    return {counts, total: files.size};
+  }
+  return { direct, adopt, reconcile, inventory, sortItems, reorder, arrange, prune, syncFiles, isDraft, remap, sectionFor, swallowed };
 });

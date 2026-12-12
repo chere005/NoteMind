@@ -6,7 +6,12 @@ const workspaces = require('../src/main/workspaces.cjs');
 const format = require('../src/archive/notepad-format.cjs');
 const nmdoc = require('../src/archive/nm-document.cjs');
 const cp = require('node:child_process');
-const body = (file, entry = 'document.md') => { try { return cp.execFileSync('unzip', ['-p', file, entry], {windowsHide: true, encoding: 'utf8'}); } catch { return 'UNREADABLE'; } };
+const readArchive = (file, entry) => {
+  const windows = process.platform === 'win32';
+  const args = entry ? [windows ? '-xOf' : '-p', file, entry] : [windows ? '-tf' : '-Z1', file];
+  return cp.execFileSync(windows ? 'C:\\Windows\\System32\\tar.exe' : 'unzip', args, {windowsHide: true, encoding: 'utf8'});
+};
+const body = (file, entry = 'document.md') => { try { return readArchive(file, entry); } catch { return 'UNREADABLE'; } };
 
 // A linking (JSON) project is converted by its first save inside the app (docs/NM-FORMAT-v2.md section 8.2, Migration), and a .nm dropped
 // on the sidebar of a container project is imported into it.
@@ -38,7 +43,7 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
   const gammaFile = path.join(linked, 'Gamma.nm');
   await nmdoc.write({id: '33333333-3333-4333-8333-333333333333', text: '# Gamma\n\nGAMMA-BEFORE\n', assets: {}, meta: {}}, gammaFile, {workRoot: path.join(root, 'w')});
   const gammaBytes = fs.readFileSync(gammaFile);
-  const original = JSON.stringify({version: 2, folders: ['Linked'], files: []});
+  const original = JSON.stringify({version: 2, folders: ['Linked', 'Later'], files: ['Later.md']});
   fs.writeFileSync(projectFile, original);
   fs.writeFileSync(dropFile, format.encode({id: 'dropped-note-1', text: '# Dropped note\n\nDropped body.', assets: {}}));
   const seed = await workspaces.readProject(projectFile, {id: workspaces.idFor(projectFile)});
@@ -58,6 +63,14 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
       try {
         await until('the linked folder in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .tree-row')].some(row => row.textContent.includes('Linked'))));
         check(await nmproject.sniff(projectFile) === 'json', 'the project opens as the linking file it is');
+        await until('the initial scan', () => js(() => document.querySelector('.section-row .count')?.textContent === '2'));
+        check(fs.readFileSync(projectFile, 'utf8') === original, 'a link project that arrives before its files does not auto-convert or lose links');
+        fs.mkdirSync(path.join(root, 'Later'));
+        fs.writeFileSync(path.join(root, 'Later', 'Arrived.md'), '# Arrived\n');
+        fs.writeFileSync(path.join(root, 'Later.md'), '# Later\n');
+        await js(() => document.getElementById('sidebarRefresh').click());
+        await until('late files to appear in their original places', () => js(() => ['Later.md','Arrived.md'].every(name => [...document.querySelectorAll('#sidebarTree .note-row .title')].some(row => row.textContent === name))));
+        check(fs.readFileSync(projectFile, 'utf8') === original, 'refresh restores the links without rewriting the project');
         // a linked .nm is open and edited when the project converts: its tab must follow it into the project
         await js(p => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: p})), gammaFile);
         await until('Gamma to open', () => js(() => typeof rich !== 'undefined' && rich.textContent.includes('GAMMA-BEFORE')));
@@ -85,7 +98,7 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
         check(await js(() => rich.textContent.includes('TYPED-BEFORE')), 'the tab kept its text');
         await js(() => { rich.focus(); document.execCommand('insertText', false, 'TYPED-AFTER '); });
         await js(() => document.getElementById('save').click());
-        const entry = await until('the container to hold the edit', async () => { const names = cp.execFileSync('unzip', ['-Z1', projectFile], {windowsHide: true, encoding: 'utf8'}).split('\n').filter(n => /^notes\/.+\/document\.md$/.test(n)); return names.find(n => body(projectFile, n).includes('TYPED-AFTER')) || null; }, 8000);
+        const entry = await until('the container to hold the edit', async () => { const names = readArchive(projectFile).split(/\r?\n/).filter(n => /^notes\/.+\/document\.md$/.test(n)); return names.find(n => body(projectFile, n).includes('TYPED-AFTER')) || null; }, 8000);
         check(body(projectFile, entry).includes('TYPED-BEFORE'), 'the project note holds the text typed before the conversion');
         check(Buffer.compare(fs.readFileSync(gammaFile), gammaBytes) === 0, 'the original file is byte-identical');
 

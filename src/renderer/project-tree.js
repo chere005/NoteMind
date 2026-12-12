@@ -141,10 +141,26 @@
   };
 
   const frag=document.createDocumentFragment();
+  const shown=row=>!row.missing&&(!row.hidden||showHidden||row.orphan);
+  // A collapsed group has the same membership as an expanded one. Count its visible notes and imported files.
+  const groupCounts=new Map();
+  let notes=0;
+  function countItems(rows){
+   let total=0;
+   for(const row of rows){
+    if(!shown(row))continue;
+    if(row.type==='group'){
+     const children=countItems(row.children);
+     groupCounts.set(row,children);
+     total+=children;
+    }else{total++;if(row.type==='note')notes++;}
+   }
+   return total;
+  }
+  if(!query)countItems(data.rows||[]);
   const build=(row,depth,list)=>{
    if(list)siblingsOf.set(row,list);
-   if(row.missing)return;// an item whose content is gone is not shown (it stays in project.json)
-   if(row.hidden&&!showHidden&&!row.orphan)return;
+   if(!shown(row))return;
    const line=el('div','tree-row project-row'+(row.type==='group'?' section-row':'')+(row.hidden?' hidden-item':'')+(row.orphan?' orphan-item':''));
    line.tabIndex=0;line.setAttribute('role','treeitem');line.style.paddingLeft=(8+depth*14)+'px';line.dataset.projectItem=row.type;
    if(row.path)line.dataset.path=row.path;if(row.id)line.dataset.noteId=row.id;
@@ -154,6 +170,8 @@
    else{line.classList.add('note-row');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup(icon,15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=label;line.querySelector('.snippet').textContent=row.excerpt||'';if(row.tags?.length)window.NoteMindTagDots?.(line,row.tags);}
    line.title=row.name;
    if(row.type==='group'){
+    line.append(el('span','count',groupCounts.get(row)));
+    line.setAttribute('aria-expanded',String(!row.collapsed));
     line.onclick=()=>{if(!readOnly)after(()=>api().collapse(file,row.addr,!row.collapsed));};
     line.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showMenu(groupMenu(row),e.clientX,e.clientY);};
     makeDraggable(line,row);makeTarget(line,row);
@@ -184,7 +202,7 @@
    else if(data.readOnly)frag.append(el('div','empty-tree','Read only: this project is open in another window.'));
   }
   tree.replaceChildren(frag);
-  const count=document.getElementById('note-count'),notes=(function walk(rows){return rows.reduce((n,row)=>n+(row.type==='group'?walk(row.children||[]):row.type==='note'&&!row.missing?1:0),0);})(data.rows||[]);
+  const count=document.getElementById('note-count');
   if(count&&!query){count.textContent=String(notes);count.title=notes+(notes===1?' Notepad':' Notepads');count.setAttribute('aria-label',count.title);}
   tree.oncontextmenu=e=>{if(e.target===tree){e.preventDefault();showMenu(rootMenu(),e.clientX,e.clientY);}};
   if(!query)window.NoteMindProjectTree.last={project:file,rows:data.rows||[],readOnly};

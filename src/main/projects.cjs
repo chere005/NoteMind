@@ -40,7 +40,9 @@ module.exports=function projects(home,root,migrationDir){
    const from=known?.file||workspace.file,state=await upgraded(from,await registry.open(from,known||workspace));
    // Before 1.53, New Section in a container project linked a folder beside the .nmpr, which a container never shows. Hand those
    // folders to the window once (it brings them in as groups); reading the container already dropped them from the project.
-   const stranded=state?.container&&!state.readOnly?(known?.folders||[]).filter(folder=>typeof folder==='string'&&path.isAbsolute(folder)&&!/\.nmpr([\\/]|$)/i.test(folder)):[];
+   // A container synced over a linking project (or a different container) must never import and trash the old project's folders.
+   const sameContainer=known?.container&&known.projectId===state.projectId;
+   const stranded=sameContainer&&!state.readOnly?(known.folders||[]).filter(folder=>typeof folder==='string'&&path.isAbsolute(folder)&&!/\.nmpr([\\/]|$)/i.test(folder)):[];
    if(stranded.length)state.strandedFolders=stranded;
    return state;
   }

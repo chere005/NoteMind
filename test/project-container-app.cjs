@@ -1,4 +1,4 @@
-const {app, dialog} = require('electron');
+const {app, dialog, nativeTheme} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const format = require('../src/archive/notepad-format.cjs');
@@ -84,6 +84,28 @@ async function entriesOf() {
         check(!fs.readdirSync(root).some(name => !before.has(name) && name === 'Topics'), 'New Section makes no folder beside the .nmpr');
         const tree = await js(file => window.notemind.project.tree(file), projectFile);
         check((tree.rows || []).some(row => row.type === 'group' && row.name === 'Topics'), 'the section is a group inside the project');
+        const addr = tree.rows.find(row => row.name === 'Topics').addr;
+        await js(async (file, parent) => {
+          const api = window.notemind.project;
+          await api.newGroup(file, 'A long nested section name for older field observations', parent);
+          await api.newNote(file, [...parent, 0], 'Observations');
+          await api.newNote(file, parent, 'Hidden');
+          await api.hide(file, [...parent, 1], true);
+          await api.collapse(file, parent, true);
+          document.getElementById('sidebarRefresh').click();
+        }, projectFile, addr);
+        await until('a recursive group count before expansion', () => js(() => document.querySelector('.project-row.section-row[aria-expanded="false"] .count')?.textContent === '1'));
+        await js(() => document.querySelector('.project-row.section-row').click());
+        await until('the same count after expansion', () => js(() => [...document.querySelectorAll('.project-row.section-row .count')].map(e => e.textContent).join() === '1,1'));
+        check(true, 'nested project groups count visible files even when collapsed');
+        if (process.env.NOTEMIND_SHOTS) {
+          fs.mkdirSync(process.env.NOTEMIND_SHOTS, {recursive: true});
+          for (const theme of ['dark', 'light']) {
+            nativeTheme.themeSource = theme;
+            await pause(900);
+            fs.writeFileSync(path.join(process.env.NOTEMIND_SHOTS, 'project-groups-' + theme + '.png'), (await win.webContents.capturePage()).toPNG());
+          }
+        }
         check(report.unexpectedDialogs.length === 0, 'no unrelated dialogs: ' + report.unexpectedDialogs.join('; '));
         report.ok = true;
       } catch (error) {

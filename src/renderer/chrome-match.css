@@ -143,7 +143,7 @@ body{font-family:-apple-system,"Segoe UI",Cantarell,"Noto Sans",Ubuntu,"DejaVu S
 .row-more:hover { background: var(--bar-fill); color: var(--wm-text); }
 .section-row .row-more { display: none; }
 .section-row:hover .row-more, .section-row .row-more[aria-expanded="true"] { display: inline-flex; }
-.section-row:hover .count, .section-row:has(.row-more[aria-expanded="true"]) .count { display: none; }
+.section-row:hover:has(.row-more) .count, .section-row:has(.row-more[aria-expanded="true"]) .count { display: none; }
 
 
 .row-buttons { display: inline-flex; gap: 2px; flex: none; }

@@ -1,4 +1,4 @@
-const {app, dialog, nativeTheme, shell} = require('electron');
+const {app, dialog, nativeTheme, shell, Menu} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -9,7 +9,7 @@ const root = path.resolve('test-results', 'default-folder-' + Date.now());
 const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(data, 'NoteMind'), link = path.join(root, 'data-link');
 const shots = process.env.NOTEMIND_SHOTS || '';
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
-fs.symlinkSync(data, link);
+fs.symlinkSync(data, link, process.platform === 'win32' ? 'junction' : 'dir');
 process.env.NOTEMIND_DATA = link;
 delete process.env.NOTEMIND_HOME;
 delete process.env.NOTEMIND_ORIGIN;
@@ -33,13 +33,21 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
 (async () => {
   const early = write(path.join(notes, 'Early.md'), '# Early\n');
   const inner = write(path.join(notes, 'Section', 'Inner.md'), '# Inner\n');
-  write(path.join(notes, 'Other Project', 'Other Project.nmpr'), 'PK');
+  const other = path.join(notes, 'Other Project');
+  const linked = write(path.join(other, 'Other Project.nmpr'), JSON.stringify({version: 2, folders: [], files: ['Theirs.md']}));
   write(path.join(notes, 'Other Project', 'Theirs.md'), '# Theirs\n');
+  const standalone = path.join(notes, 'Field Notes.nmpr');
+  await require('../src/archive/nm-project.cjs').writeNew(standalone);
+  const sub = path.join(notes, 'Section', 'Archive');
+  write(path.join(sub, 'Year', 'Spring.md'));
+  write(path.join(sub, 'Summer.md'));
+  write(path.join(sub, '.hidden.md'));
+  write(path.join(sub, 'Empty', 'unsupported.bin'));
   const longName = 'A very long note name that keeps going '.repeat(4) + 'to the end.md';
   write(path.join(notes, longName), '# Long\n');
   const late = path.join(notes, 'Late.md');
   // A profile after its first launch: the registry entry of the Default Workspace carries its file (in userData).
-  fs.writeFileSync(path.join(data, 'Default Workspace.nmpr'), JSON.stringify({version: 2, folders: [], excluded: [], files: []}));
+  fs.writeFileSync(path.join(data, 'Default Workspace.nmpr'), JSON.stringify({version: 2, folders: [notes, other], excluded: [], files: []}));
   const saved = path.join(data, 'Default Workspace.nmpr');
 
   app.once('browser-window-created', (_, win) => {
@@ -59,13 +67,13 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
       const onDisk = () => { try { return JSON.parse(fs.readFileSync(saved, 'utf8')); } catch { return null; } };
       const menuClick = label => js(text => { const button = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(node => node.textContent.trim() === text); if (!button) return false; button.click(); return true; }, label);
       const contextMenu = file => js(target => document.querySelector('#sidebarTree .tree-row[data-path="' + target.replace(/\\/g, '\\\\') + '"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 60, clientY: 200})), file);
-      const shot = async name => {
+      const shot = async (name, target = win) => {
         if (!shots) return;
         fs.mkdirSync(shots, {recursive: true});
         for (const theme of ['light', 'dark']) {
           nativeTheme.themeSource = theme;
           await pause(400);
-          fs.writeFileSync(path.join(shots, name + '-' + theme + '.png'), (await win.webContents.capturePage()).toPNG());
+          fs.writeFileSync(path.join(shots, name + '-' + theme + '.png'), (await target.webContents.capturePage()).toPNG());
         }
         nativeTheme.themeSource = 'system';
       };
@@ -82,6 +90,28 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
         check(true, 'a sub-folder shows as a section with its note inside');
         await pause(500);
         check(!(await rows()).some(row => row.includes('Other Project') || row.includes('Theirs')), 'a sub-folder that holds a project file does not show');
+        const count = dir => js(folder => [...document.querySelectorAll('#sidebarTree .section-row')].find(row => row.dataset.path === folder)?.querySelector('.count')?.textContent, dir);
+        const total = () => js(() => document.getElementById('note-count').textContent);
+        const before = await total();
+        check(await count(sub) === '2' && await count(path.dirname(sub)) === '3' && !await hasRow(path.join(sub, 'Summer.md')), 'a never-expanded section counts nested files and excludes hidden or unsupported entries');
+        check(!onDisk().folders.includes(notes) && !onDisk().folders.includes(other), 'old whole-folder and project-folder links leave the Default Workspace');
+        const toggle = () => js(folder => [...document.querySelectorAll('#sidebarTree .section-row')].find(row => row.dataset.path === folder).click(), sub);
+        await toggle();
+        check(await count(path.join(sub, 'Empty')) === '0' && await count(sub) === '2' && await total() === before, 'only an empty section shows zero and expansion leaves the total unchanged');
+        await toggle();
+        write(path.join(sub, 'Year', 'Autumn.md'));
+        await until('a collapsed folder to update', async () => await count(sub) === '3' && Number(await total()) === Number(before) + 1);
+        const marker = write(path.join(sub, 'Year', 'Seasons.nmpr'), JSON.stringify({version: 2, files: ['Spring.md', 'Autumn.md']}));
+        const nativeProjects = () => Menu.getApplicationMenu().items.find(item => item.label === 'Projects').submenu.items.map(item => item.label);
+        await until('late marker to take its subtree out of the section', async () => await count(sub) === '1' && nativeProjects().includes('Seasons'));
+        check(nativeProjects().includes('Other Project') && nativeProjects().includes('Field Notes'), 'the native Projects menu includes linked and standalone projects without opening them');
+        await js(() => document.getElementById('projectMenu').click());
+        await until('the discovered projects in the sidebar menu', () => js(() => ['Field Notes','Other Project','Seasons'].every(name => [...document.querySelectorAll('[role="menuitem"]')].some(item => item.textContent.trim() === name))));
+        await shot('document-projects');
+        await js(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})));
+        fs.unlinkSync(marker);
+        await until('the section to return after the marker leaves', async () => await count(sub) === '3' && !nativeProjects().includes('Seasons'));
+        check((await js(() => window.notemind.workspaceRecent())).length === 0 && JSON.parse(fs.readFileSync(linked)).version === 2, 'discovery does not open, upgrade, or remember projects');
 
         write(late, '# Late\n');
         await until('the note written after launch', () => hasRow(late), 8000);
@@ -105,7 +135,7 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
         check(report.revealed.at(-1) === notes, 'Reveal in File Manager shows the Default Workspace folder, not its project file: ' + report.revealed.at(-1));
         await js(() => NoteMindSidebar.newNotepad());
         await pause(300);
-        check((await js(() => window.__folders)).length === 0 && fs.readdirSync(path.join(notes, 'Section')).join() === 'Inner.md', 'New Notepad does not create a file inside the first adopted sub-folder');
+        check((await js(() => window.__folders)).length === 0 && fs.readdirSync(path.join(notes, 'Section')).sort().join() === 'Archive,Inner.md', 'New Notepad does not create a file inside the first adopted sub-folder');
 
         // A sentinel note proves a watcher refresh with adoption ran since the last change.
         let sentinels = 0;
@@ -180,6 +210,16 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
         await settled();
         check((await hasRow(inner)) && !(await hasRow(section, 'tree-row section-row')), 'a note linked from inside a hidden folder shows while the folder stays hidden');
 
+        const welcome = new Promise(resolve => app.once('browser-window-created', (_, w) => w.webContents.once('did-finish-load', () => resolve(w))));
+        Menu.getApplicationMenu().items.find(item => item.label === 'Help').submenu.items.find(item => item.label === 'Welcome Screen').click();
+        const start = await welcome;
+        const projectNames = () => start.webContents.executeJavaScript("[...document.querySelectorAll('[data-kind=project] .start-row-name')].map(item=>item.textContent)");
+        await until('both discovered projects on Welcome', async () => (await projectNames()).join() === 'Field Notes,Other Project');
+        await shot('welcome-projects', start);
+        const incoming = write(path.join(notes, 'Incoming.nmpr'), '{"version":2}');
+        await until('Welcome to refresh while open', async () => (await projectNames()).includes('Incoming'));
+        fs.unlinkSync(incoming);
+        await until('Welcome to remove the departed project', async () => !(await projectNames()).includes('Incoming'));
         check(report.dialogs.length === 0 && (await js(() => window.__alerts)).length === 0, 'no dialog was shown: ' + report.dialogs.join('; '));
         report.ok = true;
       } catch (error) {

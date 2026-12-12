@@ -23,8 +23,15 @@ test('a volume whose own stat fails for another reason counts as mounted',async(
  assert.deepEqual(await presence(['/Volumes/Odd/x.nm'],{stat}),{gone:['/Volumes/Odd/x.nm'],offline:[]});
 });
 
-test('volumeOf names only /Volumes/<name> paths',()=>{
+test('volumeOf recognizes mounted volumes, Windows drives and network shares',()=>{
  assert.equal(volumeOf('/Volumes/SPACE/a/b.nm'),'/Volumes/SPACE');
  assert.equal(volumeOf('/Volumes/SPACE'),'/Volumes/SPACE');
  assert.equal(volumeOf('/opt/Volumes/x'),null);
+ assert.equal(volumeOf('G:\\Shared\\NoteMind'),'G:\\');
+ assert.equal(volumeOf('\\\\host\\share\\NoteMind'),'\\\\host\\share\\');
+});
+
+test('a disconnected Windows documents drive keeps its saved links',{skip:process.platform!=='win32'},async()=>{
+ const stat=fake({'G:\\':'ENOENT','G:\\Notes\\Work':'ENOENT','C:\\Notes\\Gone':'ENOENT'});
+ assert.deepEqual(await presence(['G:\\Notes\\Work','C:\\Notes\\Gone'],{stat}),{gone:['C:\\Notes\\Gone'],offline:['G:\\Notes\\Work']});
 });

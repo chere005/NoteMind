@@ -72,7 +72,7 @@ function endWindowProcess(){
  }
  app.quit();
 }
-const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>features.openProjectWindow(file),project=>features.openWorkspaceWindow(project));
+const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>features.openProjectWindow(file),project=>features.openWorkspaceWindow(project),readDocumentProjects);
 const pdfReferences=require('../pdf/pdf-reference-service.cjs').register();
 const documentIO=require('../document/document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();}),{signal}));
 const notepadFormat=require('../archive/notepad-format.cjs');
@@ -329,7 +329,9 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {label:'Close Window',click:()=>win.close()},
     ]},
 
-    {label:'Projects',submenu:[{label:'New Project…',accelerator:'CmdOrCtrl+Shift+N',click:command('projectNew')},{label:'Open Project…',click:command('projectOpen')},{label:'Open Recent',submenu:recentMenu(recentProjects,file=>openProjectRequest(file).catch(projectOpenError))},{label:'Open Default Workspace',click:command('projectDefault')},{type:'separator'},{label:'Save Project As…',click:command('projectSaveAs')},{label:'Rename Project…',click:command('projectRename')},{label:'Open Project in New Window',click:command('workspaceWindow')},{type:'separator'},{label:'Add Folder…',accelerator:'CmdOrCtrl+Shift+A',click:command('chooseFolder')},{label:'Add Files…',click:command('projectAddFiles')}]},
+    {label:'Projects',submenu:[{label:'New Project…',accelerator:'CmdOrCtrl+Shift+N',click:command('projectNew')},{label:'Open Project…',click:command('projectOpen')},{label:'Open Recent',submenu:recentMenu(recentProjects,file=>openProjectRequest(file).catch(projectOpenError))},{label:'Open Default Workspace',click:command('projectDefault')},
+      ...documentProjects.map(project=>({label:project.label,sublabel:project.folder,click:()=>openProjectRequest(project.path).catch(projectOpenError)})),
+      {type:'separator'},{label:'Save Project As…',click:command('projectSaveAs')},{label:'Rename Project…',click:command('projectRename')},{label:'Open Project in New Window',click:command('workspaceWindow')},{type:'separator'},{label:'Add Folder…',accelerator:'CmdOrCtrl+Shift+A',click:command('chooseFolder')},{label:'Add Files…',click:command('projectAddFiles')}]},
 
     { label: 'Edit', submenu: [{label:'Undo',accelerator:'CmdOrCtrl+Z',click:command('undoText')}, {label:'Redo',accelerator:process.platform==='darwin'?'CmdOrCtrl+Shift+Z':'Ctrl+Y',click:command('redoText')},{label:'Undo File Action',click:command('undoFile')},{label:'Redo File Action',click:command('redoFile')}, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: paste }, { label:'Select All',accelerator:'CmdOrCtrl+A',click:selectAll },{type:'separator'},{label:'Find in Notepad',accelerator:'CmdOrCtrl+F',click:command('findNote')},{label:'Find and Replace…',accelerator:process.platform==='darwin'?'Alt+Cmd+F':'Ctrl+H',click:command('findReplace')},{label:'Find Next',accelerator:'F3',click:command('findNext')},{label:'Find Previous',accelerator:'Shift+F3',click:command('findPrevious')},{label:'Use Selection for Find',accelerator:'CmdOrCtrl+E',click:command('findSelection')},{label:'Search Notepads',accelerator:'CmdOrCtrl+Shift+F',click:command('searchNotepads')}] },
 
@@ -579,8 +581,12 @@ ipcMain.handle('open-file-change-check',async(event,file,expected,ignoredRevisio
 
 ipcMain.handle('choose-folder', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : result.filePaths[0]; });
 
-ipcMain.handle('list-folder', async (_, folder) => {
+ipcMain.handle('list-folder', async (_, folder, tree) => {
   if(virtualNote(folder))return [];
+  if(tree){
+    try{return (await require('./project-folder.cjs').directoryTree(folder)).sections;}
+    catch(error){return [[folder,[{type:'unavailable',code:error.code}]]];}
+  }
   // A folder that is gone or unreadable answers with one marker row instead of an error: the sidebar dims the folder and says so once.
   let entries;try{entries = await fs.readdir(folder, { withFileTypes: true });}catch(error){if(['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code))return [{type:'unavailable',code:error.code,name:path.basename(folder),path:folder}];throw error;}
 
@@ -588,13 +594,13 @@ ipcMain.handle('list-folder', async (_, folder) => {
 
 });
 
-ipcMain.handle('search-folder', async (_, folder, query) => {
+ipcMain.handle('search-folder', async (_, folder, query, skip = []) => {
 
   if(virtualNote(folder))return [];
 
   if (typeof query !== 'string' || !query.trim()) return [];
 
-  const needle = query.trim().toLocaleLowerCase(), pending = [folder], results = []; let seen = 0;
+  const needle = query.trim().toLocaleLowerCase(), pending = [folder], results = [], excluded = new Set(skip); let seen = 0;
 
   while (pending.length && seen < 5000 && results.length < 100) {
 
@@ -606,7 +612,7 @@ ipcMain.handle('search-folder', async (_, folder, query) => {
 
       const file = path.join(directory, entry.name);
 
-      if (entry.isDirectory()) { pending.push(file); continue; }
+      if (entry.isDirectory()) { if (!excluded.has(file)) pending.push(file); continue; }
 
       if (!entry.isFile() || !/\.(nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name)) continue;
 
@@ -675,7 +681,20 @@ const projectContainsPath=(file,folder)=>{
 };
 const projectFilesAndFolders=project=>({folders:project.folders,files:project.files||[],excluded:project.excluded||[]});
 const defaultProjectFolder=()=>require('./project-folder.cjs').defaultFolder({env:process.env,documents:app.getPath('documents'),projectHome});
-ipcMain.handle('default-project-folder',async()=>{const projectFolder=require('./project-folder.cjs'),folder=defaultProjectFolder();return projectFolder.adoptable({folder,projectHome,userData:app.getPath('userData')})?await projectFolder.listing(folder):null;});
+// The document tree supplies the project list even on a machine with an empty registry and no recent files.
+let documentProjects=[],listingRun=0;
+async function readDocumentProjects(){
+ const projectFolder=require('./project-folder.cjs'),folder=defaultProjectFolder(),run=++listingRun;
+ if(!projectFolder.adoptable({folder,projectHome,userData:app.getPath('userData')}))return null;
+ const found=await projectFolder.listing(folder);
+ if(run===listingRun&&JSON.stringify(found.projects||[])!==JSON.stringify(documentProjects)){
+  documentProjects=found.projects||[];
+  rebuildMenu();
+  welcome.projectsChanged();
+ }
+ return found;
+}
+ipcMain.handle('default-project-folder',readDocumentProjects);
 async function projectContentFolder(project){
  if(project.readOnly)throw Error('This project uses a newer format and is read only.');
  // The Default Workspace's own file lives in userData; its notes live in its folder, spelled as adoption spells it.

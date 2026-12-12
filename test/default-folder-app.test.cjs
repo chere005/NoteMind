@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');
 
 test('the Default Workspace shows everything in its own folder, picks up new files, and keeps removed items out', {
-  skip: process.platform !== 'darwin' && 'the hidden app check needs the Mac app',
+  skip: !['win32', 'darwin'].includes(process.platform) && 'the hidden app check needs the desktop app',
   timeout: 75000,
 }, () => {
   const {run, result} = hiddenCheck('default-folder-app', 70000);
