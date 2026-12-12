@@ -34,4 +34,4 @@ function startWelcome({app, env = process.env, execPath = process.execPath, spaw
   return child;
 }
 
-module.exports = {originFor, launchArgs, startWelcome};
+module.exports = {originFor, launchArgs, startWelcome, readOrigin};

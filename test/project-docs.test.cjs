@@ -19,4 +19,6 @@ test('the Quick Reference says how a project file takes notes in', () => {
   assert.match(text, /Export as \.nm/);
   assert.match(text, /drag a result onto a group/);
   assert.match(text, /Move Up and Move Down/);
+  assert.match(text, /Default Workspace shows every Notepad and folder in Documents\/NoteMind on its own/);
+  assert.match(text, /Remove from Project hides an item \(Hidden Items brings it back\)/);
 });

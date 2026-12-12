@@ -49,5 +49,18 @@
     if (contentFolder && within(contentFolder, candidate) && !list.length) list.push(contentFolder);
     return list;
   }
-  return { sortItems, reorder, arrange, prune, syncFiles, isDraft, remap, sectionFor, swallowed };
+  // True when `path` is an immediate child of `folder`.
+  const direct = (path, folder) => { const f = key(path), b = key(folder); return f.length > b.length + 1 && f.startsWith(b + '/') && !f.slice(b.length + 1).includes('/'); };
+  // What the Default Workspace takes in from its own folder: `entries` ({path, type}) that are not linked, not under a linked, hidden or deleted folder.
+  // Null when there is nothing to add; the inputs are never changed.
+  function adopt({ files = [], folders = [], excluded = [], deleted = [] }, entries) {
+    const have = new Set([...files, ...folders].map(key)), added = { files: [], folders: [] };
+    for (const entry of entries) {
+      const k = key(entry.path), directory = entry.type === 'directory';
+      if (have.has(k) || [folders, excluded, deleted].some(list => list.some(base => within(entry.path, base)))) continue;
+      have.add(k); (directory ? added.folders : added.files).push(entry.path);
+    }
+    return added.files.length || added.folders.length ? { files: [...files, ...added.files], folders: [...folders, ...added.folders], added } : null;
+  }
+  return { direct, adopt, sortItems, reorder, arrange, prune, syncFiles, isDraft, remap, sectionFor, swallowed };
 });

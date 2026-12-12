@@ -584,11 +584,7 @@ ipcMain.handle('list-folder', async (_, folder) => {
   // A folder that is gone or unreadable answers with one marker row instead of an error: the sidebar dims the folder and says so once.
   let entries;try{entries = await fs.readdir(folder, { withFileTypes: true });}catch(error){if(['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code))return [{type:'unavailable',code:error.code,name:path.basename(folder),path:folder}];throw error;}
 
-  return entries.filter(e => !e.name.startsWith('.') && !require('./app-state.cjs').strayTemp(e.name) && !(e.isDirectory() && require('./app-state.cjs').hiddenFolder(folder,e.name)) && (e.isDirectory() || (e.isFile() && /\.(nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(e.name))))
-
-    .map(e => ({ name: e.name, path: path.join(folder, e.name), type: e.isDirectory() ? 'directory' : 'file' }))
-
-    .sort((a, b) => a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'directory' ? -1 : 1);
+  return require('./project-folder.cjs').visibleEntries(folder, entries);
 
 });
 
@@ -678,11 +674,13 @@ const projectContainsPath=(file,folder)=>{
  return relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
 };
 const projectFilesAndFolders=project=>({folders:project.folders,files:project.files||[],excluded:project.excluded||[]});
+const defaultProjectFolder=()=>require('./project-folder.cjs').defaultFolder({env:process.env,documents:app.getPath('documents'),projectHome});
+ipcMain.handle('default-project-folder',async()=>{const projectFolder=require('./project-folder.cjs'),folder=defaultProjectFolder();return projectFolder.adoptable({folder,projectHome,userData:app.getPath('userData')})?{folder,entries:await projectFolder.entries(folder)}:null;});
 async function projectContentFolder(project){
  if(project.readOnly)throw Error('This project uses a newer format and is read only.');
  if(project.file)return path.dirname(project.file);
  if(project.id!=='default')throw Error('Open the project before adding files to it.');
- const folder=process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_HOME?path.join(projectHome,'NoteMind'):notesFolder;
+ const folder=defaultProjectFolder();
  await fs.mkdir(folder,{recursive:true});
  return folder;
 }

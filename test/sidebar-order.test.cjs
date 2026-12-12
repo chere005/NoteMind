@@ -47,3 +47,29 @@ test('syncFiles puts the listed files in the new relative order within the slots
   assert.deepEqual(syncFiles(['C:\\A', 'C:\\Hidden', 'C:\\B', 'C:\\C'], ['draft:x', 'c:\\c', 'C:\\A', 'C:\\B']), ['C:\\C', 'C:\\Hidden', 'C:\\A', 'C:\\B']);
   assert.deepEqual(syncFiles(['C:\\A', 'C:\\B'], ['draft:x']), ['C:\\A', 'C:\\B']);
 });
+
+test('adopt appends new entries of the project folder and skips what is linked, under a root, hidden or deleted',()=>{
+ const {adopt,direct}=require('../src/renderer/sidebar-order.js');
+ const project={files:['/home-a/Notes/Linked.nm'],folders:['/home-a/Notes/Root'],excluded:['/home-a/Notes/Hidden.nm','/home-a/Notes/HiddenDir'],deleted:['/home-a/Notes/Gone.nm']};
+ const frozen=JSON.stringify(project);
+ const entries=[{path:'/home-a/Notes/New.nm',type:'file'},{path:'/home-a/Notes/NewDir',type:'directory'},{path:'/home-a/NOTES/linked.NM',type:'file'},{path:'/home-a/Notes/root',type:'directory'},{path:'/home-a/Notes/Root/Inside.nm',type:'file'},{path:'/home-a/Notes/Hidden.nm',type:'file'},{path:'/home-a/Notes/HiddenDir',type:'directory'},{path:'/home-a/Notes/Gone.nm',type:'file'},{path:'/home-a/Notes/Later.md',type:'file'}];
+ const result=adopt(project,entries);
+ assert.deepEqual(result.added,{files:['/home-a/Notes/New.nm','/home-a/Notes/Later.md'],folders:['/home-a/Notes/NewDir']});
+ assert.deepEqual(result.files,['/home-a/Notes/Linked.nm','/home-a/Notes/New.nm','/home-a/Notes/Later.md']);
+ assert.deepEqual(result.folders,['/home-a/Notes/Root','/home-a/Notes/NewDir']);
+ assert.equal(JSON.stringify(project),frozen);
+ assert.equal(adopt(project,entries.slice(2,8)),null);
+ assert.equal(adopt({files:[],folders:[],excluded:[],deleted:[]},[]),null);
+ assert.equal(adopt({},[{path:'/a/b.nm',type:'file'}]).files[0],'/a/b.nm');
+});
+
+test('adopt and direct compare Windows-style paths the way the sidebar does',()=>{
+ const {adopt,direct}=require('../src/renderer/sidebar-order.js');
+ const result=adopt({files:['C:\\Notes\\A.nm'],folders:[],excluded:['c:\\notes\\Hidden'],deleted:[]},[{path:'c:\\NOTES\\a.nm',type:'file'},{path:'C:\\Notes\\Hidden',type:'directory'},{path:'C:\\Notes\\B.nm',type:'file'}]);
+ assert.deepEqual(result.added,{files:['C:\\Notes\\B.nm'],folders:[]});
+ assert.equal(direct('C:\\Notes\\B.nm','c:\\notes'),true);
+ assert.equal(direct('C:\\Notes\\Sub\\B.nm','C:\\Notes'),false);
+ assert.equal(direct('C:\\Notes','C:\\Notes'),false);
+ assert.equal(direct('/home-a/Notes/a.nm','/home-a/Notes/'),true);
+ assert.equal(direct('/home-a/Notes2/a.nm','/home-a/Notes'),false);
+});
