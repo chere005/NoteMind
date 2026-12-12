@@ -103,7 +103,7 @@ test('listing resolves a folder reached through a link and builds the entries fr
   assert.equal(found.folder, path.join(dir, 'real'));
   assert.deepEqual(found.entries.map(entry => entry.path), [path.join(dir, 'real', 'Section'), path.join(dir, 'real', 'a.md')]);
   const missing = await listing(path.join(dir, 'link', 'NotYet'));
-  assert.deepEqual(missing, {folder: path.join(dir, 'real', 'NotYet'), entries: []});
+  assert.deepEqual(missing, {folder: path.join(dir, 'real', 'NotYet'), given: path.join(dir, 'link', 'NotYet'), entries: []});
 });
 
 test('linkFile appends the file and drops only its exact path from excluded, or says nothing changes', () => {

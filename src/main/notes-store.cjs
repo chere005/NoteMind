@@ -72,7 +72,7 @@ async function atomicArchive(file,doc,options){
  finally{try{await prepared.cleanup();}catch(error){if(failure)failure.archiveCleanupError=error.message;else{if(committed)error.notemindFileCommitted=true;throw error;}}}
 }
 class NotesStore {
- constructor(root, recoveryRoot = path.join(root, 'recovery')) { this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); }
+ constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); }
  async readIndexState() {
   let encoded;try{encoded=await fs.readFile(path.join(this.root,'index.json'));}catch(error){if(error.code!=='ENOENT')throw error;return{index:{records:Object.create(null),smartFolders:[],deleted:[],sort:'manual'},encoded:null};}
   try{const index=await archiveCodec.runOutsideRawScope(()=>archiveCodec.parseJson(encoded));if(!index||typeof index!=='object'||Array.isArray(index)||!index.records||typeof index.records!=='object'||Array.isArray(index.records))throw Error('The Notepad library index is damaged.');Object.setPrototypeOf(index.records,null);return{index,encoded};}catch(error){require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(encoded);throw error;}
@@ -129,14 +129,14 @@ class NotesStore {
  async pruneStale({keep=()=>false,only=null,batch=24}={}) {
   const {excludedPath}=require('./app-state.cjs'),index=await this.readIndex(),candidates=[];
   for(const record of Object.values(index.records))if(record.path&&!record.deleted&&!record.replaced&&(!only||keyPath(record.path)===keyPath(only)))candidates.push({id:record.id,path:record.path});
-  const gone=[];
+  const gone=[],probe=require('./file-presence.cjs').fileProbe({documents:this.documentsFolder?.()});
   for(let at=0;at<candidates.length;at+=batch){
    await Promise.all(candidates.slice(at,at+batch).map(async item=>{
     if(keep(item.path))return;
     // A note of a container project has a virtual path (no file at it): its record is present as long as its project file is.
     const projectNote=require('../archive/nm-project.cjs').parseNotePath(item.path),file=projectNote?projectNote.file:item.path;
     if(excludedPath(file)){gone.push(item);return;}
-    try{await fs.stat(file);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')gone.push(item);}
+    if(await probe(file)==='gone')gone.push(item);
    }));
    await new Promise(resolve=>setImmediate(resolve));
   }
@@ -160,7 +160,7 @@ class NotesStore {
  }
  // The records at these paths go (a deleted project note's record and versions).
  async dropPaths(paths) {
-  const keys=new Set((paths||[]).map(keyPath)),index=await this.readIndex();
+  const keys=new Set((paths||[]).map(file=>keyPath(file))),index=await this.readIndex();
   return this.dropRecords(Object.values(index.records).filter(r=>r.path&&!r.deleted&&!r.replaced&&keys.has(keyPath(r.path))).map(r=>({id:r.id,path:r.path})));
  }
  async register(doc, options={}) { return this.transaction(index=>this.registerInIndex(index,doc,options)); }

@@ -82,3 +82,22 @@ test('no source file writes app work or state into the Documents folder any more
  }
  assert.deepEqual(offenders,[]);
 });
+
+test('a temporarily unavailable documents folder keeps library history without protecting unrelated deletions',async t=>{
+ const root=await temp(t),documents=path.join(root,'Documents','NoteMind'),store=new NotesStore(path.join(root,'library'),undefined,()=>documents);
+ const file=await write(path.join(documents,'Section','Work.nm'));
+ const doc=await store.register({path:file,text:'work',assets:{}});
+ await store.version(doc,'Saved');
+ const versions=await store.versions(doc.id);
+ assert.ok(versions.length);
+ const outside=await store.register({path:path.join(root,'outside.nm'),text:'other',assets:{}});
+ const away=path.join(root,'offline');
+ await fs.rename(documents,away);
+ assert.deepEqual(await store.pruneStale({only:file}),[]);
+ assert.deepEqual(await store.pruneStale(),[{id:outside.id,path:outside.path}]);
+ assert.deepEqual(await store.versions(doc.id),versions);
+ await fs.rename(away,documents);
+ assert.equal((await store.record(doc.id)).path,file);
+ await fs.rm(file);
+ assert.deepEqual(await store.pruneStale(),[{id:doc.id,path:file}]);
+});

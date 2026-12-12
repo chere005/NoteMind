@@ -41,15 +41,16 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  ipcMain.handle('notes-deleted-paths',()=>store.deletedPaths());
  ipcMain.handle('notes-clear-deleted',async(_,id)=>{try{return (await clearDeleted(id)).length;}finally{send();}});
  ipcMain.handle('notes-restore-deleted',async(_,id,choose)=>{let alternate;if(choose){const item=(await store.deleted()).find(x=>x.id===id);if(!item)throw Error('Deleted item unavailable.');const result=await dialog.showSaveDialog(getWin(),{title:'Restore to…',defaultPath:item.path});if(result.canceled)return null;alternate=result.filePath;try{await fs.access(alternate);throw Error('Choose a new name. Restoring never overwrites an existing item.');}catch(e){if(e.code!=='ENOENT')throw e;}}const restored=await store.restoreDeleted(id,alternate);send();return restored;});
+ const filesPresence=files=>require('./file-presence.cjs').presence(files,{documents:store.documentsFolder?.()});
  // A file that is gone leaves the library quietly: its record is dropped, the sidebar refreshes, nothing pops up.
  ipcMain.handle('notes-forget-missing',async(_,file)=>{
   if(typeof file!=='string'||!path.isAbsolute(file)||require('../archive/nm-project.cjs').parseNotePath(file))return false;   // a project note is never a missing file
-  try{await fs.stat(file);return false;}catch(error){if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')return false;}
+  if(!(await filesPresence([file])).gone.includes(file))return false;
   const removed=await store.pruneStale({only:file}).catch(()=>[]);
   try{await onForgotten?.(file);}catch{}
   send();return true;
  });
- ipcMain.handle('notes-files-presence',(_,files)=>require('./file-presence.cjs').presence(files));
+ ipcMain.handle('notes-files-presence',(_,files)=>filesPresence(files));
  let scanning=null;
  ipcMain.handle('notes-scan',async(_,roots,{includeAliases=false,skip=[]}={})=>{
   while(scanning)await scanning.catch(()=>{});

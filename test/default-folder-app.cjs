@@ -121,6 +121,20 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
         check(!(persisted.folders || []).concat(persisted.files || []).some(file => file.includes('Other Project')), 'the Default Workspace file on disk lists the adopted items and nothing of the other project');
         await shot('default-folder');
 
+        // A synced Documents folder can disappear before a click reaches a row. The drive itself is still mounted.
+        const away = path.join(root, 'temporarily-away');
+        const savedLinks = fs.readFileSync(saved, 'utf8');
+        fs.renameSync(notes, away);
+        await js(file => NoteMindSidebar.entryActions({path: file, type: 'file', name: 'Early.md'}, false)
+          .find(item => item.label === 'Open').run(), early);
+        await until('the disconnected files and sections to hide', async () => !await hasRow(early) && !await hasRow(path.dirname(inner)));
+        const current = await js(() => JSON.parse(localStorage.getItem('notemind.workspaces')).items.find(item => item.id === 'default'));
+        check(current.files.includes(early) && current.folders.includes(path.dirname(inner)) && fs.readFileSync(saved, 'utf8') === savedLinks,
+          'a missing Documents folder keeps its saved links even when a stale row is clicked');
+        fs.renameSync(away, notes);
+        await until('the files and projects to return without a click', async () => await hasRow(early) && await hasRow(inner) && nativeProjects().includes('Field Notes'));
+        check(fs.readFileSync(saved, 'utf8') === savedLinks, 'reconnecting preserves the saved order and links');
+
         // F3: with a sub-folder adopted and a top-level note active, New Section and New Notepad work on the project folder, not on the sub-folder.
         await js(file => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: file})), early);
         await until('the note to open', () => js(() => rich.textContent.includes('Early')));

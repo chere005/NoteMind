@@ -84,7 +84,7 @@ async function listing(given) {
     const {sections, projects} = await directoryTree(folder, {given, discover: true});
     const [, entries] = sections.shift();
     return {folder, given, entries, projects, sections};
-  } catch (error) { quiet(error); return {folder, entries: []}; }
+  } catch (error) { quiet(error); return {folder, given, entries: []}; }
 }
 
 async function entries(folder) { return (await listing(folder)).entries; }

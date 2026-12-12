@@ -25,7 +25,7 @@
 
   let deletedPaths=[],hiddenFiles=new Set();let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
   let registryReady=false,draftsKnown=false,projectFolder=null;
-  let documentProjects=[],projectBoundaries=[],sectionCounts=new Map();
+  let documentProjects=[],projectBoundaries=[],unavailableRoots=[],sectionCounts=new Map();
   let libraryRecords=[],librarySettings={sort:'manual',smartFolders:[]},libraryFilter=null,libraryHits=[],scanTimer,libraryFilterRun=0;
   let noteAliases=new Map(),scanRun=0;
   const recordsById=new Map(),recordsByPath=new Map();
@@ -130,7 +130,9 @@
   function watchRoots(){
     // A marker arriving inside a section, or disappearing inside a project, changes the tree even while collapsed.
     const folders=projectFolder?[projectFolder,...roots.filter(p=>!descendant(p,projectFolder))]:roots;
-    window.notemind.watchFolders(folders).catch(()=>{});
+    // A watcher on a vanished directory cannot see it return. Watch for its name in the parent until it does.
+    const reconnect=unavailableRoots.length&&[...roots,...(currentProject()?.files||[])].some(waitingForDocuments);
+    window.notemind.watchFolders(folders,reconnect?[...new Set(unavailableRoots.map(parentOf))]:[]).catch(()=>{});
   }
   function showWorkspace(){watchRoots();rememberWorkspaces();byId('projectMenu').replaceChildren();const icon=iconElement('folder',15);const label=document.createElement('span');label.className='project-name';label.textContent=currentProject().name;byId('projectMenu').className='bar-btn menu label folder-button';byId('projectMenu').append(icon,label);}
   function persistProject(project){
@@ -207,6 +209,9 @@
     if(!registryReady||!project)return;
     const found=await window.notemind.projectFolder?.().catch(()=>null);
     if(scan!==scanRun||currentProject()!==project)return;
+    // A disconnected junction can change the spelling of the root. Keep both spellings until a scan succeeds.
+    unavailableRoots=workspaceId==='default'&&!found?.sections
+      ?[...new Set([...unavailableRoots,projectFolder,found?.folder,found?.given].filter(Boolean))]:[];
     documentProjects=found?.projects||[];
     projectFolder=found?.folder||null;
     if(workspaceId!=='default'||project.container){projectBoundaries=[];return;}
@@ -435,7 +440,9 @@
     }catch(error){byId('status').textContent=error.message;}
   });
 
+  function waitingForDocuments(file){return unavailableRoots.some(root=>descendant(file,root));}
   function visible(item){
+    if(waitingForDocuments(item.path))return false;
     if(deletedPaths.some(path=>descendant(item.path,path)))return false;
     if(workspaceId==='default'&&projectBoundaries.some(path=>descendant(item.path,path)))return false;
     // A file linked on purpose shows unless its own path is hidden; a hidden folder hides what it holds, not what was linked.
@@ -517,10 +524,13 @@
   // A synced link project can arrive before its targets. Pruning even one link would save and convert the whole .nmpr.
   // Only the local workspace can forget missing links automatically.
   const canForgetMissing=project=>registryReady&&!project.readOnly&&(project.id==='default'||!project.file);
-  async function dropVanishedFiles(){
+  async function dropVanishedFiles(scan){
     hiddenFiles=new Set();const project=currentProject();
     if(!project||project.container||!(project.files||[]).length)return;
-    let found;try{found=await window.notemind.notes.filesPresence(project.files);}catch{return;}
+    const files=project.files.filter(file=>!waitingForDocuments(file));
+    if(!files.length)return;
+    let found;try{found=await window.notemind.notes.filesPresence(files);}catch{return;}
+    if(scan!==scanRun||currentProject()!==project)return;
     for(const file of found.offline)hiddenFiles.add(file);
     if(!found.gone.length)return;
     if(!canForgetMissing(project)){for(const file of found.gone)hiddenFiles.add(file);return;}
@@ -532,12 +542,12 @@
   async function settleVanished(item,quiet){
     if(!item.path)return false;
     let found;try{found=await window.notemind.notes.filesPresence([item.path]);}catch{return false;}
-    if(!found.gone.includes(item.path))return false;
-    await window.notemind.notes.forgetMissing(item.path).catch(()=>{});
-    const project=currentProject();
-    if(!project.container&&canForgetMissing(project)&&(project.files||[]).some(file=>samePath(file,item.path))){project.files=project.files.filter(file=>!samePath(file,item.path));saveWorkspaces();}
+    if(!found.gone.includes(item.path)&&!found.offline.includes(item.path))return false;
+    // The click can beat the folder watcher. Let refresh check the root before it removes any links.
+    contents.clear();await refresh();
+    if(found.gone.includes(item.path)&&!waitingForDocuments(item.path))await window.notemind.notes.forgetMissing(item.path).catch(()=>{});
     byId('status').textContent=quiet?'':'"'+basename(item.path)+'" is no longer there.';
-    contents.clear();await refresh();return true;
+    return true;
   }
   const guardVanished=(item,items)=>items.map(entry=>{
     if(entry==='-'||entry.submenu||/^(Remove|Hide)/.test(entry.label)||(!entry.run&&!entry.quickRun))return entry;
@@ -633,13 +643,13 @@
 
   const hiddenFolders = new Set();
 
-  async function settleVanishedFolder(path, code) {
+  async function settleVanishedFolder(path, code, scan) {
     if (!roots.some(root => samePath(root, path))) return;
     hiddenFolders.add(path);
     if (code !== 'ENOENT' && code !== 'ENOTDIR') return;
     let found; try { found = await window.notemind.notes.filesPresence([path]); } catch { return; }
     const project = currentProject();
-    if (!found.gone.includes(path) || !project || !canForgetMissing(project)) return;
+    if (scan!==scanRun || !found.gone.includes(path) || !project || !canForgetMissing(project)) return;
     roots = roots.filter(root => !samePath(root, path)); expanded.delete(path); contents.delete(path); hiddenFolders.delete(path);
     saveWorkspaces();
     byId('status').textContent = `Removed “${basename(path)}” from the project: the folder is gone.`;
@@ -650,7 +660,7 @@
   async function readSections(sections,scan){
     const next=new Map(sections);
     for(const root of roots){
-      if(next.has(root))continue;
+      if(next.has(root)||waitingForDocuments(root))continue;
       try{
         for(const [folder,items] of await window.notemind.listFolder(root,true))next.set(folder,items);
       }catch(error){byId('status').textContent=window.NoteMindErrors.prefixed('Could not open folder',error);}
@@ -666,7 +676,7 @@
     }
     for(const root of roots){
       const marker=next.get(root)?.[0];
-      if(marker?.type==='unavailable')await settleVanishedFolder(root,marker.code);
+      if(marker?.type==='unavailable')await settleVanishedFolder(root,marker.code,scan);
       if(scan!==scanRun)return;
     }
   }
@@ -690,7 +700,7 @@
     const sections=await adoptProjectFolder(scan);
     if(scan!==scanRun)return;
     watchRoots();
-    await dropVanishedFiles();
+    await dropVanishedFiles(scan);
     if(scan!==scanRun)return;
     await readSections(sections,scan);
     if(current===generation)render();

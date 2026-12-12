@@ -8,18 +8,30 @@ const volumeOf=file=>{
  const match=/^(\/Volumes\/[^/]+)(?:\/|$)/.exec(file);return match?match[1]:null;
 };
 const absent=error=>!!error&&(error.code==='ENOENT'||error.code==='ENOTDIR');
-async function presence(files,{stat=fs.stat}={}){
- const gone=[],offline=[],volumes=new Map();
+// Cache root checks for one scan only. A missing sync folder can sit on a mounted volume.
+function fileProbe({stat=fs.stat,documents=null}={}){
+ const volumes=new Map();
  const mounted=volume=>{if(!volumes.has(volume))volumes.set(volume,stat(volume).then(()=>true,error=>!absent(error)));return volumes.get(volume);};
+ const roots=documents?[documents,require('./path-key.cjs').physicalPath(documents)]:[];
+ return async file=>{
+  try{await stat(file);return;}
+  catch(error){if(!absent(error))return;}
+  const volume=volumeOf(file);
+  if(volume&&!(await mounted(volume)))return 'offline';
+  for(const root of roots){
+   const rel=path.relative(root,file);
+   if(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel)&&!(await mounted(root)))return 'offline';
+  }
+  return 'gone';
+ };
+}
+async function presence(files,options){
+ const result={gone:[],offline:[]},probe=fileProbe(options);
  for(const file of (Array.isArray(files)?files:[]).slice(0,500)){
   if(typeof file!=='string'||!path.isAbsolute(file))continue;
-  try{await stat(file);}
-  catch(error){
-   if(!absent(error))continue;
-   const volume=volumeOf(file);
-   if(volume&&!(await mounted(volume)))offline.push(file);else gone.push(file);
-  }
+  const status=await probe(file);
+  if(status)result[status].push(file);
  }
- return {gone,offline};
+ return result;
 }
-module.exports={presence,volumeOf};
+module.exports={presence,volumeOf,fileProbe};
