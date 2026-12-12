@@ -75,6 +75,7 @@
       ]
     },
     "nsis": {
+      "license": "LICENSE",
       "oneClick": true,
       "perMachine": false,
       "runAfterFinish": true,

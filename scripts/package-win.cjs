@@ -7,6 +7,7 @@
 const cp = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { packagedLicense } = require('./installer-license.cjs');
 
 const root = path.resolve(__dirname, '..');
 const { version, build } = require('../package.json');
@@ -20,8 +21,10 @@ function stage({ source = path.join(root, 'dist', 'NoteMind'), destination = pat
   if (!fileSystem.existsSync(path.join(source, 'NoteMind.exe'))) throw Error(`${source} has no NoteMind.exe; run npm run build on Windows first.`);
   if (!fileSystem.existsSync(path.join(source, 'resources', 'app', 'package.json'))) throw Error(`${source} has no resources/app; run npm run build on Windows first.`);
   if (!fileSystem.existsSync(path.join(source, 'resources', 'app', 'node_modules', 'electron-updater'))) throw Error('The build does not carry electron-updater; the installer could not update itself.');
+  packagedLicense(path.join(source, 'resources', 'app'), fileSystem);
   fileSystem.rmSync(destination, { recursive: true, force: true });
   fileSystem.cpSync(source, destination, { recursive: true, filter: file => path.relative(source, file) !== 'electron.exe' });
+  fileSystem.cpSync(path.join(__dirname, 'licenses', 'windows-installer'), path.join(destination, 'Installer Licenses'), { recursive: true });
   fileSystem.writeFileSync(path.join(destination, 'resources', 'app-update.yml'), appUpdateYml());
   return destination;
 }

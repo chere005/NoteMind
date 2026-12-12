@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { auditMacSignature, assertArm64, resolveIdentity, requireReleaseIdentity, teamOf } = require('./mac-signing.cjs');
+const { packagedLicense } = require('./installer-license.cjs');
+const { dmgLicensePlist } = require('./dmg-license.cjs');
 
 /** The notarytool keychain profile (named `DisplayMind`); NOTEMIND_NOTARY_PROFILE overrides it. */
 const DEFAULT_PROFILE = 'DisplayMind';
@@ -101,6 +103,8 @@ function packageRelease({ root, version, exec = cp.execFileSync, env = process.e
   const file = names(version);
   const out = name => path.join(root, 'dist', name);
   if (!fileSystem.existsSync(app)) throw Error(`${app} is missing; run npm run build first.`);
+  const license = packagedLicense(path.join(app, 'Contents', 'Resources', 'app'), fileSystem);
+  const agreement = dmgLicensePlist(license);
 
   const built = text(run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(app, 'Contents', 'Info.plist')])).trim();
   if (built !== version) throw Error(`The built app is ${built || 'unreadable'} but package.json says ${version}; run npm run build.`);
@@ -143,8 +147,15 @@ function packageRelease({ root, version, exec = cp.execFileSync, env = process.e
     fileSystem.mkdirSync(staging);
     run('/usr/bin/ditto', [app, path.join(staging, 'NoteMind.app')]);
     fileSystem.symlinkSync('/Applications', path.join(staging, 'Applications'));
+    fileSystem.writeFileSync(path.join(staging, 'LICENSE.txt'), license);
     fileSystem.rmSync(out(file.dmg), { force: true });
     run('/usr/bin/hdiutil', ['create', '-volname', `NoteMind ${version}`, '-srcfolder', staging, '-fs', 'HFS+', '-format', 'UDZO', '-ov', out(file.dmg)]);
+    const plist = path.join(scratch, 'license.plist');
+    fileSystem.writeFileSync(plist, agreement);
+    // udifrez consumes the argument after the XML path, even if it is empty.
+    run('/usr/bin/hdiutil', ['udifrez', '-xml', plist, '', out(file.dmg)]);
+    const info = run('/usr/bin/hdiutil', ['imageinfo', '-plist', out(file.dmg)]);
+    if (!/<key>Software License Agreement<\/key>\s*<true\s*\/>/.test(info)) throw Error('Missing disk image license agreement.');
     run('/usr/bin/codesign', ['--force', '--sign', identity, '--timestamp', out(file.dmg)]);
     if (notarize) {
       tools.notarize(out(file.dmg));

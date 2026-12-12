@@ -1,16 +1,19 @@
-const {test} = require('node:test');
+const {test, after} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {stage, appUpdateYml} = require('../scripts/package-win.cjs');
 const pkg = require('../package.json');
+const license = fs.readFileSync(path.join(__dirname, '..', 'LICENSE'), 'utf8');
 
 function portable({updater = true, exe = true} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-win-stage-'));
+  after(() => fs.rmSync(dir, {recursive: true, force: true}));
   const source = path.join(dir, 'NoteMind');
   fs.mkdirSync(path.join(source, 'resources', 'app', 'node_modules', ...(updater ? ['electron-updater'] : [])), {recursive: true});
   fs.writeFileSync(path.join(source, 'resources', 'app', 'package.json'), '{}');
+  fs.writeFileSync(path.join(source, 'resources', 'app', 'LICENSE'), license);
   if (exe) fs.writeFileSync(path.join(source, 'NoteMind.exe'), 'MZ');
   fs.writeFileSync(path.join(source, 'electron.exe'), 'MZ duplicate');
   fs.writeFileSync(path.join(source, 'ffmpeg.dll'), 'dll');
@@ -29,6 +32,26 @@ test('the installer stage keeps the app, drops the duplicate runtime and writes 
 test('a build that cannot update itself, or has no application, is not packaged', () => {
   assert.throws(() => stage(portable({updater: false})), /does not carry electron-updater/);
   assert.throws(() => stage(portable({exe: false})), /no NoteMind\.exe/);
+});
+
+test('Windows Setup presents the same license the user keeps in the app', () => {
+  assert.equal(pkg.build.nsis.license, 'LICENSE');
+  assert.match(license, /^BSD 3-Clause License/);
+  const h = portable();
+  stage(h);
+  const relative = path.join('resources', 'app', 'LICENSE');
+  assert.equal(fs.readFileSync(path.join(h.destination, relative), 'utf8'), license);
+  const notices = path.join(h.destination, 'Installer Licenses');
+  const read = name => fs.readFileSync(path.join(notices, name), 'utf8');
+  assert.match(read('README.txt'), /7-Zip 19\.00[\s\S]+StdUtils/);
+  assert.match(read('LGPL-2.1.txt'), /GNU LESSER GENERAL PUBLIC LICENSE/);
+  for (const file of read('README.txt').match(/[\w.-]+\.txt/g)) {
+    if (file !== 'THIRD-PARTY-NOTICES.txt') assert.ok(read(file).trim(), file);
+  }
+  fs.writeFileSync(path.join(h.source, relative), 'stale');
+  assert.throws(() => stage(h), /packaged license/);
+  fs.unlinkSync(path.join(h.source, relative));
+  assert.throws(() => stage(h), /LICENSE/);
 });
 
 test('the electron-builder configuration builds a per-user NSIS installer named the way the workflow uploads it', () => {

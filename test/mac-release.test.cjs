@@ -1,13 +1,17 @@
 // macOS release tooling (codesign, notarytool, stapler, hdiutil and an /Applications link): it runs only on macOS.
 const nodeTest=require('node:test'),MAC_ONLY=process.platform!=='darwin'&&'macOS release tooling runs only on macOS',test=(name,fn)=>nodeTest.test(name,{skip:MAC_ONLY},fn),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {packageRelease,names,DEFAULT_PROFILE}=require('../scripts/mac-release.cjs');
+const license=fs.readFileSync(path.join(__dirname,'..','LICENSE'),'utf8');
 const GOOD='Authority=Developer ID Application: Example Dev (TEAMID0000)\nTeamIdentifier=TEAMID0000\nCodeDirectory v=20500 flags=0x10000(runtime)\nTimestamp=Nov 23, 2026\n';
 
 function fixture({version='1.2.0',built='1.2.0',notaryStatus='Accepted',gatekeeper='source=Notarized Developer ID',identities='  1) AA "Developer ID Application: Example Dev (TEAMID0000)"\n',profileWorks=true,env={NOTEMIND_CODESIGN_IDENTITY:'Developer ID Application: Example Dev (TEAMID0000)'},stapleFailures=0}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nm-release-test-'));
+ nodeTest.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const app=path.join(root,'dist/NoteMind/NoteMind.app');fs.mkdirSync(path.join(app,'Contents/MacOS'),{recursive:true});
+ const packaged=path.join(app,'Contents/Resources/app/LICENSE');
+ fs.mkdirSync(path.dirname(packaged),{recursive:true});fs.writeFileSync(packaged,license);
  fs.writeFileSync(path.join(app,'Contents/MacOS/NoteMind'),Buffer.from('cffaedfe00','hex'));fs.writeFileSync(path.join(app,'Contents/Info.plist'),'');
- const calls=[],log=[];let stapleTries=0;
+ const calls=[],log=[],image={packaged,hasLicense:true};let stapleTries=0;
  const exec=(command,args)=>{
   calls.push([command,...args]);
   const tool=path.basename(command),verb=args[0];
@@ -23,7 +27,12 @@ function fixture({version='1.2.0',built='1.2.0',notaryStatus='Accepted',gatekeep
   if(tool==='ditto'&&args[0]==='-c')fs.writeFileSync(args.at(-1),'zip of '+calls.length);
   if(tool==='ditto'&&args[0]==='-x')fs.mkdirSync(path.join(args.at(-1),'NoteMind.app'),{recursive:true});
   if(tool==='ditto'&&!args[0].startsWith('-'))fs.mkdirSync(args[1],{recursive:true});
-  if(tool==='hdiutil')fs.writeFileSync(args.at(-1),'dmg bytes');
+  if(tool==='hdiutil'&&verb==='create'){
+   image.license=fs.readFileSync(path.join(args[args.indexOf('-srcfolder')+1],'LICENSE.txt'),'utf8');
+   fs.writeFileSync(args.at(-1),'dmg bytes');
+  }
+  if(tool==='hdiutil'&&verb==='udifrez')image.plist=fs.readFileSync(args[2],'utf8');
+  if(tool==='hdiutil'&&verb==='imageinfo')return `<key>Software License Agreement</key>\n<${image.hasLicense}/>`;
   return '';
  };
  const spawn=(command,args)=>{
@@ -32,7 +41,7 @@ function fixture({version='1.2.0',built='1.2.0',notaryStatus='Accepted',gatekeep
   if(args[0]==='--verify')return {status:0,stderr:''};
   return {status:0,stdout:'',stderr:GOOD};
  };
- return {root,calls,log,run:(options={})=>packageRelease({root,version,exec,spawn,env,platform:'darwin',arch:'arm64',log:message=>log.push(message),sleep:ms=>log.push('slept '+ms),...options})};
+ return {root,calls,log,image,run:(options={})=>packageRelease({root,version,exec,spawn,env,platform:'darwin',arch:'arm64',log:message=>log.push(message),sleep:ms=>log.push('slept '+ms),...options})};
 }
 const verbs=calls=>calls.map(call=>call.slice(0,3).map(part=>path.basename(part)).join(' '));
 const index=(calls,...needle)=>calls.findIndex(call=>needle.every(part=>call.some(value=>String(value).includes(part))));
@@ -54,6 +63,23 @@ test('the dmg is signed, notarized and stapled as its own submission, with a lin
  const h=fixture();h.run();const dmg=index(h.calls,'hdiutil','create'),sign=index(h.calls,'codesign','--force','.dmg'),submit=h.calls.findIndex((call,i)=>i>dmg&&call.includes('submit')),staple=index(h.calls,'staple','.dmg');
  assert.ok(dmg>0&&dmg<sign&&sign<submit&&submit<staple);assert.ok(h.calls[sign].includes('--timestamp'));assert.ok(h.calls[sign].includes('Developer ID Application: Example Dev (TEAMID0000)'));
  assert.equal(h.calls.filter(call=>call.includes('submit')).length,2,'exactly two notarization submissions: the app and the dmg');
+});
+test('the disk image displays the shipped license and checks its presence before signing',()=>{
+ const h=fixture();h.run();
+ const embed=index(h.calls,'udifrez'),check=index(h.calls,'imageinfo');
+ assert.ok(index(h.calls,'hdiutil','create')<embed&&embed<check&&check<index(h.calls,'codesign','--force','.dmg'));
+ assert.equal(h.calls[embed].at(-2),'');
+ assert.equal(h.image.license,license);
+ const resource=key=>Buffer.from(h.image.plist.split('<key>'+key+'</key>')[1].match(/<data>([^<]+)<\/data>/)[1],'base64');
+ assert.equal(resource('TEXT').toString(),license);
+ assert.match(resource('STR#').toString(),/Agree.*Disagree/);
+ assert.equal(resource('LPic').readUInt16BE(2),1);
+ const missing=fixture();missing.image.hasLicense=false;
+ assert.throws(missing.run,/Missing disk image license/);
+ assert.equal(index(missing.calls,'codesign','--force','.dmg'),-1);
+ const stale=fixture();fs.writeFileSync(stale.image.packaged,'stale');
+ assert.throws(stale.run,/packaged license/);
+ assert.equal(index(stale.calls,'submit'),-1);
 });
 test('the zip is unpacked and re-verified, so a lost ticket or seal is caught',()=>{
  const h=fixture();h.run();const unpack=index(h.calls,'ditto','-x'),validate=h.calls.findIndex((call,i)=>i>unpack&&call.includes('validate')),verify=h.calls.findIndex((call,i)=>i>unpack&&call.includes('--verify'));
