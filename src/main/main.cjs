@@ -771,10 +771,9 @@ ipcMain.handle('spell-add',(_,word)=>{if(typeof word!=='string'||!word.trim()||w
 ipcMain.handle('recent-remember',(_,file)=>fileOperationRequests.run(async()=>{if(typeof file!=='string'||!file)throw Error('Invalid file');if(virtualNote(file))return null;return projectService.recents.remember(path.resolve(file),'file');}));
 ipcMain.handle('shortcuts-list',()=>require('./shortcuts.cjs').list(Menu.getApplicationMenu()));
 ipcMain.handle('welcome-note',(_,options)=>fileOperationRequests.run(async()=>{
-  const file=await require('./welcome-note.cjs').ensure({directory:path.join(app.getPath('documents'),'NoteMind'),stateFile:path.join(projectHome,'notemind-preferences','welcome-note.json'),legacyStateFile:path.join(projectHome,'preferences','welcome-note.json'),version:app.getVersion(),preserve:options?.preserve===true,blocked:(await notesStore.deletedForSync()).map(item=>item.path)});
-  const current=(await projectService.registry.list()).find(w=>w.id==='default')||{id:'default',name:'Default Workspace',folders:[],files:[]};
-  const {sameFile}=require('./workspaces.cjs'),covered=current.folders.some(folder=>{const rel=path.relative(folder,file);return !rel||!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel);});
-  const linked=covered?null:require('./project-folder.cjs').linkFile(current,file,sameFile);if(linked)await projectService.registry.put(linked);
+  const file=require('./path-key.cjs').physicalPath(await require('./welcome-note.cjs').ensure({directory:path.join(app.getPath('documents'),'NoteMind'),stateFile:path.join(projectHome,'notemind-preferences','welcome-note.json'),legacyStateFile:path.join(projectHome,'preferences','welcome-note.json'),version:app.getVersion(),preserve:options?.preserve===true,blocked:(await notesStore.deletedForSync()).map(item=>item.path)}));
+  const {sameFile}=require('./workspaces.cjs');
+  await require('./project-folder.cjs').linkDefault({registry:projectService.registry,file,same:sameFile,covered:(current,note)=>current.folders.some(folder=>{const rel=path.relative(folder,note);return !rel||!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel);})});
   return file;
 }));
 ipcMain.handle('quick-reference',()=>fileOperationRequests.run(async()=>{

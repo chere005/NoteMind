@@ -172,6 +172,14 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
         check(!(await hasRow(early)), 'Remove from Project still sticks after a reload from disk');
         await until('the hidden path on disk after the reload', () => hiddenOnDisk(fs.realpathSync(early)));
 
+        // H1: a note linked on purpose from inside a hidden folder shows, and the folder stays hidden.
+        await removeFromMenu(section, 'Remove Folder from Project');
+        await until('the folder hidden on disk for the link check', () => hiddenOnDisk(fs.realpathSync(section)));
+        await js(file => NoteMindSidebar.keepGuide(file), inner);
+        await until('the linked note inside the hidden folder', () => hasRow(inner));
+        await settled();
+        check((await hasRow(inner)) && !(await hasRow(section, 'tree-row section-row')), 'a note linked from inside a hidden folder shows while the folder stays hidden');
+
         check(report.dialogs.length === 0 && (await js(() => window.__alerts)).length === 0, 'no dialog was shown: ' + report.dialogs.join('; '));
         report.ok = true;
       } catch (error) {

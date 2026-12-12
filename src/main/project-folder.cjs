@@ -61,4 +61,15 @@ function linkFile(project, file, same) {
   return {...project, files: linked ? files : [...files, file], ...(hidden ? {excluded: excluded.filter(item => !same(item, file))} : {})};
 }
 
-module.exports = {defaultFolder, adoptable, visibleEntries, entries, listing, linkFile};
+// Links `file` into the Default Workspace (read, link, put). A save that landed between the read and the put makes the put fail with the
+// "changed outside this window" conflict: read again and link once more; anything else, or a second conflict, goes to the caller.
+async function linkDefault({registry, file, same, covered}) {
+  for (let attempt = 0; ; attempt++) {
+    const current = (await registry.list()).find(item => item.id === 'default') || {id: 'default', name: 'Default Workspace', folders: [], files: []};
+    const linked = covered(current, file) ? null : linkFile(current, file, same);
+    if (!linked) return;
+    try { await registry.put(linked); return; } catch (error) { if (attempt > 0 || !/changed outside this window/.test(error?.message || '')) throw error; }
+  }
+}
+
+module.exports = {linkDefault, defaultFolder, adoptable, visibleEntries, entries, listing, linkFile};

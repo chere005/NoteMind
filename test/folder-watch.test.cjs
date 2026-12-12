@@ -50,3 +50,13 @@ test('invalid lists are refused', () => {
   assert.throws(() => f.watcher.set('x'), /Invalid folders/);
   assert.throws(() => f.watcher.set([], [1]), /Invalid folders/);
 });
+
+test('a watcher that errors twice is retried once', () => {
+  const f = fixture(['/n']);
+  f.watcher.set([], ['/n']);
+  f.opened[0].fail();
+  f.opened[0].fail();
+  f.watcher.set([], ['/n']);
+  assert.equal(f.opened.length, 2);
+  assert.equal(f.watcher.count(), 1);
+});

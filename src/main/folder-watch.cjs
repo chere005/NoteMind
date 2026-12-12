@@ -9,7 +9,7 @@ function createFolderWatch({watch, onChange}) {
     for (const item of items) {
       try {
         const watcher = watch(item.folder, {recursive: item.recursive}, onChange);
-        watcher.on?.('error', () => { try { watcher.close(); } catch { /* already closed */ } watchers = watchers.filter(w => w !== watcher); if (key) failed.push(item); });
+        watcher.on?.('error', () => { try { watcher.close(); } catch { /* already closed */ } watchers = watchers.filter(w => w !== watcher); if (key && !failed.includes(item)) failed.push(item); });
         watchers.push(watcher);
       } catch { failed.push(item); }
     }

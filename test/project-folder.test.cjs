@@ -90,3 +90,23 @@ test('listing decides visibility with the folder as configured and builds paths 
   const found = await listing(path.join(dir, 'link'));
   assert.deepEqual(found.entries.map(entry => entry.path), [path.join(dir, 'real', 'Ordinary')]);
 });
+
+test('linkDefault retries once after the conflict of a save that landed in between, and only then', async () => {
+  const {linkDefault} = require('../src/main/project-folder.cjs');
+  const same = (a, b) => a === b, covered = () => false;
+  const conflict = () => Error('The project changed outside this window. Reopen it before saving your project changes.');
+  const fake = (puts, lists) => { const calls = {put: [], list: 0}; return {calls, registry: {list: async () => lists[Math.min(calls.list++, lists.length - 1)], put: async project => { calls.put.push(project); const next = puts.shift(); if (next) throw next; }}}; };
+  const stale = [{id: 'default', files: ['/a/x.nm']}], fresh = [{id: 'default', files: ['/a/x.nm', '/a/adopted.nm']}];
+  const retried = fake([conflict()], [stale, fresh]);
+  await linkDefault({registry: retried.registry, file: '/a/w.nm', same, covered});
+  assert.deepEqual(retried.calls.put.map(project => project.files), [['/a/x.nm', '/a/w.nm'], ['/a/x.nm', '/a/adopted.nm', '/a/w.nm']]);
+  const twice = fake([conflict(), conflict()], [stale, fresh]);
+  await assert.rejects(() => linkDefault({registry: twice.registry, file: '/a/w.nm', same, covered}), /changed outside this window/);
+  assert.equal(twice.calls.put.length, 2);
+  const other = fake([Error('disk full')], [stale]);
+  await assert.rejects(() => linkDefault({registry: other.registry, file: '/a/w.nm', same, covered}), /disk full/);
+  assert.equal(other.calls.put.length, 1);
+  const linked = fake([], [[{id: 'default', files: ['/a/w.nm']}]]);
+  await linkDefault({registry: linked.registry, file: '/a/w.nm', same, covered});
+  assert.equal(linked.calls.put.length, 0);
+});

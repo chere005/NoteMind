@@ -424,7 +424,8 @@
   function row(item, depth, isRoot = false) {
 
     if(deletedPaths.some(path=>descendant(item.path,path)))return;
-    if((workspaces.find(w=>w.id===workspaceId).excluded||[]).some(p=>descendant(item.path,p)))return;
+    // A file linked on purpose shows unless its own path is hidden; a hidden folder hides what it holds, not what was linked.
+    if((workspaces.find(w=>w.id===workspaceId).excluded||[]).some(p=>item.attached?samePath(item.path,p):descendant(item.path,p)))return;
 
     const button = document.createElement('div'); button.tabIndex=0; button.className = 'tree-row'+(item.type==='directory'?' section-row':' note-row');button.onkeydown=e=>{if(e.target!==button)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();button.click()}}; button.style.paddingLeft = `${depth * 16 + (item.type==='directory'?4:8)}px`;button.dataset.path=item.path;
 
