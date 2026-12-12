@@ -73,13 +73,15 @@ app.on('browser-window-created', (_, w) => {
     async function verifyAdjacentPictures(pic) {
       const next = '![Second image](assets/next.png)';
       const assets = {'assets/pic.png': png, 'assets/next.png': png};
-      const pointBetweenPictures = (margin, corner, right) => js(`(()=>{
+      const pointBetweenPictures = (margin, corner, right, wide) => js(`(()=>{
         const [first,second]=rich.querySelectorAll('img[data-asset]'),a=first.getBoundingClientRect(),b=second.getBoundingClientRect();
         const horizontal=Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top)&&b.left>=a.right-1;
-        const x=Math.round(horizontal?(a.right+b.left)/2:${margin}?a.left-6:${corner}?a.left+2:${right}?a.right-3:(Math.max(a.left,b.left)+Math.min(a.right,b.right))/2);
+        // The pane divider extends six pixels over the scrolled editor's right edge.
+        const edge=${wide}?Math.min(a.right-3,rich.parentElement.getBoundingClientRect().right-12):a.right-3;
+        const x=Math.round(horizontal?(a.right+b.left)/2:${margin}?a.left-6:${corner}?a.left+2:${right}?edge:(Math.max(a.left,b.left)+Math.min(a.right,b.right))/2);
         const y=Math.round(horizontal?(Math.max(a.top,b.top)+Math.min(a.bottom,b.bottom))/2:${corner}?a.bottom-2:(a.bottom+b.top)/2);
         const target=document.elementFromPoint(x,y);
-        return {x,y,horizontal,firstHeight:a.height,secondHeight:b.height,overhang:x>rich.getBoundingClientRect().right,target:target?.className||target?.tagName};
+        return {x,y,horizontal,firstHeight:a.height,secondHeight:b.height,overhang:x>rich.getBoundingClientRect().right,inEditor:rich.parentElement.contains(target),target:target?.className||target?.tagName};
       })()`);
       const caretBesidePictures = position => js(`(()=>{
         const [first,second]=rich.querySelectorAll('img[data-asset]'),selection=getSelection();
@@ -112,10 +114,10 @@ app.on('browser-window-created', (_, w) => {
           await click(first.x, first.y);
           check(await js(`NoteMindPicture.selected()?.dataset.asset`) === 'assets/pic.png', 'the first picture can be selected before clicking the gap');
         }
-        const point = await pointBetweenPictures(!!example.margin, !!example.corner, !!example.right);
+        const point = await pointBetweenPictures(!!example.margin, !!example.corner, !!example.right, !!example.wide);
         check(point.firstHeight > 0 && point.secondHeight > 0 && point.horizontal === !!example.horizontal,
           example.name + ': both pictures are visible in the intended layout: ' + JSON.stringify(point));
-        if (example.wide) check(point.overhang, 'the wide-picture click is outside the document column');
+        if (example.wide) check(point.overhang && point.inEditor, 'the wide-picture click is inside the editor and outside the document column');
         await click(point.x, point.y);
         check(await caretBesidePictures('between') && !await js('NoteMindPicture.selected()'),
           example.name + ': clicking between puts the text cursor there: ' + JSON.stringify({point,blocks:await blocks()}));

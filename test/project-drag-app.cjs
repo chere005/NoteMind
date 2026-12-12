@@ -87,6 +87,9 @@ dialog.showMessageBox = async (owner, options) => {
         check(await outline() === 'Alpha,Gamma,Folder A[Beta],Folder B[]', 'dropping a group on itself changes nothing');
         await dragRow('Folder B', at('Folder A', .5));
         await becomes('nested', 'Alpha,Gamma,Folder A[Beta,Folder B[]]');
+        // Nesting leaves the flat row order unchanged. Wait for the new addresses before dragging again.
+        await until('the sidebar to render Folder B inside Folder A', () => js(() =>
+          window.NoteMindProjectTree.last?.rows.find(row => row.name === 'Folder A')?.children.some(row => row.name === 'Folder B')));
         check(true, 'dragging a group onto a group nests it');
         seen = await dragRow('Folder A', at('Folder B', .5));
         check(seen.marks.length === 0, 'a group shows no indicator over its own descendant: ' + seen.marks.join());

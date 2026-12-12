@@ -150,7 +150,11 @@ dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + 
         await until('the tab to close', () => js(n => tabs.length === n - 1, countBefore));
         check(!(await js(p => tabs.some(t => t.doc.path === p), pathBefore)), 'Delete removes the tab');
         await until('the row to go', () => js(p => ![...document.querySelectorAll('#sidebarTree .project-row')].some(r => r.dataset.path === p), pathBefore));
-        check(/^Deleted “.+” from the project\.$/.test(await status()), 'status says it was deleted: ' + await status());
+        const deleted = await until('the deletion status after saving the session', async () => {
+          const message = await status();
+          return /^Deleted “.+” from the project\.$/.test(message) && message;
+        });
+        check(deleted, 'status says it was deleted: ' + deleted);
         check(report.dialogs.length === dialogsBefore + 1 && /^Delete from Project/.test(report.dialogs[dialogsBefore]), 'the project\'s own Delete dialog was the only dialog: ' + report.dialogs.slice(dialogsBefore).join('; '));
         const alerts = await js(() => window.__alerts);
         check(alerts.length === 0, 'no confirm or alert (none names a .nm file): ' + alerts.join('; '));
