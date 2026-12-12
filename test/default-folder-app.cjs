@@ -4,11 +4,13 @@ const path = require('node:path');
 
 // A project is defined by its folder: the Default Workspace shows every note and folder in its own folder with nothing linked by hand,
 // picks up what lands there while the app is open, keeps what the user removed from the project out, and leaves other projects' folders alone.
+// The data folder is reached through a link (like a relocated Documents or /var -> /private/var): saved projects hold the resolved paths.
 const root = path.resolve('test-results', 'default-folder-' + Date.now());
-const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(data, 'NoteMind');
+const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(data, 'NoteMind'), link = path.join(root, 'data-link');
 const shots = process.env.NOTEMIND_SHOTS || '';
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
-process.env.NOTEMIND_DATA = data;
+fs.symlinkSync(data, link);
+process.env.NOTEMIND_DATA = link;
 delete process.env.NOTEMIND_HOME;
 delete process.env.NOTEMIND_ORIGIN;
 delete process.env.NOTEMIND_UPDATE_API;
@@ -49,6 +51,7 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
       };
       const rows = () => js(() => [...document.querySelectorAll('#sidebarTree .tree-row')].map(row => row.className + ' :: ' + (row.dataset.path || '') + ' :: ' + row.textContent));
       const hasRow = async (file, kind = '') => (await rows()).some(row => row.includes(kind + ' :: ' + file + ' ::') || (!kind && row.includes(':: ' + file + ' ::')));
+      const status = () => js(() => document.getElementById('status').textContent);
       const onDisk = () => { try { return JSON.parse(fs.readFileSync(saved, 'utf8')); } catch { return null; } };
       const menuClick = label => js(text => { const button = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(node => node.textContent.trim() === text); if (!button) return false; button.click(); return true; }, label);
       const contextMenu = file => js(target => document.querySelector('#sidebarTree .tree-row[data-path="' + target.replace(/\\/g, '\\\\') + '"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 60, clientY: 200})), file);
@@ -83,28 +86,81 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
         check(!(persisted.folders || []).concat(persisted.files || []).some(file => file.includes('Other Project')), 'the Default Workspace file on disk lists the adopted items and nothing of the other project');
         await shot('default-folder');
 
-        // Remove from Project hides it for good; Hidden Items brings it back.
-        await contextMenu(late);
-        await until('the row menu', () => js(() => !!document.querySelector('[role="menu"]')));
-        check(await menuClick('Remove from Project'), 'the row menu offers Remove from Project');
-        await until('the row to leave', async () => !(await hasRow(late)));
-        await js(() => document.getElementById('sidebarRefresh').click());
-        await pause(1500);
+        // F3: with a sub-folder adopted and a top-level note active, New Section and New Notepad work on the project folder, not on the sub-folder.
+        await js(file => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: file})), early);
+        await until('the note to open', () => js(() => rich.textContent.includes('Early')));
+        await js(() => { window.__folders = []; window.addEventListener('notemind-new-in-folder', e => window.__folders.push(e.detail.folder)); window.notemindPrompt = async () => 'Fresh'; });
+        await js(() => NoteMindSidebar.newMenu()[1].run());
+        await until('the new section', () => hasRow(path.join(notes, 'Fresh'), 'tree-row section-row'));
+        check(fs.existsSync(path.join(notes, 'Fresh')) && !fs.existsSync(path.join(notes, 'Section', 'Fresh')), 'New Section with a top-level note active creates a top-level section');
+        await js(() => NoteMindSidebar.newNotepad());
+        await pause(300);
+        check((await js(() => window.__folders)).length === 0 && fs.readdirSync(path.join(notes, 'Section')).join() === 'Inner.md', 'New Notepad does not create a file inside the first adopted sub-folder');
+
+        // A sentinel note proves a watcher refresh with adoption ran since the last change.
+        let sentinels = 0;
+        const settled = async () => { const file = write(path.join(notes, 'Sentinel ' + (++sentinels) + '.md')); await until('the sentinel row', () => hasRow(file), 8000); };
+
+        // Remove from Project hides it for good; file Undo and Hidden Items bring it back.
+        const removeFromMenu = async (file, label) => { await contextMenu(file); await until('the row menu', () => js(() => !!document.querySelector('[role="menu"]'))); check(await menuClick(label), 'the row menu offers ' + label); await until('the row to leave', async () => !(await hasRow(file))); };
+        const hiddenOnDisk = file => { const project = onDisk(); return !!project && (project.excluded || []).includes(file); };
+        const show = async name => { await js(() => document.getElementById('projectMenu').click()); await until('the project menu', () => js(() => !!document.querySelector('[role="menu"]'))); check(await menuClick('Hidden Items…'), 'the project menu offers Hidden Items'); await until('the Show entry', () => menuClick('Show ' + name)); };
+        await removeFromMenu(late, 'Remove from Project');
+        await settled();
         check(!(await hasRow(late)), 'a refresh does not bring a removed item back');
-        const hidden = await until('the hidden path on disk', () => { const project = onDisk(); return project && (project.excluded || []).includes(fs.realpathSync(late)) && project; });
-        check(!(hidden.files || []).includes(fs.realpathSync(late)), 'the removed file is in excluded and out of files on disk');
-        await js(() => document.getElementById('projectMenu').click());
-        await until('the project menu', () => js(() => !!document.querySelector('[role="menu"]')));
-        check(await menuClick('Hidden Items…'), 'the project menu offers Hidden Items');
-        await until('the Show entry', async () => (await menuClick('Show Late.md')));
+        await until('the hidden path on disk', () => hiddenOnDisk(fs.realpathSync(late)));
+        check(!(onDisk().files || []).includes(fs.realpathSync(late)), 'the removed file is in excluded and out of files on disk');
+        await js(() => window.dispatchEvent(new CustomEvent('notemind-command', {detail: 'undoFile'})));
+        await until('Undo to bring the row back', () => hasRow(late));
+        await until('Undo to clear excluded on disk', () => !hiddenOnDisk(fs.realpathSync(late)) && (onDisk().files || []).includes(fs.realpathSync(late)));
+        check(true, 'file Undo after Remove from Project brings the row back and clears excluded on disk');
+
+        await removeFromMenu(late, 'Remove from Project');
+        await show('Late.md');
         await until('the item to come back', () => hasRow(late));
-        check(true, 'Show in Hidden Items brings the item back at once');
+        check(true, 'Hidden Items, Show brings a file back at once');
+
+        const section = path.join(notes, 'Section');
+        await removeFromMenu(section, 'Remove Folder from Project');
+        await settled();
+        check(!(await hasRow(section, 'tree-row section-row')) && !(await hasRow(inner)), 'a removed folder stays out after a refresh');
+        await until('the folder hidden on disk', () => hiddenOnDisk(section));
+        await show('Section');
+        await until('the folder to come back with its note', async () => (await hasRow(section, 'tree-row section-row')) && (await hasRow(inner)));
+        check(true, 'Hidden Items, Show brings a folder back at once');
+
+        // F4: linking a hidden item back lifts its hiding and the row returns.
+        await removeFromMenu(late, 'Remove from Project');
+        await until('the hidden path on disk again', () => hiddenOnDisk(fs.realpathSync(late)));
+        await js(file => NoteMindSidebar.keepGuide(file), late);
+        await until('the row after keepGuide', () => hasRow(late));
+        await until('excluded to lose the path', () => !hiddenOnDisk(fs.realpathSync(late)) && (onDisk().files || []).includes(fs.realpathSync(late)));
+        check(!/Project changed on disk/.test(await status()), 'adding a hidden file back shows its row, clears excluded and raises no conflict: ' + await status());
 
         // A file deleted on disk leaves the list.
         fs.rmSync(late);
         await until('the deleted row to leave', async () => !(await hasRow(late)), 8000);
         await until('the deleted file to leave the saved list', () => { const project = onDisk(); return project && !(project.files || []).some(file => file.endsWith('Late.md')); });
         check(true, 'a file deleted from the folder leaves the list');
+
+        // F1: after the project is reloaded from disk (saved paths are resolved) each file and folder still has exactly one row, and Remove from Project still sticks.
+        const project = onDisk();
+        fs.writeFileSync(saved, JSON.stringify({...project, note: 'edited elsewhere'}, null, 1));
+        await removeFromMenu(path.join(notes, 'Early.md'), 'Remove from Project');
+        await until('the conflict', async () => /Project changed on disk/.test(await status()));
+        await js(() => document.getElementById('projectMenu').click());
+        await until('the project menu', () => js(() => !!document.querySelector('[role="menu"]')));
+        check(await menuClick('Reload Project from Disk'), 'the project menu offers Reload Project from Disk');
+        await until('the reload', async () => /Project reloaded from disk/.test(await status()));
+        await settled();
+        const counts = async file => (await rows()).filter(row => row.includes(':: ' + file + ' ::')).length;
+        check((await counts(early)) === 1 && (await counts(section)) === 1 && (await counts(inner)) === 1 && (await counts(path.join(notes, longName))) === 1, 'after a reload from disk every file and folder has exactly one row: ' + (await rows()).join('\n'));
+        const reloaded = onDisk();
+        check(new Set([...reloaded.files, ...reloaded.folders]).size === reloaded.files.length + reloaded.folders.length, 'the saved project lists nothing twice');
+        await removeFromMenu(early, 'Remove from Project');
+        await settled();
+        check(!(await hasRow(early)), 'Remove from Project still sticks after a reload from disk');
+        await until('the hidden path on disk after the reload', () => hiddenOnDisk(fs.realpathSync(early)));
 
         check(report.dialogs.length === 0 && (await js(() => window.__alerts)).length === 0, 'no dialog was shown: ' + report.dialogs.join('; '));
         report.ok = true;

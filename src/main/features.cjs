@@ -13,9 +13,6 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  ipcMain.on('window-close',()=>win()?.close());
  const {home,root,registry,recents}=projectService;
  const preferenceKeys=['orientation','pen','view','padChromeOrientation','toolPresets'];
- let folderWatches=[],folderKey='',folderTimer;
- ipcMain.handle('watch-folders',(_,folders,shallow=[])=>{const valid=list=>Array.isArray(list)&&list.every(f=>typeof f==='string');if(!valid(folders)||!valid(shallow))throw Error('Invalid folders');const key=folders.join('\n')+'\u0000'+shallow.join('\n');if(key===folderKey)return;folderKey=key;folderWatches.forEach(w=>w.close());folderWatches=[];for(const [list,recursive] of [[folders,true],[shallow,false]])for(const folder of list){try{const watcher=require('node:fs').watch(folder,{recursive},()=>{clearTimeout(folderTimer);folderTimer=setTimeout(()=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('folders-changed');},150);});watcher.on('error',()=>{});folderWatches.push(watcher);}catch{}}});
- app.on('will-quit',()=>{folderWatches.forEach(w=>w.close());clearTimeout(folderTimer);});
  // Electron keeps its own 'Preferences' file in userData; on case-insensitive disks a 'preferences' folder collides with it (EEXIST).
  const preferenceDir=path.join(home,'notemind-preferences'),legacyPreferenceDir=path.join(home,'preferences');
  const preferenceFile=key=>path.join(preferenceDir,key+'.json');
@@ -33,6 +30,9 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  }));
  app.whenReady().then(async()=>{await preferencesReady;await fs.mkdir(preferenceDir,{recursive:true});const watcher=require('node:fs').watch(preferenceDir,(_,file)=>{const key=String(file).replace(/\.json$/,'');if(!preferenceKeys.includes(key))return;readPreference(key).then(value=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('preference-changed',{key,value});}).catch(()=>{});});app.on('will-quit',()=>watcher.close());});
  ipcMain.handle('workspace-list',()=>outputWrite(()=>registry.migrate()));
+ let folderTimer;const folderWatch=require('./folder-watch.cjs').createFolderWatch({watch:require('node:fs').watch,onChange:()=>{clearTimeout(folderTimer);folderTimer=setTimeout(()=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('folders-changed');},150);}});
+ ipcMain.handle('watch-folders',(_,folders,shallow=[])=>{folderWatch.set(folders,shallow);});
+ app.on('will-quit',()=>{folderWatch.close();clearTimeout(folderTimer);});
  ipcMain.handle('workspace-put',(event,workspace,remove)=>outputWrite(async()=>{
   // The first save of a linking project writes the section 8.2 container instead (one full rewrite).
   const owner={owner:event?.sender?.id},held=!remove&&projectIpc?await projectIpc.asContainer(workspace):null;

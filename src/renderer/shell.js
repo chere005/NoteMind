@@ -193,6 +193,9 @@
   const projectSnapshot=()=>{const w=currentProject();return {folders:[...roots],files:[...(w.files||[])],excluded:[...(w.excluded||[])]};};
   // Removing an item of the Default Workspace's own folder hides it, so the next refresh does not take it in again.
   function hideInDefault(path){const w=currentProject();if(workspaceId==='default'&&projectFolder&&window.sidebarOrder.direct(path,projectFolder)&&!(w.excluded||[]).some(p=>samePath(p,path)))(w.excluded||=[]).push(path);}
+  // Linking an item back into the project lifts its own hiding; only that exact path.
+  function unhide(path){const w=currentProject();if((w.excluded||[]).some(p=>samePath(p,path)))w.excluded=w.excluded.filter(p=>!samePath(p,path));}
+  const inDefaultFolder=()=>workspaceId==='default'&&!!projectFolder;
   // The Default Workspace shows everything in its own folder: new entries are linked once (not an Undo step) and a folder or file hidden by the user stays out.
   async function adoptProjectFolder(){
     const project=currentProject();
@@ -259,7 +262,7 @@
     items.push({label:'Add to Project',disabled:!activePath||!!NoteMindNames.isProjectNote(activePath),submenu:others.length?others.map(w=>({label:w.name,run:()=>addTo(w.id)})):[{label:'No Other Projects',disabled:true}]});
     const removals=[...roots.map(folder=>({label:basename(folder),icon:'folder',run:()=>{trackProject('Remove Folder from Project',()=>{roots=roots.filter(p=>!samePath(p,folder));expanded.delete(folder);hideInDefault(folder);saveWorkspaces();});render();}})),...(current.files||[]).map(file=>({label:basename(file),icon:'doc',run:()=>{trackProject('Remove File from Project',()=>{current.files=current.files.filter(p=>!samePath(p,file));hideInDefault(file);saveWorkspaces();});render();}}))];
     if(removals.length)items.push({label:'Remove from Project',submenu:removals});
-    items.push('-',{label:'Reveal in File Manager',disabled:!current.file&&!roots.length,run:()=>window.notemind.revealPath(current.file||roots[0])},{label:'Clean Up Unused Images…',run:()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'cleanAssets'}))});
+    items.push('-',{label:'Reveal in File Manager',disabled:!current.file&&!roots.length&&!inDefaultFolder(),run:()=>window.notemind.revealPath(current.file||(inDefaultFolder()?projectFolder:roots[0]))},{label:'Clean Up Unused Images…',run:()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'cleanAssets'}))});
     if(items[0]==='-')items.shift();showMenu(items,rect.left,rect.top,{above:true,trigger:byId('projectMenu'),label:'Project options'});
 
   }
@@ -289,7 +292,7 @@
     if(!file||roots.some(folder=>descendant(file,folder)))return;
     const current=currentProject();
     if(current.container||NoteMindNames.isProjectNote(file))return;
-    const link=()=>{current.files ||= [];if(!current.files.some(f=>samePath(f,file)))current.files.push(file);saveWorkspaces();};
+    const link=()=>{current.files ||= [];if(!current.files.some(f=>samePath(f,file)))current.files.push(file);unhide(file);saveWorkspaces();};
     if(recordHistory)trackProject('Add File to Project',link);
     else link();
     render();
@@ -299,11 +302,11 @@
     const current=currentProject();if(!file||!current.file||current.readOnly||workspaceId==='default'||current.container||NoteMindNames.isProjectNote(file))return false;
     const section=window.sidebarOrder.sectionFor(file,parentOf(current.file));
     if(!section||roots.some(folder=>descendant(file,folder))||(current.excluded||[]).some(folder=>descendant(file,folder)))return false;
-    trackProject('Add Section to Project',()=>{roots.push(section);expanded.add(section);saveWorkspaces();});
+    trackProject('Add Section to Project',()=>{roots.push(section);expanded.add(section);unhide(section);saveWorkspaces();});
     read(section).then(render);return true;
   }
   window.addEventListener('notemind-keep-file',e=>{if(!adoptSavedSection(e.detail))addWorkspaceFile(e.detail);});
-  const sectionFolder=()=>activePath&&roots.some(folder=>descendant(activePath,folder))&&!(currentProject().excluded||[]).some(folder=>descendant(activePath,folder))?parentOf(activePath):roots[0];
+  const sectionFolder=()=>activePath&&roots.some(folder=>descendant(activePath,folder))&&!(currentProject().excluded||[]).some(folder=>descendant(activePath,folder))?parentOf(activePath):inDefaultFolder()?null:roots[0];
   function newNotepad(){const folder=sectionFolder();if(folder)window.dispatchEvent(new CustomEvent('notemind-new-in-folder',{detail:{folder}}));else byId('new').click();}
   async function newSection(folder=sectionFolder()){
     // A container project (.nmpr) lists only its own items: its section is a group inside the project, never a folder beside it.
@@ -319,6 +322,7 @@
       const section=await window.notemind.createProjectSection(workspaceId,name);
       roots.push(section);
       expanded.add(section);
+      unhide(section);
       saveWorkspaces();
     }
     if(search)searchClear.click();
@@ -388,7 +392,7 @@
     if(dragging||search||libraryFilter||!event.dataTransfer?.types.includes(notepadDragType))return null;
     const row=event.target.closest('.tree-row[data-path]'),rowFolder=row?.classList.contains('section-row')?row.dataset.path:null;
     const fileFolder=row?.dataset.path&&parentOf(row.dataset.path);
-    const folder=rowFolder||(fileFolder&&roots.some(root=>descendant(fileFolder,root))?fileFolder:null)||roots[0];
+    const folder=rowFolder||(fileFolder&&roots.some(root=>descendant(fileFolder,root))?fileFolder:null)||(inDefaultFolder()?null:roots[0]);
     if(!folder&&currentProject().readOnly)return null;
     return {folder,highlight:rowFolder?row:sidebar};
   }
@@ -640,7 +644,7 @@
 
     if (!window.notemind.chooseFolder) { byId('status').textContent = 'Folder browsing is unavailable.'; return; }
 
-    try { const path = await window.notemind.chooseFolder(); if (!path) return; { const swallowed = window.sidebarOrder.swallowed(path, roots, currentProject().file ? parentOf(currentProject().file) : null); if (swallowed.length && !confirm('“' + basename(path) + '” contains ' + (swallowed.length === 1 ? '“' + basename(swallowed[0]) + '”, which is already in this project' : swallowed.length + ' folders already in this project') + '. Adding it would list everything inside it. Add it anyway?')) return; } trackProject('Add Folder to Project',()=>{if (!roots.some(root => samePath(root, path))) roots.push(path); expanded.add(path); saveWorkspaces();}); await read(path); render(); }
+    try { const path = await window.notemind.chooseFolder(); if (!path) return; { const swallowed = window.sidebarOrder.swallowed(path, roots, currentProject().file ? parentOf(currentProject().file) : null); if (swallowed.length && !confirm('“' + basename(path) + '” contains ' + (swallowed.length === 1 ? '“' + basename(swallowed[0]) + '”, which is already in this project' : swallowed.length + ' folders already in this project') + '. Adding it would list everything inside it. Add it anyway?')) return; } trackProject('Add Folder to Project',()=>{if (!roots.some(root => samePath(root, path))) roots.push(path); expanded.add(path); unhide(path); saveWorkspaces();}); await read(path); render(); }
 
     catch (error) { byId('status').textContent = window.NoteMindErrors.prefixed('Could not open folder',error); }
 
@@ -650,6 +654,7 @@
     const current=++generation,scan=++scanRun;
     deletedPaths=await window.notemind.notes.deletedPaths();
     await adoptProjectFolder();
+    watchRoots();
     await dropVanishedFiles();
     await Promise.all([...expanded].map(read));
     if(current===generation)render();
@@ -675,7 +680,7 @@
   byId('sidebarRefresh').onclick = refresh;
   window.addEventListener('notemind-command',e=>{if(e.detail==='newSection')newSection().catch(error=>byId('status').textContent=error.message);});
 
-  tree.addEventListener('contextmenu', event => { if (event.defaultPrevented) return; event.preventDefault(); const folder = sectionFolder(); const items = [{ label: 'New Notepad', run: newNotepad }, newSectionItem(folder), '-', { label: 'Add Folder…', run: addFolder }, { label: 'Show Folder in File Manager', disabled: !folder, run: () => window.notemind.revealPath(folder) }]; showMenu(items, event.clientX, event.clientY); });
+  tree.addEventListener('contextmenu', event => { if (event.defaultPrevented) return; event.preventDefault(); const folder = sectionFolder(); const items = [{ label: 'New Notepad', run: newNotepad }, newSectionItem(folder), '-', { label: 'Add Folder…', run: addFolder }, { label: 'Show Folder in File Manager', disabled: !folder&&!inDefaultFolder(), run: () => window.notemind.revealPath(folder||projectFolder) }]; showMenu(items, event.clientX, event.clientY); });
 
   let searchTimer;
 

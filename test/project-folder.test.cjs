@@ -54,3 +54,27 @@ test('list-folder and entries share one rule', async t => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.cjs'), 'utf8');
   assert.match(source.slice(source.indexOf("ipcMain.handle('list-folder'")), /visibleEntries\(folder, entries\)/);
 });
+
+test('listing resolves a folder reached through a link and builds the entries from the resolved spelling', async t => {
+  const {listing} = require('../src/main/project-folder.cjs');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-project-folder-')));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  fs.mkdirSync(path.join(dir, 'real', 'Section'), {recursive: true});
+  fs.writeFileSync(path.join(dir, 'real', 'a.md'), 'x');
+  fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'));
+  configure({roots: [path.join(dir, 'real')]});
+  const found = await listing(path.join(dir, 'link'));
+  assert.equal(found.folder, path.join(dir, 'real'));
+  assert.deepEqual(found.entries.map(entry => entry.path), [path.join(dir, 'real', 'Section'), path.join(dir, 'real', 'a.md')]);
+  const missing = await listing(path.join(dir, 'link', 'NotYet'));
+  assert.deepEqual(missing, {folder: path.join(dir, 'real', 'NotYet'), entries: []});
+});
+
+test('linkFile appends the file and drops only its exact path from excluded, or says nothing changes', () => {
+  const {linkFile} = require('../src/main/project-folder.cjs');
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  assert.deepEqual(linkFile({id: 'default', files: ['/a/x.nm']}, '/a/y.nm', same), {id: 'default', files: ['/a/x.nm', '/a/y.nm']});
+  assert.equal(linkFile({files: ['/a/Y.nm']}, '/a/y.nm', same), null);
+  assert.deepEqual(linkFile({files: [], excluded: ['/a', '/a/y.nm', '/a/z.nm']}, '/a/Y.nm', same), {files: ['/a/Y.nm'], excluded: ['/a', '/a/z.nm']});
+  assert.deepEqual(linkFile({files: ['/a/y.nm'], excluded: ['/a/y.nm']}, '/a/y.nm', same), {files: ['/a/y.nm'], excluded: []});
+});

@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const {keyPath} = require('./path-key.cjs');
+const {keyPath, physicalPath} = require('./path-key.cjs');
 const {readOrigin} = require('./welcome-handoff.cjs');
 const {strayTemp, hiddenFolder} = require('./app-state.cjs');
 
@@ -46,4 +46,18 @@ async function entries(folder) {
   return visible.filter((_, index) => !own[index]);
 }
 
-module.exports = {defaultFolder, adoptable, visibleEntries, entries};
+// The folder as the saved project spells it (links resolved, like workspaces.cjs save) and its entries built from that spelling.
+async function listing(folder) {
+  const resolved = physicalPath(folder);
+  return {folder: resolved, entries: await entries(resolved)};
+}
+
+// The project with `file` linked (after the files it has) and dropped from `excluded` by its exact path, as the sidebar's own link does; null when nothing changes.
+function linkFile(project, file, same) {
+  const files = project.files || [], excluded = project.excluded || [];
+  const linked = files.some(item => same(item, file)), hidden = excluded.some(item => same(item, file));
+  if (linked && !hidden) return null;
+  return {...project, files: linked ? files : [...files, file], ...(hidden ? {excluded: excluded.filter(item => !same(item, file))} : {})};
+}
+
+module.exports = {defaultFolder, adoptable, visibleEntries, entries, listing, linkFile};

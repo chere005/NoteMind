@@ -57,7 +57,7 @@
     const have = new Set([...files, ...folders].map(key)), added = { files: [], folders: [] };
     for (const entry of entries) {
       const k = key(entry.path), directory = entry.type === 'directory';
-      if (have.has(k) || [folders, excluded, deleted].some(list => list.some(base => within(entry.path, base)))) continue;
+      if (have.has(k) || [folders, excluded, deleted].some(list => list.some(base => within(entry.path, base))) || (directory && folders.some(base => within(base, entry.path)))) continue;
       have.add(k); (directory ? added.folders : added.files).push(entry.path);
     }
     return added.files.length || added.folders.length ? { files: [...files, ...added.files], folders: [...folders, ...added.folders], added } : null;

@@ -73,3 +73,9 @@ test('adopt and direct compare Windows-style paths the way the sidebar does',()=
  assert.equal(direct('/home-a/Notes/a.nm','/home-a/Notes/'),true);
  assert.equal(direct('/home-a/Notes2/a.nm','/home-a/Notes'),false);
 });
+
+test('adopt skips a folder that already holds a linked root',()=>{
+ const {adopt}=require('../src/renderer/sidebar-order.js');
+ assert.equal(adopt({files:[],folders:['/home-a/Notes/Group/Inner'],excluded:[],deleted:[]},[{path:'/home-a/Notes/Group',type:'directory'}]),null);
+ assert.deepEqual(adopt({files:[],folders:['/home-a/Notes/Group2'],excluded:[],deleted:[]},[{path:'/home-a/Notes/Group',type:'directory'}]).added.folders,['/home-a/Notes/Group']);
+});

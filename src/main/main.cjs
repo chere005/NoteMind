@@ -675,7 +675,7 @@ const projectContainsPath=(file,folder)=>{
 };
 const projectFilesAndFolders=project=>({folders:project.folders,files:project.files||[],excluded:project.excluded||[]});
 const defaultProjectFolder=()=>require('./project-folder.cjs').defaultFolder({env:process.env,documents:app.getPath('documents'),projectHome});
-ipcMain.handle('default-project-folder',async()=>{const projectFolder=require('./project-folder.cjs'),folder=defaultProjectFolder();return projectFolder.adoptable({folder,projectHome,userData:app.getPath('userData')})?{folder,entries:await projectFolder.entries(folder)}:null;});
+ipcMain.handle('default-project-folder',async()=>{const projectFolder=require('./project-folder.cjs'),folder=defaultProjectFolder();return projectFolder.adoptable({folder,projectHome,userData:app.getPath('userData')})?await projectFolder.listing(folder):null;});
 async function projectContentFolder(project){
  if(project.readOnly)throw Error('This project uses a newer format and is read only.');
  if(project.file)return path.dirname(project.file);
@@ -688,7 +688,8 @@ ipcMain.handle('create-project-section',(_,projectId,name)=>fileOperationRequest
  if(!validName(name))throw Error('Choose a valid folder name.');
  const project=(await projectService.registry.list()).find(item=>item.id===projectId);
  if(!project)throw Error('Open the project before adding a section to it.');
- return fileActions.create(path.join(await projectContentFolder(project),name),projectFilesAndFolders(project));
+ const base=await projectContentFolder(project);
+ return fileActions.create(path.join(project.id==='default'&&!project.file?require('./path-key.cjs').physicalPath(base):base,name),projectFilesAndFolders(project));
 }));
 ipcMain.handle('copy-project-notepad',(_,source,fromId,toId,folder)=>fileOperationRequests.run(async()=>{
  if(typeof source!=='string'||!path.isAbsolute(source)||!/\.nm$/i.test(source)||fromId===toId)throw Error('Choose a NoteMind file from another project.');
@@ -775,7 +776,7 @@ ipcMain.handle('welcome-note',(_,options)=>fileOperationRequests.run(async()=>{
   const file=await require('./welcome-note.cjs').ensure({directory:path.join(app.getPath('documents'),'NoteMind'),stateFile:path.join(projectHome,'notemind-preferences','welcome-note.json'),legacyStateFile:path.join(projectHome,'preferences','welcome-note.json'),version:app.getVersion(),preserve:options?.preserve===true,blocked:(await notesStore.deletedForSync()).map(item=>item.path)});
   const current=(await projectService.registry.list()).find(w=>w.id==='default')||{id:'default',name:'Default Workspace',folders:[],files:[]};
   const {sameFile}=require('./workspaces.cjs'),covered=current.folders.some(folder=>{const rel=path.relative(folder,file);return !rel||!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel);});
-  if(!covered&&!(current.files||[]).some(p=>sameFile(p,file)))await projectService.registry.put({...current,files:[...(current.files||[]),file]});
+  const linked=covered?null:require('./project-folder.cjs').linkFile(current,file,sameFile);if(linked)await projectService.registry.put(linked);
   return file;
 }));
 ipcMain.handle('quick-reference',()=>fileOperationRequests.run(async()=>{
