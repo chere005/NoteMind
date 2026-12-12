@@ -139,9 +139,14 @@
     if(!registryReady||project.readOnly)return;
     const file=project.file;
     projectEdits.set(project.id,(projectEdits.get(project.id)||0)+1);
-    const write=window.notemind.workspacePut(project).then(items=>{
-      if(projectWrites.get(project.id)!==write)return;
+    // An autosave holds the path it captured until its write completes. Convert and remap open
+    // tabs on that same queue, so a save cannot restore an obsolete path or edit a linked original.
+    const converting=file&&project.id!=='default'&&!project.container;
+    const put=async()=>{
+      if(converting&&project.container)return;
+      const items=await window.notemind.workspacePut(project);
       const saved=items.find(item=>item.id===project.id);
+      if(projectWrites.get(project.id)!==write&&!saved?.container)return;
       // The first save of a linking project wrote the container: from here on the project lists its own items.
       if(saved?.container&&!project.container&&workspaces.includes(project)){
         // Open tabs of the notes the project took in follow them: the tab becomes the project note (same text), saving writes the project.
@@ -152,7 +157,11 @@
       }
       if(saved?.fileRevision&&workspaces.includes(project)&&project.file===file){project.fileRevision=saved.fileRevision;rememberWorkspaces();}
       if(projectConflicts.delete(project.id)&&project.id===workspaceId&&byId('status').textContent===conflictStatus)byId('status').textContent='Project saved.';
-    },error=>{if(projectWrites.get(project.id)===write)projectError(error,project);}).finally(()=>{if(projectWrites.get(project.id)===write)projectWrites.delete(project.id);});
+    };
+    const serialize=converting&&window.NoteMindNotes?.serializeProjectConversion;
+    const write=(serialize?serialize(put):put())
+      .catch(error=>{if(projectWrites.get(project.id)===write)projectError(error,project);})
+      .finally(()=>{if(projectWrites.get(project.id)===write)projectWrites.delete(project.id);});
     projectWrites.set(project.id,write);
     return write;
   }

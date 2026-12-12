@@ -80,6 +80,8 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
           rich.focus();
           document.execCommand('insertText', false, 'TYPED-BEFORE ');
           window.dispatchEvent(new CustomEvent('notemind-path-renamed', {detail: {from: '/nowhere/a', to: '/nowhere/b'}}));
+          // Request an autosave during conversion even on a fast local disk.
+          return window.NoteMindNotes.flush();
         });
         await until('the first save to convert the project', async () => await nmproject.sniff(projectFile) === 'container', 35000);
         check(true, 'the first save wrote the container');
