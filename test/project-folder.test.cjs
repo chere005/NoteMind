@@ -78,3 +78,15 @@ test('linkFile appends the file and drops only its exact path from excluded, or 
   assert.deepEqual(linkFile({files: [], excluded: ['/a', '/a/y.nm', '/a/z.nm']}, '/a/Y.nm', same), {files: ['/a/Y.nm'], excluded: ['/a', '/a/z.nm']});
   assert.deepEqual(linkFile({files: ['/a/y.nm'], excluded: ['/a/y.nm']}, '/a/y.nm', same), {files: ['/a/y.nm'], excluded: []});
 });
+
+test('listing decides visibility with the folder as configured and builds paths from the resolved folder', async t => {
+  const {listing} = require('../src/main/project-folder.cjs');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-project-folder-')));
+  t.after(() => { configure({roots: []}); fs.rmSync(dir, {recursive: true, force: true}); });
+  fs.mkdirSync(path.join(dir, 'real', 'Backups'), {recursive: true});
+  fs.mkdirSync(path.join(dir, 'real', 'Ordinary'));
+  fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'));
+  configure({roots: [path.join(dir, 'link')]});
+  const found = await listing(path.join(dir, 'link'));
+  assert.deepEqual(found.entries.map(entry => entry.path), [path.join(dir, 'real', 'Ordinary')]);
+});

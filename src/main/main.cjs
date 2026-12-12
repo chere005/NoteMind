@@ -678,18 +678,16 @@ const defaultProjectFolder=()=>require('./project-folder.cjs').defaultFolder({en
 ipcMain.handle('default-project-folder',async()=>{const projectFolder=require('./project-folder.cjs'),folder=defaultProjectFolder();return projectFolder.adoptable({folder,projectHome,userData:app.getPath('userData')})?await projectFolder.listing(folder):null;});
 async function projectContentFolder(project){
  if(project.readOnly)throw Error('This project uses a newer format and is read only.');
+ // The Default Workspace's own file lives in userData; its notes live in its folder, spelled as adoption spells it.
+ if(project.id==='default'){const folder=defaultProjectFolder();await fs.mkdir(folder,{recursive:true});return require('./path-key.cjs').physicalPath(folder);}
  if(project.file)return path.dirname(project.file);
- if(project.id!=='default')throw Error('Open the project before adding files to it.');
- const folder=defaultProjectFolder();
- await fs.mkdir(folder,{recursive:true});
- return folder;
+ throw Error('Open the project before adding files to it.');
 }
 ipcMain.handle('create-project-section',(_,projectId,name)=>fileOperationRequests.run(async()=>{
  if(!validName(name))throw Error('Choose a valid folder name.');
  const project=(await projectService.registry.list()).find(item=>item.id===projectId);
  if(!project)throw Error('Open the project before adding a section to it.');
- const base=await projectContentFolder(project);
- return fileActions.create(path.join(project.id==='default'&&!project.file?require('./path-key.cjs').physicalPath(base):base,name),projectFilesAndFolders(project));
+ return fileActions.create(path.join(await projectContentFolder(project),name),projectFilesAndFolders(project));
 }));
 ipcMain.handle('copy-project-notepad',(_,source,fromId,toId,folder)=>fileOperationRequests.run(async()=>{
  if(typeof source!=='string'||!path.isAbsolute(source)||!/\.nm$/i.test(source)||fromId===toId)throw Error('Choose a NoteMind file from another project.');

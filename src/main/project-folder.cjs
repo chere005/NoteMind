@@ -24,10 +24,11 @@ function adoptable({folder, projectHome, userData}) {
 }
 
 // The one rule for which direct children a sidebar folder shows: files of the listed types and folders, no dot names, stray temp files or app-state folders.
-function visibleEntries(folder, dirents) {
+// `base` is where the returned paths are built (the resolved folder); visibility is decided with `folder` as the app was configured with it.
+function visibleEntries(folder, dirents, base = folder) {
   return dirents
     .filter(e => !e.name.startsWith('.') && !strayTemp(e.name) && !(e.isDirectory() && hiddenFolder(folder, e.name)) && (e.isDirectory() || (e.isFile() && LISTED.test(e.name))))
-    .map(e => ({name: e.name, path: path.join(folder, e.name), type: e.isDirectory() ? 'directory' : 'file'}))
+    .map(e => ({name: e.name, path: path.join(base, e.name), type: e.isDirectory() ? 'directory' : 'file'}))
     .sort((a, b) => a.type === b.type ? a.name.localeCompare(b.name, undefined, {numeric: true}) : a.type === 'directory' ? -1 : 1);
 }
 
@@ -38,10 +39,10 @@ async function holdsProject(folder) {
   try { return (await fs.readdir(folder)).some(name => PROJECT_FILE.test(name)); } catch (error) { quiet(error); return true; }
 }
 
-async function entries(folder) {
+async function entries(folder, given = folder) {
   let dirents;
   try { dirents = await fs.readdir(folder, {withFileTypes: true}); } catch (error) { quiet(error); return []; }
-  const visible = visibleEntries(folder, dirents);
+  const visible = visibleEntries(given, dirents, folder);
   const own = await Promise.all(visible.map(entry => entry.type === 'directory' ? holdsProject(entry.path) : false));
   return visible.filter((_, index) => !own[index]);
 }
@@ -49,7 +50,7 @@ async function entries(folder) {
 // The folder as the saved project spells it (links resolved, like workspaces.cjs save) and its entries built from that spelling.
 async function listing(folder) {
   const resolved = physicalPath(folder);
-  return {folder: resolved, entries: await entries(resolved)};
+  return {folder: resolved, entries: await entries(resolved, folder)};
 }
 
 // The project with `file` linked (after the files it has) and dropped from `excluded` by its exact path, as the sidebar's own link does; null when nothing changes.

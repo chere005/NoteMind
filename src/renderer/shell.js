@@ -262,7 +262,7 @@
     items.push({label:'Add to Project',disabled:!activePath||!!NoteMindNames.isProjectNote(activePath),submenu:others.length?others.map(w=>({label:w.name,run:()=>addTo(w.id)})):[{label:'No Other Projects',disabled:true}]});
     const removals=[...roots.map(folder=>({label:basename(folder),icon:'folder',run:()=>{trackProject('Remove Folder from Project',()=>{roots=roots.filter(p=>!samePath(p,folder));expanded.delete(folder);hideInDefault(folder);saveWorkspaces();});render();}})),...(current.files||[]).map(file=>({label:basename(file),icon:'doc',run:()=>{trackProject('Remove File from Project',()=>{current.files=current.files.filter(p=>!samePath(p,file));hideInDefault(file);saveWorkspaces();});render();}}))];
     if(removals.length)items.push({label:'Remove from Project',submenu:removals});
-    items.push('-',{label:'Reveal in File Manager',disabled:!current.file&&!roots.length&&!inDefaultFolder(),run:()=>window.notemind.revealPath(current.file||(inDefaultFolder()?projectFolder:roots[0]))},{label:'Clean Up Unused Images…',run:()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'cleanAssets'}))});
+    items.push('-',{label:'Reveal in File Manager',disabled:!current.file&&!roots.length&&!inDefaultFolder(),run:()=>window.notemind.revealPath(inDefaultFolder()?projectFolder:current.file||roots[0])},{label:'Clean Up Unused Images…',run:()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'cleanAssets'}))});
     if(items[0]==='-')items.shift();showMenu(items,rect.left,rect.top,{above:true,trigger:byId('projectMenu'),label:'Project options'});
 
   }

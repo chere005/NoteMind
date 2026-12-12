@@ -1,4 +1,4 @@
-const {app, dialog, nativeTheme} = require('electron');
+const {app, dialog, nativeTheme, shell} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -25,6 +25,8 @@ dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + 
 dialog.showMessageBox = record('message box');
 dialog.showSaveDialog = record('save dialog');
 dialog.showOpenDialog = record('open dialog');
+report.revealed = [];
+shell.showItemInFolder = file => { report.revealed.push(file); };
 
 const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {recursive: true}); fs.writeFileSync(file, text); return file; };
 
@@ -36,6 +38,8 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
   const longName = 'A very long note name that keeps going '.repeat(4) + 'to the end.md';
   write(path.join(notes, longName), '# Long\n');
   const late = path.join(notes, 'Late.md');
+  // A profile after its first launch: the registry entry of the Default Workspace carries its file (in userData).
+  fs.writeFileSync(path.join(data, 'Default Workspace.nmpr'), JSON.stringify({version: 2, folders: [], excluded: [], files: []}));
   const saved = path.join(data, 'Default Workspace.nmpr');
 
   app.once('browser-window-created', (_, win) => {
@@ -68,6 +72,7 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
       try {
         await js(() => { window.__alerts = []; window.alert = text => { window.__alerts.push(String(text)); }; window.confirm = () => true; });
 
+        check(!!(await js(async () => (await window.notemind.workspaceList()).find(item => item.id === 'default').file)), 'the Default Workspace entry carries its file');
         await until('the note already in the folder', () => hasRow(early));
         check(true, 'a note already in the folder has a row with nothing linked beforehand');
         await until('the long name', async () => (await rows()).some(row => row.includes(longName)));
@@ -92,7 +97,12 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
         await js(() => { window.__folders = []; window.addEventListener('notemind-new-in-folder', e => window.__folders.push(e.detail.folder)); window.notemindPrompt = async () => 'Fresh'; });
         await js(() => NoteMindSidebar.newMenu()[1].run());
         await until('the new section', () => hasRow(path.join(notes, 'Fresh'), 'tree-row section-row'));
-        check(fs.existsSync(path.join(notes, 'Fresh')) && !fs.existsSync(path.join(notes, 'Section', 'Fresh')), 'New Section with a top-level note active creates a top-level section');
+        check(fs.existsSync(path.join(notes, 'Fresh')) && !fs.existsSync(path.join(notes, 'Section', 'Fresh')) && !fs.existsSync(path.join(data, 'Fresh')) && !fs.readdirSync(data).some(name => name === 'Fresh'), 'New Section with a top-level note active creates a top-level section in the project folder, not in the data folder');
+        await js(() => document.getElementById('projectMenu').click());
+        await until('the project menu to reveal', () => js(() => !!document.querySelector('[role="menu"]')));
+        check(await menuClick('Reveal in File Manager'), 'the project menu offers Reveal in File Manager');
+        await until('the reveal', () => report.revealed.length > 0);
+        check(report.revealed.at(-1) === notes, 'Reveal in File Manager shows the Default Workspace folder, not its project file: ' + report.revealed.at(-1));
         await js(() => NoteMindSidebar.newNotepad());
         await pause(300);
         check((await js(() => window.__folders)).length === 0 && fs.readdirSync(path.join(notes, 'Section')).join() === 'Inner.md', 'New Notepad does not create a file inside the first adopted sub-folder');
