@@ -17,13 +17,13 @@ function electronBin() {
   try {
     fs.rmSync(dir, {recursive: true, force: true});
     fs.mkdirSync(dir, {recursive: true});
-    cp.execFileSync('ditto', [app, copy]);
+    cp.execFileSync('ditto', [app, copy], {windowsHide: true});
     const plist = path.join(copy, 'Contents/Info.plist');
-    cp.execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :LSUIElement', plist], {stdio: 'ignore'}).toString?.();
+    cp.execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :LSUIElement', plist], {stdio: 'ignore', windowsHide: true}).toString?.();
   } catch { /* no LSUIElement key yet */ }
   try {
-    cp.execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Add :LSUIElement bool true', path.join(copy, 'Contents/Info.plist')]);
-    cp.execFileSync('codesign', ['--force', '--deep', '--sign', '-', copy], {stdio: 'ignore'});
+    cp.execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Add :LSUIElement bool true', path.join(copy, 'Contents/Info.plist')], {windowsHide: true});
+    cp.execFileSync('codesign', ['--force', '--deep', '--sign', '-', copy], {stdio: 'ignore', windowsHide: true});
     fs.writeFileSync(done, '');
     return binary;
   } catch {

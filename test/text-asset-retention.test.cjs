@@ -11,7 +11,7 @@ function fixture(){
  client.setCurrentAssetProvider(()=>c.tabs.map(tab=>tab.doc.assets));
  Object.assign(c,{$:()=>title,dirty:false,documentSignature:'',NoteMindImagePreviews:images,rememberTabs(){},drawTabs(){},NoteMindNames:{name:doc=>doc.path||doc.title||'Untitled',windowTitle:(doc,dirty)=>(doc.path||doc.title||'Untitled')+(dirty?' •':'')+' — NoteMind'},CustomEvent:class{constructor(type,settings){this.type=type;Object.assign(this,settings);}}});
  c.window.notemind={dirty(){}};c.window.dispatchEvent=event=>f.windowListeners[event.type]?.(event);c.window.NoteMindNotes={changed(tab){f.api.record(tab);}};
- vm.runInNewContext(renderer.match(/^function markDirty\(.*$/m)[0]+'\n'+renderer.match(/^function updateTitle\(.*$/m)[0],c);
+ vm.runInNewContext(renderer.match(/^function (?:pinTab|markDirty|updateTitle)\(.*$/gm).join('\n'),c);
  const input=({composition=false,trusted=true,before=true}={})=>{if(composition)f.listeners.compositionstart();else f.listeners.keydown({target:c.source,key:'x',isTrusted:trusted});const event={target:c.source,inputType:composition?'insertCompositionText':'insertText',data:composition?'あ':'x',isTrusted:trusted};if(before)f.listeners.beforeinput(event);f.listeners.input({...event,currentTarget:c.source,eventPhase:2});c.source.value=c.doc.text+='x';c.markDirty();if(composition)f.listeners.compositionend();};
  return{...f,client,images,input,values,get scans(){return scans;},get retains(){return retains;}};
 }
