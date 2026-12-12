@@ -30,6 +30,8 @@
    if(e.shiftKey)return;
    const pre=c.node.nodeType===3?c.node.parentElement?.closest('pre'):c.node.closest?.('pre');
    if(pre!==pressBlock||pressKey!==e.key)presses=0;
+   // Let the picture handler measure the last visual line and open its temporary Body line on the first press.
+   if(pre&&e.key==='ArrowDown'&&window.NoteMindImageGaps?.beforeImage?.(pre)){presses=0;return;}
    const result=rules.codeArrow(rich,c,e.key,presses+1);
    if(!result){presses=0;return;}
    e.preventDefault();

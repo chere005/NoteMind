@@ -170,6 +170,7 @@
       while (next && !isBlockNode(next)) next = step < 0 ? next.previousSibling : next.nextSibling;
       return next;
     }
+    api.beforeImage = block => block.parentNode === editor && isImageBlock(neighbour(block, 1));
 
     function measure(node, y) {
       let rect;
