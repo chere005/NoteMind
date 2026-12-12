@@ -5,6 +5,8 @@
   "reviewedPersonalBlobs": {
     "1a85229e600e": ["a scrubbed value (hash list)", "gmail address"],
     "651125b7a832": ["a scrubbed value (hash list)", "gmail address"],
-    "75af6ad7e3db": ["gmail address"]
+    "75af6ad7e3db": ["gmail address"],
+    "bdd49254706b": ["a scrubbed value (hash list)", "a value from a local machine file"],
+    "7e3e3f729dbe": ["a scrubbed value (hash list)", "a value from a local machine file"]
   }
 }
