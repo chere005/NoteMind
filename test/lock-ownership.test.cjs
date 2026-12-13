@@ -25,3 +25,43 @@ for(const kind of ['file','library']){
   assert.equal(entered,true);
  });
 }
+
+test('without hard links an exclusive file lock respects an existing owner and a replacement',async t=>{
+ const io={...fs,link:async()=>{throw Object.assign(Error('no hard links'),{code:'ENOTSUP'});}};
+ const f=await fixture(t,'file',io);
+ const owner=JSON.stringify({pid:process.pid});
+ await fs.writeFile(f.lock,owner);
+ let entered=false;
+ const pending=f.run(0,async()=>{
+  entered=true;
+  assert.equal(JSON.parse(await fs.readFile(f.lock,'utf8')).pid,process.pid);
+  await fs.unlink(f.lock);
+  await fs.writeFile(f.lock,owner);
+ });
+ try{
+  await pause(80);
+  assert.equal(entered,false);
+  assert.equal(await fs.readFile(f.lock,'utf8'),owner);
+ }finally{await fs.unlink(f.lock);await pending;}
+ assert.equal(entered,true);
+ assert.equal(await fs.readFile(f.lock,'utf8'),owner);
+});
+
+test('a failed exclusive lock write never runs the operation or leaves a lock behind',async t=>{
+ const io={...fs,link:async()=>{throw Object.assign(Error('no hard links'),{code:'EISDIR'});},
+  open:async(...args)=>{
+   const handle=await fs.open(...args);
+   handle.writeFile=async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});};
+   return handle;
+  }};
+ const f=await fixture(t,'file',io);
+ await assert.rejects(f.run(0,()=>assert.fail('unlocked operation')),{code:'ENOSPC'});
+ assert.deepEqual(await fs.readdir(path.dirname(f.lock)),['library']);
+});
+
+test('an unrelated drive failure cannot bypass the lock',async t=>{
+ const io={...fs,link:async()=>{throw Object.assign(Error('drive unavailable'),{code:'EIO'});}};
+ const f=await fixture(t,'file',io);
+ await assert.rejects(f.run(0,()=>assert.fail('unlocked operation')),{code:'EIO'});
+ assert.deepEqual(await fs.readdir(path.dirname(f.lock)),['library']);
+});

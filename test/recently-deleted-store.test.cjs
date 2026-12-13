@@ -22,6 +22,24 @@ async function trash(store, source) {
 
 const missing = file => assert.rejects(fs.access(file), {code: 'ENOENT'});
 
+test('a drive rejecting hard links can trash and restore the exact Notepad', async t => {
+  const {root, store} = await fixture(t);
+  const file = path.join(root, 'Field notes.nm');
+  const bytes = require('../src/archive/notepad-format.cjs').encode({text: '# Field notes', assets: {}});
+  await fs.writeFile(file, bytes);
+  const link = fs.link;
+  t.mock.method(fs, 'link', async (from, to) => {
+    if (to === file + '.notemind-lock') throw Object.assign(Error('link rejected'), {code: 'EISDIR'});
+    return link(from, to);
+  });
+  const item = await trash(store, file);
+  await missing(file);
+  assert.deepEqual(await fs.readFile(item.saved), bytes);
+  assert.equal(await store.restoreDeleted(item.id), file);
+  assert.deepEqual(await fs.readFile(file), bytes);
+  assert.deepEqual((await fs.readdir(root)).filter(name => name.includes('.notemind-lock')), []);
+});
+
 test('clearing one draft prevents stale recovery and autosave before removing its files', async t => {
   const {store, other} = await fixture(t);
   const draft = await store.draft({text: 'Discarded observations', assets: {}, dirty: true});

@@ -4,26 +4,62 @@ async function withFileLock(file,run){
  return require('../archive/native-file-lock.cjs').runWithNativeLock(file,()=>withPortableFileLock(file,run));
 }
 
+async function removeOwnedLock(lock,stat,contents){
+ const current=await fs.lstat(lock).catch(()=>null);
+ if(!current?.isFile()||current.ino!==stat.ino||current.dev!==stat.dev)return;
+ // Virtual drives can reuse file IDs. Check the owner token too when there is no hard link.
+ if(contents!==undefined&&await fs.readFile(lock,'utf8').catch(()=>null)!==contents)return;
+ await fs.unlink(lock).catch(()=>{});
+}
+
 async function withPortableFileLock(file,run){
- const lock=file+'.notemind-lock',candidate=lock+'-'+randomUUID();let acquired=false,ownerStat;
+ const lock=file+'.notemind-lock',token=randomUUID(),candidate=lock+'-'+token;
+ const owner=JSON.stringify({pid:process.pid,token});
+ let acquired=false,ownerStat,exclusive=false,contents;
  await fs.mkdir(path.dirname(file),{recursive:true});
- await fs.writeFile(candidate,JSON.stringify({pid:process.pid}),{flag:'wx'});
+ await fs.writeFile(candidate,owner,{flag:'wx'});
  try{
   ownerStat=await fs.stat(candidate);
   for(let n=0;n<250;n++){
-   try{await fs.link(candidate,lock);acquired=true;break;}
+   try{
+    if(!exclusive){
+     try{await fs.link(candidate,lock);acquired=true;break;}
+     catch(error){
+      // Some Windows cloud drives report EISDIR for a hard link between two files.
+      if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
+      exclusive=true;
+     }
+    }
+    // Claim the same path as older versions. Never overwrite a competing lock.
+    const handle=await fs.open(lock,'wx');
+    acquired=true;
+    try{ownerStat=await handle.stat();await handle.writeFile(owner);contents=owner;}
+    finally{await handle.close();}
+    break;
+   }
    catch(error){
-    if(error.code!=='EEXIST')throw error;
-    const stat=await fs.stat(lock).catch(()=>null);let dead=false;
-    try{const owner=JSON.parse(await fs.readFile(lock,'utf8'));if(!Number.isInteger(owner.pid)||owner.pid<=0)throw Error('Invalid owner');try{process.kill(owner.pid,0);}catch(e){if(e.code==='ESRCH')dead=true;}}
-    catch{dead=!!stat&&Date.now()-stat.mtimeMs>1000;}
-    if(dead&&stat){const current=await fs.stat(lock).catch(()=>null);if(current&&current.ino===stat.ino&&current.dev===stat.dev)await fs.unlink(lock).catch(()=>{});}
+    if(acquired||error.code!=='EEXIST')throw error;
+    const stat=await fs.lstat(lock).catch(()=>null);
+    if(stat&&!stat.isFile())throw error;
+    const previous=stat&&await fs.readFile(lock,'utf8').catch(()=>null);
+    if(previous!=null){
+     let dead=false;
+     try{
+      const {pid}=JSON.parse(previous);
+      if(!Number.isInteger(pid)||pid<=0)throw Error('Invalid owner');
+      try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')dead=true;}
+     }catch{dead=Date.now()-stat.mtimeMs>1000;}
+     if(dead)await removeOwnedLock(lock,stat,previous);
+    }
     await new Promise(resolve=>setTimeout(resolve,20));
    }
   }
   if(!acquired)throw Error('This file is being saved in another window. Your draft is safe.');
   return await run();
- }finally{await fs.unlink(candidate).catch(()=>{});if(acquired){const current=await fs.stat(lock).catch(()=>null);if(current&&current.ino===ownerStat?.ino&&current.dev===ownerStat?.dev)await fs.unlink(lock).catch(()=>{});}}
+ }finally{
+  await fs.unlink(candidate).catch(()=>{});
+  if(acquired)await removeOwnedLock(lock,ownerStat,contents);
+ }
 }
 
 async function readExisting(file){try{return await fs.readFile(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}}
