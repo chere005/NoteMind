@@ -2,6 +2,10 @@
 // Every child process started by tests, test helpers, fixture scripts, scripts/ and app code must pass
 // windowsHide: true, so Windows never opens a console window for it (detached children need it most).
 // A real exception carries `// windows-hide: not needed (<reason>)` on the line where the call starts.
+// The inverse rule: app code that starts NoteMind's own executable (a project window, the Welcome hand-off) must not pass a
+// literal windowsHide: true. Windows applies that STARTUPINFO hide to the process's first ShowWindow, so its window never
+// appears; tests hide those windows with NOTEMIND_TEST_HIDE_WINDOWS (src/main/window-process.cjs). A helper started from the
+// same executable that never opens a window (ELECTRON_RUN_AS_NODE) stays hidden.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -118,6 +122,7 @@ function childProcessCalls(text) {
     calls.push({
       line: text.slice(0, index).split('\n').length, name, args,
       hidden: /windowsHide\s*:\s*(?:true|!0)|[{,]\s*windowsHide\s*[,}]/.test(args),
+      ownWindowHidden: /^\(\s*(?:process\s*\.\s*)?execPath\s*,/.test(args) && /windowsHide\s*:\s*(?:true|!0)/.test(args) && !/ELECTRON_RUN_AS_NODE/.test(args),
       excepted: /\/\/\s*windows-hide:\s*not needed\s*\(\s*\S[^)]*\)/.test(line),
     });
   };
@@ -152,9 +157,13 @@ test('the guard recognises hidden, unhidden and excepted child-process calls', (
     "exec('f', ['-v']);",
     "// spawn('commented', [])",
     "const text = 'spawn(\"quoted\")'; fork('g', [], { windowsHide: false });",
+    "spawn(process.execPath, [], { detached: true, windowsHide: true });",
+    "spawn(process.execPath, ['-e', 'x'], { windowsHide: true, env: { ELECTRON_RUN_AS_NODE: '1' } });",
+    "cp.spawn(execPath, ['--welcome'], { windowsHide: hidden(env) }); // windows-hide: not needed (own window process)",
   ].join('\n');
-  const found = childProcessCalls(sample).map(c => `${c.line}:${c.name}:${c.hidden ? 'hidden' : c.excepted ? 'excepted' : 'bare'}`);
-  assert.deepEqual(found, ['2:spawnSync:hidden', '3:spawnSync:bare', '4:spawn:hidden', '5:run:bare', '6:execFile:excepted', '8:exec:bare']);
+  const found = childProcessCalls(sample).map(c => `${c.line}:${c.name}:${c.ownWindowHidden ? 'own-window-hidden' : c.hidden ? 'hidden' : c.excepted ? 'excepted' : 'bare'}`);
+  assert.deepEqual(found, ['2:spawnSync:hidden', '3:spawnSync:bare', '4:spawn:hidden', '5:run:bare', '6:execFile:excepted', '8:exec:bare',
+    '11:spawn:own-window-hidden', '12:spawn:hidden', '13:spawn:excepted']);
   assert.equal(childProcessCalls("const f = () => spawn('x');").length, 0, 'a file that never loads child_process has no child-process calls');
 });
 
@@ -171,6 +180,18 @@ test('every child process in test/, scripts/ and src/ asks Windows to hide its w
   }
   assert.ok(total > 100, 'the scan found the child-process calls');
   assert.deepEqual(bare, [], 'add windowsHide: true to these calls (or "// windows-hide: not needed (<reason>)" on the call line)');
+});
+
+test('app code never starts its own window process with a literal windowsHide: true', () => {
+  const files = sourceFiles().filter(file => file.split(path.sep)[0] === 'src');
+  const hidden = [];
+  for (const file of files) for (const call of childProcessCalls(fs.readFileSync(path.join(root, file), 'utf8'))) if (call.ownWindowHidden) hidden.push(`${file}:${call.line}`);
+  assert.deepEqual(hidden, [], 'start these with windowsHide: windowProcessHidden() from src/main/window-process.cjs, so the window shows');
+  for (const file of [path.join('src', 'main', 'features.cjs'), path.join('src', 'main', 'welcome-handoff.cjs')]) {
+    const own = childProcessCalls(fs.readFileSync(path.join(root, file), 'utf8')).filter(call => /^\(\s*(?:process\s*\.\s*)?execPath\s*,/.test(call.args));
+    assert.equal(own.length, 1, `${file} starts one NoteMind window process`);
+    assert.match(own[0].args, /windowsHide\s*:\s*(?:require\([^)]*\)\.)?windowProcessHidden\(/, `${file} decides the hide through windowProcessHidden`);
+  }
 });
 
 test('the shipped pen bundle starts its helper with windowsHide', () => {

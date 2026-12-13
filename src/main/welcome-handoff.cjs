@@ -1,6 +1,7 @@
 'use strict';
 
 const {spawn} = require('node:child_process');
+const {windowProcessHidden} = require('./window-process.cjs');
 
 // A project window is its own process. NOTEMIND_ORIGIN keeps the environment the first (main) process had,
 // so the process that closes the last window can start the main NoteMind again with that environment.
@@ -28,7 +29,7 @@ function startWelcome({app, env = process.env, execPath = process.execPath, spaw
   for (const key of ['NOTEMIND_WORKSPACE_STARTED', 'NOTEMIND_NO_WELCOME_HANDOFF', 'NOTEMIND_ORIGIN', ...Object.values(ORIGIN_KEYS)]) delete next[key];
   const origin = readOrigin(env) || {};
   for (const [name, key] of Object.entries(ORIGIN_KEYS)) if (typeof origin[name] === 'string') next[key] = origin[name];
-  const child = spawnProcess(execPath, [...launchArgs(app, env), '--welcome'], {detached: true, stdio: 'ignore', windowsHide: true, env: next});
+  const child = spawnProcess(execPath, [...launchArgs(app, env), '--welcome'], {detached: true, stdio: 'ignore', windowsHide: windowProcessHidden(env), env: next}); // windows-hide: not needed (NoteMind's own GUI window process; a STARTUPINFO hide swallows its first show, tests hide it via NOTEMIND_TEST_HIDE_WINDOWS)
   child.on?.('error', () => console.error('Could not start the Welcome screen.'));
   child.unref?.();
   return child;

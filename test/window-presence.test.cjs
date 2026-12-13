@@ -38,6 +38,19 @@ test('the Welcome hand-off restores the first process environment and asks for W
   assert.equal(originFor({NOTEMIND_DATA: '/opt/p', NOTEMIND_ORIGIN: '{"data":"/opt/m"}'}), '{"data":"/opt/m"}');
 });
 
+// The Welcome window's show is the new process's first ShowWindow, which a STARTUPINFO hide (windowsHide) would swallow.
+test('the Welcome hand-off starts a visible process unless a test asked for hidden windows', () => {
+  const calls = [];
+  const spawnProcess = (...args) => { calls.push(args); return {}; };
+  startWelcome({app: {isPackaged: true}, env: {NOTEMIND_WORKSPACE_STARTED: '1'}, execPath: '/opt/NoteMind', spawnProcess});
+  startWelcome({app: {isPackaged: true}, env: {NOTEMIND_WORKSPACE_STARTED: '1', NOTEMIND_TEST_HIDE_WINDOWS: '1'}, execPath: '/opt/NoteMind', spawnProcess});
+  assert.equal(calls[0][2].windowsHide, false, 'the real Welcome window is not started hidden');
+  assert.equal(calls[0][2].detached, true);
+  assert.equal(calls[0][2].stdio, 'ignore');
+  assert.equal(calls[1][2].windowsHide, true, 'a test Welcome window stays off screen');
+  assert.equal(calls[1][2].env.NOTEMIND_TEST_HIDE_WINDOWS, '1', 'and passes the flag on to its own window processes');
+});
+
 test('a test run never starts a Welcome process', () => {
   let called = false;
   assert.equal(startWelcome({app: {isPackaged: true}, env: {NOTEMIND_NO_WELCOME_HANDOFF: '1'}, spawnProcess: () => { called = true; return {}; }}), null);

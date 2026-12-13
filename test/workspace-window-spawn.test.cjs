@@ -2,18 +2,18 @@ const{test}=require('node:test'),assert=require('node:assert/strict'),fs=require
 async function fixture(t){
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-workspace-spawn-')));
  t.after(()=>fs.rm(root,{recursive:true,force:true}));
- const handlers=new Map(),child=Object.assign(new EventEmitter(),{pid:12345,unrefs:0,unref(){this.unrefs++}});
+ const handlers=new Map(),calls=[],child=Object.assign(new EventEmitter(),{pid:12345,unrefs:0,unref(){this.unrefs++}});
  let entered,profile=root;
  const spawned=new Promise(resolve=>entered=resolve),app={isPackaged:true,on(){},whenReady:()=>new Promise(()=>{}),getPath:()=>profile};
  const loaded={exports:{}},base=path.dirname(require.resolve('../src/main/features.cjs'));
  vm.runInNewContext(raw.readFileSync(path.join(base,'features.cjs'),'utf8'),{module:loaded,exports:loaded.exports,require:id=>
   id==='electron'?{app,ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on(){}}}:
-  id==='node:child_process'?{spawn:()=>{entered();return child}}:
+  id==='node:child_process'?{spawn:(...args)=>{calls.push(args);entered();return child}}:
   id==='../ink/drawing-save-transport.cjs'?{installDrawingSaveTransport:()=>({dispose(){}})}:
   require(require.resolve(id,{paths:[base]})),process,Buffer,setTimeout,clearTimeout,console});
  const service=require('../src/main/projects.cjs')(root,path.join(root,'Workspaces'));
  loaded.exports(()=>null,service);
- return {root,child,spawned,service,open:(workspace={id:'default',name:'Workspace',folders:[]})=>handlers.get('workspace-window')({},workspace),
+ return {root,child,calls,spawned,service,open:(workspace={id:'default',name:'Workspace',folders:[]})=>handlers.get('workspace-window')({},workspace),
   loadSeed:next=>{profile=next;return handlers.get('workspace-seed')({});}};
 }
 test('workspace child spawn failure rejects its request without an uncaught Main error',async t=>{const h=await fixture(t),opening=h.open(),rejected=assert.rejects(opening,/workspace spawn failed/);await h.spawned;assert.doesNotThrow(()=>h.child.emit('error',Object.assign(Error('workspace spawn failed'),{code:'EAGAIN'})));await rejected;assert.equal(h.child.unrefs,0);});
@@ -40,4 +40,19 @@ test('opening a stale project window and reading its seed only load the latest s
  await fs.writeFile(file,later);
  assert.deepEqual((await h.loadSeed(profile)).folders,[path.join(h.root,'Later')]);
  assert.equal(await fs.readFile(file,'utf8'),later,'the next window opens the current disk file without rewriting it');
+});
+
+// Windows applies a STARTUPINFO hide (windowsHide) to a process's first ShowWindow, so a hidden start kept every project window
+// invisible until the project was opened a second time. Only the test flag, inherited by the window process, starts it hidden.
+for(const flag of[undefined,'1'])test('a project window process starts '+(flag?'hidden under the test flag':'visible'),async t=>{
+ const saved=process.env.NOTEMIND_TEST_HIDE_WINDOWS;
+ if(flag)process.env.NOTEMIND_TEST_HIDE_WINDOWS=flag;else delete process.env.NOTEMIND_TEST_HIDE_WINDOWS;
+ t.after(()=>{if(saved===undefined)delete process.env.NOTEMIND_TEST_HIDE_WINDOWS;else process.env.NOTEMIND_TEST_HIDE_WINDOWS=saved;});
+ const h=await fixture(t),opening=h.open();await h.spawned;h.child.emit('spawn');await opening;
+ assert.equal(h.calls.length,1);
+ const[cmd,args,opts]=h.calls[0];
+ assert.equal(cmd,process.execPath);assert.deepEqual([...args],[]);
+ assert.equal(opts.windowsHide,!!flag,flag?'test windows stay off screen':'the window process is not started hidden');
+ assert.equal(opts.detached,true);assert.equal(opts.stdio,'ignore');
+ assert.equal(opts.env.NOTEMIND_TEST_HIDE_WINDOWS,flag,'the flag reaches the window process only when a test set it');
 });

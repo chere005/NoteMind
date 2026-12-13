@@ -3,6 +3,7 @@ require('./disable-native-pen.cjs');
 const electron=require('electron'),Module=require('node:module'),fs=require('node:fs'),path=require('node:path');
 if(process.platform==='darwin')electron.app.dock.hide();
 process.on('SIGTERM',()=>electron.app.exit(0));
+process.env.NOTEMIND_TEST_HIDE_WINDOWS='1';// window processes this app starts inherit it and start hidden
 const original=Module._load;
 Module._load=function(request,parent,isMain){const loaded=original.call(this,request,parent,isMain);if(request!=='electron')return loaded;return {...loaded,BrowserWindow:class extends loaded.BrowserWindow{constructor(options){super({...options,show:false,focusable:false});this.show=()=>{};this.focus=()=>{};}}};};
 electron.app.disableHardwareAcceleration();
