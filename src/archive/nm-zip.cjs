@@ -10,6 +10,7 @@ const INK_ID=/^[A-Za-z0-9_-]{1,64}$/,UUID_V4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]
 const NOTE_PREFIX=/^notes\/([^/]+)\/(.+)$/,FILE_ENTRY=/^files\/([^/]+)\/([^/]+)$/;
 class NmZipError extends Error{constructor(message,code='ARCHIVE_INVALID'){super(message);this.name='NmZipError';this.code=code;}}
 const bad=(message,code)=>new NmZipError(message,code);
+const TAIL_BYTES=128*1024;
 // ---------- names ----------
 const segmentOk=segment=>/^[\w. -]+$/.test(segment)&&segment!=='.'&&segment!=='..';
 function folderName(name){
@@ -39,15 +40,18 @@ class FileSource{
  static async open(file){const handle=await fsp.open(file,'r'),{size}=await handle.stat();return new FileSource(handle,size);}
  async read(start,length){
   if(start<0||length<0||start+length>this.size)throw bad('The archive range is outside the file.');
+  const tail=this.tail;if(tail&&start>=this.size-tail.length)return Buffer.from(tail.subarray(start-(this.size-tail.length),start-(this.size-tail.length)+length));
   const buffer=Buffer.allocUnsafe(length);let at=0;
   while(at<length){const part=await this.handle.read(buffer,at,length-at,start+at);if(!part.bytesRead)throw bad('The archive is shorter than it says.');at+=part.bytesRead;}
   return buffer;
  }
- close(){return this.handle.close();}
+ // The last `length` bytes in one read (the end record and, for a note, its whole central directory), kept for the reads that follow.
+ async readTail(length=TAIL_BYTES){const size=Math.min(length,this.size);this.tail=null;this.tail=await this.read(this.size-size,size);return this.tail;}
+ close(){this.tail=null;return this.handle.close();}
 }
 class BufferSource{constructor(buffer){this.buffer=buffer;this.size=buffer.length;}async read(start,length){if(start<0||length<0||start+length>this.size)throw bad('The archive range is outside the file.');return this.buffer.subarray(start,start+length);}close(){}}
 // Parse the central directory that an EOCD at `position` describes; null when anything about the candidate is invalid (section 2.7).
-async function candidate(source,position,{legacy=true,profile='auto'}={}){
+async function candidate(source,position,{legacy=true,profile='auto',lazyLocal=false}={}){
   if(position<0||position+22>source.size)return null;
   const eocd=await source.read(position,22);
   if(eocd.readUInt32LE(0)!==SIG_EOCD||eocd.readUInt16LE(4)!==0||eocd.readUInt16LE(6)!==0||eocd.readUInt16LE(20)!==0)return null;
@@ -73,7 +77,14 @@ async function candidate(source,position,{legacy=true,profile='auto'}={}){
    names.add(entry.name);lower.add(entry.name.toLowerCase());entries.push(entry);
   }
   if(!names.has(project?'project.json':'document.md'))return null;
-  // Local headers: signature and name agree, the entry lies wholly before the directory, and no two overlap.
+  // Local headers: signature and name agree, the entry lies wholly before the directory, and no two overlap. With `lazyLocal`
+  // each entry is checked the same way when it is first read (locate), against the next entry's start: a note on a slow drive is
+  // then listed from its directory alone, without one read per entry spread over the whole file.
+  if(lazyLocal){
+   const sorted=[...entries].sort((a,b)=>a.offset-b.offset);
+   for(let i=0;i<sorted.length;i++){const entry=sorted[i];if(entry.offset+30>offset||i&&entry.offset===sorted[i-1].offset)return null;entry.nextOffset=sorted[i+1]?.offset??offset;entry.lazyLocal=true;}
+   return {entries,profile:kind,validEnd:position+22,cdOffset:offset,cdSize:size,cdHash:createHash('sha256').update(directory).digest('hex'),eocd:position};
+  }
   const ranges=[];
   for(const entry of entries){
    if(entry.offset+30>offset)return null;
@@ -120,21 +131,24 @@ function enforceLimits(entries,profile='nm'){
 }
 // Open an archive source (file path or Buffer): its authoritative directory, with limits enforced. `profile` is 'nm', 'project'
 // or 'auto' (a project when the directory lists project.json).
-async function openArchive(input,{legacy=true,profile='auto'}={}){
+async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tail=null}={}){
  const source=Buffer.isBuffer(input)?new BufferSource(input):await FileSource.open(input);
  try{
   if(source.size<22||source.size>PROJECT_LIMITS.file)throw bad('The file is not a readable NoteMind archive.');
-  const directory=await locateDirectory(source,{legacy,profile});
+  if(lazyLocal&&source.readTail){if(tail&&tail.length===Math.min(TAIL_BYTES,source.size))source.tail=tail;else await source.readTail();}
+  const directory=await locateDirectory(source,{legacy,profile,lazyLocal});
+  if(source.tail){directory.tail=source.tail;source.tail=null;}
   if(source.size>(directory.profile==='project'?PROJECT_LIMITS.file:LIMITS.file))throw bad('The file is not a readable NoteMind archive.');
   enforceLimits(directory.entries,directory.profile);
   return {source,...directory,byName:new Map(directory.entries.map(entry=>[entry.name,entry])),close:()=>source.close()};
  }catch(error){await source.close();throw error;}
 }
-// openArchive for a file read again and again (a note's pictures, one at a time, as they come into view): the parsed directory
-// is kept, keyed by the file's identity (device, inode, size, modification and change times, to the nanosecond), so each read
+// openArchive for a file read again and again (a note's pictures, one at a time, as they come into view), listed from its
+// central directory alone (one read at the end of the file; each entry's local header is checked when the entry is first read,
+// see locate). The parsed directory is kept, keyed by the file's identity (device, inode, size, modification and change times, to the nanosecond), so each read
 // is one open and one stat instead of a fresh walk of every local header (8-12 ms for a note of 220 pictures). Any change to
 // the file changes its identity and the directory is read again. Only the last few files are kept.
-const DIRECTORY_CACHE=8,directories=new Map();
+const DIRECTORY_CACHE=8,directories=new Map(),tails=new Map();
 const identityOf=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
 async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
  if(typeof file!=='string')return openArchive(file,{legacy,profile});
@@ -148,14 +162,15 @@ async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
   }
  }catch(error){await handle.close();throw error;}
  await handle.close();
- const archive=await openArchive(file,{legacy,profile});
+ // The end of the file, read for another reading of it (other options), is used again: it is read once.
+ const known=tails.get(file),archive=await openArchive(file,{legacy,profile,lazyLocal:true,tail:known?.identity===identity?known.tail:null});
  try{
   // Kept only if the file is still what it was before its directory was read: a save that appended in between must not leave
   // the old directory cached under the new identity.
   const stat=await archive.source.handle.stat({bigint:true});
-  const {source,byName,close,...directory}=archive;
+  const {source,byName,close,tail,...directory}=archive;delete archive.tail;
   if(identityOf(stat)!==identity)directories.delete(key);
-  else{directories.delete(key);directories.set(key,{identity,directory,byName});}
+  else{directories.delete(key);directories.set(key,{identity,directory,byName});if(tail){tails.delete(file);tails.set(file,{identity,tail});while(tails.size>DIRECTORY_CACHE)tails.delete(tails.keys().next().value);}}
   while(directories.size>DIRECTORY_CACHE)directories.delete(directories.keys().next().value);
  }catch{}
  return archive;
@@ -163,15 +178,33 @@ async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
 // The entries of one note of a project archive as if they were a .nm: names without `notes/<id>/`, the same offsets. readEntry,
 // streamEntry and readEntrySync work on its entries. Closing it closes the project archive when `close` is set.
 function prefixView(archive,prefix,{close=false}={}){
- const entries=archive.entries.filter(entry=>entry.name.startsWith(prefix)).map(entry=>({...entry,name:entry.name.slice(prefix.length)}));
+ const entries=archive.entries.filter(entry=>entry.name.startsWith(prefix)).map(entry=>({...entry,localName:entry.localName??entry.name,name:entry.name.slice(prefix.length)}));
  return {source:archive.source,entries,byName:new Map(entries.map(entry=>[entry.name,entry])),scanned:archive.scanned,validEnd:archive.validEnd,cdHash:archive.cdHash,profile:'nm',close:()=>close?archive.close():undefined};
 }
 const crc32=(bytes,seed=0)=>zlib.crc32(bytes,seed)>>>0;
 // One entry's bytes, size and CRC-32 verified; never more than the entry's limit is expanded.
+// An entry listed without its local header (lazyLocal): its local header is read and checked as openArchive checks every one
+// (signature, the same name, its data wholly before the next entry), together with the first `prefetch` bytes of its data in the
+// same read. Returns {head} (those bytes, possibly fewer); the entry keeps its dataStart for later reads.
+const LOCAL_SLACK=256;
+async function locate(archive,entry,{prefetch=0}={}){
+ if(!entry.lazyLocal||entry.dataStart!==undefined){if(!prefetch||entry.dataStart===undefined)return {head:Buffer.alloc(0)};return {head:await archive.source.read(entry.dataStart,Math.min(prefetch,entry.csize))};}
+ const fullName=entry.localName??entry.name,nameBytes=Buffer.byteLength(fullName),want=Math.min(entry.nextOffset-entry.offset,30+nameBytes+LOCAL_SLACK+Math.min(prefetch,entry.csize));
+ if(want<30+nameBytes)throw bad('The archive entry '+entry.name+' is damaged.');
+ const bytes=await archive.source.read(entry.offset,want);
+ if(bytes.readUInt32LE(0)!==SIG_LOCAL)throw bad('The archive entry '+entry.name+' is damaged.');
+ const nl=bytes.readUInt16LE(26),el=bytes.readUInt16LE(28);
+ if(nl!==nameBytes||bytes.toString('utf8',30,30+nl)!==fullName)throw bad('The archive entry '+entry.name+' is damaged.');
+ const dataStart=entry.offset+30+nl+el,end=dataStart+entry.csize;
+ if(end>entry.nextOffset)throw bad('The archive entry '+entry.name+' is damaged.');
+ entry.localFlags=bytes.readUInt16LE(6);entry.end=end;entry.dataStart=dataStart;
+ const from=30+nl+el;return {head:from<bytes.length?bytes.subarray(from,Math.min(bytes.length,from+Math.min(prefetch,entry.csize))):Buffer.alloc(0)};
+}
+const SMALL_ENTRY=256*1024;
 async function readEntry(archive,entry){
- const header=await archive.source.read(entry.offset,30);
- if(header.readUInt32LE(0)!==SIG_LOCAL)throw bad('The archive entry '+entry.name+' is damaged.');
- const limit=limitFor(entry.name),raw=await archive.source.read(entry.dataStart,entry.csize);
+ let raw;const limit=limitFor(entry.name);
+ if(entry.lazyLocal){const {head}=await locate(archive,entry,{prefetch:entry.csize<=SMALL_ENTRY?entry.csize:0});raw=head.length===entry.csize?head:await archive.source.read(entry.dataStart,entry.csize);}
+ else{const header=await archive.source.read(entry.offset,30);if(header.readUInt32LE(0)!==SIG_LOCAL)throw bad('The archive entry '+entry.name+' is damaged.');raw=await archive.source.read(entry.dataStart,entry.csize);}
  let data;
  if(entry.method===0){if(entry.csize!==entry.size)throw bad('The archive entry '+entry.name+' is damaged.');data=raw;}
  else{try{data=zlib.inflateRawSync(raw,{maxOutputLength:Math.min(limit,entry.size)+1});}catch{throw bad('The archive entry '+entry.name+' is damaged.');}}
@@ -184,6 +217,7 @@ function readEntrySync(file,entry){
  try{
   const fill=(length,position)=>{const buffer=Buffer.allocUnsafe(length);let at=0;while(at<length){const n=fs.readSync(fd,buffer,at,length-at,position+at);if(!n)throw bad('The archive is shorter than it says.');at+=n;}return buffer;};
   const header=fill(30,entry.offset);if(header.readUInt32LE(0)!==SIG_LOCAL)throw bad('The archive entry '+entry.name+' is damaged.');
+  if(entry.lazyLocal&&entry.dataStart===undefined){const nl=header.readUInt16LE(26),el=header.readUInt16LE(28),dataStart=entry.offset+30+nl+el;if(nl!==Buffer.byteLength(entry.localName??entry.name)||fill(nl,entry.offset+30).toString('utf8')!==(entry.localName??entry.name)||dataStart+entry.csize>entry.nextOffset)throw bad('The archive entry '+entry.name+' is damaged.');entry.localFlags=header.readUInt16LE(6);entry.end=dataStart+entry.csize;entry.dataStart=dataStart;}
   const limit=limitFor(entry.name),raw=fill(entry.csize,entry.dataStart);let data;
   if(entry.method===0){if(entry.csize!==entry.size)throw bad('The archive entry '+entry.name+' is damaged.');data=raw;}
   else{try{data=zlib.inflateRawSync(raw,{maxOutputLength:Math.min(limit,entry.size)+1});}catch{throw bad('The archive entry '+entry.name+' is damaged.');}}
@@ -194,19 +228,22 @@ function readEntrySync(file,entry){
 // A byte range of an entry, in order and in bounded pieces: a stored entry is read by offset, a deflated one is inflated as a
 // stream. Size and CRC-32 are verified when the last piece has been produced; nothing larger than `chunk` is held at a time.
 async function* streamEntry(archive,entry,{chunk=256*1024}={}){
- const header=await archive.source.read(entry.offset,30);
- if(header.readUInt32LE(0)!==SIG_LOCAL)throw bad('The archive entry '+entry.name+' is damaged.');
- let total=0,crc=0;const limit=limitFor(entry.name);
+ // A lazily listed entry: its local header is checked with the first piece of data in one read.
+ let first=null;
+ if(entry.lazyLocal)first=(await locate(archive,entry,{prefetch:Math.min(chunk,entry.csize)})).head;
+ else{const header=await archive.source.read(entry.offset,30);if(header.readUInt32LE(0)!==SIG_LOCAL)throw bad('The archive entry '+entry.name+' is damaged.');}
+ let total=0,crc=0;const limit=limitFor(entry.name);const start=first?.length||0;
  const emit=piece=>{total+=piece.length;if(total>limit||total>entry.size)throw bad('The archive entry '+entry.name+' is damaged.');crc=zlib.crc32(piece,crc)>>>0;return piece;};
  if(entry.method===0){
-  for(let at=0;at<entry.csize;at+=chunk)yield emit(await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at)));
+  if(start)yield emit(first);
+  for(let at=start;at<entry.csize;at+=chunk)yield emit(await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at)));
  }else{
   const inflate=zlib.createInflateRaw({chunkSize:chunk}),pending=[];let failure=null,ended=false,wake=null,stopped=false;
   const notify=()=>{if(wake){const w=wake;wake=null;w();}};
   inflate.on('data',piece=>{pending.push(piece);notify();});inflate.on('end',()=>{ended=true;notify();});inflate.on('error',error=>{failure=error;notify();});
   // A reader that stops early (a picture's header, an abandoned read) stops the feed too: nothing more is read or inflated.
   const drained=()=>new Promise(resolve=>{const done=()=>{inflate.off('drain',done);inflate.off('close',done);resolve();};inflate.once('drain',done);inflate.once('close',done);});
-  const feed=(async()=>{try{for(let at=0;at<entry.csize&&!stopped;at+=chunk){const piece=await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at));if(stopped)return;if(!inflate.write(piece))await drained();}if(!stopped)inflate.end();}catch(error){if(!stopped){failure=error;inflate.destroy();notify();}}})();
+  const feed=(async()=>{try{if(start&&!stopped&&!inflate.write(first))await drained();for(let at=start;at<entry.csize&&!stopped;at+=chunk){const piece=await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at));if(stopped)return;if(!inflate.write(piece))await drained();}if(!stopped)inflate.end();}catch(error){if(!stopped){failure=error;inflate.destroy();notify();}}})();
   try{
    while(true){
     while(pending.length)yield emit(pending.shift());
@@ -269,5 +306,5 @@ function encodeRawEntry(name,source,raw){
  // `raw` null: the length is known from the source, the data is added with withRaw() when the entry is written.
  return {name,method:source.method,crc:source.crc,csize:source.csize,size:source.size,parts:raw?[header,nameBytes,raw]:[header,nameBytes],length:30+nameBytes.length+source.csize,headerLength:30+nameBytes.length};
 }
-const readRaw=(archive,entry)=>archive.source.read(entry.dataStart,entry.csize);
-module.exports={encodeRawEntry,readRaw,prefixView,innerName,noteOf,UUID_V4,PROJECT_LIMITS,candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,openArchiveCached,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};
+const readRaw=async(archive,entry)=>{await locate(archive,entry);return archive.source.read(entry.dataStart,entry.csize);};
+module.exports={locate,encodeRawEntry,readRaw,prefixView,innerName,noteOf,UUID_V4,PROJECT_LIMITS,candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,openArchiveCached,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};
