@@ -22,3 +22,13 @@ test('the Quick Reference says how a project file takes notes in', () => {
   assert.match(text, /Default Workspace shows every Notepad and folder in Documents\/NoteMind on its own/);
   assert.match(text, /Remove from Project hides an item \(Hidden Items brings it back\)/);
 });
+
+test('the Quick Reference covers the New Notepad rows, search Enter, typing Undo, Tab and drawing tabs', () => {
+  const text = read('src/main/quick-reference.cjs');
+  assert.match(text, /The Notepads list, each open folder and the top level of a project file \(unless it is read only\) end with a New Notepad row/);
+  assert.match(text, /Enter in Search Notepads opens the chosen result, or the first one/);
+  assert.match(text, /Undo takes typing back a word at a time/);
+  assert.match(text, /Shift\+Tab lifts it/);
+  assert.match(text, /Middle-click closes a drawing tab; closing the only sheet leaves a new blank one/);
+  assert.match(text, /reopens maximized when it was closed maximized/);
+});
