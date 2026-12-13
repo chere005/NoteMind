@@ -6,6 +6,9 @@
 // and how long the main process's event loop was blocked. Then it switches between two big notes and back. The source folder is
 // only read. NOTEMIND_BENCH_NOTES picks notes by file name (comma separated); run it twice with the same NOTEMIND_BENCH_DATA
 // for a cold and a warm (picture cache filled) measurement. Writes test-results/real-note-open-bench.json.
+// Every read of the copied notes is counted (test/helpers/read-meter.cjs): the bytes, reads and opens from the click to the text
+// and to the first screen of pictures. NOTEMIND_SLOW_FS="40,15" (MB per second, ms per open or seek) makes those reads as slow
+// as a cloud drive's (Google Drive for desktop); the app's own data (its picture cache) stays local, as it is on that machine.
 const {app,dialog}=require('electron'),fs=require('node:fs'),path=require('node:path'),{monitorEventLoopDelay,performance:nodePerf}=require('node:perf_hooks');
 const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'..','src');
 const source=process.env.NOTEMIND_BENCH_PROJECT;
@@ -23,6 +26,8 @@ dialog.showMessageBox=async(owner,options)=>({response:(options||owner).cancelId
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const report={source:path.basename(source),notes:{},switch:null};
 fs.rmSync(copy,{recursive:true,force:true});fs.cpSync(source,copy,{recursive:true,preserveTimestamps:true});
+const readLog=path.resolve('test-results','real-note-open-reads.log');fs.mkdirSync(path.dirname(readLog),{recursive:true});fs.rmSync(readLog,{force:true});process.env.NOTEMIND_READ_ROOT=copy;process.env.NOTEMIND_READ_LOG=readLog;
+const meter=require('./helpers/read-meter.cjs');
 const projectFile=fs.readdirSync(copy).map(name=>path.join(copy,name)).find(file=>/\.(nmpr|wmpr)$/i.test(file));
 // Main-process blocking: the longest gap between 5 ms timer ticks, and the event-loop delay histogram, between two marks.
 const loop={histogram:monitorEventLoopDelay({resolution:5}),longest:0,last:0,timer:null,
@@ -55,7 +60,7 @@ const loop={histogram:monitorEventLoopDelay({resolution:5}),longest:0,last:0,tim
      const shown=img=>img.complete&&img.naturalWidth>0&&!img.src.startsWith('data:');
      window.__measure=async(file,phrase,{scroll=true}={})=>{
       const row=[...document.querySelectorAll('#sidebarTree .tree-row')].find(r=>r.dataset.path===file);if(!row)throw Error('no row for '+file);
-      window.__long.length=0;const t0=performance.now(),out={};
+      window.__long.length=0;const t0=performance.now(),out={},epoch=ms=>Math.round(performance.timeOrigin+t0+ms);
       const selected=()=>{const now=[...document.querySelectorAll('#sidebarTree .tree-row')].find(r=>r.dataset.path===file);return !!now&&(now.classList.contains('open')||now.classList.contains('active')||now.classList.contains('selected')||now.getAttribute('aria-current')==='true'||now.classList.contains('opening'));};
       const texted=()=>rich.isConnected&&rich.textContent.includes(phrase);
       row.click();
@@ -67,39 +72,43 @@ const loop={histogram:monitorEventLoopDelay({resolution:5}),longest:0,last:0,tim
        if(out.feedbackMs!==undefined&&out.firstScreenMs!==undefined)break;
        if(performance.now()-t0>180000)throw Error('timed out: '+JSON.stringify(out));
       }
+      out.clickAt=epoch(0);out.textAt=epoch(out.textMs);out.firstScreenAt=epoch(out.firstScreenMs);
       out.pictures=rich.querySelectorAll('img[data-asset]').length;
       if(scroll){
        // Jumps (a scrollbar drag) to 12 fixed places in the note before anything else is loaded: how long the pictures there stay
        // blank. This is what a slow picture costs most.
-       {const wrap=rich.parentElement,jumps=[];let seed=11;for(let i=0;i<12;i++){seed=(seed*1103515245+12345)%2147483648;wrap.scrollTop=Math.floor(seed/2147483648*(wrap.scrollHeight-wrap.clientHeight));const s=performance.now();for(;;){await new Promise(r=>requestAnimationFrame(r));const view=inView();if(view.every(shown))break;if(performance.now()-s>30000)throw Error('pictures never loaded after a jump');}jumps.push(performance.now()-s);}jumps.sort((a,b)=>a-b);out.jumpP50Ms=jumps[6];out.jumpMaxMs=jumps[11];out.jumpTotalMs=jumps.reduce((a,b)=>a+b,0);wrap.scrollTop=0;await new Promise(r=>setTimeout(r,50));}
+       {const wrap=rich.parentElement,jumps=[];let seed=11;for(let i=0;i<12;i++){seed=(seed*1103515245+12345)%2147483648;wrap.scrollTop=Math.floor(seed/2147483648*(wrap.scrollHeight-wrap.clientHeight));const s=performance.now();for(;;){await new Promise(r=>requestAnimationFrame(r));const view=inView();if(view.every(shown))break;if(performance.now()-s>30000){out.stalls=(out.stalls||0)+1;break;}}jumps.push(performance.now()-s);}jumps.sort((a,b)=>a-b);out.jumpP50Ms=jumps[6];out.jumpMaxMs=jumps[11];out.jumpTotalMs=jumps.reduce((a,b)=>a+b,0);wrap.scrollTop=0;await new Promise(r=>setTimeout(r,50));}
        // Scroll page by page to the bottom, waiting at each stop for the pictures in view: total time to every picture seen.
        const wrap=rich.parentElement;const t1=performance.now();let stops=0,worst=0;
-       for(let top=0;;top+=wrap.clientHeight){wrap.scrollTop=top;const s=performance.now();for(;;){const view=inView();if(view.every(shown))break;if(performance.now()-s>30000)throw Error('pictures never loaded at '+top);await next();}worst=Math.max(worst,performance.now()-s);stops++;if(top+wrap.clientHeight>=wrap.scrollHeight)break;}
+       for(let top=0;;top+=wrap.clientHeight){wrap.scrollTop=top;const s=performance.now();for(;;){const view=inView();if(view.every(shown))break;if(performance.now()-s>30000){out.stalls=(out.stalls||0)+1;break;}await next();}worst=Math.max(worst,performance.now()-s);stops++;if(top+wrap.clientHeight>=wrap.scrollHeight)break;}
        out.allPicturesMs=performance.now()-t0;out.scrollThroughMs=performance.now()-t1;out.scrollStops=stops;out.worstStopMs=worst;wrap.scrollTop=0;
       }
       const longs=window.__long.slice().sort((a,b)=>b.ms-a.ms);out.longTasks=longs.length;out.longestTaskMs=longs[0]?.ms||0;out.longTasksTop=longs.slice(0,5).map(l=>Math.round(l.ms)+'@'+Math.round(l.start-t0));
       out.longTaskTotalMs=longs.reduce((s,l)=>s+l.ms,0);
       try{const d=NoteMindImagePreviews.stats().display;if(d)out.display={copies:d.copies,made:d.made,cacheHits:d.cacheHits,cacheMisses:d.cacheMisses};}catch{}
-      for(const key of Object.keys(out))if(typeof out[key]==='number')out[key]=Math.round(out[key]);
+      for(const key of Object.keys(out))if(typeof out[key]==='number'&&!key.endsWith('At'))out[key]=Math.round(out[key]);
       return out;
      };
     });
     // Let the first-launch folder indexing finish (it reads every note once, then only changed ones), so a click is measured on
     // its own: wait until the archive worker has been idle for two seconds.
     {const codec=require(path.join(sourceRoot,'archive','archive-codec.cjs'));let idleSince=Date.now();const end=Date.now()+120000;while(Date.now()<end){if(codec.active||codec.queue?.length)idleSince=Date.now();if(Date.now()-idleSince>2000)break;await pause(50);}}
+    // A note left open by an earlier run (its tab restored at launch) is closed, so every note is measured opening from its file.
+    await js(async()=>{for(const tab of [...tabs])if(tab.doc?.path)await closeTab(tab,{confirmed:true});});await pause(500);
+    report.slowFs=process.env.NOTEMIND_SLOW_FS||null;
     const notes=report.rows.filter(r=>r.path&&/\.nm$/i.test(r.path)).map(r=>r.path);
     const wanted=(process.env.NOTEMIND_BENCH_NOTES||'fall-2025-photo-plants,spring-2026-photos,harvest').split(',').map(s=>s.trim()).filter(Boolean);
     const pick=name=>notes.find(file=>path.basename(file,'.nm')===name);
     const phraseOf=async file=>{const text=require('node:child_process').execFileSync('C:\\Windows\\System32\\tar.exe',['-xOf',file,'document.md'],{maxBuffer:64<<20}).toString('utf8');const line=text.split(/\r?\n/).map(l=>l.replace(/[#*_`>\[\]!()-]/g,'').trim()).filter(l=>l.length>20&&!/assets\//.test(l))[3]||'';return line.slice(0,24);};
     const dbg=win.webContents.debugger;if(process.env.NOTEMIND_BENCH_PROFILE){dbg.attach('1.3');await dbg.sendCommand('Profiler.enable');await dbg.sendCommand('Profiler.setSamplingInterval',{interval:500});}
-    const once=async(file,label)=>{const phrase=await phraseOf(file);if(process.env.NOTEMIND_BENCH_PROFILE)await dbg.sendCommand('Profiler.start');loop.start();const result=await js((file,phrase,scroll)=>window.__measure(file,phrase,{scroll}),file,phrase,!process.env.NOTEMIND_BENCH_PROFILE);result.main=loop.stop();result.phrase=phrase;if(process.env.NOTEMIND_BENCH_PROFILE){const {profile}=await dbg.sendCommand('Profiler.stop');const out=path.resolve('test-results','real-bench-'+path.basename(file,'.nm')+'.cpuprofile');fs.writeFileSync(out,JSON.stringify(profile));result.profile=out;}return result;};
+    const once=async(file,label)=>{const phrase=await phraseOf(file);if(process.env.NOTEMIND_BENCH_PROFILE)await dbg.sendCommand('Profiler.start');loop.start();const result=await js((file,phrase,scroll)=>window.__measure(file,phrase,{scroll}),file,phrase,!process.env.NOTEMIND_BENCH_PROFILE);result.main=loop.stop();result.phrase=phrase;result.read=meter.totals(readLog,result.clickAt,{text:result.textAt,firstScreen:result.firstScreenAt,end:Date.now()});if(process.env.NOTEMIND_BENCH_PROFILE){const {profile}=await dbg.sendCommand('Profiler.stop');const out=path.resolve('test-results','real-bench-'+path.basename(file,'.nm')+'.cpuprofile');fs.writeFileSync(out,JSON.stringify(profile));result.profile=out;}return result;};
     for(const name of wanted){const file=pick(name);if(!file){report.notes[name]={missing:true};continue;}
      report.notes[name]={sizeMB:+(fs.statSync(file).size/1048576).toFixed(1),cold:await once(file)};
      console.log(name,JSON.stringify(report.notes[name]));await pause(1000);
     }
     // Switch: two big notes, A -> B -> A -> B, text and first screen each time (tabs may be reused or cached).
     const a=pick(wanted[0]),b=pick(wanted[1]);
-    if(a&&b){report.switch=[];for(const file of [b,a,b,a]){const phrase=await phraseOf(file);loop.start();const r=await js((file,phrase)=>window.__measure(file,phrase,{scroll:false}),file,phrase);r.main=loop.stop();report.switch.push({note:path.basename(file),...r});await pause(500);}}
+    if(a&&b){report.switch=[];for(const file of [b,a,b,a]){const phrase=await phraseOf(file);loop.start();const r=await js((file,phrase)=>window.__measure(file,phrase,{scroll:false}),file,phrase);r.main=loop.stop();r.read=meter.totals(readLog,r.clickAt,{text:r.textAt,firstScreen:r.firstScreenAt});report.switch.push({note:path.basename(file),...r});await pause(500);}}
     report.ok=true;
    }catch(error){report.ok=false;report.error=error.stack;}
    fs.writeFileSync(path.resolve('test-results','real-note-open-bench.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({...report,rows:report.rows?.length},null,2));
