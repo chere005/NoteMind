@@ -130,6 +130,33 @@ async function openArchive(input,{legacy=true,profile='auto'}={}){
   return {source,...directory,byName:new Map(directory.entries.map(entry=>[entry.name,entry])),close:()=>source.close()};
  }catch(error){await source.close();throw error;}
 }
+// openArchive for a file read again and again (a note's pictures, one at a time, as they come into view): the parsed directory
+// is kept, keyed by the file's identity (device, inode, size, modification and change times, to the nanosecond), so each read
+// is one open and one stat instead of a fresh walk of every local header (8-12 ms for a note of 220 pictures). Any change to
+// the file changes its identity and the directory is read again. Only the last few files are kept.
+const DIRECTORY_CACHE=8,directories=new Map();
+const identityOf=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
+async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
+ if(typeof file!=='string')return openArchive(file,{legacy,profile});
+ const key=file+'\0'+legacy+'\0'+profile,handle=await fsp.open(file,'r');
+ try{
+  const stat=await handle.stat({bigint:true}),identity=identityOf(stat),known=directories.get(key);
+  if(known&&known.identity===identity){
+   directories.delete(key);directories.set(key,known);
+   const source=new FileSource(handle,Number(stat.size));
+   return {...known.directory,source,byName:known.byName,close:()=>source.close()};
+  }
+ }catch(error){await handle.close();throw error;}
+ await handle.close();
+ const archive=await openArchive(file,{legacy,profile});
+ try{
+  const stat=await archive.source.handle.stat({bigint:true});
+  const {source,byName,close,...directory}=archive;
+  directories.delete(key);directories.set(key,{identity:identityOf(stat),directory,byName});
+  while(directories.size>DIRECTORY_CACHE)directories.delete(directories.keys().next().value);
+ }catch{}
+ return archive;
+}
 // The entries of one note of a project archive as if they were a .nm: names without `notes/<id>/`, the same offsets. readEntry,
 // streamEntry and readEntrySync work on its entries. Closing it closes the project archive when `close` is set.
 function prefixView(archive,prefix,{close=false}={}){
@@ -236,4 +263,4 @@ function encodeRawEntry(name,source,raw){
  return {name,method:source.method,crc:source.crc,csize:source.csize,size:source.size,parts:raw?[header,nameBytes,raw]:[header,nameBytes],length:30+nameBytes.length+source.csize,headerLength:30+nameBytes.length};
 }
 const readRaw=(archive,entry)=>archive.source.read(entry.dataStart,entry.csize);
-module.exports={encodeRawEntry,readRaw,prefixView,innerName,noteOf,UUID_V4,PROJECT_LIMITS,candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};
+module.exports={encodeRawEntry,readRaw,prefixView,innerName,noteOf,UUID_V4,PROJECT_LIMITS,candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,openArchiveCached,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};

@@ -535,6 +535,18 @@ async function openPath(file, recover = true) {
   }
   if(['.nm','.wm'].includes(ext)){
     const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file);
+    // A plain version 1 notepad opens like a version 2 one: text now, pictures listed and read from the file when shown.
+    if(require('../archive/archive-codec.cjs').hasRawAssetScope?.()){
+      const lazy=await require('../archive/nm-v1-lazy.cjs').openLazy(file);
+      if(lazy){
+        const after=await stamps.readFileStamp(file);if(!stamps.sameFileStamp(before,after))throw Error('The file changed while it was being opened. Open it again to load the newer version.');
+        const parsed=lazy.doc,opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,title:parsed.title,meta:parsed.meta,created:parsed.created,revision:lazy.revision});
+        require('./file-revision-cache.cjs').shared.remember(file,lazy.revision,after);
+        opened.externalRevisionChecked=lazy.revision;
+        if(recoveryToReload){const clean=await notesStore.draft({...opened,dirty:false,visual:recoveryToReload.visual});opened.recoveryId=clean.recoveryId;opened.visual=recoveryToReload.visual;opened.externalRevisionReloaded=true;}
+        return opened;
+      }
+    }
     const codec=require('../archive/archive-codec.cjs'),inspected=await codec.inspectFile(file,{files:false}),parsed=inspected.doc,issued=new Set(inspected.issuedRawTokens||[]),release=async()=>{if(codec.hasRawAssetScope?.()){const descriptors=[...new Map(Object.values(parsed.assets).filter(value=>issued.has(value?.rawAssetToken)).map(value=>[value.rawAssetToken,value])).values()];if(descriptors.length)await codec.releaseScopedRawAssets(descriptors);}};
     try{
       if(inspected.hasWorkspace){await release();return{workspace:await projectService.open(file)}}
