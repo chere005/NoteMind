@@ -255,13 +255,17 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => callback(webContents === win?.webContents && permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'video')));
 
-  let bounds={width:1440,height:920}; try {const kept=JSON.parse(require('node:fs').readFileSync(path.join(app.getPath('userData'),'window.json'),'utf8')); const displays=screen.getAllDisplays(); if(displays.some(d=>kept.x<d.workArea.x+d.workArea.width && kept.x+kept.width>d.workArea.x && kept.y<d.workArea.y+d.workArea.height && kept.y+kept.height>d.workArea.y))bounds=kept;}catch{}
+  // window.json: the normal (restored) bounds plus `maximized`; both are ignored when that screen is no longer attached.
+  let bounds={width:1440,height:920},startMaximized=false; try {const {maximized,...kept}=JSON.parse(require('node:fs').readFileSync(path.join(app.getPath('userData'),'window.json'),'utf8')); const displays=screen.getAllDisplays(); if(displays.some(d=>kept.x<d.workArea.x+d.workArea.width && kept.x+kept.width>d.workArea.x && kept.y<d.workArea.y+d.workArea.height && kept.y+kept.height>d.workArea.y)){bounds=kept;startMaximized=maximized===true;}}catch{}
 
   let padEnabled=process.env.NOTEMIND_TEST_NO_PAD!=='1';if(padEnabled)try{padEnabled=JSON.parse(require('node:fs').readFileSync(path.join(projectHome,'pad.json'),'utf8')).enabled!==false;}catch{}
   if(padEnabled&&require('../pad/pad-display.cjs').findPenDisplay(screen.getAllDisplays(),screen.getPrimaryDisplay().id))showWelcomeAtStart=welcomeRequested;
 
   win = new BrowserWindow({ ...bounds, show:!showWelcomeAtStart, minWidth: 800, minHeight: 550, autoHideMenuBar: false, title: 'NoteMind', icon:path.join(__dirname,'..','assets','icon.png'), backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e20' : '#f4f3ef', webPreferences: { preload: path.join(__dirname, '..', 'preload', 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   hiddenWorkspaceIsDurable=showWelcomeAtStart;
+  // maximize() also shows the window: a window kept hidden (behind Welcome) takes its saved state at its first show. A window
+  // process started hidden for a test never maximizes (the hidden test runners count maximize() instead of calling it).
+  if(startMaximized&&!require('./window-process.cjs').windowProcessHidden()){if(win.isVisible())win.maximize();else win.once('show',()=>{if(!win.isDestroyed())win.maximize();});}
   win.on('show',()=>{hiddenWorkspaceIsDurable=false;});
 
   win.setAutoHideMenuBar(false);
@@ -412,7 +416,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   win.on('close', event => {
 
-    if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify(win.getNormalBounds()));}catch{}stopPython();
+    if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify({...win.getNormalBounds(),maximized:win.isMaximized()}));}catch{}stopPython();
       // Closing the last window goes back to the Welcome screen (to switch project); only Quit ends NoteMind.
       // Only the last window anywhere returns to Welcome. A project window (its own process, NOTEMIND_WORKSPACE_STARTED) or a main
       // window with other NoteMind windows still open simply closes; its process ends and endWindowProcess() hands Welcome on if needed.
