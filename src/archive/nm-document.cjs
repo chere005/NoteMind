@@ -91,6 +91,15 @@ async function readAsset(file,entryName,{archive:given,prefix=''}={}){
  const archive=given||await zip.openArchive(file,{legacy:false});
  try{const entry=archive.byName.get(prefix+entryName);return entry?await zip.readEntry(archive,entry):null;}finally{if(!given)await archive.close();}
 }
+// The text of a .nm or .wm (version 1 or 2) for folder search: only document.md is read, through the authoritative directory
+// (section 2.7), so pictures, attachments and stroke databases are neither read nor inflated. An archive the version 2 reader
+// rejects falls back to the version 1 codec's whole-archive read, so every file search found before is still found. null: no text.
+async function documentText(file){
+ let archive;
+ try{archive=await zip.openArchive(file,{legacy:true,profile:'nm'});}
+ catch{return require('./zip.cjs').unpack(await fsp.readFile(file))['document.md']?.toString('utf8')??null;}
+ try{const entry=archive.byName.get('document.md');return entry?(await zip.readEntry(archive,entry)).toString('utf8'):null;}finally{await archive.close();}
+}
 async function readAssetRange(file,entryName,offset,length,{prefix=''}={}){
  const archive=await zip.openArchive(file,{legacy:false});
  try{
@@ -193,4 +202,4 @@ function userDataFolder(name){
  return path.join(require('node:os').tmpdir(),'notemind-'+name);
 }
 const defaultWorkRoot=()=>userDataFolder('open'),defaultBackupRoot=()=>userDataFolder('originals');
-module.exports={duplicateBytes,kind,read,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultWorkRoot,defaultBackupRoot,backupOriginal,claimFolder,isRaw,valueBytes,streamRaw,readSidecars,defaultReadRaw};
+module.exports={duplicateBytes,kind,read,documentText,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultWorkRoot,defaultBackupRoot,backupOriginal,claimFolder,isRaw,valueBytes,streamRaw,readSidecars,defaultReadRaw};

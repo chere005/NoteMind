@@ -8,7 +8,6 @@ const {keyPath,physicalPath}=require('./path-key.cjs');
 
 const { runPython, stopPython } = require('./python.cjs');
 
-const { pack, unpack } = require('../archive/zip.cjs');
 
 if (process.env.NOTEMIND_DATA) app.setPath('userData', path.resolve(process.env.NOTEMIND_DATA));
 
@@ -628,7 +627,7 @@ ipcMain.handle('search-folder', async (_, folder, query, skip = []) => {
 
         const stat = await fs.stat(file); if (stat.size > 10 * 1024 * 1024) continue;
 
-        const bytes = await fs.readFile(file); const raw = /\.(nm|wm)$/i.test(file) ? unpack(bytes)['document.md']?.toString('utf8') : bytes.toString('utf8'); const text = raw != null && /\.(nm|wm)$/i.test(file) ? require('../archive/markdown-metadata.cjs').body(raw) : raw;
+        const raw = /\.(nm|wm)$/i.test(file) ? await require('../archive/nm-document.cjs').documentText(file) : (await fs.readFile(file)).toString('utf8'); const text = raw != null && /\.(nm|wm)$/i.test(file) ? require('../archive/markdown-metadata.cjs').body(raw) : raw;
 
         if (text == null) continue;
 
