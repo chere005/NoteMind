@@ -138,9 +138,9 @@ const DIRECTORY_CACHE=8,directories=new Map();
 const identityOf=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
 async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
  if(typeof file!=='string')return openArchive(file,{legacy,profile});
- const key=file+'\0'+legacy+'\0'+profile,handle=await fsp.open(file,'r');
+ const key=file+'\0'+legacy+'\0'+profile,handle=await fsp.open(file,'r');let identity;
  try{
-  const stat=await handle.stat({bigint:true}),identity=identityOf(stat),known=directories.get(key);
+  const stat=await handle.stat({bigint:true}),known=directories.get(key);identity=identityOf(stat);
   if(known&&known.identity===identity){
    directories.delete(key);directories.set(key,known);
    const source=new FileSource(handle,Number(stat.size));
@@ -150,9 +150,12 @@ async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
  await handle.close();
  const archive=await openArchive(file,{legacy,profile});
  try{
+  // Kept only if the file is still what it was before its directory was read: a save that appended in between must not leave
+  // the old directory cached under the new identity.
   const stat=await archive.source.handle.stat({bigint:true});
   const {source,byName,close,...directory}=archive;
-  directories.delete(key);directories.set(key,{identity:identityOf(stat),directory,byName});
+  if(identityOf(stat)!==identity)directories.delete(key);
+  else{directories.delete(key);directories.set(key,{identity,directory,byName});}
   while(directories.size>DIRECTORY_CACHE)directories.delete(directories.keys().next().value);
  }catch{}
  return archive;
@@ -198,17 +201,21 @@ async function* streamEntry(archive,entry,{chunk=256*1024}={}){
  if(entry.method===0){
   for(let at=0;at<entry.csize;at+=chunk)yield emit(await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at)));
  }else{
-  const inflate=zlib.createInflateRaw({chunkSize:chunk}),pending=[];let failure=null,ended=false,wake=null;
+  const inflate=zlib.createInflateRaw({chunkSize:chunk}),pending=[];let failure=null,ended=false,wake=null,stopped=false;
   const notify=()=>{if(wake){const w=wake;wake=null;w();}};
   inflate.on('data',piece=>{pending.push(piece);notify();});inflate.on('end',()=>{ended=true;notify();});inflate.on('error',error=>{failure=error;notify();});
-  const feed=(async()=>{try{for(let at=0;at<entry.csize;at+=chunk){const piece=await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at));if(!inflate.write(piece))await new Promise(resolve=>inflate.once('drain',resolve));}inflate.end();}catch(error){failure=error;inflate.destroy();notify();}})();
-  while(true){
-   while(pending.length)yield emit(pending.shift());
-   if(failure)throw bad('The archive entry '+entry.name+' is damaged.');
-   if(ended)break;
-   await new Promise(resolve=>{wake=resolve;if(pending.length||ended||failure)notify();});
-  }
-  await feed;
+  // A reader that stops early (a picture's header, an abandoned read) stops the feed too: nothing more is read or inflated.
+  const drained=()=>new Promise(resolve=>{const done=()=>{inflate.off('drain',done);inflate.off('close',done);resolve();};inflate.once('drain',done);inflate.once('close',done);});
+  const feed=(async()=>{try{for(let at=0;at<entry.csize&&!stopped;at+=chunk){const piece=await archive.source.read(entry.dataStart+at,Math.min(chunk,entry.csize-at));if(stopped)return;if(!inflate.write(piece))await drained();}if(!stopped)inflate.end();}catch(error){if(!stopped){failure=error;inflate.destroy();notify();}}})();
+  try{
+   while(true){
+    while(pending.length)yield emit(pending.shift());
+    if(failure)throw bad('The archive entry '+entry.name+' is damaged.');
+    if(ended)break;
+    await new Promise(resolve=>{wake=resolve;if(pending.length||ended||failure)notify();});
+   }
+   await feed;
+  }finally{if(!ended||failure){stopped=true;inflate.destroy();pending.length=0;await feed.catch(()=>{});}}
  }
  if(total!==entry.size||crc!==entry.crc)throw bad('The archive entry '+entry.name+' is damaged.');
 }

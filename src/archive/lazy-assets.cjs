@@ -52,7 +52,7 @@ async function fromOriginal(asset){
  const path=require('node:path'),fsp=require('node:fs/promises'),copies=[...(originals.get(asset.file)||[])];
  try{const root=require('./nm-document.cjs').defaultBackupRoot(),stem=path.basename(asset.file).replace(/[^\w .()-]/g,'_').slice(0,120)+'.';
   for(const name of (await fsp.readdir(root)).filter(name=>name.startsWith(stem)&&name.endsWith('.original')).sort().reverse())if(!copies.includes(path.join(root,name)))copies.push(path.join(root,name));}catch{}
- for(const copy of copies){
+ for(const copy of copies.slice(0,4)){
   let archive;try{archive=await zip.openArchiveCached(copy,{legacy:false});}catch{continue;}
   const entry=archive.byName.get(asset.prefix+asset.entry);if(entry&&entry.crc===asset.crc&&entry.size===asset.bytes)return {archive,entry};
   await archive.close();
