@@ -119,7 +119,8 @@
   const {tab,img,name,sync,data}=picture;
   const maxPixels=16*1024*1024;
   const sizeError=()=>Error('This picture is too large to clean up safely.');
-  if(img.naturalWidth*img.naturalHeight>maxPixels)throw sizeError();
+  // The note may show a display-size copy of a large picture: its reserved width and height are the original's.
+  if(Math.max(img.naturalWidth,Number(img.getAttribute('width'))||0)*Math.max(img.naturalHeight,Number(img.getAttribute('height'))||0)>maxPixels)throw sizeError();
   let bitmap;
   try{
    if(sync?.withAssetBytes){

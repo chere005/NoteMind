@@ -6,7 +6,13 @@
   const urls = options.urls || URL, makeBlob = options.makeBlob || ((bytes, type) => new Blob([bytes], { type }));
   const decode = options.decode || (data => typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(data) : Uint8Array.from(atob(data), c => c.charCodeAt(0)));
   const urlOwners=options.urlOwners||(options.lazy&&typeof window!=='undefined'&&window.NoteMindPreviewURLs?window.NoteMindPreviewURLs.create():null);
-  let workerFallbacks=0;
+  // Display-size copies (image-display.js): a large raster picture is shown from a copy scaled to the width it is drawn at
+  // (rounded up to a step of DISPLAY_WIDTHS, times the device pixel ratio). Its original stays the full picture: pin, ensure,
+  // withImage, lease and leaseAsync, and so the picture editor, copy, print and export, always use the original bytes.
+  const display=options.display!==undefined?options.display:(options.lazy&&typeof window!=='undefined'&&window.NoteMindPictureDisplay&&typeof OffscreenCanvas==='function'?(()=>{try{return window.NoteMindPictureDisplay.create();}catch{return null;}})():null);
+  const DISPLAY_TYPES=new Set(['image/jpeg','image/png','image/webp','image/bmp']),DISPLAY_WIDTHS=[480,640,960,1280,1600,1920,2560],minDisplayBytes=options.minDisplayBytes??256*1024,maxCopyBytes=options.maxCopyBytes??64*1024*1024;
+  const shown=new Map();
+  let workerFallbacks=0,copyBytes=0;
   const discard = bytes => { if (ArrayBuffer.isView(bytes) && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && typeof bytes.buffer.transfer === 'function') try { bytes.buffer.transfer(0); } catch {} };
   function measure(data) { const bytes = decode(data); try { return dimensions(bytes); } finally { if (!options.decode) discard(bytes); } }
   function blob(entry) {
@@ -24,7 +30,8 @@
   const entries = () => Array.from(cache.values()).flatMap(types => Array.from(types.values()));
   function cancelLoading(entry){const loading=entry.loading;if(loading){entry.loading=null;loading.controller.abort();}}
   function revoke(entry) { cancelLoading(entry);if(!entry.url)return;const owner=entry.urlOwner;entry.urlOwner=null;if(owner)void owner.release().catch(()=>{});else urls.revokeObjectURL(entry.url);blobBytes-=entry.bytes;decodedBytes-=entry.decodedBytes;entry.url=null; }
-  function forget(entry) {entry.retired=true;cancelLoading(entry);if(!entry.active)revoke(entry);placeholders.delete(entry.placeholder);const types=cache.get(entry.key);types?.delete(entry.type);if(!types?.size)cache.delete(entry.key);}
+  function dropCopy(entry){if(entry.copy){copyBytes-=entry.copy.byteLength;entry.copy=null;}}
+  function forget(entry) {entry.retired=true;cancelLoading(entry);if(!entry.active)revoke(entry);dropCopy(entry);if(!entry.parent)placeholders.delete(entry.placeholder);const types=cache.get(entry.key);types?.delete(entry.slot||entry.type);if(!types?.size)cache.delete(entry.key);}
   const historicalBytes=()=>urlOwners?.stats().historicalBytes||0;
   function exceeds(extraBytes=0,extraDecoded=0){return blobBytes+extraBytes>maxBytes||decodedBytes+extraDecoded>maxDecodedBytes||historicalBytes()+extraBytes>maxBytes;}
   function beforeMaterialize(entry){for(const prior of entries().filter(value=>value!==entry&&value.url&&!value.active).sort((a,b)=>a.used-b.used)){if(!exceeds(entry.bytes,entry.decodedBytes))break;revoke(prior);}if(historicalBytes()+entry.bytes>maxBytes)urlOwners?.trim();}
@@ -37,6 +44,8 @@
     if(historicalBytes()>maxBytes)urlOwners?.trim();
     let count = values.length;
     for (const entry of values) if (count > maxEntries && !entry.active && !attached.has(entry)) { forget(entry); count--; }
+    // Display copies kept for pictures whose URL was given up: the least recently shown go first.
+    if(copyBytes>maxCopyBytes)for(const entry of entries().filter(value=>value.copy&&!value.url&&!value.loading).sort((a,b)=>a.used-b.used)){if(copyBytes<=maxCopyBytes)break;dropCopy(entry);}
   }
   function get(name, data, type) {
     const reference=!!options.isRef?.(data);if(!reference&&typeof data!=='string')throw Error('Invalid picture source.');
@@ -62,14 +71,19 @@
   function waitForSignal(promise,signal){if(!signal)return promise;if(signal.aborted)return Promise.reject(abortError());return new Promise((resolve,reject)=>{const abort=()=>{signal.removeEventListener('abort',abort);reject(abortError());};signal.addEventListener('abort',abort,{once:true});Promise.resolve(promise).then(value=>{signal.removeEventListener('abort',abort);resolve(value);},error=>{signal.removeEventListener('abort',abort);reject(error);});});}
   function canOwn(entry){return !!urlOwners&&(entry.reference||!options.decode&&!options.makeBlob)&&!entry.workerFallback;}
   function* privateChunks(entry){for(const part of entry.chunks||[entry.data])for(let at=0;at<part.length;at+=262144)yield decode(part.slice(at,at+262144));}
-  const sourceChunks=(entry,signal)=>entry.reference?options.readChunks(entry.sourceAssets,entry.name,{signal}):privateChunks(entry);
+  function* copyChunks(entry){const copy=entry.copy;for(let at=0;at<copy.byteLength;at+=196608)yield copy.slice(at,at+196608);}
+  const sourceChunks=(entry,signal)=>entry.parent?copyChunks(entry):entry.reference?options.readChunks(entry.sourceAssets,entry.name,{signal}):privateChunks(entry);
+  // The display copy of a large picture: its original is read once, scaled in the display worker, and kept (maxCopyBytes in all)
+  // so showing it again needs no read of the file and no decode of the original.
+  async function makeCopy(entry,signal){const made=await display.make(()=>referenceBlob(entry.parent,signal),{width:entry.display.width,height:entry.display.height,type:entry.type,output:entry.type==='image/jpeg'?'image/jpeg':'image/webp'},{signal,rank:()=>entry.distance??Infinity});if(signal.aborted||entry.retired)throw abortError();dropCopy(entry);entry.copy=made.bytes;entry.copyType=made.type;entry.bytes=made.bytes.byteLength;copyBytes+=entry.bytes;}
   async function referenceBlob(entry,signal){const parts=[];let count=0;for await(const bytes of sourceChunks(entry,signal)){try{if(signal.aborted)throw abortError();if(!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>196608||count+bytes.byteLength>entry.bytes)throw Error('Invalid picture source chunk.');count+=bytes.byteLength;parts.push(new Blob([bytes]));}finally{if(options.ownedSourceChunks)discard(bytes);}}if(count!==entry.bytes)throw Error('Incomplete picture source.');return new Blob(parts,{type:entry.type});}
   function materializeAsync(entry){
     if(entry.url&&(!entry.urlOwner||entry.urlOwner.alive)){entry.used=++clock;return Promise.resolve(entry.url);}
     if(entry.url)revoke(entry);if(!canOwn(entry)&&!entry.reference)return Promise.resolve(materialize(entry));if(entry.loading)return entry.loading.promise;
     beforeMaterialize(entry);const controller=new AbortController(),loading={controller,promise:null};entry.loading=loading;
     loading.promise=(async()=>{let owner;try{
-      let source;if(canOwn(entry))owner=await urlOwners.create(sourceChunks(entry,controller.signal),{bytes:entry.bytes,type:entry.type,signal:controller.signal,ownedChunks:!entry.reference||!!options.ownedSourceChunks,onLost:()=>{if(entry.urlOwner===owner){revoke(entry);schedule();}}});else source=await referenceBlob(entry,controller.signal);
+      if(entry.parent&&!entry.copy)await makeCopy(entry,controller.signal);
+      let source;if(canOwn(entry))owner=await urlOwners.create(sourceChunks(entry,controller.signal),{bytes:entry.bytes,type:entry.copyType||entry.type,signal:controller.signal,ownedChunks:!!entry.parent||!entry.reference||!!options.ownedSourceChunks,onLost:()=>{if(entry.urlOwner===owner){revoke(entry);schedule();}}});else source=await referenceBlob(entry,controller.signal);
       if(controller.signal.aborted||entry.retired||entry.loading!==loading){await owner?.release();throw Object.assign(Error('Picture source loading cancelled.'),{name:'AbortError'});}
       entry.urlOwner=owner||null;entry.url=owner?owner.url:urls.createObjectURL(source);blobBytes+=entry.bytes;decodedBytes+=entry.decodedBytes;entry.used=++clock;return entry.url;
     }finally{if(entry.loading===loading)entry.loading=null;}})();return loading.promise;
@@ -103,11 +117,26 @@
       void(async()=>{const controller=new AbortController();let text='';for await(const bytes of options.readChunks(entry.sourceAssets,entry.name,{signal:controller.signal})){text+=svgText(bytes);if(options.ownedSourceChunks)discard(bytes);if(text.length>=65536)break;}controller.abort();set(legacyVerdict(text)===true);})().catch(()=>{});
     }catch{}
   }
-  function sourceForVisible(img,entry){
+  // The display copy for a picture drawn rect.width CSS pixels wide, or null to show the original: no display worker, a pinned
+  // picture (its full pixels are being read), a drawing (the drawing pane reads its size), a vector, GIF or small picture, a copy
+  // that could not be made, or one no smaller.
+  function variantFor(img,entry,rect){
+    if(!display||pins.get(img)||img.closest?.('.graphics-pane')||entry.displayFailed||!entry.size||!DISPLAY_TYPES.has(entry.type)||entry.bytes<minDisplayBytes||!canOwn(entry))return null;
+    const ratio=Number(options.pixelRatio?options.pixelRatio():typeof devicePixelRatio==='number'?devicePixelRatio:1)||1,need=Math.ceil((rect?.width||0)*Math.max(1,ratio));
+    const width=need>0?DISPLAY_WIDTHS.find(value=>value>=need):undefined;if(!width||entry.size.width<width*1.25)return null;
+    const slot=entry.type+'@'+width,types=cache.get(entry.key);if(!types)return null;let variant=types.get(slot);
+    if(!variant){const height=Math.max(1,Math.round(entry.size.height*width/entry.size.width));variant={key:entry.key,slot,parent:entry,display:{width,height},data:entry.data,chunks:null,type:entry.type,size:entry.size,placeholder:entry.placeholder,reference:entry.reference,sourceAssets:entry.sourceAssets,name:entry.name,decodedBytes:width*height*4,bytes:Math.max(1,Math.round(width*height/5)),copy:null,copyType:null,url:null,active:0,used:++clock};types.set(slot,variant);}
+    variant.used=++clock;return variant;
+  }
+  function showVariant(img,variant){const old=shown.get(img);if(old===variant)return;if(old){old.active=Math.max(0,old.active-1);if(!old.active)cancelLoading(old);}if(variant){variant.active++;shown.set(img,variant);}else shown.delete(img);}
+  function sourceForVisible(img,entry,rect,distance=0){
     markLegacy(img,entry);
+    const variant=variantFor(img,entry,rect);showVariant(img,variant);if(variant)variant.distance=distance;
+    const current=()=>displayed(img)&&bound.get(img)===entry&&entry.visible?.has(img)&&(shown.get(img)||null)===variant&&host?.contains(img)&&assetsFor?.()?.[img.dataset.asset]===entry.data;
+    if(variant){void materializeAsync(variant).then(src=>{if(current()){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{if(error.name==='AbortError'||variant.retired)return;entry.displayFailed=true;if(shown.get(img)===variant)showVariant(img,null);schedule();});return;}
     if(!canOwn(entry)&&!entry.reference){const src=materialize(entry);img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;return;}
-    void materializeAsync(entry).then(src=>{if(displayed(img)&&bound.get(img)===entry&&entry.visible?.has(img)&&host?.contains(img)&&assetsFor?.()?.[img.dataset.asset]===entry.data){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{
-      if(error.name==='AbortError')return;if(entry.retired||!displayed(img)||bound.get(img)!==entry||!entry.visible?.has(img)||!host?.contains(img)||assetsFor?.()?.[img.dataset.asset]!==entry.data)return;if(!entry.workerFallback){entry.workerFallback=true;workerFallbacks++;}if(entry.reference){void materializeAsync(entry).then(src=>{if(displayed(img)&&bound.get(img)===entry&&entry.visible?.has(img)&&host?.contains(img)&&assetsFor?.()?.[img.dataset.asset]===entry.data){img.loading='eager';img.src=src;}}).catch(()=>{if(bound.get(img)===entry)img.title='The picture could not be loaded.'});}else{const src=materialize(entry);img.loading='eager';img.src=src;}
+    void materializeAsync(entry).then(src=>{if(current()){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{
+      if(error.name==='AbortError')return;if(entry.retired||!current())return;if(!entry.workerFallback){entry.workerFallback=true;workerFallbacks++;}if(entry.reference){void materializeAsync(entry).then(src=>{if(current()){img.loading='eager';img.src=src;}}).catch(()=>{if(bound.get(img)===entry)img.title='The picture could not be loaded.'});}else{const src=materialize(entry);img.loading='eager';img.src=src;}
     });
   }
   function url(name, data, type) { const entry = get(name, data, type); return options.lazy ? entry.placeholder : materialize(entry); }
@@ -122,7 +151,7 @@
     return entry?.data === data ? entry : null;
   }
   function releaseImage(img,entry){if(!pins.get(img)&&img.getAttribute('src')===entry.url){img.loading='eager';img.src=entry.placeholder;}}
-  function deactivate(img,entry){releaseImage(img,entry);entry.active=Math.max(0,entry.active-1);if(!entry.active)cancelLoading(entry);}
+  function deactivate(img,entry){const variant=shown.get(img);if(variant){if(!pins.get(img)&&img.getAttribute('src')===variant.url){img.loading='eager';img.src=entry.placeholder;}showVariant(img,null);}releaseImage(img,entry);entry.active=Math.max(0,entry.active-1);if(!entry.active)cancelLoading(entry);}
   function refresh() {
     scheduled = false; if (!host) return;
     const images = new Set(host.querySelectorAll('img[data-asset]'));
@@ -132,12 +161,16 @@
     const margin = options.margin ?? Math.min(1200, Math.max(200, viewport.bottom - viewport.top)); // about one screen above and below
     const wanted = [];
     for (const [img, entry] of bound) {
-      const rect = img.getBoundingClientRect(), visible = !!pins.get(img) || !host.hidden && rect.width > 0 && rect.bottom >= viewport.top - margin && rect.top <= viewport.bottom + margin;
+      // A picture already shown is kept until it is twice as far away as the distance that loads one, so scrolling back and
+      // forth near the edge does not drop and reload it.
       entry.visible ||= new Set();
-      if (visible) wanted.push([img, entry]);
+      const rect = img.getBoundingClientRect(), keep = entry.visible.has(img) ? 2 * margin : margin, visible = !!pins.get(img) || !host.hidden && rect.width > 0 && rect.bottom >= viewport.top - keep && rect.top <= viewport.bottom + keep;
+      if (visible) wanted.push([img, entry, rect]);
       else if (entry.visible.delete(img)) deactivate(img, entry);
     }
-    for(const[img,entry]of wanted){if(!entry.visible.has(img)){entry.visible.add(img);entry.active++;}sourceForVisible(img,entry);}
+    // Pictures in view first, then by their distance from it.
+    for(const item of wanted)item.push(item[2].bottom<viewport.top?viewport.top-item[2].bottom:item[2].top>viewport.bottom?item[2].top-viewport.bottom:0);wanted.sort((a,b)=>a[3]-b[3]);
+    for(const[img,entry,rect,distance]of wanted){if(!entry.visible.has(img)){entry.visible.add(img);entry.active++;}sourceForVisible(img,entry,rect,distance);}
     trim();
   }
   function schedule() { if (!host || scheduled) return; scheduled = true; (options.schedule || (fn => typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : queueMicrotask(fn)))(refresh); }
@@ -191,6 +224,6 @@
   }
   function retain(assets) { retainMany([assets]); }
   function clear() {unmount();for(const entry of entries())forget(entry);urlOwners?.trim();}
-  function stats() { return { entries: entries().length, blobBytes, estimatedDecodedBytes:decodedBytes, active: entries().filter(entry => entry.active).length,...(urlOwners?{urlOwners:urlOwners.stats(),workerFallbacks}: {}) }; }
+  function stats() { return { entries: entries().length, blobBytes, estimatedDecodedBytes:decodedBytes, active: entries().filter(entry => entry.active).length,...(urlOwners?{urlOwners:urlOwners.stats(),workerFallbacks}: {}),...(display?{display:{...display.stats(),shown:shown.size,copies:entries().filter(entry=>entry.copy).length,copyBytes}}:{}) }; }
   return { create: next=>createPreviews(dimensions,{...options,...next}),url, size, apply, retain, retainMany, clear, mount, refresh, pin, ensure, withImage, lease, leaseAsync, consumerPool, stats };
 });
