@@ -79,7 +79,8 @@ test('entries lists notes and folders, leaves out other projects, app state and 
 });
 
 test('list-folder and entries share one rule', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-project-folder-'));
+  // entries() lists the resolved folder (macOS's temp folder is behind the /var link), so compare from the resolved spelling.
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-project-folder-')));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   for (const name of ['z.nm', 'a.nm', 'a10.md', 'a2.md', '.x.nm', 'n.tmp', 'p.zip']) fs.writeFileSync(path.join(dir, name), 'x');
   fs.mkdirSync(path.join(dir, 'Dir'));
