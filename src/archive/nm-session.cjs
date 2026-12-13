@@ -342,7 +342,7 @@ class NmSessions{
   if(!exists&&!create)throw Object.assign(Error('The file does not exist.'),{code:'ENOENT'});
   let manifest={format:'notemind',version:2,id:randomUUID(),created:this.now().toISOString()};
   if(exists){
-   const archive=await zip.openArchive(file,{legacy:false});
+   const archive=await zip.openArchiveCached(file,{legacy:false});   // listed from its directory: no read per entry before the text shows
    try{const entry=archive.byName.get('manifest.json');if(!entry)throw Error('This is not a version 2 NoteMind file.');manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));if(manifest.version!==2)throw Error('This is not a version 2 NoteMind file.');}finally{await archive.close();}
   }
   // Section 2.3: a copy made outside NoteMind keeps its id; the copy known later gets a new one at its next pack.

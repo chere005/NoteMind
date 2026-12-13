@@ -5,7 +5,7 @@
 // viewport, an export, a save that must write them). Every reader checks the entry still has the CRC-32 and size it was listed with.
 const {imageSize}=require('image-size');
 const zip=require('./nm-zip.cjs'),zlib=require('node:zlib');
-const HEAD_BYTES=256*1024,FIRST_HEAD_BYTES=4*1024,CHUNK=196608,WHOLE_READ=8*1024*1024;
+const HEAD_BYTES=256*1024,FIRST_HEAD_BYTES=4*1024,CHUNK=196608,WHOLE_READ=2*1024*1024;   // a few round trips for a large photo, and a read left behind by scrolling holds a pool thread only briefly
 const MIME={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',avif:'image/avif',svg:'image/svg+xml'};
 const RASTER=/\.(jpe?g|png|webp|gif|bmp|avif)$/i;
 // How a note opened from a file lists its pictures (nm-v1-lazy.cjs, nm-session.cjs): the sizes of the first SIZED_FIRST pictures
@@ -90,7 +90,7 @@ async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
   if(!entry){const original=await fromOriginal(asset);if(!original)throw changed();await archive.close();({archive,entry}=original);}
   const end=offset+length;let at=0;
   // A whole stored entry is checked against its CRC-32 before its last piece is given out (a deflated one is checked by inflating).
-  // The bytes are read in as few reads as possible (one for a picture up to WHOLE_READ; the local header comes with the first) and
+  // The bytes are read in as few reads as possible (reads of up to WHOLE_READ; the local header comes with the first) and
   // given out in pieces of CHUNK: on a network drive each read costs a round trip.
   if(entry.method===0){const whole=offset===0&&end===entry.size&&typeof zlib.crc32==='function';let crc=0;const first=offset===0?(await zip.locate(archive,entry,{prefetch:Math.min(WHOLE_READ,end)})).head:(await zip.locate(archive,entry),null);let block=first,blockAt=0;for(let position=offset;position<end;){signal?.throwIfAborted();if(!block||position>=blockAt+block.length){block=await archive.source.read(entry.dataStart+position,Math.min(WHOLE_READ,end-position));blockAt=position;}const piece=block.subarray(position-blockAt,Math.min(block.length,position-blockAt+CHUNK,end-blockAt));if(!piece.length)throw changed();position+=piece.length;if(whole){crc=zlib.crc32(piece,crc);if(position>=end&&(crc>>>0)!==entry.crc)throw changed();}yield new Uint8Array(piece.buffer.slice(piece.byteOffset,piece.byteOffset+piece.length));}return;}
   for await(const piece of zip.streamEntry(archive,entry,{chunk:CHUNK})){

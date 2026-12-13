@@ -27,7 +27,7 @@ const EAGER=['manifest.json','document.md'],PROJECT_EAGER=['project.json'];
 const profileOf=(state,archive)=>state?.profile==='project'||archive?.profile==='project'?'project':'nm';
 const eagerOf=profile=>profile==='project'?PROJECT_EAGER:EAGER;
 async function unpack(target,folder,{names=EAGER}={}){
- const archive=await zip.openArchive(target,{legacy:false});
+ const archive=await zip.openArchiveCached(target,{legacy:false});   // only the eager entries are read; each is checked as it is read
  try{
   const known={};
   for(const entry of archive.entries){
@@ -116,6 +116,9 @@ async function pack(options){
   // has already refused a tail that ends in a directory of its own (a later writer's generation): that is an external change.
   if(exists&&state.packing&&!overwrite&&Number.isSafeInteger(state.packing.from)&&fileLength>state.packing.from){await truncateTo(target,state.packing.from);fileLength=state.packing.from;}
   if(exists){try{archive=await zip.openArchive(target);}catch{archive=null;}}
+  // The directory this pack builds on must be the generation the working copy was stamped with: a reader that lists from the
+  // directory alone and the full reader here could otherwise settle on different generations of a damaged file (section 2.7).
+  if(archive&&!overwrite&&state.source?.directory&&archive.cdHash!==state.source.directory)throw new PackConflict('The file was changed by something else.',{reason:'changed'});
   if(archive&&archive.profile==='project')profile='project';
   const manifest=archive?await manifestOf(archive):null,isV2=!!archive&&archive.profile===profile&&currentOf(profile,manifest);
   if(profile==='project'&&manifest&&manifest.version>3&&archive.profile==='project')throw Object.assign(Error('This project was written by a newer NoteMind and is read only.'),{code:'PROJECT_READ_ONLY'});
