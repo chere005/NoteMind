@@ -537,7 +537,7 @@ async function openPath(file, recover = true) {
     const stamps=require('./file-stamp.cjs'),before=await stamps.readFileStamp(file);
     // A plain version 1 notepad opens like a version 2 one: text now, pictures listed and read from the file when shown.
     if(require('../archive/archive-codec.cjs').hasRawAssetScope?.()){
-      const lazy=await require('../archive/nm-v1-lazy.cjs').openLazy(file);
+      const lazy=await require('../archive/nm-v1-lazy.cjs').openLazy(file,{sizes:require('./picture-sizes.cjs').shared()});
       if(lazy){
         const after=await stamps.readFileStamp(file);if(!stamps.sameFileStamp(before,after))throw Error('The file changed while it was being opened. Open it again to load the newer version.');
         const parsed=lazy.doc,opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,title:parsed.title,meta:parsed.meta,created:parsed.created,revision:lazy.revision});
@@ -551,8 +551,10 @@ async function openPath(file, recover = true) {
     try{
       if(inspected.hasWorkspace){await release();return{workspace:await projectService.open(file)}}
       const after=await stamps.readFileStamp(file);if(!stamps.sameFileStamp(before,after))throw Error('The file changed while it was being opened. Open it again to load the newer version.');
+      // A version 1 notepad's revision is its stamp (nm-revision.cjs), whichever reader opened it.
+      const stamped=await require('../archive/nm-revision.cjs').nmRevision(file).catch(()=>null);if(stamped?.version===1)inspected.revision=stamped.sha256;
       const opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,title:parsed.title,meta:parsed.meta,created:parsed.created,revision:inspected.revision});
-      require('./file-revision-cache.cjs').shared.remember(file,inspected.revision?.sha256,after);
+      require('./file-revision-cache.cjs').shared.remember(file,inspected.revision?.sha256??inspected.revision,after);
       opened.externalRevisionChecked=inspected.revision;
       if(recoveryToReload){
         const clean=await notesStore.draft({...opened,dirty:false,visual:recoveryToReload.visual});
@@ -895,9 +897,12 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(archive){held=saveAs?null:require('../archive/nm-open-files.cjs').sessions().get(file);expected=await require('../archive/nm-revision.cjs').fileRevision(file);if(held&&expected&&!expected.nm)held=null;}
   else{try{previous=await fs.readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}expected=previous?{sha256:digest(previous),bytes:previous.length}:null;
    if(previous&&(!saveAs||previousPath&&keyPath(previousPath)===key)&&!require('./read-limited.cjs').decodeUtf8(previous).exact)throw Error(require('./read-limited.cjs').notUtf8Message(file));}
-  if(!saveAs&&!held&&doc.revision&&(!expected||expected.sha256!==doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
+  // A version 1 note is judged by its stamp too (nm-revision.cjs); a revision kept from before (the digest of every byte, in a
+  // recovered draft) is compared with that digest. The before-save copy of a version 1 file is checked against that digest.
+  let full=null;const wholeFile=async()=>full||(full=await require('../archive/nm-revision.cjs').fullRevision(file));
+  if(!saveAs&&!held&&doc.revision&&(!expected||expected.sha256!==doc.revision)&&!(expected?.version===1&&(await wholeFile())?.sha256===doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
   const originalId=doc.id;doc=await notesStore.register({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(originalId&&doc.id!==originalId){delete doc.recoveryId;doc=require('../pdf/pdf-reference-reconcile.cjs').remapOwner(doc,originalId);}
-  if(expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
+  if(expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected.version===1?await wholeFile():expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(isMd){if(wasNote)doc={...doc,text:require('../archive/markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};doc=await require('../archive/markdown-files.cjs').prepareMode(doc,file);}
   if(['.nm','.wm'].includes(ext))doc=await require('../archive/markdown-files.cjs').canonicalAsync(doc);
   let bytes,revision,prepared,committed=false,failure;const saveWarnings=[];try{

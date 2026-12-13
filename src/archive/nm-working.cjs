@@ -29,7 +29,7 @@ const zip=require('./nm-zip.cjs');
 // entries it must carry over and whether a changed file still holds them unchanged (nm-pack keepKnownEntries).
 const catalogOf=entries=>Object.fromEntries(entries.map(entry=>[entry.name,[entry.crc,entry.size]]));
 async function takeStamp(file){
- const stat=await fsp.stat(file),archive=await zip.openArchive(file);
+ const stat=await fsp.stat(file),archive=await zip.openArchiveCached(file);
  try{return {path:file,size:stat.size,mtimeMs:Math.floor(stat.mtimeMs),directory:archive.cdHash,entries:catalogOf(archive.entries)};}finally{await archive.close();}
 }
 // Whether bytes after `from` end in a complete central directory of their own: then a writer appended a whole generation after an
@@ -56,7 +56,7 @@ async function matchesStamp(file,stamp,{packing=null}={}){
  }
  if(stat.size!==stamp.size)return false;
  if(Math.floor(stat.mtimeMs)===stamp.mtimeMs&&path.resolve(file).toLowerCase()===path.resolve(stamp.path).toLowerCase())return true;
- try{const archive=await zip.openArchive(file);try{return archive.cdHash===stamp.directory;}finally{await archive.close();}}catch{return false;}
+ try{const archive=await zip.openArchiveCached(file);try{return archive.cdHash===stamp.directory;}finally{await archive.close();}}catch{return false;}
 }
 // ---------- lock file ----------
 const processAlive=pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code==='EPERM';}};

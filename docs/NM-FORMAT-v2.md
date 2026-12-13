@@ -422,6 +422,8 @@ A reader MUST read a `.nm` with manifest `version: 1`, a `.wm`, and an archive w
 
 A version 1 Markdown document (`.md` with a `<name>.assets/` companion) is not converted in place (§8.1 rules 5–6).
 
+A version 1 notepad that is only being shown is not converted: like a version 2 file (§7.1 item 2) it is read through its CD, its `manifest.json` and `document.md`, and the first bytes of each picture for its size; nothing else is read until a picture is shown. A change to the file is detected by the same stamp as for version 2 (§7.2: length, `mtimeMs`, hash of the authoritative CD, which lists every entry's CRC-32, size and offset), never by hashing the whole file, which on a network drive costs a read of every byte. An entry's local header MAY be checked when the entry is first read rather than when the CD is read: its signature and name MUST agree with the CD and its data MUST end at or before the next entry's local header (or the CD).
+
 ## 7. Working copy
 
 Normative for editors of `.nm` files and projects. Standalone Markdown files have no working copy (§8.1).

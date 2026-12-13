@@ -7,7 +7,7 @@ const folder=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-v1-lazy-'));
 // A JPEG-shaped picture: SOI, a JFIF APP0, a SOF0 saying width x height, then filler.
 function jpeg(width,height,bytes,seed){const head=Buffer.from([0xff,0xd8,0xff,0xe0,0,16,0x4a,0x46,0x49,0x46,0,1,1,0,0,1,0,1,0,0,0xff,0xc0,0,17,8,height>>8,height&255,width>>8,width&255,3,1,0x22,0,2,0x11,1,3,0x11,1]);const body=Buffer.alloc(bytes-head.length-2);for(let i=0;i<body.length;i++)body[i]=(i*31+seed)&0x7f;return Buffer.concat([head,body,Buffer.from([0xff,0xd9])]);}
 
-test('a version 1 note opens with its text, its pictures listed in place and its whole-file revision',async()=>{
+test('a version 1 note opens with its text, its pictures listed in place and its stamp revision, reading no picture whole',async()=>{
  const dir=folder(),file=path.join(dir,'Log.nm');
  try{
   const pictures={'assets/word-image-1.jpg':jpeg(1050,1400,300000,1),'assets/word-image-2.jpg':jpeg(1400,1050,500000,2),'assets/tiny.jpg':jpeg(10,10,2000,3)};
@@ -16,7 +16,11 @@ test('a version 1 note opens with its text, its pictures listed in place and its
   const opened=await openLazy(file);
   assert.ok(opened);
   assert.equal(opened.doc.text,text);assert.equal(opened.doc.id,'log-1');assert.equal(opened.doc.title,'Log');
-  assert.equal(opened.revision,createHash('sha256').update(bytes).digest('hex'),'the revision is the digest of the whole file, as for any version 1 file');
+  const stamped=await require('../src/archive/nm-revision.cjs').fileRevision(file);
+  assert.equal(opened.revision,stamped.sha256,'the revision is the file\'s stamp (size, time, central directory), the one a save checks');
+  assert.equal(stamped.version,1);assert.equal(stamped.nm,false,'still converted by a full rewrite when saved');
+  assert.notEqual(opened.revision,createHash('sha256').update(bytes).digest('hex'),'not the digest of every byte');
+  assert.equal((await require('../src/archive/nm-revision.cjs').fullRevision(file)).sha256,createHash('sha256').update(bytes).digest('hex'),'which is still there for a revision kept from before');
   const big=opened.doc.assets['assets/word-image-2.jpg'];
   assert.equal(lazyAssets.isLazy(big),true,'a photo is listed, not read');
   assert.deepEqual({width:big.width,height:big.height,bytes:big.bytes,mime:big.mime},{width:1400,height:1050,bytes:500000,mime:'image/jpeg'});
@@ -57,5 +61,61 @@ test('a picture read again reuses the parsed directory until the file changes, a
   fs.writeFileSync(file,writeVersion1('![P](assets/p.jpg)\n',{'assets/p.jpg':jpeg(1050,1400,300001,7)}));
   const third=await zip.openArchiveCached(file,{legacy:false});assert.notEqual(third.byName,first.byName);assert.equal(third.byName.get('assets/p.jpg').size,300001);await third.close();
   await assert.rejects(lazyAssets.readAll(p),{code:'LAZY_ASSET_CHANGED'});
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('opening reads the end of the file, the text and the first bytes of the first pictures; opened again with kept sizes, no picture',async()=>{
+ const dir=folder(),file=path.join(dir,'Big.nm'),log=path.join(dir,'reads.log');
+ process.env.NOTEMIND_READ_ROOT=dir;process.env.NOTEMIND_READ_LOG=log;
+ delete require.cache[require.resolve('./helpers/read-meter.cjs')];const meter=require('./helpers/read-meter.cjs');
+ try{
+  const pictures={};let text='# Big\n';for(let n=0;n<30;n++){pictures['assets/p'+n+'.jpg']=jpeg(1050,1400,300000,n);text+='\n![P](assets/p'+n+'.jpg)\n';}
+  fs.writeFileSync(file,writeVersion1(text,pictures));
+  const {createPictureSizes}=require('../src/main/picture-sizes.cjs'),sizes=createPictureSizes(path.join(dir,'sizes.json'));
+  const read=()=>meter.totals(log,0,{all:Date.now()+1000}).all;
+  const first=await openLazy(file,{sizes});const once=read();
+  assert.equal(Object.keys(first.doc.assets).length,30);
+  assert.equal(first.doc.assets['assets/p0.jpg'].width,1050,'the first pictures of the text have their size');
+  assert.equal(first.doc.assets['assets/p29.jpg'].width,undefined,'one far down is laid out when it loads');assert.equal(first.doc.assets['assets/p29.jpg'].mime,'image/jpeg');
+  assert.ok(once.bytes<400*1024,'a 9 MB note opens reading '+once.bytes+' bytes');
+  fs.rmSync(log,{force:true});
+  const again=await openLazy(file,{sizes});const twice=read();
+  assert.deepEqual(again.doc.assets['assets/p7.jpg'].width,1050);
+  assert.ok(twice.bytes<200*1024&&twice.reads<=4,'opened again it reads '+twice.reads+' times, '+twice.bytes+' bytes');
+ }finally{delete process.env.NOTEMIND_READ_ROOT;delete process.env.NOTEMIND_READ_LOG;fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('picture sizes are kept by CRC-32, size and type, and read back by a later session',()=>{
+ const dir=folder(),file=path.join(dir,'sizes.json');
+ try{
+  const {createPictureSizes}=require('../src/main/picture-sizes.cjs'),first=createPictureSizes(file);
+  assert.equal(first.get(123,4567,'a.jpg'),null);
+  first.set(123,4567,'a.jpg',{mime:'image/jpeg',width:1050,height:1400,binaryGraphics:false});first.set(1,2,'b.png',{mime:'image/png'});first.flush();
+  const later=createPictureSizes(file);
+  assert.deepEqual(later.get(123,4567,'x/b.jpg'),{mime:'image/jpeg',binaryGraphics:false,width:1050,height:1400});
+  assert.equal(later.get(123,4567,'a.png'),null,'another type is another picture');assert.equal(later.get(1,2,'b.png'),null,'a picture without a size is not kept');
+  fs.writeFileSync(file,'not json');assert.equal(createPictureSizes(file).get(123,4567,'a.jpg'),null,'a damaged file is ignored');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a note listed from its directory alone checks each local header when the entry is first read',async()=>{
+ const dir=folder();
+ try{
+  const pictures={'assets/a.jpg':jpeg(800,600,50000,1),'assets/b.jpg':jpeg(800,600,50000,2)},bytes=writeVersion1('![A](assets/a.jpg) ![B](assets/b.jpg)\n',pictures);
+  const sound=path.join(dir,'sound.nm');fs.writeFileSync(sound,bytes);
+  let archive=await zip.openArchiveCached(sound,{legacy:false});
+  try{
+   const entry=archive.byName.get('assets/b.jpg');assert.equal(entry.dataStart,undefined,'listed without reading its local header');
+   assert.ok((await zip.readEntry(archive,entry)).equals(pictures['assets/b.jpg']));assert.ok(entry.dataStart>entry.offset);
+  }finally{await archive.close();}
+  // The same file with the second picture's local header renamed: the directory still lists it, its read is refused.
+  const damaged=Buffer.from(bytes),at=damaged.indexOf(Buffer.from('assets/b.jpg'));damaged.write('assets/x.jpg',at);
+  const file=path.join(dir,'damaged.nm');fs.writeFileSync(file,damaged);
+  archive=await zip.openArchiveCached(file,{legacy:false});
+  try{
+   assert.ok((await zip.readEntry(archive,archive.byName.get('assets/a.jpg'))).equals(pictures['assets/a.jpg']),'the other entries read as before');
+   await assert.rejects(zip.readEntry(archive,archive.byName.get('assets/b.jpg')),/damaged/);
+   await assert.rejects(async()=>{for await(const piece of zip.streamEntry(archive,archive.byName.get('assets/b.jpg')))void piece;},/damaged/);
+  }finally{await archive.close();}
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

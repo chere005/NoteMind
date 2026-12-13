@@ -6,7 +6,7 @@ const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=requi
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 // 'v2' | 'v1' | null (not an archive we can read)
 async function kind(file){
- let archive;try{archive=await zip.openArchive(file);}catch{return null;}
+ let archive;try{archive=await zip.openArchiveCached(file);}catch{return null;}
  if(archive.profile==='project'){await archive.close();return null;}
  try{const entry=archive.byName.get('manifest.json');if(!entry)return 'v1';const manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));return manifest.version===2?'v2':'v1';}catch{return 'v1';}finally{await archive.close();}
 }
@@ -102,11 +102,11 @@ async function documentText(file){
  try{const entry=archive.byName.get('document.md');return entry?(await zip.readEntry(archive,entry)).toString('utf8'):null;}finally{await archive.close();}
 }
 async function readAssetRange(file,entryName,offset,length,{prefix=''}={}){
- const archive=await zip.openArchive(file,{legacy:false});
+ const archive=await zip.openArchiveCached(file,{legacy:false});
  try{
   const entry=archive.byName.get(prefix+entryName);if(!entry||!(entry.name.slice(prefix.length).startsWith('img/')||entry.name.slice(prefix.length).startsWith('assets/')))return null;
   offset=Math.max(0,Math.min(offset,entry.size));length=Math.max(0,Math.min(length,entry.size-offset));
-  if(entry.method===0)return length?await archive.source.read(entry.dataStart+offset,length):Buffer.alloc(0);
+  if(entry.method===0){await zip.locate(archive,entry);return length?await archive.source.read(entry.dataStart+offset,length):Buffer.alloc(0);}
   const parts=[];let at=0;
   for await(const piece of zip.streamEntry(archive,entry)){const end=at+piece.length;if(end>offset&&at<offset+length)parts.push(piece.subarray(Math.max(0,offset-at),Math.min(piece.length,offset+length-at)));at=end;if(at>=offset+length)break;}
   return Buffer.concat(parts);

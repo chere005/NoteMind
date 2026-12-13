@@ -16,7 +16,10 @@
   // picture (from heavyMinCopyBytes, when wider than drawn at all, at heavyQuality): there it is reading and decoding hundreds of
   // originals that makes pictures late, and each copy is kept on disk (picture-cache.cjs), so a later visit reads only the copy.
   // A copy is never the picture itself: pin, ensure, withImage, lease and leaseAsync always give the original's bytes.
-  const PICTURE_POLICY=Object.freeze({minCopyBytes:options.minDisplayBytes??256*1024,minShrink:1.25,quality:0.9,heavyPictures:options.heavyPictures??40,heavyBytes:24*1024*1024,heavyMinCopyBytes:96*1024,heavyMinShrink:1.05,heavyQuality:0.82});
+  // With copies kept on disk, a picture of up to originalFirstMaxPixels whose copy is not kept yet shows its original at once (its
+  // copy is made after the pictures in view, for next time); a larger one (a 12-megapixel photo) still waits for its copy, as
+  // decoding the original would cost more than making the copy.
+  const PICTURE_POLICY=Object.freeze({minCopyBytes:options.minDisplayBytes??256*1024,minShrink:1.25,quality:0.9,heavyPictures:options.heavyPictures??40,heavyBytes:24*1024*1024,heavyMinCopyBytes:96*1024,heavyMinShrink:1.05,heavyQuality:0.82,originalFirstMaxPixels:options.originalFirstMaxPixels??4*1024*1024});
   const DISPLAY_TYPES=new Set(['image/jpeg','image/png','image/webp','image/bmp']),DISPLAY_WIDTHS=[480,640,960,1280,1600,1920,2560],maxCopyBytes=options.maxCopyBytes??64*1024*1024;
   const weights=new WeakMap(),originalKept=new WeakSet(),RASTER=/\.(jpe?g|png|webp|bmp)$/i;
   // {pictures, bytes} of the raster pictures in a note's assets, worked out once per assets object.
@@ -41,7 +44,7 @@
     try { return makeBlob(bytes, entry.type); } finally { if (!options.decode && !options.makeBlob) discard(bytes); }
   }
   const maxBytes = options.maxBytes ?? 32 * 1024 * 1024, maxDecodedBytes = options.maxDecodedBytes ?? 32 * 1024 * 1024, maxEntries = options.maxEntries ?? 2048;
-  let clock = 0, serial = 0, blobBytes = 0, decodedBytes = 0, host = null, assetsFor = null, observer = null, scheduled = false, retained = null, retentionInputs = null, viewController = null;
+  let clock = 0, serial = 0, blobBytes = 0, decodedBytes = 0, host = null, assetsFor = null, observer = null, scheduled = false, retained = null, retentionInputs = null, viewController = null; let lastPhoto = null;
   const entries = () => Array.from(cache.values()).flatMap(types => Array.from(types.values()));
   function cancelLoading(entry){const loading=entry.loading;if(loading){entry.loading=null;loading.controller.abort();}}
   function revoke(entry) { cancelLoading(entry);if(!entry.url)return;const owner=entry.urlOwner;entry.urlOwner=null;if(owner)void owner.release().catch(()=>{});else urls.revokeObjectURL(entry.url);blobBytes-=entry.bytes;decodedBytes-=entry.decodedBytes;entry.url=null; }
@@ -62,14 +65,19 @@
     // Display copies kept for pictures whose URL was given up: the least recently shown go first.
     if(copyBytes>maxCopyBytes)for(const entry of entries().filter(value=>value.copy&&!value.url&&!value.loading).sort((a,b)=>a.used-b.used)){if(copyBytes<=maxCopyBytes)break;dropCopy(entry);}
   }
+  // The size of the first photo of a note that has one, for the room of its photos listed without a size.
+  const PHOTO=/^image\/(jpeg|png|webp|gif|bmp|avif)$/,rooms=new WeakMap();
+  function photoRoom(owned){if(!owned||typeof owned!=='object')return null;if(rooms.has(owned))return rooms.get(owned);let room=null;for(const name of Object.keys(owned)){const value=owned[name];if(!options.isRef?.(value))continue;let info=null;try{info=options.info?.(owned,name);}catch{}if(info&&PHOTO.test(info.mime||'')&&info.width>0&&info.height>0&&info.width<=1000000&&info.height<=1000000){room={width:info.width,height:info.height};break;}}rooms.set(owned,room);return room;}
   function get(name, data, type) {
     const reference=!!options.isRef?.(data);if(!reference&&typeof data!=='string')throw Error('Invalid picture source.');
     const owned=assetsFor?.(),snapshot=reference?Object.freeze({[name]:data}):owned,key=reference?(options.identity?.(snapshot,name)||data):data.length>=1024*1024&&owned?.[name]===data&&options.identity?options.identity(owned,name)||data:data;let types=cache.get(key),entry=types?.get(type);
     if(!entry){let chunks=null,size,bytes;
-      if(reference){const info=options.info?.(snapshot,name);if(!info||!Number.isSafeInteger(info.bytes)||info.bytes<0||info.chars!==4*Math.ceil(info.bytes/3))throw Error('Invalid immutable picture metadata.');if(Number.isFinite(info.width)&&info.width>0&&info.width<=1000000&&Number.isFinite(info.height)&&info.height>0&&info.height<=1000000)size={width:info.width,height:info.height};bytes=info.bytes;}
+      if(reference){const info=options.info?.(snapshot,name);if(!info||!Number.isSafeInteger(info.bytes)||info.bytes<0||info.chars!==4*Math.ceil(info.bytes/3))throw Error('Invalid immutable picture metadata.');if(Number.isFinite(info.width)&&info.width>0&&info.width<=1000000&&Number.isFinite(info.height)&&info.height>0&&info.height<=1000000)size={width:info.width,height:info.height};bytes=info.bytes;if(size&&PHOTO.test(info.mime||''))lastPhoto=size;}
       else{chunks=owned?.[name]===data?options.chunks?.(owned,name):null;const prefix=(chunks?.[0]||data).slice(0,Math.ceil(65536/3)*4);size=measure(prefix);if(!size&&prefix.length!==data.length)size=measure(data);bytes=Math.floor(data.length*3/4)-((chunks?.at(-1)||data).endsWith('==')?2:(chunks?.at(-1)||data).endsWith('=')?1:0);}
-      const placeholder='data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+(size?.width||1)+'" height="'+(size?.height||1)+'"/>')+'#notemind-preview-'+(++serial),pixels=size?.width*size?.height*4,decodedEstimate=Number.isFinite(pixels)&&pixels>0?pixels:Math.max(1,maxDecodedBytes);
-      entry={key,data,chunks,type,size,placeholder,reference,sourceAssets:snapshot,name,decodedBytes:decodedEstimate,bytes,url:null,active:0,used:++clock};if(!types)cache.set(key,types=new Map());types.set(type,entry);placeholders.set(placeholder,entry);
+      // A photo listed without its size (lazy-assets probeNow) keeps the room of the photo before it until its own size is known.
+      const guess=!size&&reference&&PHOTO.test(options.info?.(snapshot,name)?.mime||'')?photoRoom(owned)||lastPhoto:null,room=size||guess;
+      const placeholder='data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+(room?.width||1)+'" height="'+(room?.height||1)+'"/>')+'#notemind-preview-'+(++serial),pixels=size?.width*size?.height*4,decodedEstimate=Number.isFinite(pixels)&&pixels>0?pixels:Math.max(1,maxDecodedBytes);
+      entry={key,data,chunks,type,size,guess,placeholder,reference,sourceAssets:snapshot,name,decodedBytes:decodedEstimate,bytes,url:null,active:0,used:++clock};if(!types)cache.set(key,types=new Map());types.set(type,entry);placeholders.set(placeholder,entry);
     }
     entry.used=++clock;return entry;
   }
@@ -144,14 +152,18 @@
     const width=need>0?DISPLAY_WIDTHS.find(value=>value>=need):undefined;if(!width||entry.size.width<width*shrink)return null;
     const slot=entry.type+'@'+width+'@'+quality,types=cache.get(entry.key);if(!types)return null;let variant=types.get(slot);
     if(!variant){const height=Math.max(1,Math.round(entry.size.height*width/entry.size.width));variant={key:entry.key,slot,parent:entry,display:{width,height,quality},data:entry.data,chunks:null,type:entry.type,size:entry.size,placeholder:entry.placeholder,reference:entry.reference,sourceAssets:entry.sourceAssets,name:entry.name,decodedBytes:width*height*4,bytes:Math.max(1,Math.round(width*height/5)),copy:null,copyType:null,url:null,active:0,used:++clock};types.set(slot,variant);}
-    // Copied only by the heavy-note rule: shown from a kept copy when there is one, otherwise from its original while a copy is
+    // Copied only by the heavy-note rule, or not too large to show its original first (originalFirstMaxPixels): shown from a kept
+    // copy when there is one, otherwise from its original while a copy is
     // made in the background for next time (making it first would show the picture later than its original does).
-    variant.lean=!(entry.bytes>=PICTURE_POLICY.minCopyBytes&&entry.size.width>=width*PICTURE_POLICY.minShrink);
+    variant.lean=!!options.cache&&entry.size.width*entry.size.height<=PICTURE_POLICY.originalFirstMaxPixels||!(entry.bytes>=PICTURE_POLICY.minCopyBytes&&entry.size.width>=width*PICTURE_POLICY.minShrink);
     if(variant.lean&&(variant.missed&&!variant.copy||originalKept.has(img)))return null;   // a picture shown from its original stays so
     variant.used=++clock;return variant;
   }
   // A picture shown from its copy keeps the copy in use, not its original: the original's URL (made for a pinned reader such as
   // the picture editor, or before the copy was ready) is then given up under the budget like any picture out of view.
+  // A picture listed without its size (one far down a note first opened from a slow drive, lazy-assets probeNow) learns it from its
+  // decoded original, so it can be shown from a display copy and that copy kept, as a picture listed with its size is.
+  function learnSize(img,entry){if(entry.size||typeof img.decode!=='function')return;img.decode().then(()=>{if(!entry.size&&img.naturalWidth>0&&img.naturalHeight>0&&img.naturalWidth<=1000000&&img.naturalHeight<=1000000){entry.size={width:img.naturalWidth,height:img.naturalHeight};if(img.isConnected)setSize(img,entry);schedule();}}).catch(()=>{});}
   function showVariant(img,variant){
     const old=shown.get(img);if(old===variant)return;
     if(old){old.active=Math.max(0,old.active-1);if(!old.active)cancelLoading(old);old.parent.active++;}
@@ -163,13 +175,13 @@
     const current=()=>displayed(img)&&bound.get(img)===entry&&entry.visible?.has(img)&&(shown.get(img)||null)===variant&&host?.contains(img)&&assetsFor?.()?.[img.dataset.asset]===entry.data;
     if(variant){void materializeAsync(variant).then(src=>{if(current()){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{if(error.name==='AbortError'||variant.retired)return;if(error.name==='LeanMiss'){originalKept.add(img);if(shown.get(img)===variant)showVariant(img,null);schedule();return;}entry.displayFailed=true;if(shown.get(img)===variant)showVariant(img,null);schedule();});return;}
     if(!canOwn(entry)&&!entry.reference){const src=materialize(entry);img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;return;}
-    void materializeAsync(entry).then(src=>{if(current()){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{
+    void materializeAsync(entry).then(src=>{if(current()){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;learnSize(img,entry);}}).catch(error=>{
       if(error.name==='AbortError')return;if(entry.retired||!current())return;if(!entry.workerFallback){entry.workerFallback=true;workerFallbacks++;}if(entry.reference){void materializeAsync(entry).then(src=>{if(current()){img.loading='eager';img.src=src;}}).catch(()=>{if(bound.get(img)===entry)img.title='The picture could not be loaded.'});}else{const src=materialize(entry);img.loading='eager';img.src=src;}
     });
   }
   function url(name, data, type) { const entry = get(name, data, type); return options.lazy ? entry.placeholder : materialize(entry); }
-  function size(name, data, type) { return get(name, data, type).size; }
-  function setSize(img, entry) { if (entry.size) { img.width = entry.size.width; img.height = entry.size.height; } else { img.removeAttribute('width'); img.removeAttribute('height'); } }
+  function size(name, data, type) { const entry = get(name, data, type); return entry.size || entry.guess; }
+  function setSize(img, entry) { const room = entry.size || entry.guess; if (room) { img.width = room.width; img.height = room.height; } else { img.removeAttribute('width'); img.removeAttribute('height'); } }
   function apply(img, name, data, type) { img.dataset.asset = name; const entry = get(name, data, type); setSize(img, entry); img.loading = 'lazy'; img.decoding = 'async'; img.src = options.lazy ? entry.placeholder : materialize(entry); schedule(); }
   function currentEntry(img) {
     const old = bound.get(img), data = assetsFor?.()?.[img.dataset.asset];
@@ -207,7 +219,7 @@
   // again, so it gets a larger copy instead of staying blurry until the next scroll.
   function watchSize(img){if(!sizes)return;try{sizes.observe(img,{box:'device-pixel-content-box'});}catch{try{sizes.observe(img);}catch{}}}
   function mount(element, getAssets) {
-    unmount();host=element;assetsFor=getAssets;viewController=new AbortController();urlOwners?.warm?.();
+    unmount();host=element;assetsFor=getAssets;viewController=new AbortController();
     if(display&&SizeObserver)try{sizes=new SizeObserver(()=>schedule());}catch{sizes=null;}
     if (typeof MutationObserver === 'function') { observer = new MutationObserver(schedule); observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-asset', 'hidden'] }); }
     if (typeof window !== 'undefined') { window.addEventListener('scroll', schedule, true); window.addEventListener('resize', schedule); }
