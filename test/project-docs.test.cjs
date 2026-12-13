@@ -32,3 +32,7 @@ test('the Quick Reference covers the New Notepad rows, search Enter, typing Undo
   assert.match(text, /Middle-click closes a drawing tab; closing the only sheet leaves a new blank one/);
   assert.match(text, /reopens maximized when it was closed maximized/);
 });
+
+test('the Quick Reference says a drag held over a closed section or group opens it', () => {
+  assert.match(read('src/main/quick-reference.cjs'), /Hold a dragged row over a closed section or group for a moment to open it and drop inside; it closes again if you drop elsewhere/);
+});

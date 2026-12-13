@@ -40,10 +40,12 @@ function dragDriver({dbg, js}) {
     const send = (type, point) => dbg.sendCommand('Input.dispatchDragEvent', {type, x: point.x, y: point.y, data: drag});
     await send('dragEnter', target); await send('dragOver', target); await pause(80); await send('dragOver', target);
     const seen = {marks: await marks()};
-    if (hold) await hold();
-    if (release) await send('drop', target);
-    else await send('dragCancel', target).catch(() => {});
-    await mouse('mouseReleased', target.x, target.y);
+    // `hold(move)` runs while the drag rests over the target; move(point) drags on to another point, where the drop then happens.
+    let end = target;
+    if (hold) await hold(async point => { end = point; await send('dragOver', point); await pause(80); await send('dragOver', point); });
+    if (release) await send('drop', end);
+    else await send('dragCancel', end).catch(() => {});
+    await mouse('mouseReleased', end.x, end.y);
     return seen;
   }
   const at = (name, fraction) => () => rowPoint(name, fraction);

@@ -44,3 +44,22 @@ test('the row zones', () => {
   assert.equal(zone(true, true, .9), 'after');
   assert.equal(zone(true, true, .5), 'inside');
 });
+test('a drag that stays over one collapsed group for the delay opens it; leaving or moving on first opens nothing', () => {
+  const { hoverOpener } = require('../src/renderer/sidebar-drag.js');
+  let now = 0; const timers = [], opened = [];
+  const setTimer = (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return timer; };
+  const clearTimer = timer => { const i = timers.indexOf(timer); if (i >= 0) timers.splice(i, 1); };
+  const advance = ms => { now += ms; for (const timer of timers.filter(t => t.at <= now)) { clearTimer(timer); timer.fn(); } };
+  const hover = hoverOpener(key => opened.push(key), { setTimer, clearTimer });
+  hover.over('A'); advance(400); hover.over('A'); advance(299);
+  assert.deepEqual(opened, [], 'nothing before 700 ms, and repeated dragovers do not restart the wait');
+  advance(1); assert.deepEqual(opened, ['A']);
+  hover.over('A'); advance(2000); assert.deepEqual(opened, ['A'], 'an opened group is not opened again while the pointer stays');
+  hover.over('B'); advance(500); hover.over(null); advance(1000);
+  assert.deepEqual(opened, ['A'], 'leaving before the delay does nothing');
+  hover.over('B'); advance(500); hover.over('C'); advance(500);
+  assert.deepEqual(opened, ['A'], 'moving to another group restarts the wait');
+  advance(200); assert.deepEqual(opened, ['A', 'C']);
+  hover.over('D'); advance(600); hover.cancel(); advance(500);
+  assert.deepEqual(opened, ['A', 'C'], 'the end of the drag cancels the wait');
+});

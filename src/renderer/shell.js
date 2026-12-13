@@ -395,7 +395,13 @@
     }catch(error){byId('status').textContent=error.message;}
   }
   const droppable=()=>dragging&&(dragging.canMove||dragging.kind==='draft');
+  // Folders a drag opened by hovering over them (about 700 ms): open only for the drag, unless the drop lands inside one.
+  const dragOpened=new Set(),folderOpeners=new Map(),folderHover=window.sidebarDrag.hoverOpener(path=>{if(dragging)folderOpeners.get(path)?.();});
+  document.addEventListener('dragover',event=>{if(!event.target.closest?.('#sidebarTree .section-row'))folderHover.over(null);},true);
+  document.addEventListener('dragleave',event=>{if(!event.relatedTarget)folderHover.over(null);},true);
+  const keepOpened=folder=>{for(const path of [...dragOpened])if(descendant(folder,path))dragOpened.delete(path);};
   function endDrag(){
+    folderHover.cancel();if(dragOpened.size){for(const path of dragOpened)expanded.delete(path);dragOpened.clear();renderAfterDrag=true;}
     dragging=null;clearDropTargets();
     if(renderAfterDrag){renderAfterDrag=false;queueMicrotask(render);}
     for(const node of tree.querySelectorAll('.dragging-row,.drag-strip'))node.classList.contains('drag-strip')?node.remove():node.classList.remove('dragging-row');
@@ -508,11 +514,11 @@
       return null;
     };
 
-    button.addEventListener('dragover', event => { const operation = intent(event); if (!operation) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; button.classList.remove('drop-target','drop-before','drop-after'); button.classList.add(operation === 'inside' ? 'drop-target' : operation === 'before' ? 'drop-before' : 'drop-after'); });
+    button.addEventListener('dragover', event => { const operation = intent(event); folderHover.over(directory && operation === 'inside' && !expanded.has(item.path) ? item.path : null); if (!operation) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; button.classList.remove('drop-target','drop-before','drop-after'); button.classList.add(operation === 'inside' ? 'drop-target' : operation === 'before' ? 'drop-before' : 'drop-after'); });
 
     button.addEventListener('dragleave', () => button.classList.remove('drop-target','drop-before','drop-after'));
 
-    button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); endDrag(); try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else if (kind === 'attached') { reorderTop(dragToken(moving), item.path, operation === 'after'); return; } else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } await moveInto(moving, item.path); } catch (error) { byId('status').textContent = error.message; } });
+    button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); keepOpened(operation === 'inside' ? item.path : parentOf(item.path)); endDrag(); try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else if (kind === 'attached') { reorderTop(dragToken(moving), item.path, operation === 'after'); return; } else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } await moveInto(moving, item.path); } catch (error) { byId('status').textContent = error.message; } });
 
     if(!directory){
       paintTagDots(button,(item.meta||recordsByPath.get(notePathKey(physicalNotePath(item.path)))?.meta)?.tags);
@@ -521,6 +527,16 @@
     tree.append(button);
 
     if (directory && expanded.has(item.path)) { for (const child of orderItems(contents.get(item.path) || [])) row(child, depth + 1);addRow(depth+1,item.path); }
+    // Opened by a hovering drag: its rows go in under it without a redraw, so the dragged row stays where it is.
+    else if (directory && !search) folderOpeners.set(item.path, () => {
+      if (!button.isConnected || expanded.has(item.path)) return;
+      expanded.add(item.path); dragOpened.add(item.path);
+      button.querySelector('.disclosure')?.replaceWith(iconElement('chev', 12, 'disclosure')); button.setAttribute('aria-expanded', 'true');
+      const last = tree.lastChild;
+      for (const child of orderItems(contents.get(item.path) || [])) row(child, depth + 1); addRow(depth + 1, item.path);
+      const added = []; for (let node = last ? last.nextSibling : tree.firstChild; node; node = node.nextSibling) added.push(node);
+      button.after(...added);
+    });
 
   }
 
@@ -623,6 +639,7 @@
   }
 
   function renderRows() {
+    folderOpeners.clear();
     const container=currentProject();
     // A container project (docs/NM-FORMAT-v2.md section 8.2) lists its own items; nothing is linked.
     if(container.container&&window.NoteMindProjectTree){

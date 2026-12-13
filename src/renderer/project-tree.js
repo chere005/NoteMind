@@ -2,11 +2,17 @@
 // that collapse and hide, notes named by the project (or titled from their text), files, and any entries without an item last.
 // The shell hands over the tree element and a few helpers; every change goes through window.notemind.project.* to the main process.
 (function(){
- let showHidden=false,serial=0,drag=null,deferred=null,tabCtx=null;
+ let showHidden=false,serial=0,drag=null,deferred=null,tabCtx=null,current=null;
+ // Groups opened by hovering a drag over them (key: JSON of the address). Shown open only for the drag; a drop inside one keeps it open.
+ const opened=new Map(),openers=new Map(),keyOf=addr=>JSON.stringify(addr);
  const rowType='application/x-notemind-row';
  const api=()=>window.notemind.project;
  const el=(tag,className,text)=>{const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
  const dnd=window.sidebarDrag,siblingsOf=new WeakMap();
+ const hover=dnd.hoverOpener(key=>{const open=openers.get(key);if(drag&&open)open();});
+ // Anywhere but a collapsed group row ends the hover; so do leaving the window and the end of the drag.
+ document.addEventListener('dragover',event=>{if(!event.target.closest?.('#sidebarTree .section-row'))hover.over(null);},true);
+ document.addEventListener('dragleave',event=>{if(!event.relatedTarget)hover.over(null);},true);
  const sameAddr=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((n,i)=>n===b[i]);
  const groupsOf=(rows,prefix='')=>rows.flatMap(row=>row.type==='group'?[{addr:row.addr,label:prefix+row.name},...groupsOf(row.children,prefix+row.name+' / ')]:[]);
  const startsWith=(addr,base)=>base.length<=addr.length&&base.every((n,i)=>addr[i]===n);
@@ -14,6 +20,7 @@
  async function render(ctx){
   // A redraw while a row is being dragged would replace the rows under the pointer: it waits for the drop or the end of the drag.
   if(drag){deferred=ctx;return;}
+  current=ctx;openers.clear();
   const {tree,project,query,showMenu,iconMarkup,say,askText,refresh}=ctx,mine=++serial,file=project.file;
   let data;
   try{data=query?await api().tree(file,query):await api().tree(file);}catch(error){if(mine===serial){tree.replaceChildren(el('div','empty-tree',error.message||'The project could not be read.'));}return;}
@@ -82,10 +89,13 @@
    {label:showHidden?'Hide Hidden Items':'Show Hidden Items',run:()=>{showHidden=!showHidden;refresh();}}];
 
   // ---- dragging rows (a note or file onto a group, between rows, a group onto a group, the empty area = the end of the project) ----
-  const endDrag=()=>{drag=null;document.querySelectorAll('.drag-strip').forEach(node=>node.remove());for(const node of document.querySelectorAll('.dragging-row'))node.classList.remove('dragging-row');clearMarks();if(deferred){const next=deferred;deferred=null;render(next);}};
+  // dropped: a move follows and redraws the tree; otherwise groups the drag opened close again at once.
+  const endDrag=({dropped=false}={})=>{drag=null;hover.cancel();const reopen=opened.size&&!dropped;opened.clear();document.querySelectorAll('.drag-strip').forEach(node=>node.remove());for(const node of document.querySelectorAll('.dragging-row'))node.classList.remove('dragging-row');clearMarks();if(deferred){const next=deferred;deferred=null;render(next);}else if(reopen)render(current);};
+  // The groups this drag opened that hold the destination stay open (written to project.json before the move); the rest close.
+  const keepOpen=parent=>[...opened.values()].filter(addr=>startsWith(parent,addr));
   const clearMarks=()=>{tree.classList.remove('drop-root');for(const node of tree.querySelectorAll('.drop-target,.drop-before,.drop-after'))node.classList.remove('drop-target','drop-before','drop-after');};
   const internal=event=>!!drag&&drag.file===file&&!readOnly&&[...(event.dataTransfer?.types||[])].includes(rowType);
-  const performMove=(source,plan,where)=>after(async()=>{await api().move(file,source.addr,plan.parent,plan.index);say('Moved '+source.name+(where?' into '+where:'')+'.');});
+  const performMove=(source,plan,where,keep=[])=>after(async()=>{for(const addr of keep)await api().collapse(file,addr,false);await api().move(file,source.addr,plan.parent,plan.index);say('Moved '+source.name+(where?' into '+where:'')+'.');});
   const lastRoot=(data.rows||[]).filter(row=>!row.orphan).length-1;
   const rootPlan=()=>drag&&!query&&!(drag.addr.length===1&&drag.addr[0]===lastRoot)?dnd.dropPlan(drag.addr,[],'end'):null;
   const showStrip=async()=>{
@@ -97,7 +107,7 @@
     const planFor=()=>drag?dnd.dropPlan(drag.addr,target.addr,target.addr.length?'inside':'end'):null;
     chip.addEventListener('dragover',event=>{clearMarks();if(!internal(event)||!planFor())return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';chip.classList.add('drop-target');});
     chip.addEventListener('dragleave',()=>chip.classList.remove('drop-target'));
-    chip.addEventListener('drop',event=>{if(!internal(event))return;const plan=planFor(),source=drag;event.preventDefault();event.stopPropagation();endDrag();if(plan)performMove(source,plan,target.label);});
+    chip.addEventListener('drop',event=>{if(!internal(event))return;const plan=planFor(),source=drag;event.preventDefault();event.stopPropagation();endDrag({dropped:!!plan});if(plan)performMove(source,plan,target.label);});
     strip.append(chip);
    }
    tree.prepend(strip);
@@ -114,22 +124,24 @@
   };
   const makeTarget=(line,row)=>{
    if(readOnly||!row.addr||query)return;
-   const isGroup=row.type==='group',planFor=event=>{
+   const isGroup=row.type==='group',key=keyOf(row.addr),planFor=event=>{
     if(!internal(event))return null;
-    const box=line.getBoundingClientRect(),position=dnd.zone(isGroup,row.collapsed,(event.clientY-box.top)/Math.max(1,box.height)),plan=dnd.dropPlan(drag.addr,row.addr,position);
+    const box=line.getBoundingClientRect(),position=dnd.zone(isGroup,row.collapsed&&!opened.has(key),(event.clientY-box.top)/Math.max(1,box.height)),plan=dnd.dropPlan(drag.addr,row.addr,position);
     return plan&&{plan,position};
    };
    line.addEventListener('dragover',event=>{
     if(!internal(event))return;
     event.stopPropagation();clearMarks();
-    const found=planFor(event);if(!found)return;
+    const found=planFor(event);
+    hover.over(isGroup&&row.collapsed&&!opened.has(key)&&found?.position==='inside'?key:null);
+    if(!found)return;
     event.preventDefault();event.dataTransfer.dropEffect='move';
     line.classList.add(found.position==='inside'?'drop-target':found.position==='before'?'drop-before':'drop-after');
    });
    line.addEventListener('drop',event=>{
     if(!internal(event))return;
-    event.stopPropagation();const found=planFor(event),source=drag;event.preventDefault();endDrag();
-    if(found)performMove(source,found.plan,found.position==='inside'?row.name:'');
+    event.stopPropagation();const found=planFor(event),source=drag,keep=found?keepOpen(found.plan.parent):[];event.preventDefault();endDrag({dropped:!!found});
+    if(found)performMove(source,found.plan,found.position==='inside'?row.name:'',keep);
    });
   };
   tree.ondragover=event=>{
@@ -140,7 +152,7 @@
   tree.ondragleave=event=>{if(!tree.contains(event.relatedTarget))clearMarks();};
   tree.ondrop=event=>{
    if(!internal(event)||event.target.closest('.project-row,.drag-strip,.add-row'))return;
-   const plan=rootPlan(),source=drag;event.preventDefault();endDrag();
+   const plan=rootPlan(),source=drag;event.preventDefault();endDrag({dropped:!!plan});
    if(plan)performMove(source,plan,'the project');
   };
 
@@ -162,6 +174,7 @@
    return total;
   }
   if(!query)countItems(data.rows||[]);
+  let out=frag;
   const build=(row,depth,list)=>{
    if(list)siblingsOf.set(row,list);
    if(!shown(row))return;
@@ -179,8 +192,15 @@
     line.onclick=()=>{if(!readOnly)after(()=>api().collapse(file,row.addr,!row.collapsed));};
     line.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showMenu(groupMenu(row),e.clientX,e.clientY);};
     makeDraggable(line,row);makeTarget(line,row);
-    frag.append(line);
+    out.append(line);
     if(!row.collapsed)for(const child of row.children)build(child,depth+1,row.children);
+    // Opened by a hovering drag: its rows go in under it without a redraw (the dragged row stays where it is).
+    else if(!readOnly&&!query)openers.set(keyOf(row.addr),()=>{
+     if(!line.isConnected||opened.has(keyOf(row.addr)))return;
+     opened.set(keyOf(row.addr),row.addr);
+     line.querySelector('.name').textContent='▾ '+row.name;line.setAttribute('aria-expanded','true');line.classList.add('drag-opened');
+     const saved=out;out=document.createDocumentFragment();for(const child of row.children)build(child,depth+1,row.children);line.after(out);out=saved;
+    });
     return;
    }
    if(row.type==='note'){
@@ -192,7 +212,7 @@
    }
    line.onkeydown=e=>{if(e.key==='Enter')line.click();};
    makeDraggable(line,row);makeTarget(line,row);
-   frag.append(line);
+   out.append(line);
   };
   if(query){
    if(!data.hits.length)frag.append(el('div','empty-tree','No matching notes.'));

@@ -36,5 +36,19 @@
     if (fraction > .75 && collapsed) return 'after';
     return 'inside';
   }
-  return { dropPlan, stepPlan, zone, same, startsWith };
+  // Spring-loaded groups: a drag that stays over one collapsed group for `delay` ms opens it. over(key) is called on every dragover
+  // with the group under the pointer (null when it is anywhere else); a different key, null or cancel() before the delay opens nothing.
+  function hoverOpener(open, { delay = 700, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+    let key = null, timer = null;
+    const cancel = () => { if (timer !== null) clearTimer(timer); timer = null; key = null; };
+    const over = next => {
+      if (next === key) return;
+      cancel();
+      if (next === null || next === undefined) return;
+      key = next;
+      timer = setTimer(() => { timer = null; if (key === next) open(next); }, delay);
+    };
+    return { over, cancel };
+  }
+  return { dropPlan, stepPlan, zone, same, startsWith, hoverOpener };
 });
