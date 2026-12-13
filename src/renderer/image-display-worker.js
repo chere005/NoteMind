@@ -17,7 +17,9 @@
    if(animated(type,new Uint8Array(await blob.slice(0,65536).arrayBuffer())))throw Error('An animated picture keeps its original.');
    const bitmap=await createImageBitmap(blob,{resizeWidth:width,resizeHeight:height,resizeQuality:'high',imageOrientation:'from-image'});
    try{
-    const canvas=new OffscreenCanvas(width,height),context=canvas.getContext('2d');
+    // A Display P3 canvas, so a wide-colour photo (most phone photos) keeps its saturated colours; the encoded copy carries the
+    // canvas's colour profile, so an sRGB picture still looks the same.
+    const canvas=new OffscreenCanvas(width,height);let context=null;try{context=canvas.getContext('2d',{colorSpace:'display-p3'});}catch{}context||=canvas.getContext('2d');
     context.drawImage(bitmap,0,0,width,height);
     const encoded=await canvas.convertToBlob(output==='image/jpeg'?{type:'image/jpeg',quality:.9}:{type:'image/webp',quality:.92});
     canvas.width=canvas.height=0;
