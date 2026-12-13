@@ -33,14 +33,14 @@
   let blob;try{blob=typeof job.source==='function'?await job.source(job.signal):job.source;if(job.cancelled||job.signal?.aborted)throw abortError();}catch(error){finish(error?.name==='AbortError'?{aborted:true}:{error:String(error?.message||error)});return;}
   if(done)return;
   totals.inputBytes+=blob.size||0;
-  try{startWorker().postMessage({id,blob,width:job.width,height:job.height,type:job.type,output:job.output});}catch(error){finish({error:String(error?.message||error)});}
+  try{startWorker().postMessage({id,blob,width:job.width,height:job.height,type:job.type,output:job.output,quality:job.quality});}catch(error){finish({error:String(error?.message||error)});}
  }
- function make(source,{width,height,type,output},{signal,rank=()=>0}={}){
+ function make(source,{width,height,type,output,quality},{signal,rank=()=>0}={}){
   if(disposed)return Promise.reject(Error('Picture display copies are closing.'));
   if(signal?.aborted)return Promise.reject(abortError());
   if(queue.length>=maxQueue)return Promise.reject(Error('Too many pictures are waiting for a display copy.'));
   return new Promise((resolve,reject)=>{
-   const job={source,width,height,type,output,signal,rank,resolve,reject,cancelled:false,detach(){signal?.removeEventListener('abort',drop);}};
+   const job={source,width,height,type,output,quality,signal,rank,resolve,reject,cancelled:false,detach(){signal?.removeEventListener('abort',drop);}};
    const drop=()=>{const at=queue.indexOf(job);if(at<0)return;queue.splice(at,1);job.detach();totals.aborted++;reject(abortError());idle();};
    signal?.addEventListener('abort',drop,{once:true});queue.push(job);pump();
   });

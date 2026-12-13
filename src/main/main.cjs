@@ -589,6 +589,8 @@ ipcMain.handle('open', async event => {
 });
 
 ipcMain.handle('open-path', async(event, file) => notesIPC.scope(event,()=>openPath(file)));
+// Display copies of pictures kept between sessions (picture-cache.cjs); notes are never written.
+require('./picture-cache.cjs').registerPictureCache(ipcMain,require('./app-state.cjs').workFolder(app.getPath('userData'),'Picture Cache'));
 ipcMain.handle('open-path-fresh',async(event,file)=>notesIPC.scope(event,()=>openPath(file,false)));
 ipcMain.handle('open-file-change-check',async(event,file,expected,ignoredRevision)=>{
  const parent=BrowserWindow.fromWebContents(event.sender);

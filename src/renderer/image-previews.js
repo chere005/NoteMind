@@ -1,18 +1,33 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = { create: options => factory(require('../document/document-renderer.cjs').imageDimensions, options) };
-  else root.NoteMindImagePreviews = factory(root.NoteMindDocument.imageDimensions, {lazy:true,identity:(assets,name)=>root.NoteMindDocumentSync?.assetIdentity?.(assets,name),chunks:(assets,name)=>root.NoteMindDocumentSync?.assetChunks?.(assets,name),isRef:value=>!!root.NoteMindDocumentSync?.isRef?.(value),info:(assets,name)=>root.NoteMindDocumentSync?.info?.(assets,name),readChunks:(assets,name,options)=>root.NoteMindDocumentSync.readChunks(assets,name,options),ownedSourceChunks:true});
+  else root.NoteMindImagePreviews = factory(root.NoteMindDocument.imageDimensions, {lazy:true,identity:(assets,name)=>root.NoteMindDocumentSync?.assetIdentity?.(assets,name),chunks:(assets,name)=>root.NoteMindDocumentSync?.assetChunks?.(assets,name),isRef:value=>!!root.NoteMindDocumentSync?.isRef?.(value),info:(assets,name)=>root.NoteMindDocumentSync?.info?.(assets,name),readChunks:(assets,name,options)=>root.NoteMindDocumentSync.readChunks(assets,name,options),ownedSourceChunks:true,cache:root.notemind?.pictureCache||null});
 })(typeof window === 'undefined' ? this : window, function createPreviews(dimensions, options = {}) {
   const cache = new Map(), placeholders = new Map(), bound = new Map(), pins = new Map();
   const urls = options.urls || URL, makeBlob = options.makeBlob || ((bytes, type) => new Blob([bytes], { type }));
   const decode = options.decode || (data => typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(data) : Uint8Array.from(atob(data), c => c.charCodeAt(0)));
-  const urlOwners=options.urlOwners||(options.lazy&&typeof window!=='undefined'&&window.NoteMindPreviewURLs?window.NoteMindPreviewURLs.create():null);
+  const urlOwners=options.urlOwners||(options.lazy&&typeof window!=='undefined'&&window.NoteMindPreviewURLs?window.NoteMindPreviewURLs.create({spareWorker:true}):null);
   // Display-size copies (image-display.js): a large raster picture is shown from a copy scaled to the width it is drawn at
   // (rounded up to a step of DISPLAY_WIDTHS, times the device pixel ratio). Its original stays the full picture: pin, ensure,
   // withImage, lease and leaseAsync, and so the picture editor, copy, print and export, always use the original bytes.
   const display=options.display!==undefined?options.display:(options.lazy&&typeof window!=='undefined'&&window.NoteMindPictureDisplay&&typeof OffscreenCanvas==='function'?(()=>{try{return window.NoteMindPictureDisplay.create();}catch{return null;}})():null);
-  const DISPLAY_TYPES=new Set(['image/jpeg','image/png','image/webp','image/bmp']),DISPLAY_WIDTHS=[480,640,960,1280,1600,1920,2560],minDisplayBytes=options.minDisplayBytes??256*1024,maxCopyBytes=options.maxCopyBytes??64*1024*1024;
+  // When a picture is shown from a display copy rather than its original: every number in one place, chosen from measurements on
+  // real photo notes (test/real-note-open-bench.cjs). In any note a picture is copied when it is large (minCopyBytes) and at least
+  // minShrink times wider than it is drawn. A heavy note (heavyPictures raster pictures, or heavyBytes of them) copies nearly every
+  // picture (from heavyMinCopyBytes, when wider than drawn at all, at heavyQuality): there it is reading and decoding hundreds of
+  // originals that makes pictures late, and each copy is kept on disk (picture-cache.cjs), so a later visit reads only the copy.
+  // A copy is never the picture itself: pin, ensure, withImage, lease and leaseAsync always give the original's bytes.
+  const PICTURE_POLICY=Object.freeze({minCopyBytes:options.minDisplayBytes??256*1024,minShrink:1.25,quality:0.9,heavyPictures:options.heavyPictures??40,heavyBytes:24*1024*1024,heavyMinCopyBytes:96*1024,heavyMinShrink:1.05,heavyQuality:0.82});
+  const DISPLAY_TYPES=new Set(['image/jpeg','image/png','image/webp','image/bmp']),DISPLAY_WIDTHS=[480,640,960,1280,1600,1920,2560],maxCopyBytes=options.maxCopyBytes??64*1024*1024;
+  const weights=new WeakMap(),originalKept=new WeakSet(),RASTER=/\.(jpe?g|png|webp|bmp)$/i;
+  // {pictures, bytes} of the raster pictures in a note's assets, worked out once per assets object.
+  function noteWeight(assets){if(!assets||typeof assets!=='object')return{pictures:0,bytes:0};let weight=weights.get(assets);if(weight)return weight;weight={pictures:0,bytes:0};for(const [name,value] of Object.entries(assets)){if(!RASTER.test(name))continue;weight.pictures++;const info=options.isRef?.(value)?options.info?.(assets,name):null;weight.bytes+=info?.bytes??(typeof value==='string'?Math.floor(value.length*3/4):0);}weights.set(assets,weight);return weight;}
+  const heavy=assets=>{const weight=noteWeight(assets);return weight.pictures>=PICTURE_POLICY.heavyPictures||weight.bytes>=PICTURE_POLICY.heavyBytes;};
+  // A kept copy is named by its source's digest, size, encoding and colour space (image-display-worker.js draws copies in Display
+  // P3, so a copy kept from an sRGB canvas is never taken for one).
+  const COPY_COLOUR='p3';
+  const cacheKey=(entry,output,quality)=>{if(!options.cache||!entry.reference)return null;const digest=options.info?.(entry.sourceAssets,entry.name)?.sha256;return typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest)?digest+'-'+entry.display.width+'x'+entry.display.height+'-'+(output==='image/jpeg'?'jpeg':'webp')+'-q'+Math.round(quality*100)+'-'+COPY_COLOUR:null;};
   const shown=new Map(),SizeObserver=options.ResizeObserver!==undefined?options.ResizeObserver:typeof ResizeObserver==='function'?ResizeObserver:null;
-  let workerFallbacks=0,copyBytes=0,sizes=null;
+  let workerFallbacks=0,copyBytes=0,sizes=null,cacheHits=0,cacheMisses=0;
   const discard = bytes => { if (ArrayBuffer.isView(bytes) && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && typeof bytes.buffer.transfer === 'function') try { bytes.buffer.transfer(0); } catch {} };
   function measure(data) { const bytes = decode(data); try { return dimensions(bytes); } finally { if (!options.decode) discard(bytes); } }
   function blob(entry) {
@@ -31,7 +46,7 @@
   function cancelLoading(entry){const loading=entry.loading;if(loading){entry.loading=null;loading.controller.abort();}}
   function revoke(entry) { cancelLoading(entry);if(!entry.url)return;const owner=entry.urlOwner;entry.urlOwner=null;if(owner)void owner.release().catch(()=>{});else urls.revokeObjectURL(entry.url);blobBytes-=entry.bytes;decodedBytes-=entry.decodedBytes;entry.url=null; }
   function dropCopy(entry){if(entry.copy){copyBytes-=entry.copy.byteLength;entry.copy=null;}}
-  function forget(entry) {entry.retired=true;cancelLoading(entry);if(!entry.active)revoke(entry);dropCopy(entry);if(!entry.parent)placeholders.delete(entry.placeholder);const types=cache.get(entry.key);types?.delete(entry.slot||entry.type);if(!types?.size)cache.delete(entry.key);}
+  function forget(entry) {entry.retired=true;cancelLoading(entry);entry.backgroundCopy?.abort();if(!entry.active)revoke(entry);dropCopy(entry);if(!entry.parent)placeholders.delete(entry.placeholder);const types=cache.get(entry.key);types?.delete(entry.slot||entry.type);if(!types?.size)cache.delete(entry.key);}
   const historicalBytes=()=>urlOwners?.stats().historicalBytes||0;
   function exceeds(extraBytes=0,extraDecoded=0){return blobBytes+extraBytes>maxBytes||decodedBytes+extraDecoded>maxDecodedBytes||historicalBytes()+extraBytes>maxBytes;}
   function beforeMaterialize(entry){for(const prior of entries().filter(value=>value!==entry&&value.url&&!value.active).sort((a,b)=>a.used-b.used)){if(!exceeds(entry.bytes,entry.decodedBytes))break;revoke(prior);}if(historicalBytes()+entry.bytes>maxBytes)urlOwners?.trim();}
@@ -75,7 +90,10 @@
   const sourceChunks=(entry,signal)=>entry.parent?copyChunks(entry):entry.reference?options.readChunks(entry.sourceAssets,entry.name,{signal}):privateChunks(entry);
   // The display copy of a large picture: its original is read once, scaled in the display worker, and kept (maxCopyBytes in all)
   // so showing it again needs no read of the file and no decode of the original.
-  async function makeCopy(entry,signal){const made=await display.make(()=>referenceBlob(entry.parent,signal),{width:entry.display.width,height:entry.display.height,type:entry.type,output:entry.type==='image/jpeg'?'image/jpeg':'image/webp'},{signal,rank:()=>entry.distance??Infinity});if(signal.aborted||entry.retired)throw abortError();dropCopy(entry);entry.copy=made.bytes;entry.copyType=made.type;entry.bytes=made.bytes.byteLength;copyBytes+=entry.bytes;}
+  // A copy made for the picture cache while the original is shown, after the copies the view is waiting for.
+  function backgroundCopy(entry,key,output,quality){if(!key||entry.backgroundCopy)return;const controller=new AbortController();entry.backgroundCopy=controller;void display.make(()=>referenceBlob(entry.parent,controller.signal),{width:entry.display.width,height:entry.display.height,type:entry.type,output,quality},{signal:controller.signal,rank:()=>1e9+(entry.distance??0)}).then(made=>{if(entry.retired)return;cacheMisses++;void Promise.resolve().then(()=>options.cache.put(key,made.bytes)).catch(()=>{});if(!entry.copy){entry.copy=made.bytes;entry.copyType=made.type;entry.bytes=made.bytes.byteLength;copyBytes+=entry.bytes;trim();}},()=>{}).finally(()=>{if(entry.backgroundCopy===controller)entry.backgroundCopy=null;});}
+  async function makeCopy(entry,signal){const output=entry.type==='image/jpeg'?'image/jpeg':'image/webp',quality=entry.display.quality,key=cacheKey(entry,output,quality);let made=null;if(key){try{const kept=await options.cache.get(key);if(kept?.bytes instanceof Uint8Array&&kept.bytes.byteLength&&kept.type===output){made={bytes:kept.bytes,type:kept.type};cacheHits++;}}catch{}if(signal.aborted||entry.retired)throw abortError();}if(!made&&entry.lean){entry.missed=true;backgroundCopy(entry,key,output,quality);throw Object.assign(Error('No kept display copy yet.'),{name:'LeanMiss'});}
+    if(!made){made=await display.make(()=>referenceBlob(entry.parent,signal),{width:entry.display.width,height:entry.display.height,type:entry.type,output,quality},{signal,rank:()=>entry.distance??Infinity});if(key&&!signal.aborted){cacheMisses++;const bytes=made.bytes;void Promise.resolve().then(()=>options.cache.put(key,bytes)).catch(()=>{});}}if(signal.aborted||entry.retired)throw abortError();dropCopy(entry);entry.copy=made.bytes;entry.copyType=made.type;entry.bytes=made.bytes.byteLength;copyBytes+=entry.bytes;}
   async function referenceBlob(entry,signal){const parts=[];let count=0;for await(const bytes of sourceChunks(entry,signal)){try{if(signal.aborted)throw abortError();if(!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>196608||count+bytes.byteLength>entry.bytes)throw Error('Invalid picture source chunk.');count+=bytes.byteLength;parts.push(new Blob([bytes]));}finally{if(options.ownedSourceChunks)discard(bytes);}}if(count!==entry.bytes)throw Error('Incomplete picture source.');return new Blob(parts,{type:entry.type});}
   function materializeAsync(entry){
     if(entry.url&&(!entry.urlOwner||entry.urlOwner.alive)){entry.used=++clock;return Promise.resolve(entry.url);}
@@ -121,11 +139,15 @@
   // picture (its full pixels are being read), a drawing (the drawing pane reads its size), a vector, GIF or small picture, a copy
   // that could not be made, or one no smaller.
   function variantFor(img,entry,rect){
-    if(!display||pins.get(img)||img.closest?.('.graphics-pane')||entry.displayFailed||!entry.size||!DISPLAY_TYPES.has(entry.type)||entry.bytes<minDisplayBytes||!canOwn(entry))return null;
+    const busy=!display||pins.get(img)||img.closest?.('.graphics-pane')||entry.displayFailed||!entry.size||!DISPLAY_TYPES.has(entry.type)||!canOwn(entry);if(busy)return null;const many=heavy(assetsFor?.()),minBytes=many?Math.min(PICTURE_POLICY.heavyMinCopyBytes,PICTURE_POLICY.minCopyBytes):PICTURE_POLICY.minCopyBytes,shrink=many?Math.min(PICTURE_POLICY.heavyMinShrink,PICTURE_POLICY.minShrink):PICTURE_POLICY.minShrink,quality=many?PICTURE_POLICY.heavyQuality:PICTURE_POLICY.quality;if(entry.bytes<minBytes)return null;
     const ratio=Number(options.pixelRatio?options.pixelRatio():typeof devicePixelRatio==='number'?devicePixelRatio:1)||1,need=Math.ceil((rect?.width||0)*Math.max(1,ratio));
-    const width=need>0?DISPLAY_WIDTHS.find(value=>value>=need):undefined;if(!width||entry.size.width<width*1.25)return null;
-    const slot=entry.type+'@'+width,types=cache.get(entry.key);if(!types)return null;let variant=types.get(slot);
-    if(!variant){const height=Math.max(1,Math.round(entry.size.height*width/entry.size.width));variant={key:entry.key,slot,parent:entry,display:{width,height},data:entry.data,chunks:null,type:entry.type,size:entry.size,placeholder:entry.placeholder,reference:entry.reference,sourceAssets:entry.sourceAssets,name:entry.name,decodedBytes:width*height*4,bytes:Math.max(1,Math.round(width*height/5)),copy:null,copyType:null,url:null,active:0,used:++clock};types.set(slot,variant);}
+    const width=need>0?DISPLAY_WIDTHS.find(value=>value>=need):undefined;if(!width||entry.size.width<width*shrink)return null;
+    const slot=entry.type+'@'+width+'@'+quality,types=cache.get(entry.key);if(!types)return null;let variant=types.get(slot);
+    if(!variant){const height=Math.max(1,Math.round(entry.size.height*width/entry.size.width));variant={key:entry.key,slot,parent:entry,display:{width,height,quality},data:entry.data,chunks:null,type:entry.type,size:entry.size,placeholder:entry.placeholder,reference:entry.reference,sourceAssets:entry.sourceAssets,name:entry.name,decodedBytes:width*height*4,bytes:Math.max(1,Math.round(width*height/5)),copy:null,copyType:null,url:null,active:0,used:++clock};types.set(slot,variant);}
+    // Copied only by the heavy-note rule: shown from a kept copy when there is one, otherwise from its original while a copy is
+    // made in the background for next time (making it first would show the picture later than its original does).
+    variant.lean=!(entry.bytes>=PICTURE_POLICY.minCopyBytes&&entry.size.width>=width*PICTURE_POLICY.minShrink);
+    if(variant.lean&&(variant.missed&&!variant.copy||originalKept.has(img)))return null;   // a picture shown from its original stays so
     variant.used=++clock;return variant;
   }
   // A picture shown from its copy keeps the copy in use, not its original: the original's URL (made for a pinned reader such as
@@ -139,7 +161,7 @@
     markLegacy(img,entry);
     const variant=variantFor(img,entry,rect);showVariant(img,variant);if(variant)variant.distance=distance;
     const current=()=>displayed(img)&&bound.get(img)===entry&&entry.visible?.has(img)&&(shown.get(img)||null)===variant&&host?.contains(img)&&assetsFor?.()?.[img.dataset.asset]===entry.data;
-    if(variant){void materializeAsync(variant).then(src=>{if(current()){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{if(error.name==='AbortError'||variant.retired)return;entry.displayFailed=true;if(shown.get(img)===variant)showVariant(img,null);schedule();});return;}
+    if(variant){void materializeAsync(variant).then(src=>{if(current()){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{if(error.name==='AbortError'||variant.retired)return;if(error.name==='LeanMiss'){originalKept.add(img);if(shown.get(img)===variant)showVariant(img,null);schedule();return;}entry.displayFailed=true;if(shown.get(img)===variant)showVariant(img,null);schedule();});return;}
     if(!canOwn(entry)&&!entry.reference){const src=materialize(entry);img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;return;}
     void materializeAsync(entry).then(src=>{if(current()){img.loading='eager';if(img.getAttribute('src')!==src)img.src=src;}}).catch(error=>{
       if(error.name==='AbortError')return;if(entry.retired||!current())return;if(!entry.workerFallback){entry.workerFallback=true;workerFallbacks++;}if(entry.reference){void materializeAsync(entry).then(src=>{if(current()){img.loading='eager';img.src=src;}}).catch(()=>{if(bound.get(img)===entry)img.title='The picture could not be loaded.'});}else{const src=materialize(entry);img.loading='eager';img.src=src;}
@@ -185,7 +207,7 @@
   // again, so it gets a larger copy instead of staying blurry until the next scroll.
   function watchSize(img){if(!sizes)return;try{sizes.observe(img,{box:'device-pixel-content-box'});}catch{try{sizes.observe(img);}catch{}}}
   function mount(element, getAssets) {
-    unmount();host=element;assetsFor=getAssets;viewController=new AbortController();
+    unmount();host=element;assetsFor=getAssets;viewController=new AbortController();urlOwners?.warm?.();
     if(display&&SizeObserver)try{sizes=new SizeObserver(()=>schedule());}catch{sizes=null;}
     if (typeof MutationObserver === 'function') { observer = new MutationObserver(schedule); observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-asset', 'hidden'] }); }
     if (typeof window !== 'undefined') { window.addEventListener('scroll', schedule, true); window.addEventListener('resize', schedule); }
@@ -236,6 +258,6 @@
   }
   function retain(assets) { retainMany([assets]); }
   function clear() {unmount();for(const entry of entries())forget(entry);urlOwners?.trim();}
-  function stats() { return { entries: entries().length, blobBytes, estimatedDecodedBytes:decodedBytes, active: entries().filter(entry => entry.active).length,...(urlOwners?{urlOwners:urlOwners.stats(),workerFallbacks}: {}),...(display?{display:{...display.stats(),shown:shown.size,copies:entries().filter(entry=>entry.copy).length,copyBytes}}:{}) }; }
+  function stats() { return { entries: entries().length, blobBytes, estimatedDecodedBytes:decodedBytes, active: entries().filter(entry => entry.active).length,...(urlOwners?{urlOwners:urlOwners.stats(),workerFallbacks}: {}),...(display?{display:{...display.stats(),shown:shown.size,copies:entries().filter(entry=>entry.copy).length,copyBytes,cacheHits,cacheMisses}}:{}) }; }
   return { create: next=>createPreviews(dimensions,{...options,...next}),url, size, apply, retain, retainMany, clear, mount, refresh, pin, ensure, withImage, lease, leaseAsync, consumerPool, stats };
 });
