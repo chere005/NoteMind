@@ -38,3 +38,36 @@ test('queued edits can follow the same window but never cross a competing disk r
  await assert.rejects(service.registry.put({...original,folders:[]},false,own),/changed outside/);
  assert.deepEqual((await service.open(file)).folders,[path.join(root,'Externally updated'),first]);
 });
+
+test('a link another window adds to the Default Workspace is kept by its open window, while an outside edit still conflicts',async t=>{
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-workspace-added-')));
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const registry=path.join(root,'Workspaces'),defaultFile=path.join(root,'Default Workspace.nmpr'),{linkDefault}=require('../src/main/project-folder.cjs'),{sameFile}=require('../src/main/workspaces.cjs');
+ // Two window processes: each has its own store over the same registry and Default Workspace file.
+ const workspaceWindow=store(registry,defaultFile),otherWindow=store(registry,defaultFile),me={owner:1};
+ const file=name=>path.join(root,'NoteMind',name),clone=value=>JSON.parse(JSON.stringify(value));
+ let state={id:'default',name:'Default Workspace',folders:[],files:[file('A.nm')],excluded:[]};
+ const save=async next=>{const items=await workspaceWindow.put(clone(next),false,me),saved=items.find(item=>item.id==='default');state={...next,fileRevision:saved.fileRevision};return saved;};
+ await save(state);await save({...state,files:[file('A.nm'),file('B.nm')]});
+ const onDisk=async()=>JSON.parse(await fs.readFile(defaultFile,'utf8'));
+ // The other window links the Welcome note (Help > Welcome Note there).
+ await linkDefault({registry:otherWindow,file:file('Welcome.nm'),same:sameFile,covered:()=>false});
+ assert.deepEqual((await onDisk()).files.map(item=>path.basename(item)),['A.nm','B.nm','Welcome.nm']);
+ // The workspace window saves its own next change from the revision it knew: no conflict, the link is kept and reported back.
+ const saved=await save({...state,files:[...state.files,file('C.nm')]});
+ assert.deepEqual((await onDisk()).files.map(item=>path.basename(item)),['A.nm','B.nm','C.nm','Welcome.nm']);
+ assert.deepEqual(saved.adoptedLinks,{files:[file('Welcome.nm')],folders:[]});
+ assert.equal((await workspaceWindow.list()).find(item=>item.id==='default').adoptedLinks,undefined,'the report is not stored in the registry');
+ // Two links from other windows in a row, and a link the workspace window has hidden on purpose.
+ state={...state,files:[...state.files,file('Welcome.nm')],excluded:[file('Hidden.nm')]};await save(state);
+ await linkDefault({registry:otherWindow,file:file('Second.nm'),same:sameFile,covered:()=>false});
+ await linkDefault({registry:otherWindow,file:file('Third.nm'),same:sameFile,covered:()=>false});
+ const both=await save({...state,files:[...state.files,file('D.nm')]});
+ assert.deepEqual(both.adoptedLinks.files.map(item=>path.basename(item)),['Second.nm','Third.nm']);
+ assert.deepEqual((await onDisk()).files.map(item=>path.basename(item)),['A.nm','B.nm','C.nm','Welcome.nm','D.nm','Second.nm','Third.nm']);
+ // A real outside edit still conflicts and is left as it is.
+ const outside='{"version":2,"folders":[],"files":["Edited elsewhere.nm"]}\n';
+ await fs.writeFile(defaultFile,outside);
+ await assert.rejects(save({...state,files:[file('A.nm')]}),/changed outside/);
+ assert.equal(await fs.readFile(defaultFile,'utf8'),outside);
+});

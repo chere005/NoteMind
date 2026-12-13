@@ -156,6 +156,13 @@
         if(taken.length){for(const [from,to] of taken)window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from,to,tabsOnly:true}}));void Promise.resolve(window.NoteMindNotes?.flush?.()).catch(()=>{});}   // a dirty tab's next save goes into the project note
       }
       if(saved?.fileRevision&&workspaces.includes(project)&&project.file===file){project.fileRevision=saved.fileRevision;rememberWorkspaces();}
+      // Links another window saved meanwhile (the Welcome note's, in the Default Workspace) were kept in this save: show them too.
+      const taken=saved?.adoptedLinks;
+      if(taken&&workspaces.includes(project)&&project.file===file){
+        for(const kind of ['files','folders'])for(const item of taken[kind]||[])if(!(project[kind]||[]).some(entry=>samePath(entry,item)))project[kind]=[...(project[kind]||[]),item];
+        if(project===currentProject())roots=project.folders;
+        rememberWorkspaces();render();
+      }
       if(projectConflicts.delete(project.id)&&project.id===workspaceId&&byId('status').textContent===conflictStatus)byId('status').textContent='Project saved.';
     };
     const serialize=converting&&window.NoteMindNotes?.serializeProjectConversion;

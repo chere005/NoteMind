@@ -47,7 +47,7 @@ function store(root,defaultFile,migrationDir){
   return to===file?{file,items}:{file:to,items:follow(items,file,to),moved:true};
  };
 
- let pending=Promise.resolve();const revisions=new Map();
+ let pending=Promise.resolve();const revisions=new Map(),adoptedLinks=new WeakMap();
 
  const registry=path.join(root,'index.json');
 
@@ -60,7 +60,7 @@ function store(root,defaultFile,migrationDir){
   try{return await run(await list());}finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}
  });pending=task;return task;};
 
- const put=(workspace,remove=false,{owner}={})=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));return modify(async previous=>{
+ const put=(workspace,remove=false,{owner,added}={})=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));return modify(async previous=>{
    if(workspace.id==='default')await adopt(previous,null);
    const known=previous.find(x=>x.id===workspace.id);if(!workspace.file&&known?.file&&known.migratedRegistry)workspace={...workspace,file:known.file,migratedRegistry:true};
    const items=previous.filter(x=>x.id!==workspace.id);
@@ -81,16 +81,37 @@ function store(root,defaultFile,migrationDir){
        if(bytes){let unchanged=false;try{const onDisk=await readProject(target);unchanged=projects.write(onDisk)===projects.write({...known,file:target});}catch{}if(!unchanged)throw conflict();expectedRevision=revisionOf(bytes);}else expectedRevision=null;
       }
      }
+     // A save that only added links (linkDefault: the Default Workspace takes the Welcome note's link from any window) is marked in
+     // the registry with the revision it started from. A window that expected exactly that revision is not overtaken by an outside
+     // change: the added links go into its save and back to it; any other change since still conflicts.
+     const adopted={files:[],folders:[]},addition=known?.fileRevision?.addition;
+     if(expectedRevision!==undefined&&addition&&known.fileRevision.path===key&&addition.base===expectedRevision){
+      let bytes;try{bytes=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}
+      if(bytes&&revisionOf(bytes)===known.fileRevision.hash){
+       const has=(list,item)=>(list||[]).some(entry=>sameFile(entry,item));
+       for(const kind of ['files','folders'])for(const item of addition[kind]||[])
+        if(!has(workspace[kind],item)&&!has(workspace.excluded,item)){workspace[kind]=[...(workspace[kind]||[]),item];adopted[kind].push(item);}
+       expectedRevision=known.fileRevision.hash;
+      }
+     }
      const writing=workspace.id==='default'?{...workspace,file:null}:workspace;
      const changed=await save(target,writing,{target,expectedRevision});workspace.fileRevision=writing.fileRevision;
+     if(added&&changed){
+      // Consecutive additions keep the first base, so a window that saw none of them still recognises them all.
+      const chained=addition&&known.fileRevision.path===key&&known.fileRevision.hash===expectedRevision,merge=kind=>[...new Set([...(chained?addition[kind]||[]:[]),...(added[kind]||[])])];
+      workspace.fileRevision={...workspace.fileRevision,addition:{base:chained?addition.base:expectedRevision??null,files:merge('files'),folders:merge('folders')}};
+     }
      if(changed||sameLineage||own?.current!==workspace.fileRevision.hash){
       const accepted=new Set(sameLineage?own.accepted:[]);if(changed)accepted.add(given);accepted.add(workspace.fileRevision.hash);
       revisions.set(key,{current:workspace.fileRevision.hash,accepted,owner});
      }
+     if(adopted.files.length||adopted.folders.length)adoptedLinks.set(workspace,adopted);
      freshProjects.delete(workspace);
     }
    }
-   await publish(items);return items;
+   await publish(items);
+   // The links taken from another window's save go back to this window only; they are not stored.
+   return items.map(item=>adoptedLinks.has(item)?{...item,adoptedLinks:adoptedLinks.get(item)}:item);
  });};
 
  // Opening refreshes the shared index from disk without issuing a project save.

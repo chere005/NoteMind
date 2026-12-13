@@ -104,7 +104,9 @@ async function linkDefault({registry, file, same, covered}) {
     const current = (await registry.list()).find(item => item.id === 'default') || {id: 'default', name: 'Default Workspace', folders: [], files: []};
     const linked = covered(current, file) ? null : linkFile(current, file, same);
     if (!linked) return;
-    try { await registry.put(linked); return; } catch (error) { if (attempt > 0 || !/changed outside this window/.test(error?.message || '')) throw error; }
+    // A pure addition is marked, so a Default Workspace window open elsewhere keeps the link instead of reporting an outside change.
+    const added = linked.excluded === current.excluded ? {files: [file]} : undefined;
+    try { await registry.put(linked, false, {added}); return; } catch (error) { if (attempt > 0 || !/changed outside this window/.test(error?.message || '')) throw error; }
   }
 }
 
