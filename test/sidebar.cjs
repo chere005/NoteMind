@@ -10,10 +10,12 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
  const js=s=>win.webContents.executeJavaScript(s);
  const click=selector=>js(`document.querySelector(${JSON.stringify(selector)}).click()`);
  const findRow=name=>`[...document.querySelectorAll('.tree-row')].find(r=>r.dataset.path?.endsWith(${JSON.stringify(name)}))`;
- const wait=async fn=>{for(let n=0;n<40;n++){if(await fn())return;await pause(100)}throw Error('Timed out waiting for sidebar update')};
+ const wait=async(fn,tries=40)=>{for(let n=0;n<tries;n++){if(await fn())return;await pause(100)}throw Error('Timed out waiting for sidebar update')};
  try{
   await wait(()=>js("!!document.querySelector('.tree-row.note-row')"));await js('window.confirm=()=>true;undefined');
   check(await js("document.querySelector('.section-row').querySelectorAll('svg').length===3 && [...document.querySelectorAll('.add-row')].map(r=>r.title).join()==='Create a Notepad,Create a Notepad in this folder'"),'folder rows use original disclosure, folder, count and per-folder add controls; the main section has its own add row');
+  // The Organize button belongs to the shell chrome, which the tablet bundle mounts after the sidebar's first rows.
+  await wait(()=>js("!!document.querySelector('[data-sidebar=edit]')"),200);
   await click('[data-sidebar=edit]');
   await js(`${findRow('Draft.md')}.querySelector('[title=Duplicate]').click()`);
   await wait(()=>Promise.resolve(fs.readdirSync(folder).filter(n=>n.endsWith('.md')).length===2));
