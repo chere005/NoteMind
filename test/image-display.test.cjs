@@ -44,6 +44,21 @@ test('a large picture is shown from a display-size copy, made once; its original
  s.cache.clear();
 });
 
+test('after a pinned reader is done, a picture shown from its copy no longer holds its original',async()=>{
+ // A 12-megapixel original is over the decoded budget on its own: once the copy is shown again it must not stay in use.
+ const s=scene(),original=png(4000,3000,400*1024),img=s.image('img/photo.png',original);
+ s.cache.refresh();await turn();
+ await s.cache.withImage(img,image=>{assert.ok(s.sources.find(source=>source.url===image.src).data.equals(original));});
+ s.cache.refresh();await turn();
+ assert.equal(s.sources.find(source=>source.url===img.src)?.data.length,1001,'the kept copy is shown again');assert.equal(s.copies.length,1);
+ assert.equal(s.sources.find(source=>source.data.equals(original)).alive,false,'the original URL made for the reader is given up');
+ const stats=s.cache.stats();assert.equal(stats.active,1,'only the copy is in use');assert.equal(stats.blobBytes,1001);assert.equal(stats.estimatedDecodedBytes,480*360*4);
+ img.top=5000;s.cache.refresh();assert.equal(s.cache.stats().active,0,'out of view: nothing is in use');
+ img.top=0;s.cache.refresh();await turn();assert.equal(img.src.startsWith('blob:owned'),true);assert.equal(s.cache.stats().active,1);
+ await s.cache.withImage(img,()=>{assert.equal(s.cache.stats().active,1,'while pinned the original is in use, not the copy');});
+ s.cache.clear();
+});
+
 test('a picture drawn larger without a scroll (zoom, a wider column, a sharper screen) gets a larger copy',async()=>{
  const observed=[];let notify=null,pending=null;
  class Sizes{constructor(callback){notify=callback;}observe(img,settings){observed.push([img,settings?.box]);}unobserve(img){const at=observed.findIndex(([seen])=>seen===img);if(at>=0)observed.splice(at,1);}disconnect(){observed.length=0;}}

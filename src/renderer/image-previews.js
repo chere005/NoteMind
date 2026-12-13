@@ -128,7 +128,13 @@
     if(!variant){const height=Math.max(1,Math.round(entry.size.height*width/entry.size.width));variant={key:entry.key,slot,parent:entry,display:{width,height},data:entry.data,chunks:null,type:entry.type,size:entry.size,placeholder:entry.placeholder,reference:entry.reference,sourceAssets:entry.sourceAssets,name:entry.name,decodedBytes:width*height*4,bytes:Math.max(1,Math.round(width*height/5)),copy:null,copyType:null,url:null,active:0,used:++clock};types.set(slot,variant);}
     variant.used=++clock;return variant;
   }
-  function showVariant(img,variant){const old=shown.get(img);if(old===variant)return;if(old){old.active=Math.max(0,old.active-1);if(!old.active)cancelLoading(old);}if(variant){variant.active++;shown.set(img,variant);}else shown.delete(img);}
+  // A picture shown from its copy keeps the copy in use, not its original: the original's URL (made for a pinned reader such as
+  // the picture editor, or before the copy was ready) is then given up under the budget like any picture out of view.
+  function showVariant(img,variant){
+    const old=shown.get(img);if(old===variant)return;
+    if(old){old.active=Math.max(0,old.active-1);if(!old.active)cancelLoading(old);old.parent.active++;}
+    if(variant){variant.active++;shown.set(img,variant);const parent=variant.parent;parent.active=Math.max(0,parent.active-1);if(!parent.active)cancelLoading(parent);}else shown.delete(img);
+  }
   function sourceForVisible(img,entry,rect,distance=0){
     markLegacy(img,entry);
     const variant=variantFor(img,entry,rect);showVariant(img,variant);if(variant)variant.distance=distance;
