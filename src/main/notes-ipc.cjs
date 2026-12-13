@@ -90,7 +90,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  });
  let referenceFiles,references;const getReferences=()=>{if(references)return references;const root=require('./app-state.cjs').workFolder(app.getPath('userData'),'PDF Markup'),files={call:(...args)=>(referenceFiles ||= new(require('../pdf/pdf-reference-jobs.cjs').PDFReferenceJobs)(root)).call(...args)};return references=new(require('../pdf/pdf-reference-document.cjs').PDFDocumentReferences)({files,storage:codec,root});};
  const indexDocument=require('../ocr/index-images.cjs').createIndexer({store,documentIO,send,tempRoot:()=>require('./app-state.cjs').workFolder(app.getPath('userData'),'Image Search Work')});
- assets.withForeground=run=>indexDocument.foreground(run);
+ assets.withForeground=(run,options)=>indexDocument.foreground(run,options);
  ipcMain.handle('notes-index-images',(event,doc,options={})=>indexRequests.run(event.sender,options.requestId,({signal})=>indexDocument(event,doc,{...options,signal})));
  ipcMain.on?.('notes-index-activity',event=>{if(event.sender&&!event.sender.isDestroyed()&&(event.sender===getWin()?.webContents||assets.sessions.has(event.sender)))indexDocument.activity()});
  ipcMain.handle('notes-index-cancel',(event,requestId)=>indexRequests.cancel(event.sender,requestId));
