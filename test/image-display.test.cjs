@@ -13,13 +13,13 @@ function png(width,height,bytes=0,extra=[]){
  parts.push(chunk('IEND',Buffer.alloc(0)));return Buffer.concat(parts);
 }
 
-function scene({display,pixelRatio=2,width=200}={}){
+function scene({display,pixelRatio=2,width=200,options={}}={}){
  const sources=[],copies=[],assets={};let images=[],id=0;
  const owners={async create(chunks,settings){const parts=[];for await(const bytes of chunks){parts.push(Buffer.from(bytes));}const lease={url:'blob:owned-'+(++id),bytes:settings.bytes,type:settings.type,data:Buffer.concat(parts),alive:true,release(){this.alive=false;return Promise.resolve();}};sources.push(lease);return lease;},trim(){},stats:()=>({historicalBytes:0,liveURLs:sources.filter(l=>l.alive).length})};
  const maker=display===null?null:display||{make:async(source,request)=>{const blob=await source(new AbortController().signal);copies.push({bytes:blob.size,...request});return{bytes:new Uint8Array(1000+copies.length),type:request.output};},stats:()=>({})};
- const cache=createPreviews({lazy:true,urlOwners:owners,display:maker,pixelRatio:()=>pixelRatio,schedule:()=>{},margin:0,viewport:()=>({top:0,bottom:400}),urls:{createObjectURL:()=>'blob:main-'+(++id),revokeObjectURL(){}}});
+ const cache=createPreviews({lazy:true,urlOwners:owners,display:maker,pixelRatio:()=>pixelRatio,schedule:()=>{},margin:0,viewport:()=>({top:0,bottom:400}),urls:{createObjectURL:()=>'blob:main-'+(++id),revokeObjectURL(){}},...options});
  const host={hidden:false,querySelectorAll:()=>images,contains:img=>images.includes(img)};cache.mount(host,()=>assets);
- function image(name,bytes,top=0){const data=bytes.toString('base64');assets[name]=data;const attrs={src:cache.url(name,data,name.endsWith('.svg')?'image/svg+xml':'image/png')},img={dataset:{asset:name},top,getAttribute:key=>attrs[key]??null,removeAttribute:key=>delete attrs[key],getBoundingClientRect(){return{top:this.top,bottom:this.top+300,width,height:300};},decode:async()=>{}};Object.defineProperty(img,'src',{get:()=>attrs.src,set:value=>attrs.src=value});Object.defineProperty(img,'width',{set:value=>attrs.width=String(value),get:()=>Number(attrs.width)});Object.defineProperty(img,'height',{set:value=>attrs.height=String(value),get:()=>Number(attrs.height)});images.push(img);return img;}
+ function image(name,bytes,top=0){const data=bytes.toString('base64');assets[name]=data;const attrs={src:cache.url(name,data,name.endsWith('.svg')?'image/svg+xml':'image/png')},img={dataset:{asset:name},top,getAttribute:key=>attrs[key]??null,removeAttribute:key=>delete attrs[key],getBoundingClientRect(){return{top:this.top,bottom:this.top+300,width:this.drawn??width,height:300};},decode:async()=>{}};Object.defineProperty(img,'src',{get:()=>attrs.src,set:value=>attrs.src=value});Object.defineProperty(img,'width',{set:value=>attrs.width=String(value),get:()=>Number(attrs.width)});Object.defineProperty(img,'height',{set:value=>attrs.height=String(value),get:()=>Number(attrs.height)});images.push(img);return img;}
  return{cache,image,assets,sources,copies,set images(value){images=value;}};
 }
 
@@ -41,6 +41,20 @@ test('a large picture is shown from a display-size copy, made once; its original
  // Scrolled far away and back: no new copy and no new read of the original.
  const reads=s.sources.length;img.top=5000;s.cache.refresh();assert.match(img.src,/^data:/);img.top=0;s.cache.refresh();await turn();
  assert.equal(s.copies.length,1);assert.ok(s.sources.slice(reads).every(source=>source.data.length===1001));assert.match(img.src,/^blob:owned/);
+ s.cache.clear();
+});
+
+test('a picture drawn larger without a scroll (zoom, a wider column, a sharper screen) gets a larger copy',async()=>{
+ const observed=[];let notify=null,pending=null;
+ class Sizes{constructor(callback){notify=callback;}observe(img,settings){observed.push([img,settings?.box]);}unobserve(img){const at=observed.findIndex(([seen])=>seen===img);if(at>=0)observed.splice(at,1);}disconnect(){observed.length=0;}}
+ const s=scene({options:{ResizeObserver:Sizes,schedule:fn=>{pending=fn;}}}),img=s.image('img/photo.png',png(4000,3000,400*1024));
+ s.cache.refresh();await turn();
+ assert.deepEqual(observed.map(([seen,box])=>[seen===img,box]),[[true,'device-pixel-content-box']],'its drawn size is watched in device pixels');
+ assert.equal(s.copies.at(-1).width,480);const small=img.src;
+ img.drawn=600;pending=null;notify([]);assert.equal(typeof pending,'function','a size change looks at the pictures again');pending();await turn();
+ assert.equal(s.copies.at(-1).width,1280,'600 CSS pixels at 2x: the next step up');assert.notEqual(img.src,small);
+ assert.equal(s.sources.find(source=>source.url===img.src)?.data.length,1000+s.copies.length,'the larger copy is shown');
+ s.images=[];s.cache.refresh();assert.equal(observed.length,0,'a picture no longer in the note is not watched');
  s.cache.clear();
 });
 

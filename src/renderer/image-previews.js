@@ -11,8 +11,8 @@
   // withImage, lease and leaseAsync, and so the picture editor, copy, print and export, always use the original bytes.
   const display=options.display!==undefined?options.display:(options.lazy&&typeof window!=='undefined'&&window.NoteMindPictureDisplay&&typeof OffscreenCanvas==='function'?(()=>{try{return window.NoteMindPictureDisplay.create();}catch{return null;}})():null);
   const DISPLAY_TYPES=new Set(['image/jpeg','image/png','image/webp','image/bmp']),DISPLAY_WIDTHS=[480,640,960,1280,1600,1920,2560],minDisplayBytes=options.minDisplayBytes??256*1024,maxCopyBytes=options.maxCopyBytes??64*1024*1024;
-  const shown=new Map();
-  let workerFallbacks=0,copyBytes=0;
+  const shown=new Map(),SizeObserver=options.ResizeObserver!==undefined?options.ResizeObserver:typeof ResizeObserver==='function'?ResizeObserver:null;
+  let workerFallbacks=0,copyBytes=0,sizes=null;
   const discard = bytes => { if (ArrayBuffer.isView(bytes) && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && typeof bytes.buffer.transfer === 'function') try { bytes.buffer.transfer(0); } catch {} };
   function measure(data) { const bytes = decode(data); try { return dimensions(bytes); } finally { if (!options.decode) discard(bytes); } }
   function blob(entry) {
@@ -155,8 +155,8 @@
   function refresh() {
     scheduled = false; if (!host) return;
     const images = new Set(host.querySelectorAll('img[data-asset]'));
-    for (const [img, entry] of bound) if (!images.has(img) || assetsFor()?.[img.dataset.asset] !== entry.data) { if (entry.visible?.has(img)) { entry.visible.delete(img); deactivate(img, entry); } bound.delete(img); }
-    for (const img of images) if (!bound.has(img)) { const entry = currentEntry(img); if (entry) { bound.set(img, entry); setSize(img, entry); } }
+    for (const [img, entry] of bound) if (!images.has(img) || assetsFor()?.[img.dataset.asset] !== entry.data) { if (entry.visible?.has(img)) { entry.visible.delete(img); deactivate(img, entry); } bound.delete(img); sizes?.unobserve(img); }
+    for (const img of images) if (!bound.has(img)) { const entry = currentEntry(img); if (entry) { bound.set(img, entry); setSize(img, entry); watchSize(img); } }
     const viewport = options.viewport?.() || host.parentElement?.getBoundingClientRect() || { top: 0, bottom: typeof innerHeight === 'number' ? innerHeight : 800 };
     const margin = options.margin ?? Math.min(1200, Math.max(200, viewport.bottom - viewport.top)); // about one screen above and below
     const wanted = [];
@@ -174,14 +174,20 @@
     trim();
   }
   function schedule() { if (!host || scheduled) return; scheduled = true; (options.schedule || (fn => typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : queueMicrotask(fn)))(refresh); }
+  // A display copy is made for the size a picture is drawn at, in device pixels. A picture drawn larger without a scroll or a window
+  // resize (the note zoomed, the column widened by the sidebar or drawing pane, the window moved to a sharper screen) is looked at
+  // again, so it gets a larger copy instead of staying blurry until the next scroll.
+  function watchSize(img){if(!sizes)return;try{sizes.observe(img,{box:'device-pixel-content-box'});}catch{try{sizes.observe(img);}catch{}}}
   function mount(element, getAssets) {
     unmount();host=element;assetsFor=getAssets;viewController=new AbortController();
+    if(display&&SizeObserver)try{sizes=new SizeObserver(()=>schedule());}catch{sizes=null;}
     if (typeof MutationObserver === 'function') { observer = new MutationObserver(schedule); observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-asset', 'hidden'] }); }
     if (typeof window !== 'undefined') { window.addEventListener('scroll', schedule, true); window.addEventListener('resize', schedule); }
     schedule();
   }
   function unmount() {
     viewController?.abort();viewController=null;
+    sizes?.disconnect();sizes=null;
     observer?.disconnect(); observer = null;
     if (typeof window !== 'undefined') { window.removeEventListener('scroll', schedule, true); window.removeEventListener('resize', schedule); }
     for (const [img, entry] of bound) if (entry.visible?.delete(img)) deactivate(img, entry);
