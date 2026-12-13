@@ -67,3 +67,16 @@ test('a changed file is detected: a listed asset whose entry no longer has its C
  const stale={...doc.assets['assets/p0.png'],crc:(doc.assets['assets/p0.png'].crc+1)>>>0};
  await assert.rejects(lazyAssets.readAll(stale),error=>error.code==='LAZY_ASSET_CHANGED');await session.close({discard:true});
 });
+
+test('a lazy asset whose entry a save renamed (version 1 assets/x to img/x) is found by its CRC-32 and size', () => {
+  const {located} = require('../src/archive/lazy-assets.cjs');
+  const entry = (crc, size) => ({crc, size});
+  const asset = {entry: 'assets/word-image-1.png', prefix: '', crc: 7, bytes: 100};
+  const moved = entry(7, 100);
+  assert.equal(located({byName: new Map([['img/word-image-1.png', moved], ['img/other.png', entry(8, 100)]])}, asset), moved);
+  assert.equal(located({byName: new Map([['assets/word-image-1.png', entry(9, 100)]])}, asset), null, 'a changed entry under the listed name is not taken');
+  const twin = entry(7, 100), own = entry(7, 100);
+  assert.equal(located({byName: new Map([['img/a.png', twin], ['img/word-image-1.png', own]])}, asset), own, 'the same file name wins over an identical copy');
+  assert.equal(located({byName: new Map([['img/a.png', twin], ['img/b.png', entry(7, 100)]])}, asset), null, 'two unrelated candidates are ambiguous');
+  assert.equal(located({byName: new Map([['notes/b/img/word-image-1.png', moved]])}, {...asset, prefix: 'notes/a/'}), null, 'another note of a project is not searched');
+});

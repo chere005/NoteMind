@@ -62,6 +62,19 @@ const png = (width, height, seed) => {
         const saved = await nmdoc.read(file, {assets: 'inline'});
         const same = Object.entries(assets).every(([name, bytes]) => saved.assets[name] && Buffer.from(saved.assets[name], 'base64').equals(bytes));
         check(Object.keys(saved.assets).length === 30 && same, 'saving converted it to version 2 with all 30 pictures byte for byte');
+        // After the conversion every picture, including those never read before the save, still shows, and a second save keeps them.
+        for (let n = 0; n < 30; n++) {
+          await js(at => rich.querySelectorAll('img[data-asset^="assets/word-image"]')[at].scrollIntoView({block: 'center'}), n);
+          await until('picture ' + n + ' to load after the save', () => js(at => { const img = rich.querySelectorAll('img[data-asset^="assets/word-image"]')[at]; return img.src.startsWith('blob:') && img.naturalWidth > 0; }, n));
+        }
+        check(!/changed since this asset/.test(await js(() => document.getElementById('status').textContent)), 'after the conversion each of the 30 pictures loads when scrolled to, those not read before the save included');
+        await js(() => { rich.focus(); const range = document.createRange(); range.selectNodeContents(rich.querySelector('h1')); range.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(range); document.execCommand('insertText', false, ' AGAIN'); });
+        await js(() => NoteMindNotes.flush({requireDurable: true}));
+        await js(() => document.getElementById('save').click());
+        await until('the second save', async () => { try { return (await nmdoc.read(file, {assets: 'lazy'})).text.includes('AGAIN'); } catch { return false; } }, 30000);
+        await pause(500);
+        const again = await nmdoc.read(file, {assets: 'inline'});
+        check(Object.keys(again.assets).length === 30 && Object.entries(assets).every(([name, bytes]) => again.assets[name] && Buffer.from(again.assets[name], 'base64').equals(bytes)), 'a second save keeps all 30 pictures byte for byte');
         check(report.unexpectedDialogs.length === 0, 'no unrelated dialogs: ' + report.unexpectedDialogs.join('; '));
         report.ok = true;
       } catch (error) {

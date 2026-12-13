@@ -59,6 +59,7 @@ async function backupOriginal(file,{root=defaultBackupRoot()}={}){
   if(sha(await fsp.readFile(temp))!==digest)throw Error('The backup does not match the original.');
   await working.renameWithRetry(temp,target);await require('../main/fs-durability.cjs').syncDirectory(root).catch(()=>{});
  }catch(error){await fsp.rm(temp,{force:true}).catch(()=>{});throw Object.assign(Error('The original file could not be backed up before conversion, so it was not converted: '+error.message),{cause:error});}
+ require('./lazy-assets.cjs').rememberOriginal(file,target);
  return target;
 }
 // File -> memory. assets:'lazy' (default) reads only manifest, document.md and what drawings need (their databases, read-only and
