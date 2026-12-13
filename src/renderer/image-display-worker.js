@@ -12,7 +12,7 @@
  async function receive(packet){
   const id=packet?.id;
   try{
-   const {blob,width,height,type,output}=packet||{};
+   const {blob,width,height,type,output,quality}=packet||{},level=Number.isFinite(quality)&&quality>0&&quality<=1?quality:null;
    if(!(blob instanceof Blob)||!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>MAX_EDGE||height>MAX_EDGE)throw Error('Invalid display picture request.');
    if(animated(type,new Uint8Array(await blob.slice(0,65536).arrayBuffer())))throw Error('An animated picture keeps its original.');
    const bitmap=await createImageBitmap(blob,{resizeWidth:width,resizeHeight:height,resizeQuality:'high',imageOrientation:'from-image'});
@@ -21,7 +21,7 @@
     // canvas's colour profile, so an sRGB picture still looks the same.
     const canvas=new OffscreenCanvas(width,height);let context=null;try{context=canvas.getContext('2d',{colorSpace:'display-p3'});}catch{}context||=canvas.getContext('2d');
     context.drawImage(bitmap,0,0,width,height);
-    const encoded=await canvas.convertToBlob(output==='image/jpeg'?{type:'image/jpeg',quality:.9}:{type:'image/webp',quality:.92});
+    const encoded=await canvas.convertToBlob(output==='image/jpeg'?{type:'image/jpeg',quality:level??.9}:{type:'image/webp',quality:level??.92});
     canvas.width=canvas.height=0;
     return{id,buffer:await encoded.arrayBuffer(),type:encoded.type};
    }finally{bitmap.close();}

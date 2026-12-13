@@ -8,6 +8,9 @@ const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'..','src
 const nmdoc=require(path.join(sourceRoot,'archive','nm-document.cjs')),lazyAssets=require(path.join(sourceRoot,'archive','lazy-assets.cjs'));
 const root=path.resolve('test-results','image-bench-'+Date.now()),data=path.join(root,'data');
 fs.mkdirSync(path.join(data,'workspaces'),{recursive:true});process.env.NOTEMIND_DATA=data;process.env.NOTEMIND_HOME=data;delete process.env.NOTEMIND_UPDATE_API;delete process.env.NOTEMIND_PAD_OWNER;
+// Nothing on screen: no Welcome hand-off process at exit (it would start Electron with this folder as the app), hidden
+// helper windows, and the bench window placed off screen (it must stay shown so frames are painted and timed).
+process.env.NOTEMIND_NO_WELCOME_HANDOFF='1';process.env.NOTEMIND_TEST_HIDE_WINDOWS='1';
 app.setPath('documents',root);
 for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 dialog.showMessageBox=async(owner,options)=>({response:(options||owner).cancelId??0});
@@ -34,7 +37,7 @@ function photo(width,height,seed,quality){
  report.metrics.fixture.fileMB=+(fs.statSync(file).size/1048576).toFixed(1);
  const original=lazyAssets.stream;lazyAssets.stream=function(asset,...rest){if(!rest[0]?.offset)report.reads.push(asset.entry);return original.call(this,asset,...rest);};
  app.once('browser-window-created',(_,win)=>{
-  win.setContentSize(1280,900);win.webContents.setBackgroundThrottling(false);
+  win.setContentSize(1280,900);win.setPosition(-6000,0);win.webContents.setBackgroundThrottling(false);
   win.webContents.once('did-finish-load',async()=>{
    const js=(fn,...args)=>win.webContents.executeJavaScript('('+fn.toString()+')('+args.map(value=>JSON.stringify(value)).join(',')+')');
    const until=async(read,ms=60000)=>{const end=Date.now()+ms;while(Date.now()<end){const value=await read();if(value)return value;await pause(20);}throw Error('timed out');};

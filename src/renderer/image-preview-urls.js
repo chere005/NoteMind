@@ -1,9 +1,12 @@
 (function(root,factory){
  if(typeof module==='object'&&module.exports)module.exports={create:factory};
  else root.NoteMindPreviewURLs={create:options=>factory({WorkerClass:root.Worker,...options})};
-})(typeof window==='undefined'?this:window,function({WorkerClass,workerURL='image-preview-url-worker.js',generationBytes=4*1024*1024,maxHistoricalBytes=32*1024*1024,maxCreates=2,maxWaiters=64,timeoutMs=10000}={}){
+})(typeof window==='undefined'?this:window,function({WorkerClass,workerURL='image-preview-url-worker.js',generationBytes=4*1024*1024,maxHistoricalBytes=32*1024*1024,maxCreates=2,maxWaiters=64,timeoutMs=10000,spareWorker=false}={}){
  const generations=new Set(),waiters=[];
- let current=null,next=0,serial=0,creating=0,disposed=false,pumping=false;
+ let current=null,next=0,serial=0,creating=0,disposed=false,pumping=false,spare=null,spareTimer=null;
+ // A worker started ahead of need: the next generation takes it, so a picture never waits for a worker to start (the first one
+ // in a window took over half a second), when spareWorker is set. warm() starts it; each generation that takes it starts the next.
+ function warm(){if(!spareWorker||disposed||spare||spareTimer)return;spareTimer=setTimeout(()=>{spareTimer=null;if(disposed||spare)return;try{spare=new WorkerClass(workerURL);}catch{spare=null;}},0);}
  const totals={created:0,revoked:0,generationsCreated:0,generationsRetired:0,failed:0,maxGenerations:0,maxChunkBytes:0,maxCreating:0};
  const abortError=()=>Object.assign(Error('Picture source loading cancelled.'),{name:'AbortError'});
  const check=signal=>{if(signal?.aborted)throw abortError();if(disposed)throw Error('Picture sources are closing.');};
@@ -24,7 +27,7 @@
  function idle(g){if(!g.closed&&!g.pending.size&&!g.creates&&!g.cleanups&&!g.urls.size&&(g.sealed||disposed||historicalBytes()>maxHistoricalBytes))retire(g);}
  function seal(g){if(!g)return;g.sealed=true;if(current===g)current=null;idle(g);}
  function makeGeneration(){
-  const worker=new WorkerClass(workerURL),g={worker,id:++serial,bytes:0,creates:0,cleanups:0,sealed:false,closed:false,pending:new Map(),urls:new Map()};
+  const worker=spare||new WorkerClass(workerURL);spare=null;warm();const g={worker,id:++serial,bytes:0,creates:0,cleanups:0,sealed:false,closed:false,pending:new Map(),urls:new Map()};
   generations.add(g);current=g;totals.generationsCreated++;totals.maxGenerations=Math.max(totals.maxGenerations,generations.size);
   worker.onmessage=event=>{const answer=event.data,request=g.pending.get(answer?.id);if(!request)return;answer.error?request.fail(Error(answer.error)):request.succeed(answer);};
   worker.onerror=()=>{totals.failed++;retire(g,Error('Picture source worker stopped.'));};worker.onmessageerror=worker.onerror;
@@ -98,6 +101,6 @@
   }finally{g.creates--;creating--;if(!complete)cancelUnpublished(g,job);idle(g);pump();}
  }
  function trim(){for(const g of [...generations])if(!g.urls.size&&!g.creates&&!g.cleanups&&!g.pending.size)seal(g);pump();}
- function dispose(){disposed=true;for(const waiter of waiters.splice(0)){waiter.cleanup();waiter.reject(Error('Picture sources are closing.'));}for(const g of [...generations])seal(g);}
- return{create,trim,dispose,stats:()=>({...totals,generations:generations.size,historicalBytes:historicalBytes(),liveURLs:[...generations].reduce((sum,g)=>sum+g.urls.size,0),pending:creating,waiting:waiters.length,cleanupPending:[...generations].reduce((sum,g)=>sum+g.cleanups,0),quarantined:[...generations].filter(g=>g.quarantined).length})};
+ function dispose(){disposed=true;clearTimeout(spareTimer);spareTimer=null;try{spare?.terminate();}catch{}spare=null;for(const waiter of waiters.splice(0)){waiter.cleanup();waiter.reject(Error('Picture sources are closing.'));}for(const g of [...generations])seal(g);}
+ return{create,trim,dispose,warm,stats:()=>({...totals,generations:generations.size,historicalBytes:historicalBytes(),liveURLs:[...generations].reduce((sum,g)=>sum+g.urls.size,0),pending:creating,waiting:waiters.length,cleanupPending:[...generations].reduce((sum,g)=>sum+g.cleanups,0),quarantined:[...generations].filter(g=>g.quarantined).length})};
 });

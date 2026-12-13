@@ -303,6 +303,22 @@ async function forgetMissingFile(file){
 }
 async function openPathRequest(file) { try { const found = tabs.find(tab => tab.doc.path && notePathKey(tab.doc.path) === notePathKey(file)); if (found) activateTab(found); else { const next = await window.notemind.openPath(file); if (next?.workspace) await window.notemind.workspaceWindow(next.workspace); else { await addTab(next); window.notemind.remember?.(String(file)).catch(() => {}); offerConversion(next); } } } catch (error) { if (await forgetMissingFile(file)) return; throw error; } }
 window.addEventListener('notemind-open-path', e => { pinTab(tabs.find(tab => tab.doc.path && notePathKey(tab.doc.path) === notePathKey(e.detail))); return action(() => openPathRequest(e.detail)); });
+// A sidebar click shows at once, before the file is read: the clicked row is marked open and the title names the note. Returns
+// a function that settles it (opened: the tab switch redraws the tree; failed: the rows and title are put back), or null.
+function showOpening(path, record) {
+ const rows = [...document.querySelectorAll('#sidebarTree .tree-row')], key = path ? notePathKey(path) : null;
+ const target = rows.filter(row => key ? row.dataset.path && notePathKey(row.dataset.path) === key : record?.id && row.dataset.noteId === record.id);
+ if (!target.length) return null;
+ const wasOpen = rows.filter(row => row.classList.contains('open'));
+ for (const row of wasOpen) if (!target.includes(row)) row.classList.remove('open');
+ for (const row of target) row.classList.add('open', 'opening');
+ const name = path ? NoteMindNames.pathName(path) : record?.title;
+ if (name) $('title').textContent = name;
+ return opened => {
+  for (const row of target) { row.classList.remove('opening'); if (!opened && !wasOpen.includes(row)) row.classList.remove('open'); }
+  if (!opened) { for (const row of wasOpen) if (row.isConnected) row.classList.add('open'); updateTitle(); }
+ };
+}
 // A preview tab: what a sidebar click opens. The next sidebar click reuses it; it stays (becomes an ordinary tab) once the note is
 // edited, its row is clicked again, or its tab is double-clicked. Opening by any other way gives an ordinary tab.
 function pinTab(tab) { if (tab?.preview) { tab.preview = false; tabSignature = ''; drawTabs(); } }
@@ -312,7 +328,10 @@ window.addEventListener('notemind-open-preview', e => action(async () => {
  const found = tabs.find(same);
  if (found) { pinTab(found); activateTab(found); return; }
  const before = new Set(tabs), old = tabs.find(tab => tab.preview);
- if (path) await openPathRequest(path); else await window.NoteMindNotes.openRecord(record);
+ // The click is painted in the next frame (nothing below blocks the page), the note's text when it has been read.
+ const settle = showOpening(path, record);
+ try { if (path) await openPathRequest(path); else await window.NoteMindNotes.openRecord(record); }
+ finally { settle?.(tabs.some(tab => same(tab) && tab === activeTab)); }
  const opened = tabs.find(tab => !before.has(tab) && same(tab));
  if (!opened) return;
  opened.preview = true; tabSignature = ''; drawTabs();
