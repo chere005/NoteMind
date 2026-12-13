@@ -20,6 +20,8 @@
   if(mine!==serial)return;
   const readOnly=!!data.readOnly,after=async job=>{try{await job();}catch(error){say(error.message||String(error));}await refresh();};
   const groups=groupsOf(data.rows||[]);
+  // The row (or search hit) of the active tab's note is marked open, as a folder row is; every tab switch redraws the tree.
+  const openKey=activeTab?.doc.path?notePathKey(activeTab.doc.path):null,isOpen=path=>!!openKey&&!!path&&notePathKey(path)===openKey;
   // Every note's name goes to the one display-name layer, so the tab, window title and tooltips of an open note follow the tree.
   let renamedOpen=false;
   {
@@ -27,6 +29,8 @@
    (function walk(rows){for(const row of rows||[])if(row.type==='group')walk(row.children);else if(row.type==='note')seen(row.path,row.name);})(data.rows);
    for(const hit of data.hits||[])seen(hit.path,hit.name);
   }
+  // Deleting an item closes the tabs of what it held (its notes, and project files opened from it), from the row and from the tab alike.
+  const deleteItem=async row=>{const held=await api().deleteItem(file,row.addr,row.name);if(held)await window.NoteMindNotes?.closeProjectItems(file,held);return held;};
   const importFiles=(parent,folders)=>after(async()=>{const result=await api().importDialog(file,parent,folders);if(result)say('Imported into the project.');});
   // The entries a project note offers (from its sidebar row and from its tab): one builder. `known` is the row when the tree has it; otherwise the
   // row is looked up when an entry runs.
@@ -37,7 +41,7 @@
     rename:{label:'Rename…',disabled:off,run:async()=>{const row=await resolve();if(!row?.addr)return gone();const name=await askText('Note name',row.name);if(name&&name.trim()){await after(()=>api().renameItem(file,row.addr,name.trim()));if(window.NoteMindNames?.set(row.path,{name:name.trim(),project:project.name})&&typeof updateTitle==='function')updateTitle();}}},
     export:{label:'Export as .nm…',run:async()=>{const row=await resolve();if(!row)return gone();await after(()=>api().exportNote(file,row.id,row.name));}},
     // Resolves true only when the item was deleted (the project's own confirm answered Delete).
-    del:{label:'Delete…',danger:true,disabled:off,run:async()=>{deleted=false;const row=await resolve();if(!row?.addr){gone();return false;}await after(async()=>{deleted=(await api().deleteItem(file,row.addr,row.name))!==null;});return deleted;}}
+    del:{label:'Delete…',danger:true,disabled:off,run:async()=>{deleted=false;const row=await resolve();if(!row?.addr){gone();return false;}await after(async()=>{deleted=(await deleteItem(row))!==null;});return deleted;}}
    };
   };
   // A project note's tags live in its own front matter (row.tags); the Tags menu changes them there, then the list redraws.
@@ -61,7 +65,7 @@
    {label:'Rename…',disabled:readOnly||row.orphan,run:async()=>{const name=await askText('File name',row.name);if(name&&name.trim())await after(()=>api().renameItem(file,row.addr,name.trim()));}},
    ...moveItems(row),
    {label:row.hidden?'Show in Sidebar':'Hide from Sidebar',disabled:readOnly||row.orphan,run:()=>after(()=>api().hide(file,row.addr,!row.hidden))},
-   '-',{label:'Delete…',danger:true,disabled:readOnly||row.orphan,run:()=>after(()=>api().deleteItem(file,row.addr,row.name))}];
+   '-',{label:'Delete…',danger:true,disabled:readOnly||row.orphan,run:()=>after(()=>deleteItem(row))}];
   const groupMenu=row=>[
    {label:'New Note in Group',disabled:readOnly,run:()=>after(async()=>{const made=await api().newNote(file,row.addr);window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:made.path}));})},
    {label:'New Group in Group…',disabled:readOnly,run:async()=>{const name=await askText('Group name','New Group');if(name&&name.trim())await after(()=>api().newGroup(file,name.trim(),row.addr));}},
@@ -70,7 +74,7 @@
    {label:row.collapsed?'Expand':'Collapse',disabled:readOnly,run:()=>after(()=>api().collapse(file,row.addr,!row.collapsed))},
    ...moveItems(row),
    {label:row.hidden?'Show in Sidebar':'Hide from Sidebar',disabled:readOnly,run:()=>after(()=>api().hide(file,row.addr,!row.hidden))},
-   '-',{label:'Delete Group and Its Content…',danger:true,disabled:readOnly,run:()=>after(()=>api().deleteItem(file,row.addr,row.name))}];
+   '-',{label:'Delete Group and Its Content…',danger:true,disabled:readOnly,run:()=>after(()=>deleteItem(row))}];
   const rootMenu=()=>[
    {label:'New Note',disabled:readOnly,run:()=>after(async()=>{const made=await api().newNote(file,[]);window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:made.path}));})},
    {label:'New Group…',disabled:readOnly,run:async()=>{const name=await askText('Group name','New Group');if(name&&name.trim())await after(()=>api().newGroup(file,name.trim(),[]));}},
@@ -161,7 +165,7 @@
   const build=(row,depth,list)=>{
    if(list)siblingsOf.set(row,list);
    if(!shown(row))return;
-   const line=el('div','tree-row project-row'+(row.type==='group'?' section-row':'')+(row.hidden?' hidden-item':'')+(row.orphan?' orphan-item':''));
+   const line=el('div','tree-row project-row'+(row.type==='group'?' section-row':'')+(row.hidden?' hidden-item':'')+(row.orphan?' orphan-item':'')+(row.type==='note'&&isOpen(row.path)?' open':''));
    line.tabIndex=0;line.setAttribute('role','treeitem');line.style.paddingLeft=(8+depth*14)+'px';line.dataset.projectItem=row.type;
    if(row.path)line.dataset.path=row.path;if(row.id)line.dataset.noteId=row.id;
    const icon=row.type==='group'?'folder':'doc';
@@ -192,7 +196,7 @@
   };
   if(query){
    if(!data.hits.length)frag.append(el('div','empty-tree','No matching notes.'));
-   for(const hit of data.hits){const line=el('div','tree-row project-row');makeDraggable(line,hit);line.tabIndex=0;line.dataset.path=hit.path;line.dataset.noteId=hit.id;line.classList.add('note-row','hit-row');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup('doc',15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=hit.name;line.querySelector('.snippet').textContent=hit.snippet||'';line.title=hit.name;line.onclick=()=>window.dispatchEvent(new CustomEvent('notemind-open-preview',{detail:{path:hit.path}}));frag.append(line);}
+   for(const hit of data.hits){const line=el('div','tree-row project-row');makeDraggable(line,hit);line.tabIndex=0;line.dataset.path=hit.path;line.dataset.noteId=hit.id;line.classList.add('note-row','hit-row');if(isOpen(hit.path))line.classList.add('open');line.innerHTML=(typeof iconMarkup==='function'?iconMarkup('doc',15,'row-icon'):'')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';line.querySelector('.title').textContent=hit.name;line.querySelector('.snippet').textContent=hit.snippet||'';line.title=hit.name;line.onclick=()=>window.dispatchEvent(new CustomEvent('notemind-open-preview',{detail:{path:hit.path}}));frag.append(line);}
   }else{
    const items=data.rows||[],inTree=items.filter(row=>!row.orphan),orphans=items.filter(row=>row.orphan);
    if(!inTree.length&&!orphans.length){const empty=el('div','sidebar-empty');empty.append(el('div','title','No notes yet'),el('div','detail','Use + above for a new note, or import notes and files from the project menu.'));frag.append(empty);}

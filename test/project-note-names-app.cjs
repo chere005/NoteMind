@@ -160,6 +160,47 @@ dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + 
         check(alerts.length === 0, 'no confirm or alert (none names a .nm file): ' + alerts.join('; '));
         const all = (await js(() => window.__status)).join('|');
         check(!/Could not open folder|ENOTDIR/.test(all) && !uuid.test(all), 'the status line never showed a folder error or uuid');
+
+        // Delete… on an open note's sidebar row, and Delete Group and Its Content… on a group holding an open note: the tabs close, and the
+        // next save raises no error.
+        const rowByPath = file => js(file => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.dataset.path === file), file);
+        const rowMenuRun = async (find, label) => {
+          await js(find => { const row = [...document.querySelectorAll('#sidebarTree .project-row')].find(row => find.path ? row.dataset.path === find.path : row.classList.contains('section-row') && row.textContent.includes(find.group)); row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 60, clientY: 200})); }, find);
+          await until('the row menu', () => js(() => !!document.querySelector('[role="menu"]')));
+          const clicked = await js(label => { const button = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(node => node.textContent.trim() === label); if (!button) return false; button.click(); return true; }, label);
+          check(clicked, 'the row menu offers ' + label);
+        };
+        const openTyped = async (file, text) => {
+          await js(file => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: file})), file);
+          await until('the note to open', () => js(file => doc.path === file, file));
+          await js(text => { rich.focus(); document.execCommand('insertText', false, text); }, text);
+          await js(() => NoteMindNotes.flush({requireDurable: true}));
+          await until('its sidebar row', () => rowByPath(file));
+        };
+        const saveIsQuiet = async label => {
+          await js(() => { window.__status = []; });
+          await js(() => document.getElementById('save').click());
+          await pause(1200);
+          const seenAfter = (await js(() => window.__status)).join('|'), alertsAfter = await js(() => window.__alerts);
+          check(!/missing from the project|Draft recovered|could not/i.test(seenAfter + ' ' + await status()) && alertsAfter.length === 0, label + ': the next save raises no error: ' + seenAfter + ' ' + alertsAfter.join('; '));
+        };
+        deleteAnswer = 0;
+        const rowNote = (await js(file => window.notemind.project.newNote(file, [], 'Row delete'), projectFile)).path;
+        await openTyped(rowNote, 'Deleted from its row');
+        await rowMenuRun({path: rowNote}, 'Delete…');
+        await until('the row-deleted note\'s tab to close', () => js(file => !tabs.some(t => t.doc.path === file), rowNote));
+        await until('the row to go after Delete…', async () => !(await rowByPath(rowNote)));
+        check(true, 'Delete… on the sidebar row closes the note\'s tab');
+        await saveIsQuiet('after Delete… on the row');
+        await js(file => window.notemind.project.newGroup(file, 'Doomed group', []), projectFile);
+        const groupAddr = (await js(file => window.notemind.project.tree(file), projectFile)).rows.find(row => row.type === 'group' && row.name === 'Doomed group').addr;
+        const groupNote = (await js((file, addr) => window.notemind.project.newNote(file, addr, 'In the group'), projectFile, groupAddr)).path;
+        await openTyped(groupNote, 'Deleted with its group');
+        const tabsBefore = await js(() => tabs.length);
+        await rowMenuRun({group: 'Doomed group'}, 'Delete Group and Its Content…');
+        await until('the grouped note\'s tab to close', () => js(file => !tabs.some(t => t.doc.path === file), groupNote));
+        check(await js(() => tabs.length) === tabsBefore - 1, 'deleting the group closes exactly its note\'s tab');
+        await saveIsQuiet('after deleting the group');
         report.ok = true;
       } catch (error) {
         report.ok = false;

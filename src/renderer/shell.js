@@ -536,7 +536,8 @@
   async function dropVanishedFiles(scan){
     hiddenFiles=new Set();const project=currentProject();
     if(!project||project.container||!(project.files||[]).length)return;
-    const files=project.files.filter(file=>!waitingForDocuments(file));
+    // A file in Recently Deleted is not gone: its link stays (attachedFiles hides the row) and comes back on Restore.
+    const files=project.files.filter(file=>!waitingForDocuments(file)&&!deletedPaths.some(path=>descendant(file,path)));
     if(!files.length)return;
     let found;try{found=await window.notemind.notes.filesPresence(files);}catch{return;}
     if(scan!==scanRun||currentProject()!==project)return;
@@ -591,7 +592,7 @@
       {label:'Notepad Details…',run:()=>window.NoteMindLibrary.info({path:item.path})}
     );
 
-    items.push({ label: 'Rename…', run: async () => { await window.NoteMindNotes.flush();const extension = directory ? '' : (item.name.match(/\.[^.]+$/) || [''])[0]; const stem = extension ? item.name.slice(0, -extension.length) : item.name; const input = await askText('Rename', stem); if (!input) return; const name = extension && !input.toLowerCase().endsWith(extension.toLowerCase()) ? input + extension : input; if (name === item.name) return; const to = await window.notemind.renameEntry(item.path, name); if (!to) return; roots = roots.map(path => movePath(path, item.path, to)); for (const workspace of workspaces) { if (workspace.id !== workspaceId) workspace.folders = workspace.folders.map(path => movePath(path, item.path, to)); workspace.order = window.sidebarOrder.remap(workspace.order || {}, item.path, to); } const nextExpanded = [...expanded].map(path => movePath(path, item.path, to)); expanded.clear(); nextExpanded.forEach(path => expanded.add(path)); contents.clear(); saveWorkspaces(); window.dispatchEvent(new CustomEvent('notemind-path-renamed', { detail: { from: item.path, to } })); await refresh(); } });
+    items.push({ label: 'Rename…', run: async () => { await window.NoteMindNotes.flush();const current = basename(item.path), extension = directory ? '' : (current.match(/\.[^.]+$/) || [''])[0]; const stem = extension ? current.slice(0, -extension.length) : current; const input = await askText('Rename', stem); if (!input) return; const name = extension && !input.toLowerCase().endsWith(extension.toLowerCase()) ? input + extension : input; if (name === current) return; const to = await window.notemind.renameEntry(item.path, name); if (!to) return; roots = roots.map(path => movePath(path, item.path, to)); for (const workspace of workspaces) { if (workspace.id !== workspaceId) workspace.folders = workspace.folders.map(path => movePath(path, item.path, to)); workspace.order = window.sidebarOrder.remap(workspace.order || {}, item.path, to); } const nextExpanded = [...expanded].map(path => movePath(path, item.path, to)); expanded.clear(); nextExpanded.forEach(path => expanded.add(path)); contents.clear(); saveWorkspaces(); window.dispatchEvent(new CustomEvent('notemind-path-renamed', { detail: { from: item.path, to } })); await refresh(); } });
 
     if(!isRoot)items.push({label:'Move to Folder…',run:async()=>{const folder=await window.notemind.chooseFolder();if(!folder)return;await window.NoteMindNotes.flush();const to=await window.notemind.moveEntry(item.path,folder);if(to){window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from:item.path,to}}));contents.clear();await refresh();}}});
 

@@ -99,6 +99,23 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
         check(report.dialogs.length === 0 && (await alerts()).length === 0, 'dropping a gone linked file shows no dialog: ' + report.dialogs.join('; '));
         await shot('missing-linked');
 
+        // Move to Trash on a linked file outside the workspace's folders: the link is kept while the file is in Recently Deleted (the row is
+        // hidden), the status is the trash message, and Restore brings the row back.
+        const defaultFiles = () => js(async () => (await window.notemind.workspaceList()).find(item => item.id === 'default').files);
+        await js(() => { window.__status = []; new MutationObserver(() => window.__status.push(document.getElementById('status').textContent)).observe(document.getElementById('status'), {childList: true, characterData: true, subtree: true}); });
+        check(await js(file => NoteMindNotes.trash({path: file}, false), linked), 'the linked file is moved to Trash');
+        await until('the trashed link\'s row to hide', async () => !(await rows()).some(row => row.includes(':: ' + linked + ' ::')));
+        await pause(1500);
+        const trashStatus = (await js(() => window.__status)).join('|');
+        check(!/missing Notepad/.test(trashStatus) && /Moved to Trash$/.test(await status()), 'the status is the trash message, not a removal: ' + trashStatus);
+        check((await defaultFiles()).includes(linked), 'the trashed linked file stays in the Default Workspace\'s list');
+        const entry = (await js(() => window.notemind.notes.deleted())).find(item => item.path === linked);
+        check(!!entry, 'the linked file is in Recently Deleted');
+        await js(async id => { await window.notemind.notes.restoreDeleted(id, false); window.dispatchEvent(new Event('notes-files-changed')); }, entry.id);
+        await until('the restored file on disk', () => fs.existsSync(linked));
+        await until('the restored link\'s row', async () => (await rows()).some(row => row.includes(':: ' + linked + ' ::')));
+        check((await defaultFiles()).includes(linked), 'Restore brings the linked file\'s row back');
+
         // Context-menu actions on rows whose file vanished after listing: no dialog or alert, the row goes, Trash is silent.
         for (const action of ['Move to Trash…', 'Rename…', 'Show in File Manager', 'Duplicate', 'Open']) {
           const late = write(path.join(notes, 'Late ' + action.replace(/\W/g, '') + '.md'), '# Late\n');

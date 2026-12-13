@@ -77,6 +77,25 @@ async function entriesOf() {
         await until('the imported note in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.textContent.includes('Incoming note'))));
         const entries = await entriesOf();
         check([...entries].some(([name, body]) => name.endsWith('/document.md') && body && body.includes('Imported body.')), 'the imported .nm is a note of the project');
+        // The row of the active tab's note is marked open, and only that row; opening another note or switching tabs moves the mark.
+        const key = file => String(file || '').replace(/\\/g, '/').toLowerCase();
+        const openRows = () => js(() => [...document.querySelectorAll('#sidebarTree .project-row.open')].map(row => row.dataset.path || ''));
+        const markedOnly = async file => { const open = await openRows(); return open.length === 1 && key(open[0]) === key(file); };
+        await until('the open note\'s row to be marked', () => markedOnly(notePath));
+        check(true, 'the open note\'s row is marked open, and only that row');
+        const importedPath = await js(() => [...document.querySelectorAll('#sidebarTree .project-row')].find(row => row.textContent.includes('Incoming note')).dataset.path);
+        await js(() => [...document.querySelectorAll('#sidebarTree .project-row')].find(row => row.textContent.includes('Incoming note')).click());
+        await until('the imported note to open', () => js(file => doc.path === file, importedPath));
+        await until('the mark to move to the imported note', () => markedOnly(importedPath));
+        check(true, 'opening another note moves the mark to its row');
+        if (process.env.NOTEMIND_SHOTS) {
+          fs.mkdirSync(process.env.NOTEMIND_SHOTS, {recursive: true});
+          for (const theme of ['light', 'dark']) { nativeTheme.themeSource = theme; await pause(700); await win.webContents.capturePage(); await pause(300); fs.writeFileSync(path.join(process.env.NOTEMIND_SHOTS, 'project-open-row-' + theme + '.png'), (await win.webContents.capturePage()).toPNG()); }   // a hidden window's first capture can be the previous frame
+          nativeTheme.themeSource = 'system';
+        }
+        await js(file => activateTab(tabs.find(tab => tab.doc.path === file)), notePath);
+        await until('the mark to follow the tab switch', () => markedOnly(notePath));
+        check(true, 'switching tabs moves the mark back');
         const before = new Set(fs.readdirSync(root));
         await js(() => { window.notemindPrompt = async () => 'Topics'; window.dispatchEvent(new CustomEvent('notemind-command', {detail: 'newSection'})); });
         await until('the new section in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.textContent.includes('Topics'))));
