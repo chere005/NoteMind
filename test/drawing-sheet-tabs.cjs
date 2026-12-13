@@ -54,6 +54,20 @@ app.on('browser-window-created', (_, window) => {
       window.webContents.sendInputEvent({ type: 'keyUp', keyCode: code });
     };
     const cdp = window.webContents.debugger;
+    const middleClick = async selector => {
+      await js(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+      const point = await js(selector => {
+        const label = document.querySelector(selector);
+        label.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        const rect = label.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        if (document.elementFromPoint(x, y) !== label) throw Error('Drawing tab label is not visible');
+        return { x, y };
+      }, selector);
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await cdp.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'middle', clickCount: 1 });
+      }
+    };
     try {
       window.setContentSize(1440, 900);
       window.webContents.focus();
@@ -124,6 +138,24 @@ app.on('browser-window-created', (_, window) => {
       }, drawingTabs);
       await until('the reordered tabs', () => js((selector, title) => document.querySelector(selector + ' .name')?.textContent === title, drawingTabs, longTitle));
       check(await activeTitle() === longTitle, 'Reordering a drawing tab keeps the selected sheet active');
+      await middleClick(drawingTabs + ':not(.on) .name');
+      await until('the background sheet to close', () => js(selector => document.querySelectorAll(selector).length === 1, drawingTabs));
+      check(await activeTitle() === longTitle, 'Middle-click closes only the background drawing');
+      await middleClick(drawingTabs + '.on .name');
+      await until('a fresh sheet after closing the last drawing', async () => await activeTitle() === 'Sheet 1');
+      check(await js(selector => document.querySelectorAll(selector).length === 1, drawingTabs),
+        'Middle-click closes the last named drawing and leaves a blank sheet');
+      await js(row => {
+        for (let i = 0; i < 12; i++) document.querySelector(row + ' .sheet-add').click();
+      }, drawingRow);
+      await until('the last tab in a scrolling row', async () => await activeTitle() === 'Sheet 13');
+      check(await js(row => {
+        const strip = document.querySelector(row + ' .sheet-scroll');
+        return strip.scrollWidth > strip.clientWidth;
+      }, drawingRow), 'Drawing tabs overflow the available width');
+      await middleClick(drawingTabs + '.on .name');
+      await until('the active sheet in a scrolling row to close', () => js(selector => document.querySelectorAll(selector).length === 12, drawingTabs));
+      check(await activeTitle() !== 'Sheet 13', 'Middle-click closes the active drawing in a scrolling row');
       report.ok = true;
     } catch (error) {
       report.ok = false;

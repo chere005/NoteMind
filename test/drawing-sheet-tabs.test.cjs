@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { hiddenCheck } = require('./helpers/hidden-check.cjs');
 
 test('Drawing tabs match Notepad tabs in both appearances and retain tab interactions', {
-  skip: process.platform === 'darwin' ? false : 'the hidden app check needs the Mac app',
+  skip: !['darwin', 'win32'].includes(process.platform) && 'the hidden app check needs a desktop',
   timeout: 60000,
 }, () => {
   const { run, result } = hiddenCheck('drawing-sheet-tabs', 50000);
