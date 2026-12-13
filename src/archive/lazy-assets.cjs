@@ -5,15 +5,29 @@
 // viewport, an export, a save that must write them). Every reader checks the entry still has the CRC-32 and size it was listed with.
 const {imageSize}=require('image-size');
 const zip=require('./nm-zip.cjs'),zlib=require('node:zlib');
-const HEAD_BYTES=256*1024,FIRST_HEAD_BYTES=64*1024,CHUNK=196608;
+const HEAD_BYTES=256*1024,FIRST_HEAD_BYTES=4*1024,CHUNK=196608,WHOLE_READ=8*1024*1024;
 const MIME={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',avif:'image/avif',svg:'image/svg+xml'};
+const RASTER=/\.(jpe?g|png|webp|gif|bmp|avif)$/i;
+// How a note opened from a file lists its pictures (nm-v1-lazy.cjs, nm-session.cjs): the sizes of the first SIZED_FIRST pictures
+// in the text (the first screens) are read before the text is shown, the rest from the sizes kept between sessions, or after the
+// note is shown, FILL_DELAY_MS later and FILL_AT_ONCE at a time, so they never compete with the pictures in view.
+const SIZED_FIRST=24,FILL_DELAY_MS=3000,FILL_AT_ONCE=4;
+// The asset names in the order the text first mentions them, then the rest.
+function textOrder(text,names){const wanted=new Set(names),order=[];for(const match of String(text).matchAll(/(?:\(|\s|^|")((?:assets|img)\/[^)\s"<>]+)/g)){let name=match[1];try{name=decodeURI(name);}catch{}if(wanted.has(name)){order.push(name);wanted.delete(name);}}return [...order,...wanted];}
+// Which of `names` (in text order) to probe now: the first SIZED_FIRST.
+const probeNow=(text,names)=>new Set(textOrder(text,names).slice(0,SIZED_FIRST));
+// Learns the sizes of pictures listed without one, in the background, for the next open.
+function fillSizes({file,prefix='',entries,sizes}){
+ if(!sizes||!entries.length)return;
+ const timer=setTimeout(async()=>{let archive;try{archive=await zip.openArchiveCached(file,{legacy:false});for(let at=0;at<entries.length;at+=FILL_AT_ONCE)await Promise.all(entries.slice(at,at+FILL_AT_ONCE).map(({name,entryName})=>describe({file,prefix,archive,name,entryName,sizes}).catch(()=>{})));}catch{}finally{await archive?.close().catch(()=>{});}},FILL_DELAY_MS);timer.unref?.();
+}
 const isLazy=value=>!!value&&typeof value==='object'&&value.lazyAsset===1&&typeof value.entry==='string'&&Number.isSafeInteger(value.bytes)&&value.bytes>=0&&typeof value.key==='string';
 const key=(file,prefix,entry,crc,bytes)=>file+'|'+prefix+entry+'|'+crc+'|'+bytes;
 const changed=()=>Object.assign(Error('The file changed since this asset was listed.'),{code:'LAZY_ASSET_CHANGED'});
 // The first bytes of an entry (inflated when the entry is deflated), enough for an image header.
 async function head(archive,entry,limit=HEAD_BYTES){
  const size=Math.min(limit,entry.size);if(!size)return Buffer.alloc(0);
- if(entry.method===0)return archive.source.read(entry.dataStart,size);
+ if(entry.method===0){const {head:first}=await zip.locate(archive,entry,{prefetch:size});return first.length>=size?first:archive.source.read(entry.dataStart,size);}
  const parts=[];let count=0;
  for await(const piece of zip.streamEntry(archive,entry,{chunk:64*1024})){parts.push(piece);count+=piece.length;if(count>=size)break;}
  return Buffer.concat(parts).subarray(0,size);
@@ -26,12 +40,21 @@ function picture(name,prefixBytes){
  return facts;
 }
 // {lazyAsset, entry (archive entry name), name (memory name), bytes, chars, crc, mime, width?, height?, binaryGraphics, file, prefix, key}
-async function describe({file,prefix='',archive,name,entryName}){
+// `sizes` (optional, picture-sizes.cjs): facts already learned for an entry of this CRC-32 and size, so a note opened again reads
+// nothing of its pictures; facts read now are added to it.
+// `probe:false` (a photo far down a note opened from a slow drive): its size is not read now; the picture is laid out at its
+// natural size when it loads, and fillSizes learns its size for the next time the note is opened.
+async function describe({file,prefix='',archive,name,entryName,sizes=null,probe=true}){
  const entry=archive.byName.get(entryName)||archive.byName.get(prefix+entryName);   // a project note is read through a view without its prefix
  if(!entry)throw Error('Asset '+entryName+' is not in the file.');
- // Most pictures say their size in their first few kilobytes; only one whose header is longer (a large EXIF block) reads more.
- let facts=picture(name,await head(archive,entry,FIRST_HEAD_BYTES));
- if(facts.mime&&!facts.width&&entry.size>FIRST_HEAD_BYTES)facts=picture(name,await head(archive,entry));
+ // Most pictures say their size in their first two kilobytes (every photo of the real notes measured did); one whose header is
+ // longer (a large EXIF block) reads more. The first bytes come in the same read as the entry's local header.
+ const kept=sizes?.get(entry.crc,entry.size,name);
+ if(!kept&&!probe&&RASTER.test(name))return Object.freeze({lazyAsset:1,entry:entryName,name,bytes:entry.size,chars:4*Math.ceil(entry.size/3),crc:entry.crc,file,prefix,key:key(file,prefix,entryName,entry.crc,entry.size),mime:MIME[String(name).split('.').pop().toLowerCase()],binaryGraphics:false});
+ let facts=kept||picture(name,await head(archive,entry,FIRST_HEAD_BYTES));
+ if(facts.mime&&!facts.width&&entry.size>FIRST_HEAD_BYTES)facts=picture(name,await head(archive,entry,64*1024));
+ if(facts.mime&&!facts.width&&entry.size>64*1024)facts=picture(name,await head(archive,entry));
+ if(!kept&&facts.width)sizes?.set(entry.crc,entry.size,name,facts);
  return Object.freeze({lazyAsset:1,entry:entryName,name,bytes:entry.size,chars:4*Math.ceil(entry.size/3),crc:entry.crc,file,prefix,key:key(file,prefix,entryName,entry.crc,entry.size),...facts});
 }
 // The entry holding the asset's bytes: its listed name, or, when a save has since renamed it (a version 1 note's assets/x.png is
@@ -67,7 +90,9 @@ async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
   if(!entry){const original=await fromOriginal(asset);if(!original)throw changed();await archive.close();({archive,entry}=original);}
   const end=offset+length;let at=0;
   // A whole stored entry is checked against its CRC-32 before its last piece is given out (a deflated one is checked by inflating).
-  if(entry.method===0){const whole=offset===0&&end===entry.size&&typeof zlib.crc32==='function';let crc=0;for(let position=offset;position<end;){signal?.throwIfAborted();const piece=await archive.source.read(entry.dataStart+position,Math.min(CHUNK,end-position));if(!piece.length)throw changed();position+=piece.length;if(whole){crc=zlib.crc32(piece,crc);if(position>=end&&(crc>>>0)!==entry.crc)throw changed();}yield new Uint8Array(piece.buffer.slice(piece.byteOffset,piece.byteOffset+piece.length));}return;}
+  // The bytes are read in as few reads as possible (one for a picture up to WHOLE_READ; the local header comes with the first) and
+  // given out in pieces of CHUNK: on a network drive each read costs a round trip.
+  if(entry.method===0){const whole=offset===0&&end===entry.size&&typeof zlib.crc32==='function';let crc=0;const first=offset===0?(await zip.locate(archive,entry,{prefetch:Math.min(WHOLE_READ,end)})).head:(await zip.locate(archive,entry),null);let block=first,blockAt=0;for(let position=offset;position<end;){signal?.throwIfAborted();if(!block||position>=blockAt+block.length){block=await archive.source.read(entry.dataStart+position,Math.min(WHOLE_READ,end-position));blockAt=position;}const piece=block.subarray(position-blockAt,Math.min(block.length,position-blockAt+CHUNK,end-blockAt));if(!piece.length)throw changed();position+=piece.length;if(whole){crc=zlib.crc32(piece,crc);if(position>=end&&(crc>>>0)!==entry.crc)throw changed();}yield new Uint8Array(piece.buffer.slice(piece.byteOffset,piece.byteOffset+piece.length));}return;}
   for await(const piece of zip.streamEntry(archive,entry,{chunk:CHUNK})){
    signal?.throwIfAborted();const from=Math.max(0,offset-at),to=Math.min(piece.length,end-at);
    if(to>from){const part=piece.subarray(from,to);for(let i=0;i<part.length;i+=CHUNK)yield Uint8Array.from(part.subarray(i,Math.min(part.length,i+CHUNK)));}
@@ -76,4 +101,4 @@ async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
  }finally{await archive.close();}
 }
 async function readAll(asset){const parts=[];for await(const piece of stream(asset))parts.push(Buffer.from(piece));return Buffer.concat(parts);}
-module.exports={isLazy,describe,stream,readAll,head,picture,key,located,rememberOriginal,HEAD_BYTES,CHUNK};
+module.exports={isLazy,describe,textOrder,probeNow,fillSizes,SIZED_FIRST,stream,readAll,head,picture,key,located,rememberOriginal,HEAD_BYTES,CHUNK};

@@ -1,4 +1,5 @@
 'use strict';
+const DESCRIBE_AT_ONCE=32;
 // Open .nm documents as working copies held for a whole editing session (docs/NM-FORMAT-v2.md section 7).
 //
 // Opening unpacks only manifest.json and document.md into <userData>/open/<id>/, takes the folder's lock and keeps it until the
@@ -75,7 +76,8 @@ class Session{
  }
  get state(){return working.readState(this.folder);}
  // The archive this document's entries are read from; a note of a project reads its own `notes/<id>/` part as if it were a .nm.
- openArchive(){return zip.openArchive(this.file,{legacy:false}).then(archive=>this.prefix?zip.prefixView(archive,this.prefix,{close:true}):archive);}
+ // Listed from its central directory (nm-zip openArchiveCached): each entry's local header is read with the entry.
+ openArchive(){return zip.openArchiveCached(this.file,{legacy:false}).then(archive=>this.prefix?zip.prefixView(archive,this.prefix,{close:true}):archive);}
  get id(){return this.manifest.id;}
  get hasUnpacked(){const state=this.state;return !!state&&(later(state.changed,state.packed)||!!state.packing);}
  // The revision of the .nm as this working copy last saw it (section 7.2 stamp), never a hash of the file.
@@ -94,12 +96,14 @@ class Session{
   try{
    const read=await nmdoc.read(this.file,{assets:'lazy',archive,documentText:text});
    const assets={};this.served.clear();this.known.clear();this.issued.clear();this.rememberInks(read.meta);this.loaded=true;
-   for(const [name,{entry,bytes}] of Object.entries(read.lazy)){
-    this.known.set(name,entry);
+   // Listed many at a time (on a cloud drive each picture's header is a round trip), with sizes kept between sessions.
+   const lazy=Object.entries(read.lazy),values=new Array(lazy.length),sizes=require('../main/picture-sizes.cjs').shared(),now=lazyAssets.probeNow(read.text,lazy.map(([name])=>name)),later=[];
+   for(let at=0;at<lazy.length;at+=DESCRIBE_AT_ONCE)await Promise.all(lazy.slice(at,at+DESCRIBE_AT_ONCE).map(async([name,{entry,bytes}],index)=>{
     const load=async()=>zip.readEntry(archive,archive.byName.get(entry));
-    const value=adopt?await adopt({name,entry,bytes,read:load,describe:()=>lazyAssets.describe({file:this.file,prefix:this.prefix,archive,name,entryName:entry})}):(await load()).toString('base64');
-    assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);
-   }
+    values[at+index]=adopt?await adopt({name,entry,bytes,read:load,describe:async()=>{const asset=await lazyAssets.describe({file:this.file,prefix:this.prefix,archive,name,entryName:entry,sizes,probe:!sizes||now.has(name)});if(!asset.width&&!now.has(name))later.push({name,entryName:entry});return asset;}}):(await load()).toString('base64');
+   }));
+   lazyAssets.fillSizes({file:this.file,prefix:this.prefix,entries:later,sizes});
+   lazy.forEach(([name,{entry}],index)=>{const value=values[index];this.known.set(name,entry);assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);});
    for(const [name,data] of read.sidecars){const value=adoptSidecar?await adoptSidecar({name,bytes:data.length,read:async()=>data}):data.toString('base64');assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);}
    return {id:this.manifest.id,created:this.manifest.created,text:read.text,meta:read.meta,assets,problems:read.problems,orphans:read.orphans};
   }finally{await archive.close();}
