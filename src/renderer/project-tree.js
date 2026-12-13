@@ -129,13 +129,13 @@
    });
   };
   tree.ondragover=event=>{
-   if(!internal(event)||event.target.closest('.project-row,.drag-strip'))return;
+   if(!internal(event)||event.target.closest('.project-row,.drag-strip,.add-row'))return;
    clearMarks();if(!rootPlan())return;
    event.preventDefault();event.dataTransfer.dropEffect='move';tree.classList.add('drop-root');
   };
   tree.ondragleave=event=>{if(!tree.contains(event.relatedTarget))clearMarks();};
   tree.ondrop=event=>{
-   if(!internal(event)||event.target.closest('.project-row,.drag-strip'))return;
+   if(!internal(event)||event.target.closest('.project-row,.drag-strip,.add-row'))return;
    const plan=rootPlan(),source=drag;event.preventDefault();endDrag();
    if(plan)performMove(source,plan,'the project');
   };
@@ -197,6 +197,8 @@
    const items=data.rows||[],inTree=items.filter(row=>!row.orphan),orphans=items.filter(row=>row.orphan);
    if(!inTree.length&&!orphans.length){const empty=el('div','sidebar-empty');empty.append(el('div','title','No notes yet'),el('div','detail','Use + above for a new note, or import notes and files from the project menu.'));frag.append(empty);}
    for(const row of inTree)build(row,0,inTree);
+   // The project root ends with a New Notepad row (the root menu's New Note); not in a read-only project, not a note, not dragged or dropped on.
+   if((inTree.length||orphans.length)&&!readOnly&&!data.newer){const create=el('button','add-row');create.title='Create a Notepad';create.style.paddingLeft='8px';create.innerHTML=(typeof iconMarkup==='function'?iconMarkup('plus',14):'')+'New Notepad';create.onclick=()=>after(async()=>{const made=await api().newNote(file,[]);window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:made.path}));});frag.append(create);}
    for(const row of orphans)build(row,0);
    if(data.newer)frag.append(el('div','empty-tree','Read only: written by a newer NoteMind.'));
    else if(data.readOnly)frag.append(el('div','empty-tree','Read only: this project is open in another window.'));

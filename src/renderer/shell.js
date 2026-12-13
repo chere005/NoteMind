@@ -645,6 +645,8 @@
     const attachedRow=file=>row({name:basename(file),path:file,type:'file',attached:true},0);
     if(librarySettings.sort==='manual'){const byNote=new Map(drafts.map(d=>[d.noteId,d]));for(const token of topTokens()){if(window.sidebarOrder.isDraft(token)){const draft=byNote.get(token.slice(6));if(draft)libraryRow({id:draft.noteId,title:draft.title},true);}else attachedRow(token);}}
     else{for(const draft of drafts.filter(d=>!pinned.some(r=>r.id===d.noteId)))libraryRow({id:draft.noteId,title:draft.title});for(const file of orderItems(attached.map(path=>({path,name:basename(path),type:'file'}))).map(i=>i.path))attachedRow(file);}
+    // The main section ends with its own New Notepad row, like each open folder: it always makes an unfiled draft (#new), never a file in the focused note's folder.
+    addRow(0);
 
     for (const root of roots) if (!hiddenFolders.has(root)) row({ name: basename(root), path: root, type: 'directory' }, 0, true);
 
