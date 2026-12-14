@@ -599,3 +599,35 @@ A writer MAY remove unused entries and orphans only on an explicit cleanup.
 * A version 1 application rejects a version 2 `.nm` by its manifest version and a container `.nmpr` as not JSON.
 * Code output (§4.18) was added without a version change: an older reader shows it as a second code block and preserves it.
 * Text colour (§4.17) and the display rules for palette roles, ink and paper (§3, §5.8) were added without a version change: stored data is unchanged, and a version 2 reader written before them shows a colour span literally and preserves it (§4.2).
+
+## 11. Password protection
+
+Opt in, per file: a `.nm` or a `.nmpr` (one password for the whole project). A protected file keeps its name and extension; inside it is one encrypted envelope around the ordinary ZIP of §2 or §8.2, so entry names, counts, sizes, ids, dates, tags and the project tree are all hidden. ZIP encryption (§2.1) is still not used.
+
+### 11.1 Envelope
+
+A 48-byte header, then blocks. All integers little-endian.
+
+| Offset | Bytes | |
+|---|---|---|
+| 0 | 8 | `NMSEAL`, 0x00, 0x01 |
+| 8 | 4 | key derivation 1 (scrypt), log2 N (17), r (8), p (1) |
+| 12 | 16 | salt, one per password set |
+| 28 | 16 | file id, new at every write |
+| 44 | 4 | block size, 65536 |
+
+- Master key: scrypt(password in Unicode NFC, salt, N, r, p), 32 bytes. File key: HKDF-SHA256(master, file id, `notemind-seal-block`), 32 bytes.
+- Each block is up to 65536 plaintext bytes in AES-256-GCM followed by its 16-byte tag. Nonce: the block number as 12 bytes (four zero bytes, then u64). Associated data: the header, then one byte that is 1 for the last block and 0 otherwise. Every block but the last is full.
+- Plaintext: the ZIP, zero padding, then the ZIP's length as u64. The padded total is at least 4096 bytes and rounds up by the Padmé rule, so the file size tells the content size only roughly.
+- A reader MUST reject a block that does not authenticate (wrong password, changed or cut file).
+- A writer writes the whole file to a temporary sibling and renames it; a protected file is never appended to (§2.7 does not apply).
+
+### 11.2 In the app
+
+- A password is asked for when a protected file is first opened, and is held in memory only. Eight hours after it was given, the app saves and closes what is open from the file and asks again at the next open. Quitting forgets it. Each NoteMind window process asks for itself.
+- A forgotten password cannot be recovered.
+- The working copy (§7) of a protected file is encrypted with the same key; unsaved changes left by a crash are recovered after the password.
+- Set, change and remove: File › Notepad Password (a `.nm`), Projects › Project Password. A note inside a project uses the project's password. Save As from a protected note, and a note exported from a protected project, keep the password; saving as Markdown or code asks before writing unprotected.
+- Nothing from inside a protected file is kept by the app: the library lists it by file name, with no text, title or tags, and keeps no recovery draft, version history, picture text or display copy of it. Setting a password deletes what was kept before.
+- Outside the protection: exports and prints you make; a project's file opened in another application (a plain copy while the project is open); PDF markup drawn in the reference pane; copies of the file made before the password was set, including backups and cloud history.
+

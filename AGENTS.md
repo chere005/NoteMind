@@ -29,6 +29,8 @@ Rules: `docs/NM-FORMAT-v2.md` (section numbers below). Short form for inspecting
 
 **Projects, `.nmpr` (§8.2; an old JSON version 1-2 file is read and converted at its first save, §8.2 "Migration").** One ZIP, notes flattened: `project.json` (`notemind-project`, version 3, `id`, `created`, `items` = tree of `note` / `file` / `group` with `name`, `hidden`, `collapsed`), `notes/<note-id>/…` (exactly the inside of a `.nm`; manifest `id` = folder name), `files/<file-id>/<name>`. Starts with `PK`: container; starts with `{`: old linking JSON, converted on first save. Renaming and reordering change only `project.json`. Limits: 65,535 entries, 1.5 GiB content, 3 GiB file.
 
+**Password protected** (§11): a file that starts with `NMSEAL` is an encrypted envelope around the same ZIP; it can be neither unpacked nor repacked by hand.
+
 **Close the file in NoteMind first.** An open document has a working copy in `<userData>/open/<id>/` (`%APPDATA%\NoteMind`, `~/Library/Application Support/NoteMind`, or `NOTEMIND_DATA`) with `working.lock` and `working.json`, holding only what is being edited (§7). If that folder exists, the file is open or has unsaved changes from a crash: do not edit the file behind it.
 
 **Unpack, edit, repack** (full rewrite; work on a copy):

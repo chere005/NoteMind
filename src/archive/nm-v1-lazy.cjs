@@ -15,7 +15,7 @@
 // directory), manifest.json and document.md, each in one read, and the first two kilobytes of the first pictures for their size
 // (lazy-assets SIZED_FIRST; the others' sizes come from the sizes kept between sessions or are learned after the note shows). The
 // revision is the file's stamp (nm-revision.cjs: size, modification time, digest of the central directory), as for version 2.
-const fsp=require('node:fs/promises'),{createHash}=require('node:crypto');
+const fsp=require('./nm-seal.cjs').fsp,{createHash}=require('node:crypto');
 const zip=require('./nm-zip.cjs'),lazyAssets=require('./lazy-assets.cjs'),{revisionOfStamp}=require('./nm-revision.cjs');
 const HASH=/^[a-f0-9]{64}$/,DESCRIBE_AT_ONCE=32;
 const assetName=name=>/^assets\/[\w./ -]+$/.test(name)&&!name.split('/').some(part=>part==='..'||part==='.'||!part);

@@ -1,7 +1,7 @@
 'use strict';
 // The one NmSessions of this process (open .nm files as working copies, docs/NM-FORMAT-v2.md section 7) and the one recovery
 // helper that goes with it. main.cjs configures them with its dialogs; tests and the plain save path use the defaults.
-const fs=require('node:fs'),path=require('node:path');
+const seal=require('./nm-seal.cjs'),fs=seal.fs,path=require('node:path');
 const {NmSessions,keyOf}=require('./nm-session.cjs'),{ProjectSessions}=require('./nm-project-session.cjs'),{createRecovery}=require('./nm-recovery.cjs'),nmdoc=require('./nm-document.cjs');
 let shared=null,projects=null,recovery=null,packMinutes=5,options={};
 const configure=(next={})=>{options=next;shared=null;projects=null;recovery=null;return sessions();};
@@ -40,7 +40,7 @@ const reopenMoved=async(settled,source,target)=>{
  const from=path.resolve(source);
  for(const file of settled||[]){
   const relative=path.relative(from,path.resolve(file)),moved=relative?path.join(target,relative):target;
-  try{await sessions().open(moved);}catch{}
+  try{await seal.adopt(moved);await sessions().open(moved);}catch{}
  }
 };
 module.exports={settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};

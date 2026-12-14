@@ -41,6 +41,8 @@ New Notepads and drawings use `.nm`; existing `.wm` and version 1 `.nm` files st
 
 NoteMind stores Notepads as local files in Documents/NoteMind or wherever you save them. It has no built-in cloud sync or account sign-in.
 
+Passwords are opt-in. File → Notepad Password protects a `.nm`; Projects → Project Password protects a whole project with one password. Names, contents and structure are encrypted, the password is asked again eight hours after it was given, and a forgotten password cannot be recovered. See [section 11 of the format](docs/NM-FORMAT-v2.md#11-password-protection).
+
 When you share the Documents/NoteMind folder between machines, include the project files. Welcome and the Projects menu discover `.nmpr` and older `.wmpr` files automatically. Each project file at the top level stands alone. A subfolder with a project file belongs to that project. Other folders are sections of the Default Workspace. Counts include visible files in nested sections even when collapsed. Legacy projects use the links in their file, and container projects use their stored groups and notes.
 
 On upgrade from 1.66, NoteMind replaces a local Default Workspace link to the whole document folder with links to its loose files and sections. It keeps hidden items and outside links. Discovery leaves project files and notes untouched.

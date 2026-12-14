@@ -8,7 +8,7 @@
 // over the network before the note could show. A change is still detected: a writer changes the size, the modification time or
 // the directory (which lists every entry's CRC-32, size and offset). A revision taken by an earlier version (the full digest) is
 // recognised at save by fullRevision.
-const fsp=require('node:fs/promises'),{createHash}=require('node:crypto');
+const fsp=require('./nm-seal.cjs').fsp,{createHash}=require('node:crypto');
 const zip=require('./nm-zip.cjs'),{fileStamp}=require('../main/file-stamp.cjs');
 const revisionOfStamp=stamp=>createHash('sha256').update('notemind-nm-stamp\0'+stamp.size+'\0'+Math.floor(stamp.mtimeMs)+'\0'+stamp.directory).digest('hex');
 // {sha256, bytes, stamp?, nm:true} for a readable version 2 archive, {..., nm:false, version:1} for a version 1 notepad, null when
@@ -24,7 +24,7 @@ async function nmRevision(file,{includeStat=false}={}){
   const after=await fsp.stat(file,{bigint:true});
   if(after.size!==before.size||after.mtimeNs!==before.mtimeNs)throw Error('The file changed while its save revision was being read.');
   const result={sha256:revisionOfStamp({size:Number(after.size),mtimeMs:Math.floor((await fsp.stat(file)).mtimeMs),directory:archive.cdHash}),bytes:Number(after.size),nm:version===2,...(version===1?{version:1}:{})};
-  if(includeStat)result.stamp=fileStamp(after);
+  if(includeStat)result.stamp=fileStamp(await require('node:fs').promises.stat(file,{bigint:true}));
   return result;
  }finally{await archive.close();}
 }

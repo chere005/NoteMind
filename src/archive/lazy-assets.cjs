@@ -92,7 +92,7 @@ function located(archive,asset){
 const originals=new Map();   // converted file -> its backup copies, newest first
 function rememberOriginal(file,copy){const list=originals.get(file)||[];list.unshift(copy);originals.set(file,list.slice(0,8));}
 async function fromOriginal(asset){
- const path=require('node:path'),fsp=require('node:fs/promises'),copies=[...(originals.get(asset.file)||[])];
+ const path=require('node:path'),fsp=require('./nm-seal.cjs').fsp,copies=[...(originals.get(asset.file)||[])];
  try{const root=require('./nm-document.cjs').defaultBackupRoot(),stem=path.basename(asset.file).replace(/[^\w .()-]/g,'_').slice(0,120)+'.';
   for(const name of (await fsp.readdir(root)).filter(name=>name.startsWith(stem)&&name.endsWith('.original')).sort().reverse())if(!copies.includes(path.join(root,name)))copies.push(path.join(root,name));}catch{}
  for(const copy of copies.slice(0,4)){

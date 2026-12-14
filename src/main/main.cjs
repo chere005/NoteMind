@@ -75,11 +75,13 @@ const welcome=require('./welcome.cjs')(()=>win,openPath,projectService,file=>fea
 const pdfReferences=require('../pdf/pdf-reference-service.cjs').register();
 const documentIO=require('../document/document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();}),{signal}));
 const notepadFormat=require('../archive/notepad-format.cjs');
+// Password protection: the password window, opening, setting and the eight-hour lock (protect.cjs).
+const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,getWindow:()=>win,settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});
 const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 // Container projects (docs/NM-FORMAT-v2.md section 8.2): tree, edits, import and export, and the first-save conversion.
-const projectIpc=require('./project-ipc.cjs')({ipcMain,dialog,getWin:()=>win,nmFiles,projectService,notesStore,run:job=>fileOperationRequests.run(job)});
+const projectIpc=require('./project-ipc.cjs')({ipcMain,dialog,getWin:()=>win,nmFiles,projectService,notesStore,protect,run:job=>fileOperationRequests.run(job)});
 const features=require('./features.cjs')(() => win, projectService, projectIpc);
 
 let pen;
@@ -316,6 +318,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {type:'separator'},
       {label:'Save',accelerator:'CmdOrCtrl+S',click:command('save')},
       {label:'Save As…',accelerator:'CmdOrCtrl+Shift+S',click:command('saveAs')},
+      {label:'Notepad Password…',click:command('notePassword')},
       {id:'convert-note',label:'Convert to NoteMind Note…',visible:false,click:command('convertToNote')},
       {id:'delete-note',label:'Delete Notepad…',enabled:win.canDelete!==false,accelerator:'CmdOrCtrl+Backspace',click:command('deleteNote')},
       {type:'separator'},
@@ -334,7 +337,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
     {label:'Projects',submenu:[{label:'New Project…',accelerator:'CmdOrCtrl+Shift+N',click:command('projectNew')},{label:'Open Project…',click:command('projectOpen')},{label:'Open Recent',submenu:recentMenu(recentProjects,file=>openProjectRequest(file).catch(projectOpenError))},{label:'Open Default Workspace',click:command('projectDefault')},
       ...documentProjects.map(project=>({label:project.label,sublabel:project.folder,click:()=>openProjectRequest(project.path).catch(projectOpenError)})),
-      {type:'separator'},{label:'Save Project As…',click:command('projectSaveAs')},{label:'Rename Project…',click:command('projectRename')},{label:'Open Project in New Window',click:command('workspaceWindow')},{type:'separator'},{label:'Add Folder…',accelerator:'CmdOrCtrl+Shift+A',click:command('chooseFolder')},{label:'Add Files…',click:command('projectAddFiles')}]},
+      {type:'separator'},{label:'Save Project As…',click:command('projectSaveAs')},{label:'Rename Project…',click:command('projectRename')},{label:'Project Password…',click:command('projectPassword')},{label:'Open Project in New Window',click:command('workspaceWindow')},{type:'separator'},{label:'Add Folder…',accelerator:'CmdOrCtrl+Shift+A',click:command('chooseFolder')},{label:'Add Files…',click:command('projectAddFiles')}]},
 
     { label: 'Edit', submenu: [{label:'Undo',accelerator:'CmdOrCtrl+Z',click:command('undoText')}, {label:'Redo',accelerator:process.platform==='darwin'?'CmdOrCtrl+Shift+Z':'Ctrl+Y',click:command('redoText')},{label:'Undo File Action',click:command('undoFile')},{label:'Redo File Action',click:command('redoFile')}, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: paste }, { label:'Select All',accelerator:'CmdOrCtrl+A',click:selectAll },{type:'separator'},{label:'Find in Notepad',accelerator:'CmdOrCtrl+F',click:command('findNote')},{label:'Find and Replace…',accelerator:process.platform==='darwin'?'Alt+Cmd+F':'Ctrl+H',click:command('findReplace')},{label:'Find Next',accelerator:'F3',click:command('findNext')},{label:'Find Previous',accelerator:'Shift+F3',click:command('findPrevious')},{label:'Use Selection for Find',accelerator:'CmdOrCtrl+E',click:command('findSelection')},{label:'Search Notepads',accelerator:'CmdOrCtrl+Shift+F',click:command('searchNotepads')}] },
 
@@ -495,9 +498,10 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
 }
 
 async function openPath(file, recover = true) {
-  const inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject)return require('./project-note.cjs').openNote(inProject,{notesStore,nmFiles:require('../archive/nm-open-files.cjs')});   // a note of a container project (section 8.2)
+  const inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject)await require('./protect.cjs').open(inProject.file);if(inProject)return require('./project-note.cjs').openNote(inProject,{notesStore,nmFiles:require('../archive/nm-open-files.cjs')});   // a note of a container project (section 8.2)
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
   const ext = path.extname(file).toLowerCase();
+  if(ext==='.nm'||ext==='.wm')await require('./protect.cjs').open(file);
   let recoveryToReload=null;
   if(recover&&['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext)){
     const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));
@@ -888,9 +892,15 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  file=physicalPath(file);
  const key=keyPath(file);
  const write=async()=>{
-  const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext))throw Error('Choose a .nm, .md, .txt or code (.py, .c, .cpp, .rs) file.');const isMd=ext==='.md'||ext==='.markdown',wasNote=!!doc.path&&!/\.(md|markdown)$/i.test(doc.path)||!doc.path;
+  const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext))throw Error('Choose a .nm, .md, .txt or code (.py, .c, .cpp, .rs) file.');
+  if(['.nm','.wm'].includes(ext))await require('./protect.cjs').open(file,{ask:!automatic,held:true});const isMd=ext==='.md'||ext==='.markdown',wasNote=!!doc.path&&!/\.(md|markdown)$/i.test(doc.path)||!doc.path;
   if(!saveAs&&(doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
   if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
+  const seal=require('../archive/nm-seal.cjs'),sourceKey=saveAs&&previousPath?seal.coverOf(seal.containerOf(previousPath)):null;
+  if(sourceKey){
+   if(['.nm','.wm'].includes(ext))seal.cover(file,sourceKey);   // the copy keeps the password
+   else{const box={type:'warning',title:'Save Without Password',message:'Save "'+path.basename(file)+'" without password protection?',detail:'Only .nm files can be password protected.',buttons:['Save Unprotected','Cancel'],defaultId:1,cancelId:1,noLink:true},host=win&&!win.isDestroyed()?win:null;if((await(host?dialog.showMessageBox(host,box):dialog.showMessageBox(box))).response!==0)return null;}
+  }
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected,held=null;
   // A .nm is judged by the section 7.2 stamp (size, time, central-directory hash), never by a hash of the whole file; a file this
   // process holds open is judged by its working copy, which packs only if the file is still what it last saw.
@@ -928,6 +938,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
  try{return await next}
  catch(error){
+  await require('../archive/nm-seal.cjs').adopt(file).catch(()=>{});   // a write that failed leaves no password cover on a plain file
   // "Decide Later" (or a cancelled Save panel) in the file-changed dialog: the user already answered, so no error follows it.
   if(error?.decidedLater&&!automatic){notice('Not saved. "'+path.basename(file)+'" changed on disk; your changes are kept. Use Save As to keep both.');return null;}
   throw error;
@@ -943,6 +954,7 @@ ipcMain.handle('compact-file',async()=>{
  const picked=await dialog.showOpenDialog(win,{title:'Compact File',filters:[{name:'NoteMind files',extensions:['nm']}],properties:['openFile']});
  if(picked.canceled||!picked.filePaths[0])return null;
  const file=picked.filePaths[0];
+ await require('./protect.cjs').open(file);
  return fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});return require('../archive/nm-document.cjs').compact(file);});
 });
 

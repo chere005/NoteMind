@@ -519,3 +519,26 @@ test('a JSON project above version 2 is not converted', async () => {
     await assert.rejects(convertProject(value, {tempRoot: dir}), error => error.code === 'MIGRATION_READ_ONLY');
   } finally { cleanup(dir); }
 });
+
+test('the tree is read between saves, never across one', async () => {
+  const dir = scratch();
+  try {
+    const sessions = sessionsIn(dir), project = await sessions.open(await newProject(dir));
+    await project.createNote({name: 'Held'});
+    let release, listed = false;
+    const saving = project.enqueue(() => new Promise(resolve => { release = resolve; }));
+    const listing = project.listing().then(value => { listed = true; return value; });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(listed, false, 'the listing waits for what is writing the project');
+    release();
+    await saving;
+    assert.deepEqual((await listing).rows.map(row => [row.name, row.missing]), [['Held', false]]);
+    await project.close();
+  } finally { cleanup(dir); }
+});
+
+// A pack outside the session's queue can release a new note's working files while another pack is under way, losing the note.
+test('the main process only packs a project through its queue', () => {
+  const dir = path.join(__dirname, '../src/main');
+  for (const name of fs.readdirSync(dir).filter(name => name.endsWith('.cjs'))) assert.ok(!/\.packNow\(/.test(fs.readFileSync(path.join(dir, name), 'utf8')), name);
+});

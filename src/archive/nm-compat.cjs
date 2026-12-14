@@ -4,7 +4,7 @@
 // `<picture>.json` sheet, and PDF ink is a set of ink-page assets named by meta.attachments[…].reference. In the file, pictures
 // live in `img/`, other files in `assets/`, and all ink is rows of per-drawing stroke databases referenced by `ink=<id>`.
 // planEncode (memory -> file) is also the version 1 -> version 2 conversion of section 6; readV2 is the reverse.
-const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const graphics=require('../shared/graphics-pane.js');
 const ink=require('./nm-ink.cjs');
 const db=require('./strokes-db.cjs');

@@ -1,8 +1,8 @@
 'use strict';
 // Packing a working folder back into its .nm (docs/NM-FORMAT-v2.md section 7.3): the normal pack appends only the changed
 // entries and a new central directory; a full rewrite (compaction) happens when the rules of 7.3 require it.
-const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
-const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs');
 const INDEX_NAME='working.index.json',SNAPSHOT_DIR='.pack-tmp';
 class PackConflict extends Error{constructor(message,details={}){super(message);this.name='PackConflict';this.code='TARGET_CHANGED';Object.assign(this,details);}}
 // ---------- the working folder's own entries ----------
@@ -157,7 +157,8 @@ async function pack(options){
   }
   // 3. Append or compact.
   let mode='compact',plan=null;
-  if(isV2&&!forceCompact&&!overwrite&&!archive.scanned&&fileLength===archive.validEnd&&(profile==='project'?await startsAtZero(target):firstAtZero(archive))){
+  // A protected file is one encrypted envelope written from start to end: it is never appended to.
+  if(isV2&&!forceCompact&&!overwrite&&!seal.coverOf(target)&&!archive.scanned&&fileLength===archive.validEnd&&(profile==='project'?await startsAtZero(target):firstAtZero(archive))){
    plan=planAppend(archive,changed,current,removed,fileLength);
    if(plan.dead<=0.5*plan.length&&plan.length<=(profile==='project'?zip.PROJECT_LIMITS.file:zip.LIMITS.file))mode='append';
   }

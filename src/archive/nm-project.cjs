@@ -2,7 +2,7 @@
 // A NoteMind project, `.nmpr`, as the container of docs/NM-FORMAT-v2.md section 8.2: sniffing, reading only the central directory
 // and project.json, the item tree and the pure edits of it, and the listing a sidebar shows (names from project.json, titles and
 // previews read straight from the container through the central directory, never from an unpacked copy).
-const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
 const zip=require('./nm-zip.cjs');
 const FORMAT='notemind-project',VERSION=3;
 const isUuid=value=>typeof value==='string'&&zip.UUID_V4.test(value);

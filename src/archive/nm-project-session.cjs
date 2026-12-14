@@ -3,8 +3,8 @@
 // `.nmpr`, holding only the notes and files that are open now (and project.json while it has unpacked changes), one lock, one
 // working.json and one pack for everything. It reuses the machinery of a single .nm: Session (timers, packing, conflicts, close),
 // NoteSession (a Session whose entries live under `notes/<id>/`), nm-pack and nm-zip.
-const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto');
-const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),nmproject=require('./nm-project.cjs'),imports=require('./nm-project-import.cjs');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),{randomUUID}=require('node:crypto');
+const seal=require('./nm-seal.cjs'),zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),nmproject=require('./nm-project.cjs'),imports=require('./nm-project-import.cjs');
 const {Session,NmSessions,keyOf}=require('./nm-session.cjs');
 const rmQuiet=target=>fsp.rm(target,{recursive:true,force:true}).catch(()=>{});
 const inFolder=(folder,name)=>path.join(folder,...name.split('/'));
@@ -47,7 +47,10 @@ class ProjectSession extends Session{
   try{return await run(container);}finally{await container.archive.close();}
  }
  // The tree for the sidebar, from this window's project.json and the container's directory. `query` searches names and text.
- async listing({query=''}={}){
+ // Read between packs: a pack moves a note from the working folder into the container, and a listing that straddled it
+ // would find it in neither and show it as missing.
+ async listing(options){return this.enqueue(()=>this.listingNow(options));}
+ async listingNow({query=''}={}){
   return this.withContainer(async container=>{
    const gone=this.allRemoved(),entries=gone.size?container.archive.entries.filter(entry=>!gone.has(entry.name)):container.archive.entries;
    const project=this.readOnly&&!this.newer?container.project:this.project,args={archive:container.archive,project,catalog:nmproject.catalog(entries),overlay:name=>this.overlay(name)};
@@ -250,6 +253,7 @@ class ProjectSession extends Session{
    const prepared=[],notes=entries.filter(entry=>entry.note),others=entries.filter(entry=>!entry.note);
    let sources=null,committed=false;const before=this.project;this.project=structuredClone(before);const made=[];
    try{
+    for(const entry of entries)if(await seal.sealedId(entry.path))throw Error(path.basename(entry.path)+' is password protected. Remove its password before adding it to a project.');
     for(const entry of notes)prepared.push({entry,...await imports.prepareNote(entry.path,{tempRoot:this.manager.tempDirectory})});
     const catalog=await this.catalogNow(),taken=new Set([...catalog.notes.keys(),...nmproject.references(this.project.items).notes,...this.notes.keys()]);
     sources=await imports.noteEntries(prepared.map(item=>item.file),{taken});
@@ -294,6 +298,8 @@ class ProjectSession extends Session{
   id=String(id).toLowerCase();
   if(!this.readOnly){await this.enqueue(()=>this.packNow({reason:'export',interactive:true,overwrite:false}));}
   const bytes=await this.withContainer(container=>imports.exportNoteBytes(container.archive,id));
+  // A note exported from a protected project keeps the project's password.
+  if(!seal.coverLike(target,this.file))seal.uncover(target);
   await imports.writeReplacing(target,bytes);return target;
  }
  // A file of the project as it is under its item's name, to `target`.
@@ -319,6 +325,7 @@ class ProjectSessions extends NmSessions{
  async openNow(file,{fresh=false}={}){
   file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
   if(existing&&!existing.closed){if(!fresh)return existing;await existing.close({discard:true});}
+  await require('./nm-seal.cjs').require(file);
   if(this.beforeOpen){try{await this.beforeOpen(file);}catch(error){this.onReport?.({kind:'recovery',file,error});}}   // a project another process owns stays open read only
   const container=await nmproject.readContainer(file);let project=container.project;const newer=container.readOnly;await container.archive.close();
   // Section 2.3: a copy of a project made outside NoteMind keeps its id; the copy opened later gets a new one at its next pack.

@@ -5,19 +5,28 @@
 const fs=require('node:fs/promises'),path=require('node:path');
 const nmproject=require('../archive/nm-project.cjs'),migrate=require('../archive/nm-project-migrate.cjs');
 
-module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,projectService,notesStore=null,run=job=>job()}){
+module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,projectService,notesStore=null,protect=null,run=job=>job()}){
  const sessions=()=>nmFiles.projectSessions();
  const checked=file=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid project.');return file;};
  const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};
  const host=()=>{const window=getWin?.();return window&&!window.isDestroyed?.()?window:null;};
  const ask=options=>{const window=host();return window?dialog.showMessageBox(window,options):dialog.showMessageBox(options);};
- const open=async file=>sessions().open(checked(file));
+ const open=async file=>{checked(file);await protect?.open(file,{ask:false,held:true});return sessions().open(file);};
  const handle=(name,job)=>ipcMain.handle(name,(event,...args)=>run(()=>job(event,...args)));
 
- handle('project-tree',async(_,file,query)=>(await open(file)).listing({query:typeof query==='string'?query:''}));
+ // A locked project asks for its password the first time it is listed; after that the sidebar offers Unlock.
+ // (The window is outside `run`, so an unanswered password never holds up Quit.)
+ const unlock=async file=>{try{await protect.open(checked(file));return true;}catch(error){if(error.code==='SEAL_LOCKED')return false;throw error;}};
+ ipcMain.handle('project-unlock',(_,file)=>unlock(file));
+ ipcMain.handle('project-tree',async(_,file,query)=>{
+  if(protect&&await protect.isLocked(checked(file))){
+   if(protect.wasAsked(file)||!await unlock(file))return {locked:true,readOnly:true,rows:[],orphans:[]};
+  }
+  return run(async()=>(await open(file)).listing({query:typeof query==='string'?query:''}));
+ });
  handle('project-new-note',async(_,file,parent=[],name)=>{
   const project=await open(file),id=await project.createNote({parent:address(parent),name:typeof name==='string'&&name.trim()?name.trim():undefined});
-  await project.packNow({reason:'new',interactive:true,overwrite:false});
+  await project.pack({reason:'new',interactive:true,overwrite:false});
   return {id,path:nmproject.notePath(project.file,id)};
  });
  handle('project-new-group',async(_,file,name,parent=[])=>(await open(file)).newGroup(String(name||'New Group'),{parent:address(parent)}));
@@ -44,7 +53,7 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
  const importPaths=async(file,paths,parent)=>{
   if(!Array.isArray(paths)||!paths.length||!paths.every(item=>typeof item==='string'&&path.isAbsolute(item)))throw Error('Choose files to import.');
   const project=await open(file),result=await project.importPaths(paths,{parent:address(parent||[])});
-  await project.packNow({reason:'import',interactive:true,overwrite:false});
+  await project.pack({reason:'import',interactive:true,overwrite:false});
   return result;
  };
  handle('project-import-paths',(_,file,paths,parent)=>importPaths(file,paths,parent));

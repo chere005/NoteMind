@@ -10,6 +10,7 @@
 //
 // The folder is kept under MAX_BYTES (oldest copies removed first), checked at start and after every PRUNE_EVERY writes.
 const fsp=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const seal=require('../archive/nm-seal.cjs');
 const MAX_BYTES=2*1024*1024*1024,MAX_COPY_BYTES=16*1024*1024,PRUNE_EVERY=200;
 const KEY=/^[a-f0-9]{64}-\d{1,5}x\d{1,5}-(jpeg|webp)-q\d{1,3}-(p3|srgb)$/;
 const TYPES={jpeg:'image/jpeg',webp:'image/webp'};
@@ -62,8 +63,9 @@ function createPictureCache(root,{maxBytes=MAX_BYTES}={}){
 }
 function registerPictureCache(ipcMain,root){
  const cache=createPictureCache(root);
- ipcMain.handle('picture-cache-get',(_,key)=>cache.get(key));
- ipcMain.handle('picture-cache-put',(_,key,bytes)=>cache.put(key,bytes instanceof Uint8Array?bytes:null));
+ // While a protected file is unlocked no display copy is kept: it would be a plain picture from inside it.
+ ipcMain.handle('picture-cache-get',(_,key)=>seal.anyKeys()?null:cache.get(key));
+ ipcMain.handle('picture-cache-put',(_,key,bytes)=>seal.anyKeys()?false:cache.put(key,bytes instanceof Uint8Array?bytes:null));
  ipcMain.handle('picture-cache-drop',(_,key)=>cache.drop(key));
  setTimeout(()=>void cache.prune().catch(()=>{}),30000).unref?.();
  return cache;

@@ -159,7 +159,7 @@
  async function restore(old){
   const initial=[...tabs],errors=[];
   try{const recovered=await api.recover();if(recovered?.tabs?.length){for(const entry of recovered.tabs){
-    let next=entry;try{if(!entry||typeof entry!=='object')throw Error('Invalid recovered Notepad.');if(entry.recoveryError)throw Error(entry.recoveryError);try{if(entry.path)next=await window.notemind.openPath(entry.path);}catch{}
+    let next=entry;try{if(!entry||typeof entry!=='object')throw Error('Invalid recovered Notepad.');if(entry.recoveryError)throw Error(entry.recoveryError);try{if(entry.path)next=await window.notemind.openPath(entry.path);}catch(error){if(entry.sealed)throw error;}
      if(!next||typeof next!=='object'||!next.preview&&!next.workspace&&(typeof next.text!=='string'||!next.assets||typeof next.assets!=='object'))throw Error('Invalid recovered Notepad.');
      const previous=[...tabs],selected=activeTab;try{await addTab(next);}catch(error){tabs=previous;activeTab=null;if(selected)activateTab(selected);throw error;}
      if(next.preview||next.workspace)continue;

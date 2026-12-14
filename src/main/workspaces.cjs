@@ -1,5 +1,5 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
-const projects=require('./projectfile.cjs'),nmproject=require('../archive/nm-project.cjs');
+const projects=require('./projectfile.cjs'),nmproject=require('../archive/nm-project.cjs'),seal=require('../archive/nm-seal.cjs');
 const {keyPath,physicalPath:physicalSpelling}=require('./path-key.cjs');
 const revisionOf=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const freshProjects=new WeakSet();
@@ -195,6 +195,13 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  return true;
 }
 
+// A password protected project: its name and place only. What it holds is read by its working copy, after the password.
+async function readSealedProject(file,known){
+ const stat=await fs.stat(file);
+ const project={id:known?.id||idFor(file),name:projects.projectName(file),folders:[],files:[],excluded:[],file,version:3,container:true,sealed:true,extra:{},readOnly:false,fileRevision:{path:keyPath(file),hash:revisionOf(Buffer.from(stat.size+':'+Math.floor(stat.mtimeMs)))}};
+ if(known?.order)project.order=known.order;if(known?.topOrder)project.topOrder=known.topOrder;
+ return project;
+}
 // The project in a `.nmpr`; `known` is the registry entry for the same file, which keeps its id and the hand-kept sidebar order.
 // The registry's value for a container project: the file's own name, no links (its notes live in the file), and the members of
 // project.json this app does not know, so a converted workspace is still recognised.
@@ -210,6 +217,7 @@ async function readContainerProject(file,known){
 }
 async function readProject(file,known){
  file=await physicalPath(file);
+ if(/\.nmpr$/i.test(file)&&await seal.sealedId(file))return readSealedProject(file,known);
  if(await nmproject.sniff(file)==='container')return readContainerProject(file,known);
  const bytes=await fs.readFile(file),project=projects.read(bytes.toString('utf8'),path.resolve(file),known?.id||idFor(file));
  project.fileRevision={path:keyPath(file),hash:revisionOf(bytes)};freshProjects.add(project);

@@ -3,6 +3,7 @@ const path = require('node:path');
 const {randomUUID, createHash} = require('node:crypto');
 const archiveCodec = require('../archive/archive-codec.cjs');
 const {keyPath}=require('./path-key.cjs');
+const seal=require('../archive/nm-seal.cjs');
 const PERMANENT='permanently-deleted';
 const validId=id=>typeof id==='string'&&/^[\w-]{1,80}$/.test(id);
 const notePurge=(record,...roots)=>({
@@ -117,8 +118,17 @@ class NotesStore {
    }else if(other&&doc.path&&!other.path&&options.adoptDraft!==true)id=randomUUID();
    else if(other?.path && doc.path && keyPath(other.path)!==keyPath(doc.path) && await fs.stat(other.path).catch(()=>null)) id=randomUUID();
    const previous=index.records[id] || {}, now=new Date().toISOString();
+   // A password protected file is listed by its file name alone: no text, title, tags or attachment names are stored.
+   if(seal.isProtected(doc.path)){
+    // A scan lists the file before its own id is known; the id takes over when it is first opened.
+    if(existing?.stub&&doc.id&&doc.id!==id&&/^[\w-]{1,80}$/.test(doc.id)&&!index.records[doc.id]){delete index.records[id];id=doc.id;}
+    const file=seal.containerOf(doc.path),entry={...(doc.id?{}:existing?existing.stub?{stub:true}:{}:{stub:true}),id,path:doc.path,title:path.basename(file,path.extname(file)),text:'',meta:metadata({pinned:previous.meta?.pinned}),created:previous.created||now,modified:options.modified||previous.modified||now,attachments:[],sealed:true,...(previous.fileMtime?{fileMtime:previous.fileMtime}:{})};
+    index.records[id]=entry;
+    return {...doc,id,sealed:true,title:doc.title||(doc.text?await resolveTitleOf(doc.text):entry.title),meta:require('../archive/markdown-metadata.cjs').withDefaults({...(options.meta??doc.meta??{})}),created:doc.created||entry.created};
+   }
    const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(/\.(md|markdown)$/i.test(doc.path||'')?doc.text.slice(require('../shared/markdown-mode-model.cjs').layout(doc.text).bodyStart):doc.text);
-   const entry={...previous, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
+   const {sealed:_sealed,stub:_stub,...kept}=previous;
+   const entry={...kept, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
    if(!doc.path)entry.recoveryRoot=this.recoveryRoot;index.records[id]=entry;
    // The library keeps a summary; the open document keeps every value (picture widths, drawing panes, front matter).
    const full=require('../archive/markdown-metadata.cjs').withDefaults({...(options.meta ?? doc.meta ?? previous.meta ?? {}),tags:meta.tags,pinned:meta.pinned,collapsed:meta.collapsed,attachments:meta.attachments});
@@ -189,7 +199,7 @@ class NotesStore {
    if(patch.tagColor)editTagColor(index,patch.tagColor);
    return librarySettings(index);
  }); }
- async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...meta});return r;}); }
+ async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...(r.sealed?{pinned:meta?.pinned??r.meta?.pinned}:meta)});return r;}); }
  async record(id) { const r=(await this.readIndex()).records[id]; if(!r || r.deleted) throw Error(r?.deleted===PERMANENT?'This draft was permanently deleted.':'This Notepad could not be found. Restore it from Recently Deleted if needed.'); return r; }
  async rename(from,to) { return this.transaction(index=>{for(const r of Object.values(index.records)){if(r.path && (keyPath(r.path)===keyPath(from)||keyPath(r.path).startsWith(keyPath(from)+path.sep))) r.path=to+r.path.slice(from.length);}}); }
  async preflightDraft(doc,{signal}={}) {
@@ -198,9 +208,12 @@ class NotesStore {
   const state={recoveryId:'00000000-0000-0000-0000-000000000000',path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle},canonical=await require('../archive/markdown-files.cjs').canonicalAsync(registered);check();
   const result=await archiveCodec.validateNotepad(canonical,{extra:{'recovery.json':state},signal});check();return result;
  }
- async draft(doc) { return this.transaction(async index=>{const registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true}),state={recoveryId:randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle}; const lazyAssets=require('../archive/lazy-assets.cjs'),stored=doc.dirty===false&&doc.path&&Object.values(registered.assets||{}).some(lazyAssets.isLazy)?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([,value])=>!lazyAssets.isLazy(value)))}:registered;   // a clean note's pictures are still only in its file
+ async draft(doc) { return this.transaction(async index=>{const registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true});
+  if(registered.sealed){await this.removeRecovery(registered.id);return {...registered,recoveryId:randomUUID()};}   // its unsaved changes are kept in its own encrypted working copy
+  const state={recoveryId:randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle}; const lazyAssets=require('../archive/lazy-assets.cjs'),stored=doc.dirty===false&&doc.path&&Object.values(registered.assets||{}).some(lazyAssets.isLazy)?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([,value])=>!lazyAssets.isLazy(value)))}:registered;   // a clean note's pictures are still only in its file
   await atomicArchive(path.join(this.recoveryRoot, registered.id+'.wm'), await require('../archive/markdown-files.cjs').canonicalAsync(stored),{extra:{'recovery.json':state}}); await atomic(path.join(this.recoveryRoot, registered.id+'.json'),JSON.stringify(state));index.records[registered.id].recoveryRoot=this.recoveryRoot;return {...registered,recoveryId:state.recoveryId};}); }
  async recordCommitIntent(doc,file,revision) {
+  if(seal.isProtected(file))return {path:file,revision,recoveryId:doc.recoveryId||randomUUID()};
   if(!doc||typeof doc.id!=='string'||!/^[\w-]{1,80}$/.test(doc.id)||typeof file!=='string'||!path.isAbsolute(file)||typeof revision!=='string'||!/^[a-f0-9]{64}$/.test(revision))throw Error('Invalid document commit intent.');
   const id=doc.id,stateFile=path.join(this.recoveryRoot,id+'.json'),archive=path.join(this.recoveryRoot,id+'.wm');let needsDraft=!doc.recoveryId,expectedRecoveryId=doc.recoveryId;
   try{const state=JSON.parse(await fs.readFile(stateFile,'utf8'));if(expectedRecoveryId&&state.recoveryId!==expectedRecoveryId)throw Error('The recovery draft changed before its file could be committed.');needsDraft ||= typeof state.recoveryId!=='string';await fs.access(archive);}
@@ -214,7 +227,7 @@ class NotesStore {
   });
  }
  async recoveryState(id) {
-  if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));
+  if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.sealed)return {id,path:record.path,dirty:false};if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));
   let folder=this.recoveryRoot;try{await fs.access(path.join(folder,id+'.wm'));}catch{folder=record?.recoveryRoot||folder;}
   const file=path.join(folder,id+'.wm');
   for(let attempt=0;attempt<3;attempt++)try{
@@ -229,13 +242,13 @@ class NotesStore {
   }catch(error){if(error.code==='ENOENT')return null;return {id,path:record?.path,dirty:true,unknown:true};}
   return {id,path:record?.path,dirty:true,unknown:true};
  }
- async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));let folder=this.recoveryRoot;try{await fs.access(path.join(folder,id+'.wm'));}catch{folder=record?.recoveryRoot||folder;}let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:record.path}:{} )},receipt=state.pendingCommit;
+ async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed)throw Error('"'+record.title+'" is password protected. Open its file.');let folder=this.recoveryRoot;try{await fs.access(path.join(folder,id+'.wm'));}catch{folder=record?.recoveryRoot||folder;}let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:record.path}:{} )},receipt=state.pendingCommit;
   if(receipt?.path&&recovered.path&&keyPath(receipt.path)===keyPath(recovered.path)&&/^[a-f0-9]{64}$/.test(receipt.revision)){
    try{const committed=await archiveCodec.readCommitted(receipt.path,receipt.revision);if(committed){const clean={...recovered,...committed,id,path:recovered.path,revision:receipt.revision,dirty:false};delete clean.pendingCommit;return clean;}}catch{}
   }
   return recovered; }
- async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
- async recover() { const session=await this.session();if(!session)return null; const index=await this.readIndex(),tabs=[];for(const t of session.tabs){if(index.records[t.id]?.deleted)continue;try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
+ async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');value={...value,tabs:value.tabs.map(tab=>seal.isProtected(tab?.path)?{id:tab.id,path:tab.path,visual:tab.visual,sealed:true}:tab)};await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
+ async recover() { const session=await this.session();if(!session)return null; const index=await this.readIndex(),tabs=[];for(const t of session.tabs){if(index.records[t.id]?.deleted)continue;if(index.records[t.id]?.sealed){tabs.push({id:t.id,path:index.records[t.id].path,visual:t.visual,sealed:true});continue;}try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
  async deleteDraft(id) {return this.transaction(async index=>{const record=index.records[id];if(!record||record.deleted)throw Error('This draft is no longer available.');if(record.path)throw Error('Use Move to Trash for a saved Notepad.');const item={id:randomUUID(),kind:'draft',noteId:id,path:null,name:record.title,deletedAt:new Date().toISOString(),recoveryRoot:record.recoveryRoot||this.recoveryRoot};item.saved=path.join(this.root,'deleted',item.id);await fs.mkdir(item.saved,{recursive:true});for(const ext of ['.wm','.json'])await fs.copyFile(path.join(item.recoveryRoot,id+ext),path.join(item.saved,id+ext));index.deleted.push(item);record.deleted=item.id;return item.id;});}
  async purgeDraft(id) {
   if(!validId(id))throw Error('Invalid Notepad identity.');
@@ -261,11 +274,11 @@ class NotesStore {
   }
  }
  async version(doc, label='Saved') {
-  if(!doc.id)return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
+  if(!doc.id||seal.isProtected(doc.path))return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
   return this.queueVersion(doc.id,label,async options=>{canonical ||=await require('../archive/markdown-files.cjs').canonicalAsync(captured);return archiveCodec.publishVersion(canonical,options);});
  }
  async versionFromFile(file,doc,expectedRevision,label='Before save') {
-  if(!doc?.id)return;
+  if(!doc?.id||seal.isProtected(file))return;
   const noteId=doc.id,titleFallback=doc.title||'',expected=structuredClone(expectedRevision);
   const publish=/\.(md|markdown)$/i.test(file)?'publishMarkdownVersionFromFile':'publishVersionFromFile';
   return this.queueVersion(noteId,label,options=>archiveCodec[publish](file,{...options,noteId,titleFallback,expectedRevision:expected}));
@@ -273,7 +286,7 @@ class NotesStore {
  async queueVersion(noteId,label,publishVersion) {
   // Keep calls for one note ordered, without holding the whole-library lock during hashing and asset I/O.
   const run=async()=>{
-   const record=(await this.readIndex()).records[noteId];if(!record||record.deleted===PERMANENT)return;const last=(record.versions||[]).at(-1);
+   const record=(await this.readIndex()).records[noteId];if(!record||record.deleted===PERMANENT||record.sealed)return;const last=(record.versions||[]).at(-1);
    if(last?.storage==='snapshot-v1'&&last.objectCount&&this.snapshotObjects.size===0){
     // This is an optimization hint only; publication still validates objects before committing a reference.
     try{const info=await archiveCodec.readSnapshot(this.root,last.id,{referencesOnly:true});for(const hash of info.knownHashes){this.snapshotObjects.set(hash,null);while(this.snapshotObjects.size>2048)this.snapshotObjects.delete(this.snapshotObjects.keys().next().value);}}catch{}
@@ -298,8 +311,37 @@ class NotesStore {
  }
  async versions(id) { return (await this.readIndex()).records[id]?.versions || []; }
  async versionDoc(id, version) {const entry=(await this.versions(id)).find(v=>v.id===version);if(!entry)throw Error('This version is unavailable.');if(entry.storage==='snapshot-v1')return archiveCodec.readSnapshot(this.root,version);if(entry.storage)throw Error('This version format is not supported.');if(!/^[\w-]{1,80}$/.test(version))throw Error('Invalid version identity.');const {files,kind,...doc}=await archiveCodec.decode(await fs.readFile(path.join(this.root,'versions',version+'.wm')),{files:false});return doc;}
- async indexText(id, values, {valid}={}) { return this.transaction(index=>{const r=index.records[id];if(!r||r.deleted)return false;r.imageText=Object.values(values).map(x=>x.text || '').join('\n');r.ocr=values;return true;},{valid}); }
+ async indexText(id, values, {valid}={}) { return this.transaction(index=>{const r=index.records[id];if(!r||r.deleted||r.sealed)return false;r.imageText=Object.values(values).map(x=>x.text || '').join('\n');r.ocr=values;return true;},{valid}); }
  async ocrCache(id) { return (await this.readIndex()).records[id]?.ocr || {}; }
+ async removeRecovery(id) { if(!validId(id))return;for(const ext of ['.wm','.json'])await fs.rm(path.join(this.recoveryRoot,id+ext),{force:true}); }
+ // A file that has just been protected: everything the library kept of what is inside it goes (recovery drafts, version history
+ // and the pictures only that history held). `file` is the .nm or .nmpr.
+ async seal(file) {
+  const key=keyPath(file),inside=record=>record.path&&!record.deleted&&!record.replaced&&keyPath(seal.containerOf(record.path))===key;
+  const gone=await this.transaction(index=>{
+   const found=[];
+   for(const record of Object.values(index.records))if(inside(record)){
+    found.push({id:record.id,versions:record.versions||[]});
+    index.records[record.id]={id:record.id,path:record.path,title:path.basename(file,path.extname(file)),text:'',meta:metadata({pinned:record.meta?.pinned}),created:record.created,modified:record.modified,attachments:[],sealed:true};
+   }
+   return found;
+  });
+  const snapshots=require('./snapshot-store.cjs'),dropped=new Set();
+  for(const item of gone){
+   await this.removeRecovery(item.id);
+   for(const version of item.versions){
+    if(!validId(version.id))continue;
+    if(version.storage==='snapshot-v1')try{for(const hash of (await archiveCodec.readSnapshot(this.root,version.id,{referencesOnly:true})).knownHashes)dropped.add(hash);}catch{}
+    await fs.rm(path.join(this.root,'versions',version.id+(version.storage==='snapshot-v1'?'.snapshot.json':'.wm')),{force:true});
+   }
+  }
+  // Version objects are shared by content: only those no remaining version refers to are removed.
+  if(dropped.size){
+   for(const record of Object.values((await this.readIndex()).records))for(const version of record.versions||record.purge?.versions||[])if(version.storage==='snapshot-v1')try{for(const hash of (await archiveCodec.readSnapshot(this.root,version.id,{referencesOnly:true})).knownHashes)dropped.delete(hash);}catch{}
+   for(const hash of dropped)if(/^[a-f0-9]{64}$/.test(hash))await fs.rm(snapshots.objectFile(this.root,hash),{force:true});
+  }
+  this.snapshotObjects.clear();
+ }
  async captureDeleted(source) { const id=randomUUID(),saved=path.join(this.root,'deleted',id);await fs.mkdir(path.dirname(saved),{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);return {id,path:source,name:path.basename(source),deletedAt:new Date().toISOString(),saved}; }
  async finishDeleted(item) {return this.transaction(index=>{index.deleted.push(item);for(const r of Object.values(index.records))if(!r.deleted&&r.path&&(keyPath(r.path)===keyPath(item.path)||keyPath(r.path).startsWith(keyPath(item.path)+path.sep)))r.deleted=item.id;});}
  async deleted() {return (await this.readIndex()).deleted.map(({saved,...r})=>r);}

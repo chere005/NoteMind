@@ -5,7 +5,7 @@
 //   2. a `.nm` or `.wm` becomes a note (a version 1 file is converted), Markdown becomes a note, anything else goes to files/
 //   3. folders become groups, the sidebar order becomes the item order
 //   4. above 500 MiB or 5,000 files the user chooses which links to take in; links left out are recorded in `external`
-const fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),nmproject=require('./nm-project.cjs'),imports=require('./nm-project-import.cjs'),projectfile=require('../main/projectfile.cjs');
 const ASK_BYTES=500*1024*1024,ASK_FILES=5000,MAX_BYTES=zip.PROJECT_LIMITS.contents,MAX_ENTRIES=zip.PROJECT_LIMITS.entries;
 const fold=value=>process.platform==='win32'||process.platform==='darwin'?value.toLowerCase():value;

@@ -203,7 +203,7 @@
    signal.throwIfAborted();
    confirmPaperPicture(picture,false);
    const {tab,name,data,identity}=picture,graphic=tab.doc.meta?.graphicsPanes?.[name];
-   window.dispatchEvent(new CustomEvent('tablet-edit-image',{detail:{url,paperColour,target:{
+   window.dispatchEvent(new CustomEvent('tablet-edit-image',{detail:{url,paperColour,private:!!tab.doc.sealed,target:{
     tabId:tab.id,assetName:name,inkOnly:graphic?.inkOnly===true,docked:graphic?.docked,
     ...(identity===undefined?{expectedData:data}:{expectedIdentity:identity})
    }}}));

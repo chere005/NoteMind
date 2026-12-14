@@ -2,7 +2,7 @@
 // Taking notes and files into a project and out of it (docs/NM-FORMAT-v2.md section 8.2, "Notes in and out"): entries are copied as
 // raw bytes (compressed data and CRC-32 are reused, only names and headers are written again), a note whose id is not a lowercase
 // UUID or is already taken gets a new one, and `notemind:` links inside one imported set follow the replaced ids.
-const fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const zip=require('./nm-zip.cjs'),nmproject=require('./nm-project.cjs');
 const isMarkdown=file=>/\.(md|markdown)$/i.test(file),isNoteFile=file=>/\.(nm|wm)$/i.test(file);
 // A file name as the one path segment of a `files/` entry: letters, digits, `_ . space -`, at most 200 bytes, never `.` or `..`.

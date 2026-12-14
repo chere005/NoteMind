@@ -7,8 +7,8 @@
 //   both       the .nm changed too: ask, and keep both when the user wants
 //   orphan     the .nm is gone: offer the working copy as a recovered document
 //   unreadable left where it is for manual recovery
-const fs=require('node:fs'),path=require('node:path');
-const nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),{exportWorkingCopy,keyOf}=require('./nm-session.cjs');
+const fs=require('./nm-seal.cjs').fs,path=require('node:path');
+const nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs'),{exportWorkingCopy,keyOf}=require('./nm-session.cjs');
 const nameOf=entry=>path.basename(entry.state?.source?.path||'Untitled.nm').replace(/\.(nm|wm|nmpr)$/i,'');
 function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive}={}){
  let queue=Promise.resolve();
@@ -54,6 +54,10 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
   // Before a file is opened: settle whatever is left behind for exactly this file.
   beforeOpen:file=>serial(async()=>{
    const key=keyOf(file),results=[];
+   if(seal.coverOf(file))for(const item of working.listWorking(workRoot)){
+    if(item.state||!seal.coverLike(item.folder,file))continue;
+    const state=working.readState(item.folder);if(!state||keyOf(state.source.path)!==key)seal.uncover(item.folder);
+   }
    for(const entry of await scan())if(entry.state?.source?.path&&keyOf(entry.state.source.path)===key)results.push(await act(entry));
    return results;
   }),

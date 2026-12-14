@@ -1,7 +1,7 @@
 'use strict';
 // Reading and writing a version 2 .nm as a document in NoteMind's in-memory shape ({text, meta, assets}), through a working
 // folder (docs/NM-FORMAT-v2.md sections 6 and 7). Version 1 files are read by the older codec and converted by write().
-const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
 const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),sdb=require('./strokes-db.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 // 'v2' | 'v1' | null (not an archive we can read)

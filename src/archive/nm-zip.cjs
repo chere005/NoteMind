@@ -2,7 +2,7 @@
 // ZIP primitives for NoteMind version 2 archives (docs/NM-FORMAT-v2.md sections 2.1 to 2.7): locating the authoritative
 // central directory (also after an interrupted append), reading verified entries, and writing local headers, central
 // directories and EOCD records for both full rewrites and appends.
-const fs=require('node:fs'),fsp=require('node:fs/promises'),zlib=require('node:zlib'),{createHash}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,zlib=require('node:zlib'),{createHash}=require('node:crypto');
 const SIG_LOCAL=0x04034b50,SIG_CENTRAL=0x02014b50,SIG_EOCD=0x06054b50;
 const LIMITS={entries:9999,document:50*1024*1024,asset:50*1024*1024,strokes:150*1024*1024,contents:199*1024*1024,file:400*1024*1024,manifest:64*1024};
 const PROJECT_LIMITS={entries:65535,project:4*1024*1024,asset:50*1024*1024,contents:1536*1024*1024,file:3*1024*1024*1024};
@@ -186,6 +186,11 @@ function prefixView(archive,prefix,{close=false}={}){
  const entries=archive.entries.filter(entry=>entry.name.startsWith(prefix)).map(entry=>({...entry,localName:entry.localName??entry.name,name:entry.name.slice(prefix.length)}));
  return {source:archive.source,entries,byName:new Map(entries.map(entry=>[entry.name,entry])),scanned:archive.scanned,validEnd:archive.validEnd,cdHash:archive.cdHash,profile:'nm',close:()=>close?archive.close():undefined};
 }
+// Forget what was read of `file` (a protected file that is locked again).
+function dropCached(file){
+ const wanted=String(file).toLowerCase();
+ for(const map of [directories,tails])for(const key of [...map.keys()])if(key.split('\0')[0].toLowerCase()===wanted)map.delete(key);
+}
 const crc32=(bytes,seed=0)=>zlib.crc32(bytes,seed)>>>0;
 // One entry's bytes, size and CRC-32 verified; never more than the entry's limit is expanded.
 // An entry listed without its local header (lazyLocal): its local header is read and checked as openArchive checks every one
@@ -312,4 +317,4 @@ function encodeRawEntry(name,source,raw){
  return {name,method:source.method,crc:source.crc,csize:source.csize,size:source.size,parts:raw?[header,nameBytes,raw]:[header,nameBytes],length:30+nameBytes.length+source.csize,headerLength:30+nameBytes.length};
 }
 const readRaw=async(archive,entry)=>{await locate(archive,entry);return archive.source.read(entry.dataStart,entry.csize);};
-module.exports={locate,encodeRawEntry,readRaw,prefixView,innerName,noteOf,UUID_V4,PROJECT_LIMITS,candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,openArchiveCached,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};
+module.exports={dropCached,locate,encodeRawEntry,readRaw,prefixView,innerName,noteOf,UUID_V4,PROJECT_LIMITS,candidateAt,LIMITS,NmZipError,nameAllowed,limitFor,openArchive,openArchiveCached,readEntry,readEntrySync,streamEntry,locateDirectory,enforceLimits,encodeEntry,encodeDirectory,encodeEocd,methodFor,rank,byRank,liveBytes,crc32,FileSource,BufferSource,INK_ID};

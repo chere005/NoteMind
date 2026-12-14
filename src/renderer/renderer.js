@@ -244,7 +244,7 @@ window.NoteMindReadGraphics=async function(img,signal){
 async function editGraphics(img) {
  const run=++graphicsEditRun;graphicsEditAbort?.abort();const controller=new AbortController();graphicsEditAbort=controller;
  try{const detail=await window.NoteMindReadGraphics(img,controller.signal);if(!detail||controller.signal.aborted||run!==graphicsEditRun)return false;
-  window.dispatchEvent(new CustomEvent('tablet-edit-image',{detail}));if($('pane').hidden)$('paneToggle').click();return true;
+  detail.private=!!activeTab.doc.sealed;window.dispatchEvent(new CustomEvent('tablet-edit-image',{detail}));if($('pane').hidden)$('paneToggle').click();return true;
  }catch(error){if(controller.signal.aborted)return false;throw error;}finally{if(graphicsEditAbort===controller)graphicsEditAbort=null;}
 }
 function insertAsset(name, data, sheet=null, sidecar=null,sidecarChunks=null,imageChunks=null,inkOnly=false,docked=undefined,displayWidth=undefined) {

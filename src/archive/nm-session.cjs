@@ -8,8 +8,8 @@ const DESCRIBE_AT_ONCE=32;
 // append of the entries whose content changed) 30 s after the last change, every `packMinutes` while there are unpacked
 // changes, on explicit Save, on closing the document and on quit. A document that was only viewed is never packed. A clean
 // close deletes the folder; a close or quit that cannot finish keeps it for recovery (section 7.4).
-const fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
-const inkIds=require('./nm-ink.cjs'),zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),nmdoc=require('./nm-document.cjs'),nmrevision=require('./nm-revision.cjs');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,os=require('node:os'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const seal=require('./nm-seal.cjs'),inkIds=require('./nm-ink.cjs'),zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),nmdoc=require('./nm-document.cjs'),nmrevision=require('./nm-revision.cjs');
 const DEBOUNCE_MS=30*1000,QUIT_DEADLINE_MS=20*1000,CHUNK=512*1024;
 const keyOf=file=>{const resolved=path.resolve(file);return process.platform==='win32'||process.platform==='darwin'?resolved.toLowerCase():resolved;};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -27,6 +27,7 @@ const copyOwned=async(source,target)=>{await fsp.mkdir(path.dirname(target),{rec
 async function exportWorkingCopy({folder,state,target,removed=[]}){
  if(state?.profile==='project')return exportProjectWorkingCopy({folder,state,target,removed});
  const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
+ if(state?.source?.path){seal.coverLike(temp,state.source.path);seal.coverLike(target,state.source.path);}
  try{
   const id=randomUUID(),copy=async name=>{const from=path.join(folder,...name.split('/'));if(fs.existsSync(from))await copyOwned(from,path.join(temp,...name.split('/')));};
   const walk=async relative=>{let items=[];try{items=await fsp.readdir(path.join(folder,relative),{withFileTypes:true});}catch{return;}for(const item of items){const name=relative?relative+'/'+item.name:item.name;if(item.isDirectory()){if(['img','assets','strokes'].includes(name.split('/')[0]))await walk(name);}else if(item.isFile()&&zip.nameAllowed(name))await copy(name);}};
@@ -41,17 +42,19 @@ async function exportWorkingCopy({folder,state,target,removed=[]}){
   if(source)await pack.keepKnownEntries({folder:temp,target:source,state,removedNames:new Set(removed),sourceGone:true});
   let file=target;
   for(let n=2;fs.existsSync(file);n++){const ext=path.extname(target);file=target.slice(0,target.length-ext.length)+' '+n+ext;}
+  seal.coverLike(file,temp);
   await working.writeState(temp,{...working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}}),changed:new Date().toISOString()});
   await fsp.mkdir(path.dirname(file),{recursive:true});
   await pack.pack({folder:temp,target:file});
   return file;
- }finally{await fsp.rm(temp,{recursive:true,force:true}).catch(()=>{});}
+ }finally{await fsp.rm(temp,{recursive:true,force:true}).catch(()=>{});seal.uncover(temp);}
 }
 
 // The same for a project's working folder (section 8.2): every entry of the folder and of the generation it last saw, as a project of
 // its own under a new identity.
 async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
  const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
+ if(state?.source?.path){seal.coverLike(temp,state.source.path);seal.coverLike(target,state.source.path);}
  try{
   await working.foldOpenFiles(folder);
   const id=randomUUID(),found=await pack.scanFolder(folder,'project');
@@ -62,11 +65,12 @@ async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
   project.id=id;await fsp.writeFile(path.join(temp,'project.json'),JSON.stringify(project,null,2));
   let file=target;
   for(let n=2;fs.existsSync(file);n++){const ext=path.extname(target);file=target.slice(0,target.length-ext.length)+' '+n+ext;}
+  seal.coverLike(file,temp);
   await working.writeState(temp,{...working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}}),profile:'project',changed:new Date().toISOString()});
   await fsp.mkdir(path.dirname(file),{recursive:true});
   await pack.pack({folder:temp,target:file,profile:'project'});
   return file;
- }finally{await fsp.rm(temp,{recursive:true,force:true}).catch(()=>{});}
+ }finally{await fsp.rm(temp,{recursive:true,force:true}).catch(()=>{});seal.uncover(temp);}
 }
 
 class Session{
@@ -211,9 +215,12 @@ class Session{
   for(const [name,data] of plan.backdrops)await put(name,data);
   for(const [inkId,data] of plan.databases)await put(compat.strokeEntryName(inkId),data);
   for(const [inkId,{file,pane}] of plan.deltas){
-   const before=fs.readFileSync(file);
-   if(require('./strokes-db.cjs').updateDatabase(file,pane)){if(!before.equals(fs.readFileSync(file))){this.dirty.add(compat.strokeEntryName(inkId));changed=true;}}
-   else await put(compat.strokeEntryName(inkId),compat.buildDatabase(pane,{directory:this.manager.tempDirectory}));
+   const before=fs.readFileSync(file),sealed=!!seal.coverOf(file),work=sealed?path.join(this.manager.tempDirectory,'notemind-ink-'+randomUUID()+'.sqlite'):file;
+   try{
+    if(sealed)await fsp.writeFile(work,before,{mode:0o600});
+    if(require('./strokes-db.cjs').updateDatabase(work,pane)){const after=fs.readFileSync(work);if(!before.equals(after)){if(sealed)await fsp.writeFile(file,after);this.dirty.add(compat.strokeEntryName(inkId));changed=true;}}
+    else await put(compat.strokeEntryName(inkId),compat.buildDatabase(pane,{directory:this.manager.tempDirectory}));
+   }finally{if(sealed)await unlinkQuiet(work);}
   }
   // what the model no longer has
   const targets=new Set(nextKnown.values());
@@ -338,6 +345,7 @@ class NmSessions{
  async openNow(file,{fresh=false,create=false}={}){
   file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
   if(existing&&!existing.closed){if(!fresh)return existing;await existing.close({discard:true});}
+  await require('./nm-seal.cjs').require(file);
   const exists=fs.existsSync(file);
   if(!exists&&!create)throw Object.assign(Error('The file does not exist.'),{code:'ENOENT'});
   let manifest={format:'notemind',version:2,id:randomUUID(),created:this.now().toISOString()};

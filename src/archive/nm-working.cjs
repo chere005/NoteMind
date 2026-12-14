@@ -1,7 +1,8 @@
 'use strict';
 // Working copies of .nm files (docs/NM-FORMAT-v2.md section 7): folder allocation, working.json, the lock file, the
 // source stamp, and crash-recovery classification. Packing itself lives in nm-pack.cjs.
-const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{randomUUID}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),os=require('node:os'),{randomUUID}=require('node:crypto');
+const seal=require('./nm-seal.cjs');
 const WORKING_FORMAT='notemind-working',LOCK_NAME='working.lock',STATE_NAME='working.json';
 const TRANSIENT=new Set(['EPERM','EBUSY','EACCES']);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -94,10 +95,12 @@ function allocateFolder(root,id,sourcePath){
  const base=safeId(id);
  for(let n=0;n<1000;n++){
   const folder=path.join(root,n?base+'-'+(n+1):base);
+  const covered=seal.coverLike(folder,sourcePath);   // a protected file's working copy is encrypted with its key
   if(!fs.existsSync(folder)){fs.mkdirSync(folder,{recursive:true});return {folder,fresh:true};}
   const state=readState(folder);
   if(state&&path.resolve(state.source.path).toLowerCase()===path.resolve(sourcePath).toLowerCase())return {folder,fresh:false};
   if(!state&&!fs.readdirSync(folder).length)return {folder,fresh:true};
+  if(covered)seal.uncover(folder);
  }
  throw Error('Too many working folders for one document.');
 }

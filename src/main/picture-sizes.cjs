@@ -22,7 +22,7 @@ function createPictureSizes(file){
  function flush(){if(timer){clearTimeout(timer);timer=null;}if(!dirty)return;dirty=false;flushes++;try{fs.mkdirSync(path.dirname(file),{recursive:true});const temp=file+'.'+process.pid+'.part';fs.writeFileSync(temp,body());fs.renameSync(temp,file);}catch{}}
  return{
   get(crc,size,name){const row=load().get(keyOf(crc,size,name));if(!row)return null;map.delete(row[0]);map.set(row[0],row);return{mime:row[1],binaryGraphics:!!row[4],width:row[2],height:row[3]};},
-  set(crc,size,name,facts){if(!(facts?.width>0&&facts?.height>0))return;const key=keyOf(crc,size,name),m=load();m.delete(key);m.set(key,[key,facts.mime||'',facts.width,facts.height,facts.binaryGraphics?1:0]);while(m.size>MAX_ENTRIES)m.delete(m.keys().next().value);dirty=true;if(!timer){timer=setTimeout(save,SAVE_DELAY_MS);timer.unref?.();}},
+  set(crc,size,name,facts){if(!(facts?.width>0&&facts?.height>0)||require('../archive/nm-seal.cjs').anyKeys())return;const key=keyOf(crc,size,name),m=load();m.delete(key);m.set(key,[key,facts.mime||'',facts.width,facts.height,facts.binaryGraphics?1:0]);while(m.size>MAX_ENTRIES)m.delete(m.keys().next().value);dirty=true;if(!timer){timer=setTimeout(save,SAVE_DELAY_MS);timer.unref?.();}},
   flush,save,
  };
 }
