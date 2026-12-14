@@ -54,7 +54,7 @@ async function list(file,held,sizes){
   const asset=assets[name]=await lazyAssets.describe({file,archive,name,entryName:name,sizes,probe:!sizes||now.has(name)});
   if(!asset.width&&!now.has(name))later.push({name,entryName:name});
  }));
- lazyAssets.fillSizes({file,entries:later,sizes});
+ lazyAssets.fillSizes({file,entries:later,sizes,text});
  const after=await fsp.stat(file);
  if(after.size!==before.size||after.mtimeMs!==before.mtimeMs)return null;
  const ordered=Object.fromEntries(pictures.map(name=>[name,assets[name]]));

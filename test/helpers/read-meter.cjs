@@ -9,18 +9,19 @@
 // NOTEMIND_SLOW_FS="<MB per second>,<ms per open or seek>" (default 40,15): an open costs the latency; a read costs the latency
 // unless it continues where the previous read of that handle ended, plus its bytes at the given rate. Latencies overlap (several
 // reads in flight wait at the same time, as requests to a network drive do); the bandwidth is shared by the process.
+// NOTEMIND_SLOW_FS="40,15,serial": seeks wait one after another instead (a drive that serves one request at a time), the worst case.
 const fs=require('node:fs'),path=require('node:path');
 const ROOT=process.env.NOTEMIND_READ_ROOT?path.resolve(process.env.NOTEMIND_READ_ROOT).toLowerCase():null;
 const LOG=process.env.NOTEMIND_READ_LOG||null;
-const [rate,latency]=(process.env.NOTEMIND_SLOW_FS||'').split(',').map(Number);
+const [rate,latency]=(process.env.NOTEMIND_SLOW_FS||'').split(',').map(Number),SERIAL=/,serial$/.test(process.env.NOTEMIND_SLOW_FS||'');
 const SLOW=!!process.env.NOTEMIND_SLOW_FS,BYTES_PER_MS=(rate>0?rate:40)*1048576/1000,LATENCY=Number.isFinite(latency)&&latency>=0?latency:15;
 const thread=(()=>{try{return require('node:worker_threads').threadId;}catch{return 0;}})();
 const original={open:fs.open,openSync:fs.openSync,read:fs.read,readSync:fs.readSync,readFile:fs.readFile,readFileSync:fs.readFileSync,appendFileSync:fs.appendFileSync,promisesOpen:fs.promises.open,promisesReadFile:fs.promises.readFile};
 const watched=file=>{if(!ROOT||file==null)return false;try{const full=path.resolve(String(file instanceof URL?file.pathname:file)).toLowerCase();return full===ROOT||full.startsWith(ROOT+path.sep);}catch{return false;}};
 const fds=new Map();   // fd -> {file, next}
-let bandwidthFree=0;
+let bandwidthFree=0,seekFree=0;
 function log(kind,bytes,position,file){if(!LOG)return;try{original.appendFileSync(LOG,Date.now()+' '+bytes+' '+kind+' '+position+' '+process.pid+'.'+thread+' '+JSON.stringify(path.basename(String(file)))+'\n');}catch{}}
-function cost(bytes,seek){const now=performance.now();bandwidthFree=Math.max(bandwidthFree,now)+bytes/BYTES_PER_MS;return Math.max(seek?LATENCY:0,bandwidthFree-now);}
+function cost(bytes,seek){const now=performance.now();bandwidthFree=Math.max(bandwidthFree,now)+bytes/BYTES_PER_MS;if(seek&&SERIAL)seekFree=Math.max(seekFree,now)+LATENCY;return Math.max(seek?SERIAL?seekFree-now:LATENCY:0,bandwidthFree-now);}
 const sleep=ms=>ms>0?new Promise(resolve=>setTimeout(resolve,ms)):Promise.resolve();
 const block=new Int32Array(new SharedArrayBuffer(4));
 const sleepSync=ms=>{if(ms>0)Atomics.wait(block,0,0,ms);};
@@ -56,4 +57,4 @@ function totals(logFile,since,moments){
  return out;
 }
 install();
-module.exports={install,totals,SLOW,BYTES_PER_MS,LATENCY};
+module.exports={SERIAL,install,totals,SLOW,BYTES_PER_MS,LATENCY};
