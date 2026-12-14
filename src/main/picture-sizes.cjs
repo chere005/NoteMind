@@ -20,7 +20,10 @@ function createPictureSizes(file){
 let sharedStore;
 function shared(){
  if(sharedStore!==undefined)return sharedStore;
- try{const {app}=require('electron');if(!app?.getPath)return sharedStore=null;sharedStore=createPictureSizes(path.join(app.getPath('userData'),'picture-sizes.json'));app.once('will-quit',()=>sharedStore.flush());}catch{sharedStore=null;}
+ try{const {app,BrowserWindow}=require('electron');if(!app?.getPath)return sharedStore=null;sharedStore=createPictureSizes(path.join(app.getPath('userData'),'picture-sizes.json'));app.once('will-quit',()=>sharedStore.flush());
+  // Sizes learned after a note was shown go to its window at once (image-previews.js learnSizes): only sizes, matched there by
+  // the lazy reference's hash, never bytes or names.
+  require('../archive/lazy-assets.cjs').onLearnedSizes(list=>{for(const win of BrowserWindow.getAllWindows())if(!win.isDestroyed())win.webContents.send('picture-sizes',list);});}catch{sharedStore=null;}
  return sharedStore;
 }
 module.exports={createPictureSizes,shared};

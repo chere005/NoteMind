@@ -102,7 +102,7 @@ class Session{
     const load=async()=>zip.readEntry(archive,archive.byName.get(entry));
     values[at+index]=adopt?await adopt({name,entry,bytes,read:load,describe:async()=>{const asset=await lazyAssets.describe({file:this.file,prefix:this.prefix,archive,name,entryName:entry,sizes,probe:!sizes||now.has(name)});if(!asset.width&&!now.has(name))later.push({name,entryName:entry});return asset;}}):(await load()).toString('base64');
    }));
-   lazyAssets.fillSizes({file:this.file,prefix:this.prefix,entries:later,sizes});
+   lazyAssets.fillSizes({file:this.file,prefix:this.prefix,entries:later,sizes,text:read.text});
    lazy.forEach(([name,{entry}],index)=>{const value=values[index];this.known.set(name,entry);assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);});
    for(const [name,data] of read.sidecars){const value=adoptSidecar?await adoptSidecar({name,bytes:data.length,read:async()=>data}):data.toString('base64');assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);}
    return {id:this.manifest.id,created:this.manifest.created,text:read.text,meta:read.meta,assets,problems:read.problems,orphans:read.orphans};

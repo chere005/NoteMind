@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = { create: options => factory(require('../document/document-renderer.cjs').imageDimensions, options) };
-  else root.NoteMindImagePreviews = factory(root.NoteMindDocument.imageDimensions, {lazy:true,identity:(assets,name)=>root.NoteMindDocumentSync?.assetIdentity?.(assets,name),chunks:(assets,name)=>root.NoteMindDocumentSync?.assetChunks?.(assets,name),isRef:value=>!!root.NoteMindDocumentSync?.isRef?.(value),info:(assets,name)=>root.NoteMindDocumentSync?.info?.(assets,name),readChunks:(assets,name,options)=>root.NoteMindDocumentSync.readChunks(assets,name,options),ownedSourceChunks:true,cache:root.notemind?.pictureCache||null});
+  else root.NoteMindImagePreviews = factory(root.NoteMindDocument.imageDimensions, {lazy:true,identity:(assets,name)=>root.NoteMindDocumentSync?.assetIdentity?.(assets,name),chunks:(assets,name)=>root.NoteMindDocumentSync?.assetChunks?.(assets,name),isRef:value=>!!root.NoteMindDocumentSync?.isRef?.(value),info:(assets,name)=>root.NoteMindDocumentSync?.info?.(assets,name),readChunks:(assets,name,options)=>root.NoteMindDocumentSync.readChunks(assets,name,options),ownedSourceChunks:true,cache:root.notemind?.pictureCache||null,onSizes:fn=>root.notemind?.pictureCache?.onSizes?.(fn)});
 })(typeof window === 'undefined' ? this : window, function createPreviews(dimensions, options = {}) {
   const cache = new Map(), placeholders = new Map(), bound = new Map(), pins = new Map();
   const urls = options.urls || URL, makeBlob = options.makeBlob || ((bytes, type) => new Blob([bytes], { type }));
@@ -49,7 +49,7 @@
   function cancelLoading(entry){const loading=entry.loading;if(loading){entry.loading=null;loading.controller.abort();}}
   function revoke(entry) { cancelLoading(entry);if(!entry.url)return;const owner=entry.urlOwner;entry.urlOwner=null;if(owner)void owner.release().catch(()=>{});else urls.revokeObjectURL(entry.url);blobBytes-=entry.bytes;decodedBytes-=entry.decodedBytes;entry.url=null; }
   function dropCopy(entry){if(entry.copy){copyBytes-=entry.copy.byteLength;entry.copy=null;}}
-  function forget(entry) {entry.retired=true;cancelLoading(entry);entry.backgroundCopy?.abort();if(!entry.active)revoke(entry);dropCopy(entry);if(!entry.parent)placeholders.delete(entry.placeholder);const types=cache.get(entry.key);types?.delete(entry.slot||entry.type);if(!types?.size)cache.delete(entry.key);}
+  function forget(entry) {entry.retired=true;cancelLoading(entry);entry.backgroundCopy?.abort();if(!entry.active)revoke(entry);dropCopy(entry);if(!entry.parent){placeholders.delete(entry.placeholder);for(const former of entry.formerPlaceholders||[])placeholders.delete(former);}const types=cache.get(entry.key);types?.delete(entry.slot||entry.type);if(!types?.size)cache.delete(entry.key);}
   const historicalBytes=()=>urlOwners?.stats().historicalBytes||0;
   function exceeds(extraBytes=0,extraDecoded=0){return blobBytes+extraBytes>maxBytes||decodedBytes+extraDecoded>maxDecodedBytes||historicalBytes()+extraBytes>maxBytes;}
   function beforeMaterialize(entry){for(const prior of entries().filter(value=>value!==entry&&value.url&&!value.active).sort((a,b)=>a.used-b.used)){if(!exceeds(entry.bytes,entry.decodedBytes))break;revoke(prior);}if(historicalBytes()+entry.bytes>maxBytes)urlOwners?.trim();}
@@ -68,16 +68,36 @@
   // The size of the first photo of a note that has one, for the room of its photos listed without a size.
   const PHOTO=/^image\/(jpeg|png|webp|gif|bmp|avif)$/,rooms=new WeakMap();
   function photoRoom(owned){if(!owned||typeof owned!=='object')return null;if(rooms.has(owned))return rooms.get(owned);let room=null;for(const name of Object.keys(owned)){const value=owned[name];if(!options.isRef?.(value))continue;let info=null;try{info=options.info?.(owned,name);}catch{}if(info&&PHOTO.test(info.mime||'')&&info.width>0&&info.height>0&&info.width<=1000000&&info.height<=1000000){room={width:info.width,height:info.height};break;}}rooms.set(owned,room);return room;}
+  // Sizes of pictures listed without one, learned after the note was shown (lazy-assets fillSizes), by reference hash.
+  const hints=new Map();
+  const validSize=size=>Number.isFinite(size?.width)&&size.width>0&&size.width<=1000000&&Number.isFinite(size?.height)&&size.height>0&&size.height<=1000000;
+  const placeholderFor=room=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+(room?.width||1)+'" height="'+(room?.height||1)+'"/>')+'#notemind-preview-'+(++serial);
+  // A picture's own size, once known: its placeholder is made again at that size (a picture given up out of view shows its
+  // placeholder again, and a placeholder's own size decides the height under height:auto), and every image showing it takes it.
+  function setEntrySize(entry,size){
+    if(entry.size||!validSize(size)||entry.parent)return false;
+    const old=entry.placeholder;(entry.formerPlaceholders||=[]).push(old);entry.size={width:size.width,height:size.height};entry.guess=null;entry.placeholder=placeholderFor(entry.size);placeholders.set(entry.placeholder,entry);
+    const decoded=entry.size.width*entry.size.height*4;if(entry.url)decodedBytes+=decoded-entry.decodedBytes;entry.decodedBytes=decoded;
+    for(const [img,value] of bound)if(value===entry){setSize(img,entry);if(img.getAttribute('src')===old)img.src=entry.placeholder;}
+    return true;
+  }
+  // Applied in one go, so the page is laid out once for a whole batch.
+  function learnSizes(list){if(!Array.isArray(list))return 0;let changed=0;const fresh=new Map();for(const item of list.slice(0,100000))if(typeof item?.sha256==='string'&&/^[a-f0-9]{64}$/.test(item.sha256)&&validSize(item)){hints.set(item.sha256,{width:item.width,height:item.height});fresh.set(item.sha256,hints.get(item.sha256));}
+    for(const entry of entries())if(!entry.size&&entry.sha256&&fresh.has(entry.sha256)&&setEntrySize(entry,fresh.get(entry.sha256)))changed++;
+    if(changed)schedule();return changed;}
+  options.onSizes?.(learnSizes);
   function get(name, data, type) {
     const reference=!!options.isRef?.(data);if(!reference&&typeof data!=='string')throw Error('Invalid picture source.');
     const owned=assetsFor?.(),snapshot=reference?Object.freeze({[name]:data}):owned,key=reference?(options.identity?.(snapshot,name)||data):data.length>=1024*1024&&owned?.[name]===data&&options.identity?options.identity(owned,name)||data:data;let types=cache.get(key),entry=types?.get(type);
     if(!entry){let chunks=null,size,bytes;
-      if(reference){const info=options.info?.(snapshot,name);if(!info||!Number.isSafeInteger(info.bytes)||info.bytes<0||info.chars!==4*Math.ceil(info.bytes/3))throw Error('Invalid immutable picture metadata.');if(Number.isFinite(info.width)&&info.width>0&&info.width<=1000000&&Number.isFinite(info.height)&&info.height>0&&info.height<=1000000)size={width:info.width,height:info.height};bytes=info.bytes;if(size&&PHOTO.test(info.mime||''))lastPhoto=size;}
+      if(reference){const info=options.info?.(snapshot,name);if(!info||!Number.isSafeInteger(info.bytes)||info.bytes<0||info.chars!==4*Math.ceil(info.bytes/3))throw Error('Invalid immutable picture metadata.');if(Number.isFinite(info.width)&&info.width>0&&info.width<=1000000&&Number.isFinite(info.height)&&info.height>0&&info.height<=1000000)size={width:info.width,height:info.height};bytes=info.bytes;if(!size&&typeof info.sha256==='string'&&hints.has(info.sha256))size={...hints.get(info.sha256)};if(size&&PHOTO.test(info.mime||''))lastPhoto=size;}
       else{chunks=owned?.[name]===data?options.chunks?.(owned,name):null;const prefix=(chunks?.[0]||data).slice(0,Math.ceil(65536/3)*4);size=measure(prefix);if(!size&&prefix.length!==data.length)size=measure(data);bytes=Math.floor(data.length*3/4)-((chunks?.at(-1)||data).endsWith('==')?2:(chunks?.at(-1)||data).endsWith('=')?1:0);}
       // A photo listed without its size (lazy-assets probeNow) keeps the room of the photo before it until its own size is known.
       const guess=!size&&reference&&PHOTO.test(options.info?.(snapshot,name)?.mime||'')?photoRoom(owned)||lastPhoto:null,room=size||guess;
-      const placeholder='data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+(room?.width||1)+'" height="'+(room?.height||1)+'"/>')+'#notemind-preview-'+(++serial),pixels=size?.width*size?.height*4,decodedEstimate=Number.isFinite(pixels)&&pixels>0?pixels:Math.max(1,maxDecodedBytes);
-      entry={key,data,chunks,type,size,guess,placeholder,reference,sourceAssets:snapshot,name,decodedBytes:decodedEstimate,bytes,url:null,active:0,used:++clock};if(!types)cache.set(key,types=new Map());types.set(type,entry);placeholders.set(placeholder,entry);
+      // An unsized picture is charged what its guessed room would decode to (or a quarter of the budget), not the whole budget:
+      // charging the whole budget made every other picture's URL be given up whenever one was shown.
+      const placeholder=placeholderFor(room),pixels=(room?.width)*(room?.height)*4,decodedEstimate=Number.isFinite(pixels)&&pixels>0?pixels:Math.max(1,Math.floor(maxDecodedBytes/4));
+      entry={key,data,chunks,type,size,guess,placeholder,sha256:reference?options.info?.(snapshot,name)?.sha256||null:null,reference,sourceAssets:snapshot,name,decodedBytes:decodedEstimate,bytes,url:null,active:0,used:++clock};if(!types)cache.set(key,types=new Map());types.set(type,entry);placeholders.set(placeholder,entry);
     }
     entry.used=++clock;return entry;
   }
@@ -163,7 +183,7 @@
   // the picture editor, or before the copy was ready) is then given up under the budget like any picture out of view.
   // A picture listed without its size (one far down a note first opened from a slow drive, lazy-assets probeNow) learns it from its
   // decoded original, so it can be shown from a display copy and that copy kept, as a picture listed with its size is.
-  function learnSize(img,entry){if(entry.size||typeof img.decode!=='function')return;img.decode().then(()=>{if(!entry.size&&img.naturalWidth>0&&img.naturalHeight>0&&img.naturalWidth<=1000000&&img.naturalHeight<=1000000){entry.size={width:img.naturalWidth,height:img.naturalHeight};if(img.isConnected)setSize(img,entry);schedule();}}).catch(()=>{});}
+  function learnSize(img,entry){if(entry.size||typeof img.decode!=='function')return;img.decode().then(()=>{if(!entry.size&&img.naturalWidth>0&&img.naturalHeight>0&&img.naturalWidth<=1000000&&img.naturalHeight<=1000000){if(setEntrySize(entry,{width:img.naturalWidth,height:img.naturalHeight}))schedule();}}).catch(()=>{});}
   function showVariant(img,variant){
     const old=shown.get(img);if(old===variant)return;
     if(old){old.active=Math.max(0,old.active-1);if(!old.active)cancelLoading(old);old.parent.active++;}
@@ -191,7 +211,10 @@
     return entry?.data === data ? entry : null;
   }
   function releaseImage(img,entry){if(!pins.get(img)&&img.getAttribute('src')===entry.url){img.loading='eager';img.src=entry.placeholder;}}
-  function deactivate(img,entry){const variant=shown.get(img);if(variant){if(!pins.get(img)&&img.getAttribute('src')===variant.url){img.loading='eager';img.src=entry.placeholder;}showVariant(img,null);}releaseImage(img,entry);entry.active=Math.max(0,entry.active-1);if(!entry.active)cancelLoading(entry);}
+  // A picture that left the view stops its background copy (a drag across a long note would otherwise queue a read of every
+  // original it passed); it is tried again the next time the picture is shown.
+  function stopBackgroundCopies(img,entry){for(const value of cache.get(entry.key)?.values()||[])if(value.parent===entry&&value.backgroundCopy){value.backgroundCopy.abort();value.backgroundCopy=null;value.missed=false;originalKept.delete(img);}}
+  function deactivate(img,entry){stopBackgroundCopies(img,entry);const variant=shown.get(img);if(variant){if(!pins.get(img)&&img.getAttribute('src')===variant.url){img.loading='eager';img.src=entry.placeholder;}showVariant(img,null);}releaseImage(img,entry);entry.active=Math.max(0,entry.active-1);if(!entry.active)cancelLoading(entry);}
   function refresh() {
     scheduled = false; if (!host) return;
     const images = new Set(host.querySelectorAll('img[data-asset]'));
@@ -271,5 +294,5 @@
   function retain(assets) { retainMany([assets]); }
   function clear() {unmount();for(const entry of entries())forget(entry);urlOwners?.trim();}
   function stats() { return { entries: entries().length, blobBytes, estimatedDecodedBytes:decodedBytes, active: entries().filter(entry => entry.active).length,...(urlOwners?{urlOwners:urlOwners.stats(),workerFallbacks}: {}),...(display?{display:{...display.stats(),shown:shown.size,copies:entries().filter(entry=>entry.copy).length,copyBytes,cacheHits,cacheMisses}}:{}) }; }
-  return { create: next=>createPreviews(dimensions,{...options,...next}),url, size, apply, retain, retainMany, clear, mount, refresh, pin, ensure, withImage, lease, leaseAsync, consumerPool, stats };
+  return { create: next=>createPreviews(dimensions,{...options,...next}),url, size, apply, retain, retainMany, clear, mount, refresh, pin, ensure, withImage, lease, leaseAsync, consumerPool, stats, learnSizes };
 });
