@@ -33,7 +33,7 @@ class DocumentAssetReferences{
  registerLazy(owner,id,asset){
   const state=this.state(owner);if(!token(id)||!lazyAssets.isLazy(asset)||asset.bytes>MAX_BYTES)throw Error('Invalid lazy document asset.');
   const old=state.entries.get(id);if(old)return old.facts;if(state.entries.size>=this.maxEntries)throw Error('Too many immutable document assets.');
-  const facts=Object.freeze({kind:'notemind-asset-reference-v1',id,bytes:asset.bytes,chars:asset.chars,sha256:createHash('sha256').update('notemind-lazy-asset:'+asset.key).digest('hex'),mime:asset.mime||'',binaryGraphics:asset.binaryGraphics===true,...(asset.width&&asset.height?{width:asset.width,height:asset.height}:{})});
+  const facts=Object.freeze({kind:'notemind-asset-reference-v1',id,bytes:asset.bytes,chars:asset.chars,sha256:createHash('sha256').update('notemind-lazy-asset:'+asset.key).digest('hex'),copyDigest:lazyAssets.copyDigest(asset),mime:asset.mime||'',binaryGraphics:asset.binaryGraphics===true,...(asset.width&&asset.height?{width:asset.width,height:asset.height}:{})});
   state.entries.set(id,{id,source:null,lazy:asset,facts,pins:0,holds:0});return facts;
  }
  retain(owner,ids){if(!Array.isArray(ids)||ids.length>this.maxEntries||ids.some(id=>!token(id)))return Promise.reject(Error('Invalid retained document capabilities.'));const state=this.state(owner);return this.serial(state,async()=>{this.check(state);state.retained=new Set(ids);await this.removeUnused(state);});}

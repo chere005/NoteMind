@@ -13,22 +13,33 @@ const RASTER=/\.(jpe?g|png|webp|gif|bmp|avif)$/i;
 // the note is shown (FILL_DELAY_MS, after its first screen of pictures has been asked for), FILL_AT_ONCE at a time, in the order of
 // the text, and sent to the open note (onLearnedSizes) FILL_BATCH at a time, so every picture has its own height before the scroll
 // bar can be dragged far: a height that changes while the thumb is dragged moves the thumb or the page under the pointer.
-const SIZED_FIRST=24,FILL_DELAY_MS=400,FILL_AT_ONCE=16,FILL_BATCH=64;
+const SIZED_FIRST=24,FILL_DELAY_MS=400,FILL_AT_ONCE=4,FILL_BATCH=64;
 let learned=null;
 // The app sends learned sizes to its windows (picture-sizes.cjs); `list` is [{sha256, width, height}], sha256 being the lazy
 // asset reference's (document-asset-references.cjs registerLazy), so a window matches them to the pictures it lists.
 function onLearnedSizes(fn){learned=typeof fn==='function'?fn:null;}
+// The digest a display copy of this picture is kept under (picture-cache.cjs): its content (CRC-32, size, type), not its place, so a
+// note converted by a save (assets/x renamed to img/x) or the same picture in another file keeps its copies.
+const copyDigest=asset=>require('node:crypto').createHash('sha256').update('notemind-picture-copy:'+asset.crc+':'+asset.bytes+':'+(asset.mime||'')).digest('hex');
 const referenceHash=asset=>require('node:crypto').createHash('sha256').update('notemind-lazy-asset:'+asset.key).digest('hex');
 // The asset names in the order the text first mentions them, then the rest.
 function textOrder(text,names){const wanted=new Set(names),order=[];for(const match of String(text).matchAll(/(?:\(|\s|^|")((?:assets|img)\/[^)\s"<>]+)/g)){let name=match[1];try{name=decodeURI(name);}catch{}if(wanted.has(name)){order.push(name);wanted.delete(name);}}return [...order,...wanted];}
 // Which of `names` (in text order) to probe now: the first SIZED_FIRST.
 const probeNow=(text,names)=>new Set(textOrder(text,names).slice(0,SIZED_FIRST));
+// The running (or waiting) fills: file -> prefix -> {timer, control}. A fill for the same file and prefix replaces the old one,
+// and cancelFill(file, prefix?) stops the fills of a file, or of one note of a project file (its note was closed), so a closed note's pictures are not probed on.
+const fills=new Map();
+function cancelFill(file,prefix){const byPrefix=fills.get(file);if(!byPrefix)return;for(const [at,fill] of [...byPrefix])if(prefix==null||at===prefix){clearTimeout(fill.timer);fill.control.abort();byPrefix.delete(at);}if(!byPrefix.size)fills.delete(file);}
 // Learns the sizes of pictures listed without one, in the background: for the open note now, and for the next open.
+// Stops between batches and before each picture once cancelled (cancelFill, or a newer fill of the same file and prefix).
 function fillSizes({file,prefix='',entries,sizes,text=null}){
  if(!sizes||!entries.length)return;
  if(text!=null){const rank=new Map(textOrder(text,entries.map(item=>item.name)).map((name,index)=>[name,index]));entries=[...entries].sort((a,b)=>rank.get(a.name)-rank.get(b.name));}
- const timer=setTimeout(async()=>{let archive,batch=[];const send=()=>{if(batch.length&&learned)try{learned(batch);}catch{}batch=[];};
-  try{archive=await zip.openArchiveCached(file,{legacy:false});for(let at=0;at<entries.length;at+=FILL_AT_ONCE){const found=await Promise.all(entries.slice(at,at+FILL_AT_ONCE).map(({name,entryName})=>describe({file,prefix,archive,name,entryName,sizes}).catch(()=>null)));for(const asset of found)if(asset?.width&&asset.height)batch.push({sha256:referenceHash(asset),width:asset.width,height:asset.height});if(batch.length>=FILL_BATCH)send();}}catch{}finally{send();await archive?.close().catch(()=>{});}},FILL_DELAY_MS);timer.unref?.();
+ let byPrefix=fills.get(file);if(!byPrefix)fills.set(file,byPrefix=new Map());
+ const old=byPrefix.get(prefix);if(old){clearTimeout(old.timer);old.control.abort();}
+ const control=new AbortController(),{signal}=control,fill={control,timer:null};byPrefix.set(prefix,fill);
+ const timer=fill.timer=setTimeout(async()=>{let archive,batch=[];const send=()=>{if(batch.length&&learned&&!signal.aborted)try{learned(batch);}catch{}batch=[];};
+  try{archive=await zip.openArchiveCached(file,{legacy:false});for(let at=0;at<entries.length&&!signal.aborted;at+=FILL_AT_ONCE){const found=await Promise.all(entries.slice(at,at+FILL_AT_ONCE).map(({name,entryName})=>signal.aborted?null:describe({file,prefix,archive,name,entryName,sizes}).catch(()=>null)));if(signal.aborted)break;for(const asset of found)if(asset?.width&&asset.height)batch.push({sha256:referenceHash(asset),width:asset.width,height:asset.height});if(batch.length>=FILL_BATCH)send();}}catch{}finally{send();await archive?.close().catch(()=>{});if(byPrefix.get(prefix)===fill){byPrefix.delete(prefix);if(!byPrefix.size&&fills.get(file)===byPrefix)fills.delete(file);}}},FILL_DELAY_MS);timer.unref?.();
 }
 const isLazy=value=>!!value&&typeof value==='object'&&value.lazyAsset===1&&typeof value.entry==='string'&&Number.isSafeInteger(value.bytes)&&value.bytes>=0&&typeof value.key==='string';
 const key=(file,prefix,entry,crc,bytes)=>file+'|'+prefix+entry+'|'+crc+'|'+bytes;
@@ -110,4 +121,4 @@ async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
  }finally{await archive.close();}
 }
 async function readAll(asset){const parts=[];for await(const piece of stream(asset))parts.push(Buffer.from(piece));return Buffer.concat(parts);}
-module.exports={isLazy,describe,textOrder,probeNow,fillSizes,onLearnedSizes,referenceHash,SIZED_FIRST,stream,readAll,head,picture,key,located,rememberOriginal,HEAD_BYTES,CHUNK};
+module.exports={isLazy,describe,textOrder,probeNow,fillSizes,cancelFill,FILL_AT_ONCE,onLearnedSizes,referenceHash,copyDigest,SIZED_FIRST,stream,readAll,head,picture,key,located,rememberOriginal,HEAD_BYTES,CHUNK};

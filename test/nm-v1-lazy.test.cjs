@@ -119,3 +119,17 @@ test('a note listed from its directory alone checks each local header when the e
   }finally{await archive.close();}
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('a directory read with legacy names serves the read without them (the version sniff, then the lazy listing); one with a legacy-only name does not',async()=>{
+ const dir=folder();
+ try{
+  const plain=path.join(dir,'Plain.nm'),old=path.join(dir,'Old.nm');
+  fs.writeFileSync(plain,writeVersion1('# P\n',{'assets/a.jpg':jpeg(10,10,2000,1)}));
+  fs.writeFileSync(old,writeVersion1('# O\n',{'assets/a.jpg':jpeg(10,10,2000,1)},{extra:[['drawing.json',Buffer.from('{}')]]}));
+  const sniffed=await zip.openArchiveCached(plain),listed=await zip.openArchiveCached(plain,{legacy:false});
+  assert.equal(listed.entries,sniffed.entries,'the directory was parsed once');
+  const reverse=path.join(dir,'Reverse.nm');fs.copyFileSync(plain,reverse);const first=await zip.openArchiveCached(reverse,{legacy:false}),second=await zip.openArchiveCached(reverse);assert.equal(second.entries,first.entries);
+  await Promise.all([sniffed.close(),listed.close(),first.close(),second.close()]);
+  const a=await zip.openArchiveCached(old);await a.close();
+  await assert.rejects(zip.openArchiveCached(old,{legacy:false}),'a legacy-only name is still refused without legacy');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

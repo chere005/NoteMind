@@ -5,18 +5,20 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {create}=require('../src/renderer/image-previews.js'),{createPictureCache}=require('../src/main/picture-cache.cjs');
 const turn=async(n=8)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
+const jpegBytes=n=>{const b=new Uint8Array(n).fill(1);b.set([0xff,0xd8,0xff]);b.set([0xff,0xd9],n-2);return b;};
+const webpBytes=(n,size=n-8)=>{const b=Buffer.alloc(n,1);b.write('RIFF',0,'latin1');b.writeUInt32LE(size,4);b.write('WEBP',8,'latin1');return new Uint8Array(b);};
 const digest=n=>(n.toString(16)+'a'.repeat(64)).slice(0,64);
 
 // A note view over immutable picture references, its display worker, URL owners and the main-process picture cache all stubbed.
-function scene({pictures,bytes=300*1024,width=1050,height=1400,store=new Map()}){
+function scene({pictures,bytes=300*1024,width=1050,height=1400,store=new Map(),onDrop=null,failOwner=false,head=null,copyDigest}){
  const refs=new Set(),reads=[],made=[],shown=[],assets={};let id=0;
  const facts=new Map();
- const ref=n=>{const value=Object.freeze({n});refs.add(value);facts.set(value,{bytes,chars:4*Math.ceil(bytes/3),width,height,sha256:digest(n)});return value;};
- const cache={get:async key=>store.has(key)?{bytes:store.get(key),type:'image/jpeg'}:null,put:async(key,value)=>{store.set(key,Uint8Array.from(value));return true;}};
+ const ref=n=>{const value=Object.freeze({n});refs.add(value);facts.set(value,{bytes,chars:4*Math.ceil(bytes/3),width,height,sha256:digest(n),...(copyDigest?{copyDigest}:{})});return value;};
+ const cache={get:async key=>store.has(key)?{bytes:store.get(key),type:'image/jpeg'}:null,put:async(key,value)=>{store.set(key,Uint8Array.from(value));return true;},drop:async key=>{onDrop?.(key);}};
  const display={make:async(source,request)=>{const blob=await source(new AbortController().signal);made.push({...request,input:blob.size});return{bytes:new Uint8Array(5000+made.length),type:request.output};},stats:()=>({})};
- const owners={async create(chunks,settings){let size=0;for await(const piece of chunks)size+=piece.byteLength;const lease={url:'blob:owned-'+(++id),bytes:size,type:settings.type,alive:true,release:async()=>{lease.alive=false;}};shown.push(lease);return lease;},trim(){},stats:()=>({historicalBytes:0})};
+ const owners={async create(chunks,settings){if(failOwner&&settings.type&&chunks&&settings.bytes<300*1024)throw Error('The copy does not decode.');let size=0;for await(const piece of chunks)size+=piece.byteLength;const lease={url:'blob:owned-'+(++id),bytes:size,type:settings.type,alive:true,release:async()=>{lease.alive=false;}};shown.push(lease);return lease;},trim(){},stats:()=>({historicalBytes:0})};
  const previews=create({lazy:true,isRef:value=>refs.has(value),info:(set,name)=>facts.get(set[name]),identity:(set,name)=>set[name],ownedSourceChunks:false,
-  readChunks:async function*(set,name){reads.push(name);const total=facts.get(set[name]).bytes;for(let at=0;at<total;at+=196608)yield new Uint8Array(Math.min(196608,total-at));},
+  readChunks:async function*(set,name){reads.push(name);const total=facts.get(set[name]).bytes;for(let at=0;at<total;at+=196608){const piece=new Uint8Array(Math.min(196608,total-at));if(at===0&&head)piece.set(head);yield piece;}},
   urlOwners:owners,display,cache,pixelRatio:()=>1,schedule:()=>{},margin:0,viewport:()=>({top:0,bottom:400}),urls:{createObjectURL:()=>'blob:main-'+(++id),revokeObjectURL(){}}});
  const images=[];
  for(let n=0;n<pictures;n++){const name='assets/word-image-'+n+'.jpg';assets[name]=ref(n);}
@@ -61,12 +63,46 @@ test('the picture cache keeps copies by name, refuses anything else, and stays u
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nm-picture-cache-')),cache=createPictureCache(root,{maxBytes:25000}),key=n=>digest(n)+'-960x1280-jpeg-q82-p3';
  try{
   assert.equal(await cache.get(key(1)),null);
-  assert.equal(await cache.put(key(1),new Uint8Array(10000).fill(1)),true);
+  assert.equal(await cache.put(key(1),jpegBytes(10000)),true);
   const got=await cache.get(key(1));assert.equal(got.type,'image/jpeg');assert.equal(got.bytes.byteLength,10000);
   assert.equal(await cache.put('../escape',new Uint8Array(4)),false);assert.equal(await cache.put(digest(2)+'-1x1-png-q1',new Uint8Array(4)),false);assert.equal(await cache.put(digest(2)+'-960x1280-jpeg-q82',new Uint8Array(4)),false,'a name without its colour space');assert.equal(await cache.get('../../x'),null);
-  for(let n=2;n<6;n++){await cache.put(key(n),new Uint8Array(10000));const at=cache.file(key(n)),when=new Date(Date.now()+n*1000);fs.utimesSync(at,when,when);}
+  for(let n=2;n<6;n++){await cache.put(key(n),jpegBytes(10000));const at=cache.file(key(n)),when=new Date(Date.now()+n*1000);fs.utimesSync(at,when,when);}
   await cache.prune();
   const left=[1,2,3,4,5].filter(n=>fs.existsSync(cache.file(key(n))));
   assert.deepEqual(left,[4,5],'the least recently used copies went first');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('a kept copy is checked when read: a truncated JPEG or a WebP of the wrong size is removed and not returned; put leaves no part file',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nm-picture-cache-')),cache=createPictureCache(root),jk=n=>digest(n)+'-960x1280-jpeg-q82-p3',wk=n=>digest(n)+'-960x1280-webp-q82-p3';
+ try{
+  assert.equal(await cache.put(jk(1),jpegBytes(5000)),true);assert.equal(await cache.put(wk(1),webpBytes(5000)),true);
+  assert.equal((await cache.get(jk(1))).bytes.byteLength,5000);assert.equal((await cache.get(wk(1))).type,'image/webp');
+  assert.deepEqual(fs.readdirSync(path.dirname(cache.file(jk(1)))).filter(name=>name.endsWith('.part')),[],'no part file stays');
+  await cache.put(jk(2),jpegBytes(5000).subarray(0,3000));await cache.put(wk(2),webpBytes(5000,1234));
+  assert.equal(await cache.get(jk(2)),null);assert.equal(await cache.get(wk(2)),null);
+  assert.equal(fs.existsSync(cache.file(jk(2))),false);assert.equal(fs.existsSync(cache.file(wk(2))),false);
+  assert.equal(await cache.drop(jk(1)),true);assert.equal(fs.existsSync(cache.file(jk(1))),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('a kept copy that fails to display is dropped from the cache',async()=>{
+ const store=new Map(),first=scene({pictures:60,store});await first.settle();
+ const dropped=[],next=scene({pictures:60,store,onDrop:key=>dropped.push(key),failOwner:true});await next.settle();
+ assert.deepEqual(dropped,[digest(0)+'-960x1280-jpeg-q82-p3']);
+});
+
+test('a photo listed without a size learns it from its first bytes before its original is shown, then follows the copy rules',async()=>{
+ const png=Buffer.alloc(33);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.writeUInt32BE(13,8);png.write('IHDR',12,'latin1');png.writeUInt32BE(1050,16);png.writeUInt32BE(1400,20);
+ const sized=scene({pictures:60,width:null,height:null,head:png});await sized.settle();
+ assert.equal(sized.reads.filter(name=>name==='assets/word-image-0.jpg').length>=1,true,'its first bytes were read');
+ assert.equal(sized.made.length,1,'the copy path ran on the size read from the header');
+ assert.deepEqual(sized.made[0].width,960);
+ // A header that tells nothing falls back to showing the original, once.
+ const blind=scene({pictures:60,width:null,height:null});await blind.settle();
+ assert.equal(blind.byUrl(blind.images[0].src)?.bytes,300*1024,'the original is shown');
+ assert.equal(blind.reads.filter(name=>name==='assets/word-image-0.jpg').length,2,'one probe read, then the original');
+});
+test('a display copy is kept under the info copyDigest when there is one, else the reference digest',async()=>{
+ const store=new Map(),s=scene({pictures:60,store,copyDigest:'c'.repeat(64)});await s.settle();
+ assert.deepEqual([...store.keys()],['c'.repeat(64)+'-960x1280-jpeg-q82-p3']);
 });

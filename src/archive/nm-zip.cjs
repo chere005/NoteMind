@@ -154,7 +154,12 @@ async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
  if(typeof file!=='string')return openArchive(file,{legacy,profile});
  const key=file+'\0'+legacy+'\0'+profile,handle=await fsp.open(file,'r');let identity;
  try{
-  const stat=await handle.stat({bigint:true}),known=directories.get(key);identity=identityOf(stat);
+  const stat=await handle.stat({bigint:true});identity=identityOf(stat);let known=directories.get(key);
+  // The same directory read with the other `legacy` setting: `legacy` only admits more names, so a directory read without it
+  // serves a legacy read when it is the file's last end record (a scanned one may sit before a later directory only legacy
+  // accepts), and a legacy one serves a read without it when none of its names is one only legacy admits (a version 1 note is
+  // first sniffed with legacy, then listed without: its directory is parsed once).
+  if(!(known&&known.identity===identity)){const other=directories.get(file+'\0'+!legacy+'\0'+profile);if(other&&other.identity===identity&&(legacy?other.directory.scanned===false:other.directory.entries.every(entry=>nameAllowed(entry.name,{legacy:false,project:other.directory.profile==='project'}))))known=other;}
   if(known&&known.identity===identity){
    directories.delete(key);directories.set(key,known);
    const source=new FileSource(handle,Number(stat.size));

@@ -80,3 +80,35 @@ test('a lazy asset whose entry a save renamed (version 1 assets/x to img/x) is f
   assert.equal(located({byName: new Map([['img/a.png', twin], ['img/b.png', entry(7, 100)]])}, asset), null, 'two unrelated candidates are ambiguous');
   assert.equal(located({byName: new Map([['notes/b/img/word-image-1.png', moved]])}, {...asset, prefix: 'notes/a/'}), null, 'another note of a project is not searched');
 });
+// fillSizes is cancelled with its note: no further batch is probed and nothing is sent to the windows afterwards.
+async function fillFixture(count){const {file}=await noteFile(count),archive=await zip.openArchiveCached(file,{legacy:false}),entries=[...archive.byName.keys()].filter(n=>/\.png$/.test(n)).map(name=>({name,entryName:name}));await archive.close();return {file,entries};}
+test('cancelFill stops a running fill between batches and nothing is learned afterwards',async t=>{
+ const {file,entries}=await fillFixture(12),sent=[];lazyAssets.onLearnedSizes(list=>sent.push(...list));t.after(()=>lazyAssets.onLearnedSizes(null));
+ let gets=0;const sizes={get(){gets++;if(gets===lazyAssets.FILL_AT_ONCE)lazyAssets.cancelFill(file);return null;},set(){}};
+ lazyAssets.fillSizes({file,entries,sizes});await new Promise(r=>setTimeout(r,900));
+ assert.equal(gets,lazyAssets.FILL_AT_ONCE,'only the first batch was started');assert.deepEqual(sent,[]);
+});
+test('cancelFill before the delay clears the pending fill, and a newer fill of the same file replaces the older',async t=>{
+ const {file,entries}=await fillFixture(6),sent=[];lazyAssets.onLearnedSizes(list=>sent.push(...list));t.after(()=>lazyAssets.onLearnedSizes(null));
+ let gets=0;const sizes={get(){gets++;return null;},set(){}};
+ lazyAssets.fillSizes({file,entries,sizes});lazyAssets.cancelFill(file);await new Promise(r=>setTimeout(r,800));assert.equal(gets,0);assert.deepEqual(sent,[]);
+ lazyAssets.fillSizes({file,entries,sizes});lazyAssets.fillSizes({file,entries:entries.slice(0,2),sizes});await new Promise(r=>setTimeout(r,900));
+ assert.equal(gets,2,'only the replacing fill ran');assert.equal(sent.length,2);
+});
+test('cancelFill with a prefix stops only that project note\'s fill',async t=>{
+ const {file,entries}=await fillFixture(4),sent=[];lazyAssets.onLearnedSizes(list=>sent.push(...list));t.after(()=>lazyAssets.onLearnedSizes(null));
+ const seen=[];const sizes=prefix=>({get(){seen.push(prefix);return null;},set(){}});
+ lazyAssets.fillSizes({file,prefix:'notes/a/',entries:entries.slice(0,2),sizes:sizes('a')});lazyAssets.fillSizes({file,prefix:'notes/b/',entries:entries.slice(0,2),sizes:sizes('b')});
+ lazyAssets.cancelFill(file,'notes/a/');await new Promise(r=>setTimeout(r,900));
+ assert.deepEqual(seen,['b','b'],'the other note of the project goes on');assert.equal(sent.length,2);
+});
+// The display-copy digest names a picture's content (CRC-32, size, type), not its place in a file.
+test('copyDigest is the same for the same bytes under assets/x.png and img/x.png in different files, and differs by CRC-32',()=>{
+ const {DocumentAssetReferences}=require('../src/document/document-asset-references.cjs'),refs=new DocumentAssetReferences({files:{},raw:{}}),owner={};
+ const asset=(file,entry,crc)=>Object.freeze({lazyAsset:1,entry,name:entry,bytes:5000,chars:4*Math.ceil(5000/3),crc,file,prefix:'',key:lazyAssets.key(file,'',entry,crc,5000),mime:'image/png',binaryGraphics:false});
+ const a=asset('/a/One.nm','assets/x.png',123),b=asset('/b/Two.nm','img/x.png',123),c=asset('/a/One.nm','assets/x.png',124);
+ assert.match(lazyAssets.copyDigest(a),/^[a-f0-9]{64}$/);assert.equal(lazyAssets.copyDigest(a),lazyAssets.copyDigest(b));assert.notEqual(lazyAssets.copyDigest(a),lazyAssets.copyDigest(c));
+ const id=n=>'00000000-0000-4000-8000-00000000000'+n,fa=refs.registerLazy(owner,id(1),a),fb=refs.registerLazy(owner,id(2),b);
+ assert.notEqual(fa.sha256,fb.sha256,'the reference hash still names the place');assert.equal(fa.copyDigest,fb.copyDigest);
+ assert.equal(require('../src/document/document-asset-reference.js').create(fa).copyDigest,fa.copyDigest,'the renderer keeps it');
+});

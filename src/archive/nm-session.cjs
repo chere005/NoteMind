@@ -292,7 +292,7 @@ class Session{
   try{const index=pack.readIndex(this.folder);for(const name of Object.keys(index))if(!['manifest.json','document.md'].includes(name))delete index[name];await pack.writeIndex(this.folder,index);}catch{}
  }
  // A read-only session (another process owns the folder) never touches the folder or its lock.
- async discardNow(){this.clearTimers();this.closed=true;if(!this.readOnly){working.releaseLock(this.folder,this.lock?.record);await fsp.rm(this.folder,{recursive:true,force:true}).catch(()=>{});}this.manager.forget(this);}
+ async discardNow(){this.clearTimers();lazyAssets.cancelFill(this.file,this.prefix);this.closed=true;if(!this.readOnly){working.releaseLock(this.folder,this.lock?.record);await fsp.rm(this.folder,{recursive:true,force:true}).catch(()=>{});}this.manager.forget(this);}
  // ----- closing -----
  // Final pack, then the folder is deleted. If the pack cannot finish the error is raised and the folder is KEPT for recovery.
  close({discard=false,interactive=true}={}){
@@ -303,7 +303,7 @@ class Session{
    try{
     const result=await this.packNow({reason:'close',interactive,overwrite:false});
     if(result?.discarded)return {closed:true,...result};
-    this.closed=true;
+    this.closed=true;lazyAssets.cancelFill(this.file,this.prefix);
     if(this.keepFolder)return {closed:true,kept:true,reason:'The quit deadline passed.'};
     working.releaseLock(this.folder,this.lock?.record);
     await fsp.rm(this.folder,{recursive:true,force:true});
