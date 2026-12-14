@@ -9,6 +9,10 @@
 // Every read of the copied notes is counted (test/helpers/read-meter.cjs): the bytes, reads and opens from the click to the text
 // and to the first screen of pictures. NOTEMIND_SLOW_FS="40,15" (MB per second, ms per open or seek) makes those reads as slow
 // as a cloud drive's (Google Drive for desktop); the app's own data (its picture cache) stays local, as it is on that machine.
+// NOTEMIND_BENCH_SCROLL=1 measures scrolling instead of the open-and-scroll-through: right after the first screen, the scroll bar's
+// thumb is dragged (real mouse events) to 60 % and held, then 3 s of wheel scrolling, then 4 s later a drag to the end. Per phase:
+// frame times, long tasks, input latency, how often the scroll height changed and how far that moved the thumb, and Chromium's
+// layout and style counts.
 const {app,dialog}=require('electron'),fs=require('node:fs'),path=require('node:path'),{monitorEventLoopDelay,performance:nodePerf}=require('node:perf_hooks');
 const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'..','src');
 const source=process.env.NOTEMIND_BENCH_PROJECT;
@@ -89,6 +93,22 @@ const loop={histogram:monitorEventLoopDelay({resolution:5}),longest:0,last:0,tim
       for(const key of Object.keys(out))if(typeof out[key]==='number'&&!key.endsWith('At'))out[key]=Math.round(out[key]);
       return out;
      };
+     // Scroll recorder: every animation frame, its time and the scroll box's scrollTop, scrollHeight and clientHeight.
+     window.__rec={start(){const wrap=rich.parentElement,frames=[];this.bar=wrap.offsetWidth-wrap.clientWidth;this.frames=frames;this.on=true;window.__long.length=0;this.t0=performance.now();// The block at the top of the view and its place in the note: when that place changes, what is above it changed height and the
+      // page moved under the reader.
+      const anchor=()=>{const box=wrap.getBoundingClientRect();let el=document.elementFromPoint(box.left+box.width/2,box.top+30);while(el&&el.parentElement&&el.parentElement!==rich)el=el.parentElement;return el&&el.parentElement===rich?el:null;};
+      const tick=t=>{if(!this.on)return;const el=anchor();frames.push([t,wrap.scrollTop,wrap.scrollHeight,wrap.clientHeight,el,el?el.getBoundingClientRect().top-wrap.getBoundingClientRect().top+wrap.scrollTop:0]);requestAnimationFrame(tick);};requestAnimationFrame(tick);},
+      stop(){this.on=false;const f=this.frames,gaps=[];for(let i=1;i<f.length;i++)gaps.push(f[i][0]-f[i-1][0]);gaps.sort((a,b)=>a-b);const q=p=>gaps.length?gaps[Math.min(gaps.length-1,Math.floor(p*gaps.length))]:0;
+       // The thumb's top in pixels of its track (between the arrow buttons) for a scrollTop and scrollHeight.
+       const bar=this.bar,thumb=(top,height,client)=>{const track=client-2*bar,length=Math.max(bar,track*client/height),range=height-client;return range>0?top/range*(track-length):0;};
+       let heightChanges=0,thumbJump=0,maxJump=0;for(let i=1;i<f.length;i++)if(f[i][2]!==f[i-1][2]){heightChanges++;const jump=Math.abs(thumb(f[i][1],f[i][2],f[i][3])-thumb(f[i][1],f[i-1][2],f[i][3]));thumbJump+=jump;maxJump=Math.max(maxJump,jump);}
+       let shift=0,shifts=0;for(let i=1;i<f.length;i++)if(f[i][4]&&f[i][4]===f[i-1][4]&&Math.abs(f[i][5]-f[i-1][5])>=1){shift+=Math.abs(f[i][5]-f[i-1][5]);shifts++;}
+       let still=0,moving=0;for(let i=2;i<f.length;i++){if(f[i-1][1]!==f[i-2][1]){moving++;if(f[i][1]===f[i-1][1])still++;}}
+       const longs=window.__long.filter(l=>l.start>=this.t0);
+       return{frames:f.length,p50:Math.round(q(.5)*10)/10,p95:Math.round(q(.95)*10)/10,max:Math.round(q(1)),over50:gaps.filter(g=>g>50).length,longTasks:longs.length,longTaskMs:Math.round(longs.reduce((s,l)=>s+l.ms,0)),longestTask:Math.round(Math.max(0,...longs.map(l=>l.ms))),heightChanges,contentShifts:shifts,contentShiftPx:Math.round(shift),stillFrames:still,movingFrames:moving,thumbJumpPx:Math.round(thumbJump),maxThumbJumpPx:Math.round(maxJump),heightFrom:f[0]?.[2],heightTo:f.at(-1)?.[2],endTop:f.at(-1)?.[1]};}};
+     // Scroll bar geometry, for a drag by real input: the scroll box's right edge in the window and the thumb's centre (a Windows
+     // scroll bar has an arrow button, as tall as the bar is wide, at each end of its track).
+     window.__bar=()=>{const wrap=rich.parentElement,box=wrap.getBoundingClientRect(),bar=wrap.offsetWidth-wrap.clientWidth,track=wrap.clientHeight-2*bar,length=Math.max(bar,track*wrap.clientHeight/wrap.scrollHeight),range=wrap.scrollHeight-wrap.clientHeight;const hit=document.elementFromPoint(Math.round(box.right-Math.max(1,bar/2)),Math.round(box.top+40)),name=el=>el?(el.id||el.tagName)+'.'+String(el.className).slice(0,30):'none';return{hit:name(hit),wrap:name(wrap),height:wrap.scrollHeight,bar,x:Math.round(box.right-Math.max(1,bar/2)),top:Math.round(box.top),client:wrap.clientHeight,thumbY:Math.round(box.top+bar+(range>0?wrap.scrollTop/range*(track-length):0)+length/2),scrollTop:wrap.scrollTop};};
     });
     // Let the first-launch folder indexing finish (it reads every note once, then only changed ones), so a click is measured on
     // its own: wait until the archive worker has been idle for two seconds.
@@ -101,14 +121,34 @@ const loop={histogram:monitorEventLoopDelay({resolution:5}),longest:0,last:0,tim
     const pick=name=>notes.find(file=>path.basename(file,'.nm')===name);
     const phraseOf=async file=>{const text=require('node:child_process').execFileSync('C:\\Windows\\System32\\tar.exe',['-xOf',file,'document.md'],{maxBuffer:64<<20}).toString('utf8');const line=text.split(/\r?\n/).map(l=>l.replace(/[#*_`>\[\]!()-]/g,'').trim()).filter(l=>l.length>20&&!/assets\//.test(l))[3]||'';return line.slice(0,24);};
     const dbg=win.webContents.debugger;if(process.env.NOTEMIND_BENCH_PROFILE){dbg.attach('1.3');await dbg.sendCommand('Profiler.enable');await dbg.sendCommand('Profiler.setSamplingInterval',{interval:500});}
-    const once=async(file,label)=>{const phrase=await phraseOf(file);if(process.env.NOTEMIND_BENCH_PROFILE)await dbg.sendCommand('Profiler.start');loop.start();const result=await js((file,phrase,scroll)=>window.__measure(file,phrase,{scroll}),file,phrase,!process.env.NOTEMIND_BENCH_PROFILE);result.main=loop.stop();result.phrase=phrase;result.read=meter.totals(readLog,result.clickAt,{text:result.textAt,firstScreen:result.firstScreenAt,end:Date.now()});if(process.env.NOTEMIND_BENCH_PROFILE){const {profile}=await dbg.sendCommand('Profiler.stop');const out=path.resolve('test-results','real-bench-'+path.basename(file,'.nm')+'.cpuprofile');fs.writeFileSync(out,JSON.stringify(profile));result.profile=out;}return result;};
+    // Chromium's own counters (layouts, style recalculations and their time) around each scroll phase.
+    if(process.env.NOTEMIND_BENCH_SCROLL&&!dbg.isAttached()){dbg.attach('1.3');await dbg.sendCommand('Performance.enable');}
+    const metrics=async()=>Object.fromEntries((await dbg.sendCommand('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]));
+    // Input latency: how long each mouse or wheel event took to be handled by the page (its main thread busy = a laggy bar).
+    let inputLag=[];const lagStats=()=>{const v=inputLag.slice().sort((a,b)=>a-b),q=p=>v.length?Math.round(v[Math.min(v.length-1,Math.floor(p*v.length))]*10)/10:0;return{inputP50:q(.5),inputP95:q(.95),inputMax:q(1),inputOver50:v.filter(x=>x>50).length};};
+    const phase=async(run)=>{inputLag=[];const before=await metrics();await js(()=>window.__rec.start());const how=await run();const out=await js(()=>window.__rec.stop());const after=await metrics();
+     return{how,...out,...lagStats(),layouts:after.LayoutCount-before.LayoutCount,styles:after.RecalcStyleCount-before.RecalcStyleCount,layoutMs:Math.round((after.LayoutDuration-before.LayoutDuration)*1000),styleMs:Math.round((after.RecalcStyleDuration-before.RecalcStyleDuration)*1000),scriptMs:Math.round((after.ScriptDuration-before.ScriptDuration)*1000)};};
+    // A thumb drag by real mouse events: pressed on the thumb, moved to the place a fraction of the way down the track over `ms`,
+    // then held still (pressed) for `hold` ms, the way a user drags to a place and looks.
+    const drag=(to,ms,hold)=>async()=>{const bar=await js(()=>window.__bar());if(bar.bar<4)throw Error('no scroll bar to drag');
+      const track=bar.client-2*bar.bar,length=Math.max(bar.bar,track*bar.client/bar.height),target=Math.round(bar.top+bar.bar+to*(track-length)+length/2),steps=Math.max(1,Math.round(ms/(1000/60)));
+      const mouse=async(type,y,extra={})=>{const t=nodePerf.now();await dbg.sendCommand('Input.dispatchMouseEvent',{type,x:bar.x,y,button:'left',...extra});inputLag.push(nodePerf.now()-t);};
+      await mouse('mouseMoved',bar.thumbY,{button:'none'});await mouse('mousePressed',bar.thumbY,{buttons:1,clickCount:1});
+      for(let i=1;i<=steps;i++){await pause(1000/60);await mouse('mouseMoved',Math.round(bar.thumbY+(target-bar.thumbY)*i/steps),{buttons:1});}
+      for(const end=Date.now()+hold;Date.now()<end;){await pause(1000/60);await mouse('mouseMoved',target,{buttons:1});}
+      await mouse('mouseReleased',target,{buttons:0,clickCount:1});await pause(200);return 'pointer to '+to;};
+    const wheel=async()=>{const bar=await js(()=>window.__bar());for(let i=0;i<180;i++){const t=nodePerf.now();await dbg.sendCommand('Input.dispatchMouseEvent',{type:'mouseWheel',x:bar.x-300,y:bar.top+200,deltaX:0,deltaY:100});inputLag.push(nodePerf.now()-t);await pause(1000/60);}await pause(300);return 'wheel';};
+    const top=()=>js(()=>{rich.parentElement.scrollTop=0;});
+    // Right after the first screen: drag to 60 % and hold 2 s; wheel down 3 s from there; 4 s later drag to the end and hold 1 s.
+    const scrollPhases=async()=>{const out={};out.dragToMiddle=await phase(drag(.6,1500,2000));out.wheel=await phase(wheel);await pause(4000);out.dragToEnd=await phase(drag(1,2000,1000));await top();return out;};
+    const once=async(file,label)=>{const phrase=await phraseOf(file);if(process.env.NOTEMIND_BENCH_PROFILE)await dbg.sendCommand('Profiler.start');loop.start();const result=await js((file,phrase,scroll)=>window.__measure(file,phrase,{scroll}),file,phrase,!process.env.NOTEMIND_BENCH_PROFILE&&!process.env.NOTEMIND_BENCH_SCROLL);if(process.env.NOTEMIND_BENCH_SCROLL)result.scroll=await scrollPhases();result.main=loop.stop();result.phrase=phrase;result.read=meter.totals(readLog,result.clickAt,{text:result.textAt,firstScreen:result.firstScreenAt,end:Date.now()});if(process.env.NOTEMIND_BENCH_PROFILE){const {profile}=await dbg.sendCommand('Profiler.stop');const out=path.resolve('test-results','real-bench-'+path.basename(file,'.nm')+'.cpuprofile');fs.writeFileSync(out,JSON.stringify(profile));result.profile=out;}return result;};
     for(const name of wanted){const file=pick(name);if(!file){report.notes[name]={missing:true};continue;}
      report.notes[name]={sizeMB:+(fs.statSync(file).size/1048576).toFixed(1),cold:await once(file)};
      console.log(name,JSON.stringify(report.notes[name]));await pause(1000);
     }
     // Switch: two big notes, A -> B -> A -> B, text and first screen each time (tabs may be reused or cached).
     const a=pick(wanted[0]),b=pick(wanted[1]);
-    if(a&&b){report.switch=[];for(const file of [b,a,b,a]){const phrase=await phraseOf(file);loop.start();const r=await js((file,phrase)=>window.__measure(file,phrase,{scroll:false}),file,phrase);r.main=loop.stop();r.read=meter.totals(readLog,r.clickAt,{text:r.textAt,firstScreen:r.firstScreenAt});report.switch.push({note:path.basename(file),...r});await pause(500);}}
+    if(a&&b&&!process.env.NOTEMIND_BENCH_SCROLL){report.switch=[];for(const file of [b,a,b,a]){const phrase=await phraseOf(file);loop.start();const r=await js((file,phrase)=>window.__measure(file,phrase,{scroll:false}),file,phrase);r.main=loop.stop();r.read=meter.totals(readLog,r.clickAt,{text:r.textAt,firstScreen:r.firstScreenAt});report.switch.push({note:path.basename(file),...r});await pause(500);}}
     report.ok=true;
    }catch(error){report.ok=false;report.error=error.stack;}
    fs.writeFileSync(path.resolve('test-results','real-note-open-bench.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({...report,rows:report.rows?.length},null,2));
