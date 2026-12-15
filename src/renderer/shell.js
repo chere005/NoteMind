@@ -634,9 +634,24 @@
 
   function addRow(depth,folder){const create=document.createElement('button');create.className='add-row';create.title='Create a Notepad'+(folder?' in this folder':'');create.style.paddingLeft=(8+depth*16)+'px';create.innerHTML=iconMarkup('plus',14)+'New Notepad';create.onclick=()=>folder?window.dispatchEvent(new CustomEvent('notemind-new-in-folder',{detail:{folder}})):byId('new').click();tree.append(create);}
 
+  // A redraw between a press and what it starts (a drag, or the click) would replace the pressed row: new rows are not laid out yet
+  // (content-visibility), so a drag picks up another row and a click is lost. Redraws asked for meanwhile run once the press ends.
+  const press=(()=>{
+    let held=false;const waiting=new Map();
+    const release=()=>{if(!held)return;held=false;const jobs=[...waiting.values()];waiting.clear();if(jobs.length)setTimeout(()=>jobs.forEach(job=>job()),0);};
+    tree.addEventListener('pointerdown',event=>{if(event.button===0)held=true;},true);
+    // dragstart after the row's own handler (which takes over the holding), the others wherever the press ends.
+    window.addEventListener('dragstart',release);
+    for(const type of ['pointerup','pointercancel','contextmenu'])window.addEventListener(type,release,true);
+    window.addEventListener('blur',release);
+    return {defer(key,job){if(held)waiting.set(key,job);return held;}};
+  })();
+  window.NoteMindSidebarPress=press;
+
   function render() {
     // A redraw while a row is being dragged would replace the rows under the pointer: it waits for the drop or the end of the drag.
     if(dragging){renderAfterDrag=true;return;}
+    if(press.defer('rows',render))return;
     const focused=document.activeElement;
     const entry=focused?.matches('#sidebarTree .tree-row')?focused.dataset:null;
     renderRows();

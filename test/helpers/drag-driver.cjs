@@ -23,7 +23,7 @@ function dragDriver({dbg, js}) {
   const marks = () => js(() => [...document.querySelectorAll('#sidebarTree .drop-target,#sidebarTree .drop-before,#sidebarTree .drop-after')].map(node => node.className.match(/drop-(target|before|after)/)[0]).concat(document.getElementById('sidebarTree').classList.contains('drop-root') ? ['drop-root'] : []));
   const mouse = (type, x, y, extra = {}) => dbg.sendCommand('Input.dispatchMouseEvent', {type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra});
   // `where` returns the target point once the drag has started (a strip of folders may appear first). Returns the indicators seen over it.
-  async function dragRow(from, where, {release = true, hold = null} = {}) {
+  async function dragRow(from, where, {release = true, hold = null, pressed = null} = {}) {
     const start = await rowPoint(from);
     if (!start) throw Error('No row ' + from);
     let listener;
@@ -31,6 +31,7 @@ function dragDriver({dbg, js}) {
     dbg.on('message', listener);
     await mouse('mouseMoved', start.x, start.y, {button: 'none', buttons: 0});
     await mouse('mousePressed', start.x, start.y);
+    if (pressed) await pressed();   // runs with the button down, before the pointer moves
     for (let step = 1; step <= 4; step++) await mouse('mouseMoved', start.x + step * 3, start.y + step * 3);
     const drag = await Promise.race([got, pause(3000).then(() => null)]);
     dbg.removeListener('message', listener);

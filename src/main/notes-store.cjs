@@ -221,6 +221,8 @@ class NotesStore {
   // Do not recursively acquire the library transaction. Legacy/missing recovery is upgraded before the short receipt write.
   if(needsDraft)expectedRecoveryId=(await this.draft({...doc,path:file,dirty:true})).recoveryId;
   return this.transaction(async index=>{
+   // A new file is listed before it is on disk, so a library clean-up in that gap drops its entry: it is listed again.
+   if(!index.records[id])await this.registerInIndex(index,{...doc,path:file},{meta:doc.meta,adoptDraft:true});
    const record=index.records[id];if(!record||record.deleted||!record.path||keyPath(record.path)!==keyPath(file))throw Error('The Notepad changed before its file could be committed.');
    await fs.access(archive);const state=JSON.parse(await fs.readFile(stateFile,'utf8'));if(typeof state.recoveryId!=='string'||state.recoveryId!==expectedRecoveryId)throw Error('The recovery state changed before its file could be committed.');
    const pendingCommit={path:file,revision};await atomic(stateFile,JSON.stringify({...state,pendingCommit}));return {...pendingCommit,recoveryId:expectedRecoveryId};

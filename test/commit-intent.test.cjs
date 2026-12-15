@@ -44,3 +44,14 @@ test('legacy direct saves upgrade an older recovery body to their matching captu
  const {file,store}=await fixture(t),first=await store.draft({path:file,text:'Older recovery',assets:{},dirty:true}),direct={...first,text:'Direct save'};delete direct.recoveryId;
  const receipt=await store.recordCommitIntent(direct,file,'a'.repeat(64)),kept=await store.loadDraft(first.id);assert.equal(kept.text,'Direct save');assert.equal(kept.recoveryId,receipt.recoveryId);assert.notEqual(kept.recoveryId,first.recoveryId);
 });
+test('a library clean-up before a new file is written does not fail its save',async t=>{
+ const {file,store}=await fixture(t),draft=await store.draft({path:null,text:'Dropped onto a folder',assets:{},dirty:true}),doc=await store.register({...draft,path:file},{adoptDraft:true});
+ assert.deepEqual((await store.pruneStale()).map(item=>item.id),[doc.id],'the file is not on disk yet, so its entry goes');
+ await store.recordCommitIntent(doc,file,'a'.repeat(64));
+ assert.equal((await store.readIndex()).records[doc.id].path,file);
+});
+test('a deleted draft is not listed again by a late save',async t=>{
+ const {file,store}=await fixture(t),doc=await store.draft({path:null,text:'Gone',assets:{},dirty:true});
+ await store.deleteDraft(doc.id);
+ await assert.rejects(store.recordCommitIntent(doc,file,'a'.repeat(64)));
+});

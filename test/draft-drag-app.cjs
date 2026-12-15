@@ -126,6 +126,21 @@ dialog.showSaveDialog = async () => { report.unexpectedDialogs.push('save dialog
         keep = await stored();
         check(keep.topOrder.length === 4 && keep.topOrder.filter(t => t.startsWith('draft:')).length === 2, 'the saved draft is pruned from topOrder: ' + keep.topOrder.join());
 
+        // A redraw asked for while a row is pressed (a library refresh after a save) waits: the pressed row stays for the drag.
+        await pause(700);
+        let stayed = false;
+        await dragRow('Beta', at('Attached.md', .2), {pressed: async () => {
+          stayed = await js(() => {
+            window.pressedRow = [...document.querySelectorAll('#sidebarTree .tree-row')].find(row => row.querySelector('.title')?.textContent === 'Beta');
+            window.dispatchEvent(new CustomEvent('sidebar-edit', {detail: false}));
+            return window.pressedRow.isConnected;
+          });
+        }});
+        check(stayed, 'a redraw while a row is pressed does not replace it');
+        order = moved(order, 'Beta', 'Attached.md', false);
+        await until('Beta moved by the press that was redrawn under', async () => (await top()).join() === order.join());
+        check(true, 'the pressed row is the one that moves');
+
         // Another sort order: no reorder indicators and the list is still there.
         await js(() => window.notemind.notes.settings({sort: 'title'}));
         await pause(600);
