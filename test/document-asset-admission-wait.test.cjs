@@ -38,3 +38,27 @@ test('a transient image-cache overflow while packing output waits for room befor
  const g=fixture({busyWaitMs:30,pollMs:10});t.after(()=>g.server.dispose());g.server.pack=()=>{throw Object.assign(Error('Document images are busy. Try again shortly.'),{code:'DOCUMENT_ASSETS_BUSY'})};
  await assert.rejects(g.server.packWhenRoom(g.owner,{},null),{code:'DOCUMENT_ASSETS_BUSY'});
 });
+
+test('a draft never admits an unrelated document, a write or a PDF needing new inputs',async t=>{
+ const {server,owner}=fixture();
+ t.after(()=>server.dispose());
+ const path='/fixture/field-notes.nm';
+ const packet={version:1,operation:'draft',document:{path,text:'notes',dirty:false},assets:{},added:{},args:[]};
+ const pdf={...packet,operation:'exportDocument',args:['pdf',{}]};
+ const cases=[
+  [packet,{...pdf,document:{...pdf.document,path:'/fixture/other.nm'}}],
+  [packet,{...pdf,operation:'save'}],
+  [packet,{...pdf,args:['docx',{}]}],
+  [packet,{...pdf,assets:{'assets/photo.png':randomUUID()}}],
+  [{...packet,document:{...packet.document,dirty:true}},pdf],
+ ];
+ for(const [draft,next] of cases){
+  let finish,entered;
+  const busy=new Promise(resolve=>finish=resolve),started=new Promise(resolve=>entered=resolve);
+  const pending=server.run(owner,draft,async()=>{entered();await busy;return 'draft';});
+  await started;
+  const request=server.run(owner,next,async()=>null);
+  try{await tick();assert.equal(server.waiters.length,1);}
+  finally{finish();await Promise.all([pending,request]);}
+ }
+});

@@ -267,3 +267,39 @@ test('a deflated picture must pass the final archive checksum before PDF printin
  finally{await f.client.releaseDocument(loaded);}
  assert.deepEqual(await fs.readdir(dir),['Damaged.nm']);
 });
+
+test('a PDF can use pinned archive pictures while a clean draft syncs, without admitting a second simultaneous export',async t=>{
+ const f=await fixture(t),{file,root,dir}=await noteFile(2),sessions=new NmSessions({workRoot:root});
+ const {session,doc}=await sessions.openDocument(file,{adopt:describeAdopt});
+ const loaded=await f.client.hydrate(await f.server.load(f.owner,()=>doc)),name='assets/p0.png';
+ const note={...loaded,path:file,dirty:false,assets:f.client.copyAssets(loaded.assets,[name])};
+ f.client.retainMany([loaded.assets]);
+ const gate=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return{promise,resolve};};
+ const draft=gate(),pdf=gate(),started=gate(),shown=gate(),order=[];
+ f.setOperation(async (snapshot,packet)=>{
+  assert.ok(lazyAssets.isLazy(snapshot.assets[name]));
+  order.push(packet.operation);
+  if(packet.operation==='draft'){started.resolve();await draft.promise;}
+  else if(order.length===2){shown.resolve();await pdf.promise;}
+  return 'done';
+ });
+ const pending=[];
+ try{
+  pending.push(f.client.call('draft',note));
+  await Promise.race([started.promise,pending[0]]);
+  pending.push(f.client.call('exportDocument',note,'pdf',{}));
+  await Promise.race([shown.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('PDF waited for the draft')),2000).unref())]);
+  pending.push(f.client.call('exportDocument',note,'pdf',{}));
+  await tick();
+  assert.deepEqual(order,['draft','exportDocument']);
+  assert.equal(f.server.session(f.owner).requests,2);
+  draft.resolve();await pending[0];await tick();
+  assert.deepEqual(order,['draft','exportDocument']);
+  pdf.resolve();await Promise.all(pending);
+  assert.deepEqual(order,['draft','exportDocument','exportDocument']);
+  assert.equal(f.server.session(f.owner).requests,0);
+ }finally{
+  draft.resolve();pdf.resolve();await Promise.allSettled(pending);
+  await f.client.releaseDocument(loaded);await session.close({discard:true});await fs.rm(dir,{recursive:true,force:true});
+ }
+});
