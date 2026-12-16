@@ -37,7 +37,7 @@ const sections=[
    "File → Open shows Word, PDF, and images in the right pane. Select a region for text or pictures; View has zoom, fit, background removal, search and page navigation. Convert to NoteMind makes a new Notepad.",
    "File → Import Word or PDF opens DOCX and PDF documents as new Notepads. PDF import offers editable text, page images, or both; scanned pages are read offline. File → Export Word / Export PDF creates a separate document.",
    "Read Text is available in Insert, selection actions, the image context menu, and File. Review the recognized text, choose English or English and Japanese, and insert it into the current Notepad or a new one, or cancel. No image leaves this computer.",
-   "File → Export as PDF… (Ctrl+Shift+E) opens a dialog with a preview of the first page and the options: A4 or Letter, portrait or landscape, normal, narrow or no margins, page numbers (1 / N), removing picture backgrounds, and opening the file afterwards. The options are remembered.",
+   "File → Export → Export as PDF… (Ctrl+Shift+E) shows how the pages will break. Use the arrows below the preview to check each page. Choose A4 or Letter, orientation, margins and page numbers. You can also remove picture backgrounds and open the PDF after export. NoteMind remembers these options.",
    "Attach Files embeds originals and shows PDF previews. Attachments lists, opens, saves or removes them. Multipage Scan combines kept camera pages or added pictures into one PDF; arrange and rotate pages before insertion."
   ]
  ],

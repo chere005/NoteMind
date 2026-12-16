@@ -56,7 +56,7 @@ async function exportFile(doc,file,options={}){
  if(ext!=='.pdf')throw Error('Choose .docx or .pdf.');const target=require('../main/path-key.cjs').physicalPath(file),guard=require('../main/guarded-write.cjs'),expected=await guard.fingerprintFile(target);checkAbort(options.signal);requireOpen();
  doc=await require('../print/print-images.cjs').preparePrint(doc,options.clean,(...args)=>call('image',...args));
  checkAbort(options.signal);requireOpen();
- if(ext==='.pdf'){bytes=await renderPDF(doc,require('../pdf/pdf-options.cjs').printOptions(options));}
+ if(ext==='.pdf'){bytes=await renderPDF(doc,options);}
  else throw Error('Choose .docx or .pdf.');try{await guard.replaceIfUnchanged(target,bytes,expected,{beforeCommit:()=>checkAbort(options.signal)});}catch(error){if(!error.notemindFileCommitted||typeof options.onWarning!=='function')throw error;const receipt={file,committed:true,warnings:[error.message]};try{await options.onWarning(receipt);}catch(observerError){receipt.warnings.push('The PDF was saved, but its warning could not be shown: '+(observerError?.message||String(observerError)));}}return file;}finally{finish();}
 }
 async function previewFile(file,password){
@@ -66,7 +66,24 @@ async function previewFile(file,password){
  const type=mime(file);if(!type)throw Error('Choose a PDF, Word document, or image.');const image=await call('image',bytes,type);if(Buffer.isBuffer(image.data))image.data=base64(image.data);return {kind:'image',pages:[{...image,image:image.data,page:1,text:'',blocks:[]}]};
 }
 const publicPages=pages=>pages.map(page=>({...page,image:Buffer.isBuffer(page.image)?base64(page.image):page.image}));
-async function renderPDF(doc,options){return require('../print/print-asset-files.cjs').withPrintFiles(doc,async files=>{const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true}});try{await fs.writeFile(files.file,printHtml(doc,{files:true,imageUrl:files.url}),{flag:'wx'});await w.loadFile(files.file);await w.webContents.executeJavaScript('Promise.all([document.fonts.ready,...Array.from(document.images,i=>i.decode())])');return await w.webContents.printToPDF(options)}finally{if(!w.isDestroyed())w.destroy()}})}
+async function renderPDF(doc,options){
+ const {geometry,printOptions}=require('../pdf/pdf-options.cjs');
+ const layout=require('../print/page-layout.js');
+ return require('../print/print-asset-files.cjs').withPrintFiles(doc,async files=>{
+  const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true}});
+  try{
+   await fs.writeFile(files.file,printHtml(doc,{files:true,imageUrl:files.url}),{flag:'wx'});
+   await w.loadFile(files.file);
+   // Decode offscreen pictures too. Only trusted layout code and normalized geometry enter the script.
+   await w.webContents.executeJavaScript(`(async()=>{
+    await Promise.all(Array.from(document.images,image=>{image.loading='eager';return image.decode()}));
+    await document.fonts.ready;
+    (${layout})(document,${JSON.stringify(geometry(options))},false);
+   })()`);
+   return await w.webContents.printToPDF(printOptions(options));
+  }finally{if(!w.isDestroyed())w.destroy();}
+ });
+}
 let documentWindow=()=>null,wordPreviews=null,disposal=null,quitWaiting=null,quitReady=false;
 async function previewDimensions(doc){const sizes=new Map();for(const[name,data]of Object.entries(doc.assets||{}))if(mime(name)&&isRawAsset(data)){const header=data.bytes?await codec.readRawAsset(data,{length:Math.min(data.bytes,65536)}):new Uint8Array();const dimensions=imageDimensions(header)||await call('dimensions',data,mime(name));sizes.set(name,dimensions)}return sizes}
 async function printDocument(doc,options={},owner){requireOpen();if(!doc||typeof doc.text!=='string')throw Error('Invalid document');if(options.preview)return require('../print/print-preview.cjs').html(doc,{dimensions:await previewDimensions(doc)});const prepared=await require('../print/print-images.cjs').preparePrint({...doc,assets:doc.assets||{},meta:doc.meta||{}},options.clean,(...args)=>call('image',...args));requireOpen();if(!Object.values(prepared.assets).some(value=>isRawAsset(value)||ArrayBuffer.isView(value)))return printHtml(prepared);const lease=await printLeases.open(owner,prepared);try{return printHtml(prepared,{files:true,imageUrl:lease.url}).replace('<meta charset=', '<meta name="notemind-print-assets" content="'+lease.token+'"><meta charset=')}catch(error){await printLeases.release(owner,lease.token);throw error}}

@@ -1,0 +1,31 @@
+/* Chromium supplies the page margins and footer through printToPDF. */
+:root{color-scheme:light}
+body{margin:0;font:11pt/1.5 Calibri,Arial,sans-serif;overflow-wrap:anywhere}
+body>:first-child{margin-top:0}
+body>:last-child{margin-bottom:0}
+h1,h2,h3,h4,h5,h6{break-inside:avoid;break-after:avoid;line-height:1.25;margin:1em 0 .45em}
+h1{font-size:25pt}
+h2{font-size:19pt}
+h3,h4{margin-inline-start:1rem}
+h5,h6{margin-inline-start:2rem}
+ul{padding-inline-start:1.35em}
+p,li,blockquote,pre{orphans:3;widows:3}
+li,tr,pre,.notemind-graphic,.attachment-card{break-inside:avoid}
+table{border-collapse:collapse;width:100%}
+td,th{border:1px solid #aaa;padding:6px;text-align:left}
+th{font-weight:normal}
+thead{break-after:avoid}
+pre code{overflow-wrap:anywhere}
+pre{white-space:pre-wrap;padding:10px}
+blockquote{border-left:3px solid #bbb;margin-left:0;padding-left:15px}
+img,.notemind-graphic svg{max-width:100%;height:auto;max-height:calc(var(--page-height, 9in) - 32px);object-fit:contain;object-position:left center;break-inside:avoid;vertical-align:middle}
+.picture-line{line-height:0}
+.picture-line img{vertical-align:top}
+.notemind-graphic{margin:12px 0}
+.notemind-graphic svg{display:block}
+.notemind-graphic-problems{font-size:9pt;color:#5f6670}
+.notemind-graphic-problems code{display:block;white-space:pre-wrap}
+.notemind-page-break{display:none}
+.notemind-page-break+*{break-before:page;margin-top:0}
+.preview-columns{column-count:1;column-gap:0;column-fill:auto}
+.preview-columns .notemind-page-break+*{break-before:column}

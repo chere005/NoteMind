@@ -1,3 +1,4 @@
+// Run through test/hidden-runner.cjs pdf-export.
 const {app,dialog,Menu}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/pdf-export-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
@@ -16,9 +17,13 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await js(()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'exportPDF'})));await pause(900);
   check(await js(()=>!!document.querySelector('.pdf-dialog')&&document.querySelectorAll('.pdf-dialog [data-k]').length===6),'The dialog offers paper, orientation, margins, page numbers, picture backgrounds and open after export');
   check(await js(()=>document.querySelector('.pdf-sheet iframe').srcdoc.includes('Quarterly notes')),'The preview shows the Notepad');
-  const originalPreview=await js(()=>document.querySelector('.pdf-sheet iframe').srcdoc);await setField('clean',true);for(let i=0;i<60;i++){if(await js(()=>document.querySelector('.pdf-note').textContent.startsWith('First page')))break;await pause(100);}
-  check(await js(original=>{const html=document.querySelector('.pdf-sheet iframe').srcdoc;return html!==original&&html.includes('data:image/png;base64,');},originalPreview),'The background-removal option updates the picture in the preview');
-  await setField('clean',false);await pause(300);check(await js(original=>document.querySelector('.pdf-sheet iframe').srcdoc===original,originalPreview),'Turning background removal off restores the original preview');
+  const imageUrl=()=>js(()=>document.querySelector('.pdf-sheet iframe').contentDocument?.images[0]?.src||'');
+  const originalPreview=await imageUrl();await setField('clean',true);
+  for(let i=0;i<60;i++){const url=await imageUrl();if(url.startsWith('blob:')&&url!==originalPreview)break;await pause(100);}
+  const cleanPreview=await imageUrl();
+  check(cleanPreview.startsWith('blob:')&&cleanPreview!==originalPreview,'Background removal refreshes the visible thumbnail');
+  await setField('clean',false);await pause(500);
+  check((await imageUrl()).startsWith('blob:')&&(await imageUrl())!==cleanPreview,'Turning background removal off refreshes the original thumbnail');
   await setField('pageSize','Letter');await pause(400);const letter=await box();
   await setField('pageSize','A4');await pause(400);const a4=await box();
   check(Math.abs(letter.w/letter.h-8.5/11)<0.01&&Math.abs(a4.w/a4.h-8.27/11.69)<0.01,'The preview sheet takes the shape of the chosen paper');
@@ -34,9 +39,31 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   check(JSON.stringify(mediaBox(file))==='[612,792]','The PDF is Letter portrait');
   await js(()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'exportPDF'})));await pause(700);
   await setField('orientation','landscape');await setField('pageSize','Letter');await setField('pageNumbers',true);await setField('margin','narrow');
+  await pause(500);
+  const previewCount=Number((await box()).folio.split('/')[1]);
   const second=path.join(root,'landscape.pdf');dialog.showSaveDialog=async()=>({canceled:false,filePath:second});
   await js(()=>document.querySelector('.pdf-dialog [data-go]').click());await pause(4000);
   check(JSON.stringify(mediaBox(second))==='[792,612]','Landscape and page numbers produce a Letter landscape PDF');
+  const pageCount=async file=>(await require('pdf-lib').PDFDocument.load(fs.readFileSync(file))).getPageCount();
+  check(await pageCount(second)===previewCount,'The saved page count matches the landscape preview');
+  await js(async()=>{
+   const canvas=document.createElement('canvas');canvas.width=900;canvas.height=2900;
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#2373a1';ctx.fillRect(0,0,900,2900);
+   await addTab({path:null,text:'# Introduction\n\nBrief notes.\n\n## Full page picture\n\n![Tall](assets/tall.png)\n\n\\newpage\n\n## Appendix\n\nLast line.',assets:{'assets/tall.png':canvas.toDataURL().split(',')[1]},meta:{}});
+   window.dispatchEvent(new CustomEvent('notemind-command',{detail:'exportPDF'}));
+  });
+  await pause(800);
+  check((await box()).folio==='1 / 3','The preview paginates before export and honors the manual break');
+  await js(()=>document.querySelector('.pdf-dialog [data-forward]').click());await pause(500);
+  check(await js(()=>{
+   const view=document.querySelector('.pdf-sheet iframe').contentDocument;
+   const title=view.querySelector('h2').getBoundingClientRect(),img=view.images[0],r=img.getBoundingClientRect();
+   return img.complete&&img.src.startsWith('blob:')&&Math.abs(title.left)<1&&title.top>=0&&r.top>=title.bottom&&r.bottom<=view.body.clientHeight;
+  }),'The heading and tall image fit together on the second landscape sheet');
+  const tall=path.join(root,'tall.pdf');dialog.showSaveDialog=async()=>({canceled:false,filePath:tall});
+  await js(()=>document.querySelector('.pdf-dialog [data-go]').click());
+  for(let i=0;i<100&&!fs.existsSync(tall);i++)await pause(100);
+  check(await pageCount(tall)===3,'The file has the same three pages as the preview');
   fs.writeFileSync(path.join(root,'pdf.png'),(await w.webContents.capturePage()).toPNG());
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>document.querySelector('.pdf-dialog')?.innerText||document.getElementById('status').textContent).catch(()=>null);}

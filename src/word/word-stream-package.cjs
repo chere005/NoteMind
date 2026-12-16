@@ -1,6 +1,7 @@
 // Worker-only DOCX XML spools keep document-sized models out of the heap.
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path"), { createHash } = require("node:crypto");
 const {resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
+const {wordLayout}=require("./word-layout.cjs");
 const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown } = require("./word-markdown.cjs");
 const CHUNK = 65536, MAX = 4294967295, identity = (s) => ["dev", "ino"].map((k) => String(s[k])).join(":"), stamp = (s) => ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((k) => String(s[k])).join(":");
 class XMLSpool {
@@ -181,6 +182,7 @@ class RowBuffer {
 async function wordStreamPackage(doc, images, options, { spoolRoot, check = () => {
 } } = {}) {
   if (typeof spoolRoot !== "string" || !path.isAbsolute(spoolRoot)) throw Error("Word XML requires a private spool folder.");
+  const layout = wordLayout(options.pageSize);
   check();
   const directory = await fsp.mkdtemp(path.join(spoolRoot, "xml-")), rootStat = await fsp.lstat(directory, { bigint: true }), owner = { directory, files: [], next: 0, check }, release = async () => {
     let failure;
@@ -205,7 +207,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       if (cell) {
         if (alignment) props += '<w:jc w:val="' + alignment + '"/>';
       } else {
-        if (!code && heading) props += '<w:pStyle w:val="Heading' + heading + '"/>';
+        if (!code && heading) props += '<w:pStyle w:val="Heading' + heading + '"/><w:keepNext/><w:keepLines/>';
         else if (!code && lists.length) props += '<w:pStyle w:val="ListParagraph"/>';
         if (!code && lists.length) props += '<w:numPr><w:ilvl w:val="' + Math.min(8, lists.length - 1) + '"/><w:numId w:val="' + lists.at(-1).id + '"/></w:numPr>';
         if (!code && quote) props += '<w:pBdr><w:left w:val="single" w:color="A0A0A0" w:sz="12" w:space="12"/></w:pBdr><w:ind w:left="' + quote * 480 + '"/>';
@@ -218,7 +220,8 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       const assetName = resolveAssetName(name,images)||name, item = media.get(assetName);
       if (!item) throw Error("Missing document image: " + name);
       const preferred = imageWidth(doc.meta?.imageWidths?.[assetName]);
-      const width = Math.min(preferred || item.info.width, max), height = width * item.info.height / item.info.width, cx = Math.round(width * 9525), cy = Math.round(height * 9525), id = ++drawing;
+      const {width, height} = layout.fitImage(item.info, preferred, max);
+      const cx = Math.round(width * 9525), cy = Math.round(height * 9525), id = ++drawing;
       if (link) writer.write('<w:hyperlink r:id="' + link + '" w:history="1">');
       writer.write('<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:effectExtent t="0" r="0" b="0" l="0"/><wp:docPr id="' + id + '" name="');
       escaped(writer, alt, true);
@@ -279,7 +282,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       output.write('<w:tbl><w:tblPr><w:tblW w:type="pct" w:w="5000"/><w:tblBorders>');
       for (const side of ["top", "left", "bottom", "right", "insideH", "insideV"]) output.write("<w:" + side + ' w:val="single" w:color="auto" w:sz="4"/>');
       output.write("</w:tblBorders></w:tblPr><w:tblGrid>");
-      const width = Math.round((options.pageSize === "A4" ? 9746 : 10080) / Math.max(1, table.columns));
+      const width = Math.round(layout.textWidth / Math.max(1, table.columns));
       for (let i = 0; i < table.columns; i++) output.write('<w:gridCol w:w="' + width + '"/>');
       output.write("</w:tblGrid>");
       table.first.replay(output);

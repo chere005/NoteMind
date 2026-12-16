@@ -1,4 +1,4 @@
-// Options previews reserve the full layout but load pixels only for the first visible page.
+// Options previews reserve the full layout but load pixels only for the selected page.
 const {printHtml}=require('../main/documents.cjs'),{mime}=require('../document/document-renderer.cjs'),{create}=require('../renderer/image-previews.js');
 const {isRawAsset}=require('../document/document-asset-sessions.cjs'),{base64}=require('../document/document-worker-bytes.cjs');
 const TEXT_LIMIT=256*1024;
@@ -11,7 +11,7 @@ async function images(doc,options,convert){
  const entries=Object.entries(doc.assets||{}).filter(([name])=>mime(name));
  // The dialog is approximately 320 CSS pixels wide. Bound the complete preview to four megapixels.
  const maxDimension=Math.max(16,Math.min(512,Math.floor(Math.sqrt(4*1024*1024/Math.max(1,entries.length))))),assets={};let bytes=0;
- for(const [name,data]of entries){const image=await convert(data,mime(name),!!options?.clean,maxDimension);const value=Buffer.isBuffer(image.data)?base64(image.data):image.data;bytes+=value.length;if(bytes>24*1024*1024)throw Error('The first-page preview is too large. Export the document to view it.');assets[name]=value;}
+ for(const [name,data]of entries){const image=await convert(data,mime(name),!!options?.clean,maxDimension);const value=Buffer.isBuffer(image.data)?base64(image.data):image.data;bytes+=value.length;if(bytes>24*1024*1024)throw Error('This page contains too many pictures to preview. The full document can still be exported.');assets[name]=value;}
  return {...doc,assets};
 }
 module.exports={html,images,TEXT_LIMIT};

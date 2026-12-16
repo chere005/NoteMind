@@ -22,7 +22,7 @@ footer #wordCount,footer #savedAt{margin-left:14px;white-space:nowrap}
 footer #modeLabel{margin-left:auto}
 footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:inherit;border:0;font:inherit;margin-left:auto;cursor:pointer}
 
-/* Export as PDF: options beside a preview of the first page. */
+/* Export as PDF: options beside a paginated preview. */
 .pdf-dialog{width:min(720px,92vw)}
 .pdf-dialog .pdf-layout{display:flex;gap:20px;align-items:flex-start}
 .pdf-dialog .pdf-controls{display:flex;flex-direction:column;gap:10px;min-width:210px}
@@ -33,7 +33,9 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
 .pdf-dialog .pdf-sheet{position:absolute;left:0;top:0;transform-origin:0 0;background:#fff}
 .pdf-dialog .pdf-sheet iframe{position:absolute;border:0;background:#fff}
 .pdf-dialog .pdf-folio{position:absolute;left:0;right:0;text-align:center;font:11px Arial,sans-serif;color:#666}
-.pdf-dialog .pdf-note{font-size:11px;opacity:.7;margin:0}
+.pdf-dialog .pdf-paging{display:flex;gap:10px;align-items:center;margin-top:4px}
+.pdf-dialog .pdf-paging button{font-size:20px;line-height:1;width:30px;height:26px;padding:0}
+.pdf-dialog .pdf-note{font-size:12px;min-width:88px;text-align:center;font-variant-numeric:tabular-nums}
 
 /* Keyboard Shortcuts (F1). */
 .shortcuts-dialog{width:min(560px,92vw)}
