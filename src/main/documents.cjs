@@ -48,5 +48,5 @@ function printHtml(doc,options={}){
  printCSS??=readCSS('print','print.css');
  const colours='body{color:'+printRole('text')+'}pre{background:'+printRole('code-background')+'}a{color:'+printRole('link')+'}'+printColours();
  return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:'+(options.preview?' blob:':'')+(options.files?' file:':'')+'; style-src \'unsafe-inline\'">'+(options.truncated?'<meta name="notemind-preview-truncated" content="1">':'')+'<meta name="color-scheme" content="light"><style>'+syntaxCSS+printCSS+colours+'</style><body class="syntax-light">'+
-  render(doc.text,doc.assets,doc.meta,options.imageUrl,options.imageSize,{metadataAttachments:true,graphicTheme:'light',graphicMaxWidth:renderer().graphics.PAGE_WIDTH}).replace(/<button\b[^>]*>[\s\S]*?<\/button>/gi,'')+'</body>';}
+  render(doc.text,doc.assets,doc.meta,options.imageUrl,options.imageSize,{eagerImages:options.eagerImages,metadataAttachments:true,graphicTheme:'light',graphicMaxWidth:renderer().graphics.PAGE_WIDTH}).replace(/<button\b[^>]*>[\s\S]*?<\/button>/gi,'')+'</body>';}
 module.exports={importWord,exportWord,printHtml};

@@ -46,6 +46,65 @@ test('the renderer gets references: nothing is read until an asset is read, then
  assert.equal(hash.digest('hex'),sha(pictures[7]));assert.equal(counter.streams,1,'only the asset that was shown was read');
  for await(const chunk of f.client.readChunks(loaded.assets,'assets/p21.png')){void chunk;}assert.equal(counter.streams,2);
 });
+test('PDF layout uses known sizes and export streams only referenced originals from the open note',async t=>{
+ const {layout}=require('../src/print/print-preview.cjs'),{withPrintFiles}=require('../src/print/print-asset-files.cjs');
+ const {printHtml}=require('../src/main/documents.cjs');
+ const f=await fixture(t),{file,root,dir,pictures}=await noteFile(3),sessions=new NmSessions({workRoot:root});
+ const {session,doc}=await sessions.openDocument(file,{adopt:describeAdopt});
+ const loaded=await f.client.hydrate(await f.server.load(f.owner,()=>doc));
+ const names=['assets/p0.png','assets/p1.png','assets/p2.png'];
+ const snapshot=f.client.capture({...loaded,assets:f.client.copyAssets(loaded.assets,names),meta:{},
+  text:'![First](assets/p0.png)\n\n![Again](assets/p0.png)\n\n![Last](assets/p2.png)'});
+ const reads=[],stream=lazyAssets.stream;
+ t.mock.method(lazyAssets,'stream',(asset,...args)=>{reads.push(asset.name);return stream(asset,...args);});
+ try{
+  f.setOperation(async source=>{
+   for(const name of names)assert.equal(source.assets[name],doc.assets[name],'retain the original lazy descriptor');
+   return layout(source);
+  });
+  const html=await f.client.call('printHtml',snapshot,{preview:true});
+  assert.match(html,/width="40" height="30"/);
+  assert.match(html,/width="42" height="32"/);
+  assert.deepEqual(reads,[],'sized page placeholders require no picture bodies');
+
+  let folder;
+  f.setOperation(async source=>{
+   for(const name of names)assert.equal(source.assets[name],doc.assets[name]);
+   return withPrintFiles(source,async files=>{
+    folder=files.folder;
+    assert.match(files.markup,/file:\/\/\//);
+    assert.equal(files.bytes,pictures[0].length+pictures[2].length);
+    for(const i of [0,2])assert.deepEqual(await fs.readFile(new URL(files.url(names[i]))),pictures[i]);
+    assert.throws(()=>files.url(names[1]),/missing/);
+    return 'staged';
+   },{tempRoot:dir,render:imageUrl=>printHtml(source,{files:true,imageUrl})});
+  });
+  assert.equal(await f.client.call('exportDocument',snapshot,'pdf',{clean:false}),'staged');
+  assert.deepEqual(reads.sort(),[names[0],names[2]],'read each printed image once, skipping the unused one');
+  await assert.rejects(fs.stat(folder),{code:'ENOENT'});
+
+  // A renderer can copy the fields of a real descriptor, but it cannot confer Main's permission to read the path.
+  const cloned=structuredClone(doc.assets[names[0]]),open=t.mock.method(zip,'openArchiveCached');
+  const forged={text:'![Fake](assets/p0.png)',assets:{[names[0]]:cloned}};
+  await assert.rejects(withPrintFiles(forged,()=>{},{tempRoot:dir}),/Invalid printable image/);
+  assert.equal(open.mock.callCount(),0,'reject the descriptor before opening an archive');
+  assert.equal(reads.length,2);
+  open.mock.restore();
+
+  // Background removal still needs image bytes in the converter's usual worker scope.
+  f.setOperation(async source=>{
+   for(const [i,name]of names.entries())
+    await f.codec.withRawAssetBytes(source.assets[name],bytes=>assert.deepEqual(bytes,pictures[i]));
+   return 'converted';
+  });
+  assert.equal(await f.client.call('exportDocument',snapshot,'pdf',{clean:true}),'converted');
+ }finally{
+  await f.client.releaseDocument(snapshot);
+  await f.client.releaseDocument(loaded);
+  await session.close({discard:true});
+  await fs.rm(dir,{recursive:true,force:true});
+ }
+});
 test('every consumer that needs bytes gets the same bytes: an export-style operation, then Save As and Duplicate',async t=>{
  const f=await fixture(t),{file,root,dir,pictures}=await noteFile(5),sessions=new NmSessions({workRoot:root});
  const {session,doc}=await sessions.openDocument(file,{adopt:describeAdopt});
@@ -111,4 +170,26 @@ test('copyDigest is the same for the same bytes under assets/x.png and img/x.png
  const id=n=>'00000000-0000-4000-8000-00000000000'+n,fa=refs.registerLazy(owner,id(1),a),fb=refs.registerLazy(owner,id(2),b);
  assert.notEqual(fa.sha256,fb.sha256,'the reference hash still names the place');assert.equal(fa.copyDigest,fb.copyDigest);
  assert.equal(require('../src/document/document-asset-reference.js').create(fa).copyDigest,fa.copyDigest,'the renderer keeps it');
+});
+
+test('a deflated picture must pass the final archive checksum before PDF printing starts',async t=>{
+ const {withPrintFiles}=require('../src/print/print-asset-files.cjs');
+ const f=await fixture(t),dir=await fs.mkdtemp(path.join(os.tmpdir(),'nm-print-crc-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'Damaged.nm'),name='assets/scan.svg';
+ const entry=zip.encodeEntry(name,Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"/>'));
+ assert.equal(entry.method,8);
+ const body=zip.encodeEntry('document.md',Buffer.from('![Scan](assets/scan.svg)'));
+ body.offset=0;entry.offset=body.length;entry.crc=(entry.crc+1)>>>0;entry.parts[0].writeUInt32LE(entry.crc,14);
+ const directory=zip.encodeDirectory([body,entry]);
+ await fs.writeFile(file,Buffer.concat([...body.parts,...entry.parts,...directory.parts,zip.encodeEocd(2,directory.size,body.length+entry.length)]));
+ const archive=await zip.openArchiveCached(file,{legacy:false});
+ let asset;
+ try{asset=await lazyAssets.describe({file,archive,name,entryName:name});}finally{await archive.close();}
+ const doc={id:'bad-picture',assets:{[name]:asset},text:'![Scan](assets/scan.svg)',meta:{}};
+ const loaded=await f.client.hydrate(await f.server.load(f.owner,()=>doc));
+ f.setOperation(source=>withPrintFiles(source,()=>assert.fail('print should not start'),{tempRoot:dir}));
+ try{await assert.rejects(f.client.call('exportDocument',loaded,'pdf',{}),/archive entry .* is damaged/);}
+ finally{await f.client.releaseDocument(loaded);}
+ assert.deepEqual(await fs.readdir(dir),['Damaged.nm']);
 });

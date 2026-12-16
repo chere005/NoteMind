@@ -116,7 +116,9 @@ async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
   for await(const piece of zip.streamEntry(archive,entry,{chunk:CHUNK})){
    signal?.throwIfAborted();const from=Math.max(0,offset-at),to=Math.min(piece.length,end-at);
    if(to>from){const part=piece.subarray(from,to);for(let i=0;i<part.length;i+=CHUNK)yield Uint8Array.from(part.subarray(i,Math.min(part.length,i+CHUNK)));}
-   at+=piece.length;if(at>=end)return;
+   // A complete read must advance the ZIP iterator past its last yield:
+   // that is where it checks both the total size and CRC of deflated data.
+   at+=piece.length;if(at>=end&&end<entry.size)return;
   }
  }finally{await archive.close();}
 }
