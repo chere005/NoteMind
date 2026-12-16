@@ -6,7 +6,7 @@ const workspaces = require('../src/main/workspaces.cjs');
 
 // A note of a container project has no file: Save As and both exports start in the project file's folder, named after the note, and the
 // note's virtual path never reaches the recent files. A deleted file with Decide Later answered shows one dialog and no error after it.
-const root = path.resolve('test-results', 'project-note-save-as-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('project-note-save-as');
 const data = path.join(root, 'data'), place = path.join(root, 'Where the project lives');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 fs.mkdirSync(place, {recursive: true});
