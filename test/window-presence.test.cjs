@@ -34,7 +34,8 @@ test('the Welcome hand-off restores the first process environment and asks for W
   const plain = {NOTEMIND_WORKSPACE_STARTED: '1', NOTEMIND_DATA: '/opt/p', NOTEMIND_ORIGIN: originFor({})};
   startWelcome({app: {isPackaged: true}, env: plain, spawnProcess: (...args) => { call = args; return {}; }});
   assert.equal(call[2].env.NOTEMIND_DATA, undefined, 'the real app has no data override');
-  assert.deepEqual(launchArgs({isPackaged: false, getAppPath: () => '/opt/app'}, {}), ['/opt/app']);
+  const root = path.resolve(__dirname, '..');
+  assert.deepEqual(launchArgs({isPackaged: false, getAppPath: () => root}, {}), [root]);
   assert.equal(originFor({NOTEMIND_DATA: '/opt/p', NOTEMIND_ORIGIN: '{"data":"/opt/m"}'}), '{"data":"/opt/m"}');
 });
 
@@ -55,4 +56,13 @@ test('a test run never starts a Welcome process', () => {
   let called = false;
   assert.equal(startWelcome({app: {isPackaged: true}, env: {NOTEMIND_NO_WELCOME_HANDOFF: '1'}, spawnProcess: () => { called = true; return {}; }}), null);
   assert.equal(called, false);
+});
+
+test('standalone Electron scripts never launch the test directory as an app', () => {
+  const app = {isPackaged: false, getAppPath: () => __dirname};
+  assert.equal(startWelcome({app, env: {}, spawnProcess: () => assert.fail('unexpected launch')}), null);
+  const args = ['test/hidden-runner.cjs', 'window-close-rule-app'];
+  let launched;
+  startWelcome({app, env: {NOTEMIND_LAUNCH_ARGS: JSON.stringify(args)}, spawnProcess: (_, argv) => { launched = argv; return {}; }});
+  assert.deepEqual(launched, [...args, '--welcome']);
 });

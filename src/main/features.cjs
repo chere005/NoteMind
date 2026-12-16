@@ -67,11 +67,12 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
    current.show();current.focus();
    return process.pid;
   }
+  const args = require('./welcome-handoff.cjs').launchArgs(app);
+  if(!args)throw Error('A standalone script cannot open a separate NoteMind window.');
   if(!registered&&workspace.file)await recents.remember(workspace.file,'project');
   await fs.mkdir(profile,{recursive:true});
   const seed=path.join(profile,'workspace.json'),temp=seed+'.'+require('node:crypto').randomUUID()+'.tmp';
   try{await fs.writeFile(temp,JSON.stringify(workspace),{flag:'wx'});await fs.rename(temp,seed);}finally{await fs.unlink(temp).catch(()=>{});}
-  const args = app.isPackaged ? [] : [app.getAppPath()];
   const child = spawn(process.execPath,args,{detached:true,stdio:'ignore',windowsHide:require('./window-process.cjs').windowProcessHidden(),env:{...process.env,NOTEMIND_DATA:profile,NOTEMIND_HOME:home,NOTEMIND_WORKSPACE_STARTED:String(process.hrtime.bigint()),NOTEMIND_WORKSPACES:root,NOTEMIND_ORIGIN:require('./welcome-handoff.cjs').originFor(process.env)}}); // windows-hide: not needed (NoteMind's own GUI window process; a STARTUPINFO hide swallows its first show, tests hide it via NOTEMIND_TEST_HIDE_WINDOWS)
   await new Promise((resolve,reject)=>{child.on('error',reject);child.once('spawn',()=>{if(!Number.isSafeInteger(child.pid)||child.pid<=0)reject(Error('The project window could not start.'));else resolve();});});
   child.unref();
