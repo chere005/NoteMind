@@ -23,3 +23,29 @@ test('default and borrowed factories retain their original decoder path and cust
  for(const options of[{fast:false},{owned:false}]){const h=fixture(options);assert.deepEqual(result(h,'AQ=='),{hex:'01'});assert.deepEqual(h.calls,{intrinsic:0,atob:1,from:1});}
  let customCalls=0;const h=fixture({custom:()=>{customCalls++;return Uint8Array.of(73)}});assert.deepEqual(result(h,'AQ=='),{hex:'49'});assert.equal(customCalls,1);assert.deepEqual(h.calls,{intrinsic:0,atob:0,from:0});
 });
+test('browser converters use native base64 in both directions and keep the same bounded fallback',()=>{
+ const source=require('node:fs').readFileSync(require.resolve('../src/document/document-byte-tools.js'),'utf8');
+ for(const native of [true,false]){
+  const calls={encoded:0,decoded:0};
+  const context=vm.createContext({window:{},crypto:{randomUUID},setTimeout,clearTimeout,atob,btoa});
+  const Bytes=vm.runInContext('Uint8Array',context);
+  installFromBase64(Bytes);
+  const decode=Bytes.fromBase64;
+  Bytes.fromBase64=native?text=>{calls.decoded++;return decode.call(Bytes,text);}:undefined;
+  Bytes.prototype.toBase64=native?function(){calls.encoded++;return Buffer.from(this).toString('base64');}:undefined;
+  vm.runInContext(source,context);
+  const bridge=context.window.NoteMindDocumentBytes;
+  for(const length of [1,2,196608]){
+   const text=Buffer.alloc(length,219).toString('base64'),id=bridge.begin(length);
+   bridge.write(id,0,text);
+   const {bytes}=bridge.take({documentByteInput:id}),output=bridge.publish(id,bytes);
+   assert.equal(bridge.read(id,output.documentByteOutput,0).data,text);
+   bridge.release(id);
+   assert.equal(bytes.byteLength,length,'the browser bridge still borrows buffers');
+  }
+  assert.deepEqual(calls,native?{encoded:3,decoded:3}:{encoded:0,decoded:0});
+  assert.deepEqual(result({bytes:bridge},'AQJ='),{hex:'0102'});
+  assert.equal(calls.decoded,native?3:0,'atob handles noncanonical overflow bits');
+  assert.equal(bridge.stats().bytes,0);
+ }
+});
