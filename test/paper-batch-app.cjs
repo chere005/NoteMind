@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const format = require('../src/archive/notepad-format.cjs');
 const {decodeAny} = require('./nm-test-helpers.cjs');
 
-const root = path.resolve('test-results', 'paper-batch-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('paper-batch');
 const data = path.join(root, 'data');
 fs.mkdirSync(data, {recursive: true});
 process.env.NOTEMIND_DATA = data;

@@ -2,7 +2,7 @@
 // row is clicked again or its tab is double-clicked. Opening by other ways gives an ordinary tab. Writes light and dark pictures.
 const {app, nativeTheme, dialog} = require('electron'), fs = require('node:fs'), path = require('node:path');
 const format = require('../src/archive/notepad-format.cjs');
-const root = path.resolve('test-results/preview-tab-app-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('preview-tab-app');
 const notes = path.join(root, 'Notes');
 fs.mkdirSync(notes, {recursive: true});
 process.env.NOTEMIND_DATA = path.join(root, 'data');

@@ -15,7 +15,7 @@ const body = (file, entry = 'document.md') => { try { return readArchive(file, e
 
 // A linking (JSON) project is converted by its first save inside the app (docs/NM-FORMAT-v2.md section 8.2, Migration), and a .nm dropped
 // on the sidebar of a container project is imported into it.
-const root = path.resolve('test-results', 'project-convert-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('project-convert');
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;

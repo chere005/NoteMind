@@ -4,7 +4,7 @@ const path = require('node:path');
 const format = require('../src/archive/notepad-format.cjs');
 const {decodeAny} = require('./nm-test-helpers.cjs');
 
-const root = path.resolve('test-results', 'paper-in-place-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('paper-in-place');
 fs.mkdirSync(root, {recursive: true});
 process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
