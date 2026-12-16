@@ -8,7 +8,7 @@ test('Save Project As writes the new file, with the changes still open in the pr
  const session=await openFiles.projectSessions().open(first.file);t.after(()=>session.close().catch(()=>{}));
  await session.createNote({name:'Kept',text:'# Kept\n'});
  const saved=await service.saveAs(first,path.join(dir,'Second'));
- assert.equal(saved.file,path.join(dir,'Second.nmpr'));assert.equal(saved.name,'Second');assert.notEqual(saved.id,first.id);
+ assert.equal(await fsp.realpath(saved.file),await fsp.realpath(path.join(dir,'Second.nmpr')));assert.equal(saved.name,'Second');assert.notEqual(saved.id,first.id);
  const copy=await openFiles.projectSessions().open(saved.file);t.after(()=>copy.close().catch(()=>{}));
  assert.match(JSON.stringify(await copy.listing()),/"Kept"/);
  assert.deepEqual((await fsp.readdir(dir)).filter(name=>name.endsWith('.tmp')),[]);
