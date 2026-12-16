@@ -151,7 +151,7 @@ async function writeNew(target,bytes){
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
   try{await fsp.link(temp,target);}catch(error){if(error.code==='EEXIST')throw Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});
-   if(['ENOTSUP','EOPNOTSUPP','EPERM','EXDEV','ENOSYS'].includes(error.code)){if(fs.existsSync(target))throw Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});await fsp.rename(temp,target);}else throw error;}
+   if(['EISDIR','ENOTSUP','EOPNOTSUPP','EPERM','EXDEV','ENOSYS'].includes(error.code)){if(fs.existsSync(target))throw Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});await fsp.rename(temp,target);}else throw error;}
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
 // Files to take in, from paths (files and folders): [{path, groups:[folder names], note:boolean}] with folders walked in name order;

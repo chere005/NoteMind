@@ -89,7 +89,7 @@ module.exports=function projects(home,root,migrationDir){
    try{
     try{await fs.link(source.file,target);prepared=true;}
     catch(error){
-     if(!['ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
+     if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
      const handle=await fs.open(target,'wx');try{owned=await handle.stat({bigint:true});prepared=true;const bytes=await fs.readFile(source.file);if(hash(bytes)!==source.revision.hash)throw Error('This project changed outside NoteMind. Reopen it before renaming.');await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
     }
     const named=await fs.lstat(target,{bigint:true});if(!sameOwner(named)||hash(await fs.readFile(target))!==source.revision.hash||!sameOwner(await fs.lstat(target,{bigint:true})))throw Error('The rename destination changed outside NoteMind. Try again.');
@@ -101,5 +101,24 @@ module.exports=function projects(home,root,migrationDir){
   try{await recents.moved(project.file,target);}catch(error){if(!renamed)throw error;warnings.push('Recent projects: '+error.message);}
   return renamed?{...next,renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})}:next;
  }
- return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,isProject};
+ // Save Project As. A container project is one file, so the copy is that file once what is open from it has been packed;
+ // the registry only writes the older link lists.
+ async function saveAs(project,file){
+  file=path.resolve(file.toLowerCase().endsWith('.nmpr')?file:file+'.nmpr');
+  const id=workspaces.idFor(file),name=path.basename(file,path.extname(file));
+  let saved={...project,id,name,file,readOnly:false};
+  if(project.container){
+   const source=project.id==='default'?defaultFile:project.file;
+   if(!workspaces.sameFile(file,source)){
+    await require('../archive/nm-open-files.cjs').projectSessions().get(source)?.pack();
+    const temp=file+'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp';
+    try{await fs.copyFile(source,temp);await fs.rename(temp,file);}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
+   }
+   saved=await workspaces.readProject(file,{id});
+  }
+  await registry.put(saved);
+  await recents.remember(file,'project');
+  return saved;
+ }
+ return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,saveAs,isProject};
 };

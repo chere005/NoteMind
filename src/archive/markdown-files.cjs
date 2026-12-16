@@ -49,7 +49,13 @@ async function writeAsset(target,data){
   handle=await fs.open(temp,'wx');let position=0;
   await visitAsset(data,async bytes=>{let offset=0;while(offset<bytes.length){const written=await handle.write(bytes,offset,bytes.length-offset,position+offset);if(!written.bytesWritten)throw Error('Attachment write stopped.');offset+=written.bytesWritten;}position+=bytes.length;});
   await handle.sync();await handle.close();handle=null;
-  try{await fs.link(temp,target);}catch(error){if(error.code!=='EEXIST')throw error;await matchesAsset(target,data);}
+  try{await fs.link(temp,target);}catch(error){
+   // No hard links (Windows cloud drives report EISDIR): move the finished file into place unless one is already there.
+   const unlinkable=['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code);
+   if(error.code!=='EEXIST'&&!unlinkable)throw error;
+   if(unlinkable&&!await fs.lstat(target).then(()=>true,missing=>{if(missing.code!=='ENOENT')throw missing;return false;}))await fs.rename(temp,target);
+   else await matchesAsset(target,data);
+  }
   await require('../main/snapshot-store.cjs').syncHierarchy(path.dirname(target),path.dirname(target));
  }finally{await handle?.close();await fs.unlink(temp).catch(error=>{if(error.code!=='ENOENT')throw error;});}
 }
