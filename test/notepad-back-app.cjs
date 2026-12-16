@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const format = require('../src/archive/notepad-format.cjs');
 
-const root = path.resolve('test-results', 'notepad-back-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('notepad-back');
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;

@@ -5,7 +5,7 @@ const path = require('node:path');
 // The main section of the Default Workspace (its loose notes and drafts) ends with its own New Notepad row, before the first folder:
 // in both sort modes, with folders open or closed, never in search, a library filter or the empty state, and a real click on it
 // makes an unfiled draft even while a note inside a folder is the active one.
-const root = path.resolve('test-results', 'sidebar-top-row-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('sidebar-top-row');
 const data = path.join(root, 'data'), notes = path.join(data, 'NoteMind');
 const shots = process.env.NOTEMIND_SHOTS || '';
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});

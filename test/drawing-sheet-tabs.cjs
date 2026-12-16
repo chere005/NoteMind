@@ -4,8 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const format = require('../src/archive/notepad-format.cjs');
 
-const root = path.resolve('test-results', 'drawing-sheet-tabs-' + Date.now());
-fs.mkdirSync(root, { recursive: true });
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('drawing-sheet-tabs');
 process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);

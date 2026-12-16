@@ -7,7 +7,7 @@ const workspaces = require('../src/main/workspaces.cjs');
 const zip = require('../src/archive/nm-zip.cjs');
 
 // A container project (.nmpr, docs/NM-FORMAT-v2.md section 8.2) in the real window: new note, typing, close, reopen, import a .nm.
-const root = path.resolve('test-results', 'project-container-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('project-container');
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;

@@ -5,7 +5,7 @@ const path = require('node:path');
 // A project is defined by its folder: the Default Workspace shows every note and folder in its own folder with nothing linked by hand,
 // picks up what lands there while the app is open, keeps what the user removed from the project out, and leaves other projects' folders alone.
 // The data folder is reached through a link (like a relocated Documents or /var -> /private/var): saved projects hold the resolved paths.
-const root = path.resolve('test-results', 'default-folder-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('default-folder');
 const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(data, 'NoteMind'), link = path.join(root, 'data-link');
 const shots = process.env.NOTEMIND_SHOTS || '';
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // The Default Workspace's folder does not exist at launch: once it appears and one refresh has run, notes that land in it show up with no further click.
-const root = path.resolve('test-results', 'default-folder-late-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('default-folder-late');
 const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(data, 'NoteMind');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;

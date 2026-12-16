@@ -7,7 +7,7 @@ const {dragDriver} = require('./helpers/drag-driver.cjs');
 // An unsaved Notepad (a draft) in the sidebar drags onto a folder section and is saved there as a .nm without a dialog; a second one
 // with the same title gets a free name; a draft shows nothing over a file row. Drafts and attached files are one reorderable list
 // (workspace.topOrder, workspace.files in the same relative order).
-const root = path.resolve('test-results', 'draft-drag-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('draft-drag');
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;

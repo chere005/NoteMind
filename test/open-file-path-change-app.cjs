@@ -7,7 +7,7 @@ const nmFiles = require('../src/archive/nm-open-files.cjs');
 
 // An open note keeps everything typed when its file is renamed, moved, trashed or sits in a renamed folder: the file on disk holds the
 // edits, the working copy follows the file, editing goes on in the new file, and 30 s later no "no longer at this location" dialog appears.
-const root = path.resolve('test-results', 'open-file-path-change-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('open-file-path-change');
 const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(documents, 'NoteMind');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 fs.mkdirSync(notes, {recursive: true});

@@ -8,8 +8,7 @@ const graphics = require('../src/shared/graphics-pane.js');
 const palette = require('../src/shared/palette.cjs');
 const { decodeAny } = require('./nm-test-helpers.cjs');
 
-const root = path.resolve('test-results', 'ink-theme-' + Date.now());
-fs.mkdirSync(root, { recursive: true });
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('ink-theme');
 process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);

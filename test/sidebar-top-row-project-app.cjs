@@ -6,7 +6,7 @@ const workspaces = require('../src/main/workspaces.cjs');
 
 // A container project's root ends with a New Notepad row (the root menu's New Note): after its items, never in search, the empty
 // state or a read-only project, and a real click on it adds a note at the root even while a note inside a group is active.
-const root = path.resolve('test-results', 'sidebar-top-row-project-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('sidebar-top-row-project');
 const data = path.join(root, 'data');
 const shots = process.env.NOTEMIND_SHOTS || '';
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});

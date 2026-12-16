@@ -7,7 +7,7 @@ const workspaces = require('../src/main/workspaces.cjs');
 
 // A project note is named by the project everywhere (tab, window title, tooltips, aria labels), its tab menu offers only project actions,
 // Delete on it is the project's own Delete, and saving never adds the .nmpr to the project as a folder.
-const root = path.resolve('test-results', 'project-note-names-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('project-note-names');
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;

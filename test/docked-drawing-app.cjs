@@ -5,8 +5,7 @@ const format = require('../src/archive/notepad-format.cjs');
 const { decodeAny } = require('./nm-test-helpers.cjs');
 const graphics = require('../src/shared/graphics-pane.js');
 
-const root = path.resolve('test-results', 'docked-drawing-' + Date.now());
-fs.mkdirSync(root, { recursive: true });
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('docked-drawing');
 process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);

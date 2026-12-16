@@ -5,7 +5,7 @@ const nmdoc = require('../src/archive/nm-document.cjs');
 
 // Rename… on a saved note's row under "Pinned" (a library row, named by the note's title) renames the file by its real name:
 // the prompt shows the file's stem, the extension is kept, the folder row stays, and the open tab follows and still saves.
-const root = path.resolve('test-results', 'pinned-rename-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('pinned-rename');
 const data = path.join(root, 'data'), notes = path.join(root, 'Documents', 'NoteMind');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 fs.mkdirSync(notes, {recursive: true});

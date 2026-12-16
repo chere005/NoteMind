@@ -1,7 +1,7 @@
 const {app,dialog,shell,Menu,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const format=require('../src/archive/notepad-format.cjs');
 const tagsOnly=process.argv.includes('--tags-only'),reportName=tagsOnly?'sidebar-tags':'sidebar-actions';
-const root=path.resolve('test-results',reportName+'-'+Date.now()),folder=path.join(root,'Notepads'),linked=path.join(root,'Linked.nm'),extra=path.join(root,'Extra.nm'),plain=path.join(root,'Plain.txt'),destination=path.join(root,'Moved');
+const root=require('./helpers/fixture-root.cjs').fixtureRoot(reportName),folder=path.join(root,'Notepads'),linked=path.join(root,'Linked.nm'),extra=path.join(root,'Extra.nm'),plain=path.join(root,'Plain.txt'),destination=path.join(root,'Moved');
 const inside=path.join(folder,'Inside project notes from the planning meeting and follow-up.nm'),longTag='Project background and preparation for the follow-up';
 const folderAlias=path.join(root,'Linked folder'),alias=path.join(folderAlias,path.basename(inside));
 const plainBytes=Buffer.from('Café\r\n','latin1');
