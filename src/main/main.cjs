@@ -274,10 +274,10 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   const external=url=>{try{if(['https:','http:','mailto:'].includes(new URL(url).protocol))void shell.openExternal(url);}catch{}};
   // Windows supplies spelling results asynchronously with Chromium's context menu.
-  win.webContents.on('context-menu',(event,{isEditable,misspelledWord,dictionarySuggestions})=>{
+  win.webContents.on('context-menu',(event,{isEditable,misspelledWord,dictionarySuggestions,x,y})=>{
     if(!isEditable)return;
     event.preventDefault();
-    win.webContents.send('editor-spelling',{word:misspelledWord,suggestions:dictionarySuggestions});
+    win.webContents.send('editor-spelling',{word:misspelledWord,suggestions:dictionarySuggestions,x,y});
   });
   win.webContents.on('will-navigate',(event,url)=>{event.preventDefault();external(url);});
   let claimingPad=false;

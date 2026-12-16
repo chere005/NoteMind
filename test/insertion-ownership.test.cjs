@@ -120,9 +120,10 @@ test('copying a selection with pictures carries them, and pasting copies the ass
  assert.equal(h.a.doc.assets['assets/word 1.png'],'WORDBYTES');
 });
 
-test('native right-click spelling works when the synchronous dictionary returns nothing',()=>{
- const {c}=fixture();
+function spellingMenu(){
+ const {c}=fixture(),listeners={};
  let context,reply,entries,replacement;
+ c.window.addEventListener=(name,fn)=>{listeners[name]=fn;};
  const range={startContainer:{},toString:()=>'speling',cloneRange:()=>range};
  const selection={rangeCount:1,toString:range.toString,getRangeAt:()=>range,removeAllRanges:noop,addRange:r=>assert.equal(r,range)};
  c.visual=true;c.getSelection=()=>selection;c.markDirty=noop;
@@ -132,10 +133,34 @@ test('native right-click spelling works when the synchronous dictionary returns 
  Object.assign(c.window.notemind,{onEditorSpelling:fn=>{reply=fn;},spell:{misspelled:()=>false,suggest:()=>[]}});
  Object.assign(c.window,{NoteMindFormat:{linkItems:()=>[]},NoteMindPicture:{cleanupSelection:()=>[]},notemindMenu:items=>{entries=items;}});
  vm.runInContext(fs.readFileSync('src/renderer/notes-clipboard.js','utf8'),c);
- context({isTrusted:true,target:c.rich,currentTarget:c.rich});
- reply({word:'speling',suggestions:['spelling']});
+ const open=(x=25,target=c.rich)=>context({isTrusted:true,target,currentTarget:c.rich,clientX:x,clientY:10});
+ const respond=(x=25)=>reply({word:'speling',suggestions:['spelling'],x,y:10});
+ return {open,respond,listeners,get entries(){return entries;},get replacement(){return replacement;}};
+}
+test('native right-click spelling works when the synchronous dictionary returns nothing',()=>{
+ const menu=spellingMenu();
+ menu.open();menu.respond();
+ const {entries}=menu;
  assert.equal(entries[0].label,'spelling');
  for(const label of ['Add to Dictionary','Paste'])assert.ok(entries.some(entry=>entry.label===label));
  entries[0].run();
- assert.equal(replacement,'spelling');
+ assert.equal(menu.replacement,'spelling');
+});
+test('late spelling results cannot reopen a dismissed menu or replace a picture menu',()=>{
+ for(const event of ['pointerdown','keydown','blur','picture']){
+  const menu=spellingMenu();
+  menu.open();
+  if(event==='picture')menu.open(45,{closest:()=>true});
+  else menu.listeners[event]?.({key:'Escape'});
+  menu.respond();
+  assert.equal(menu.entries,undefined,event);
+ }
+});
+test('a late spelling reply for a different point leaves the current menu waiting',()=>{
+ const menu=spellingMenu();
+ menu.open(25);menu.open(80);
+ menu.respond(25);
+ assert.equal(menu.entries,undefined);
+ menu.respond(80);
+ assert.equal(menu.entries[0].label,'spelling');
 });

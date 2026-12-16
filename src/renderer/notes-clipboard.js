@@ -152,16 +152,25 @@
  rich.addEventListener('dragstart',()=>{internal=true;});document.addEventListener('dragend',()=>{internal=false;});
  source.addEventListener('paste',event=>{if(paste(event))event.preventDefault();});
  let pendingMenu;
+ function cancelMenu(){
+  if(!pendingMenu)return;
+  clearTimeout(pendingMenu.timer);
+  pendingMenu=null;
+ }
+ for(const type of ['pointerdown','keydown'])window.addEventListener(type,cancelMenu,true);
+ window.addEventListener('blur',cancelMenu);
  function finishMenu(spelling){
   if(!pendingMenu)return;
-  const {event,timer,tab}=pendingMenu;
-  clearTimeout(timer);pendingMenu=null;
+  const {event,tab}=pendingMenu;
+  // A delayed native reply can belong to an earlier click in the same tab.
+  if(spelling&&(Math.abs(spelling.x-event.clientX)>1||Math.abs(spelling.y-event.clientY)>1))return;
+  cancelMenu();
   if(tab===activeTab&&visual&&event.target.isConnected)showEditorMenu(event,spelling);
  }
  window.notemind.onEditorSpelling?.(finishMenu);
  function editorMenu(event){
+  cancelMenu();
   if(event.target.closest('img[data-asset]'))return;
-  clearTimeout(pendingMenu?.timer);pendingMenu=null;
   if(event.isTrusted && event.currentTarget===rich && event.target.isContentEditable && window.notemind.onEditorSpelling){
    // Let the native context-menu event reach main. Keep a fallback for hosts without a reply.
    const {target,currentTarget,clientX,clientY}=event;
