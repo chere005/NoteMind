@@ -109,6 +109,7 @@ if (route === 'child') {
   });
 
   // Keep the production child profile, replacing only its entry point so the child is hidden and reports its editor state.
+  process.env.NOTEMIND_LAUNCH_ARGS = JSON.stringify([path.join(__dirname, 'hidden-runner.cjs'), 'launch-project', 'child']);
   const childProcess = require('node:child_process');
   const spawn = childProcess.spawn;
   childProcess.spawn = (command, args, options) => {
@@ -117,7 +118,7 @@ if (route === 'child') {
       return spawn(command, args, {windowsHide: true, ...options});
     }
     launches.push({profile, seed: JSON.parse(fs.readFileSync(path.join(profile, 'workspace.json'), 'utf8'))});
-    return spawn(command, [path.join(__dirname, 'hidden-runner.cjs'), 'launch-project', 'child'], {windowsHide: true, ...options});
+    return spawn(command, args, {windowsHide: true, ...options});
   };
 
   setTimeout(() => {
