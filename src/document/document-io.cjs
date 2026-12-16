@@ -70,21 +70,33 @@ async function renderPDF(doc,options){
  const {geometry,printOptions}=require('../pdf/pdf-options.cjs');
  const layout=require('../print/page-layout.js');
  return require('../print/print-asset-files.cjs').withPrintFiles(doc,async files=>{
+  const {signal}=options;
+  await fs.writeFile(files.file,files.markup,{flag:'wx',signal});
+  checkAbort(signal);
   const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true}});
+  // A stuck renderer may never settle its IPC promise. Let cancellation reach
+  // the window cleanup before the caller releases the staged files.
+  let abort;
+  const cancelled=new Promise((_,reject)=>{abort=()=>reject(abortError());});
+  const wait=work=>signal?Promise.race([work,cancelled]):work;
   try{
-   await fs.writeFile(files.file,files.markup,{flag:'wx',signal:options.signal});
-   await w.loadFile(files.file);
+   signal?.addEventListener('abort',abort,{once:true});
+   checkAbort(signal);
+   await wait(w.loadFile(files.file));
    // Export HTML requests every original from the outset. Promoting lazy
    // images after load can leave Chromium waiting for its print timeout.
-   checkAbort(options.signal);
-   await w.webContents.executeJavaScript(`(async()=>{
+   checkAbort(signal);
+   await wait(w.webContents.executeJavaScript(`(async()=>{
     await Promise.all(Array.from(document.images,image=>image.decode()));
     await document.fonts.ready;
     (${layout})(document,${JSON.stringify(geometry(options))},false);
-   })()`);
-   checkAbort(options.signal);
-   return await w.webContents.printToPDF(printOptions(options));
-  }finally{if(!w.isDestroyed())w.destroy();}
+   })()`));
+   checkAbort(signal);
+   return await wait(w.webContents.printToPDF(printOptions(options)));
+  }finally{
+   signal?.removeEventListener('abort',abort);
+   if(!w.isDestroyed())w.destroy();
+  }
  },{render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl}),signal:options.signal});
 }
 let documentWindow=()=>null,wordPreviews=null,disposal=null,quitWaiting=null,quitReady=false;
@@ -95,7 +107,10 @@ async function exportDefault(snapshot,format){
  if(project){const held=require('../archive/nm-open-files.cjs').projectSessions().get(project.file),listed=held?await require('../main/project-note.cjs').noteName(held,project.id):null,stem=String(listed||snapshot.projectNote?.name||snapshot.title||'').replace(/[\\/:*?"<>|]/g,'-').trim()||'Untitled';return path.join(path.dirname(project.file),stem+'.'+format);}
  return (snapshot.path?snapshot.path.replace(/\.[^.]+$/, ''):snapshot.title||'Untitled')+'.'+format;
 }
-async function exportDocument(doc,format,options={},owner){requireOpen();if(!['docx','pdf'].includes(format))throw Error('Unsupported export');const snapshot={...structuredClone({...doc,assets:undefined}),assets:{...doc.assets}},controller=new AbortController(),stop=()=>controller.abort(),finish=beginExport();exportsActive.add(controller);owner?.once?.('destroyed',stop);options.signal?.addEventListener('abort',stop,{once:true});try{if(owner?.isDestroyed?.()||options.signal?.aborted)stop();checkAbort(controller.signal);const choice=await dialog.showSaveDialog(documentWindow(),{title:format==='docx'?'Export Word document':'Export PDF',defaultPath:await exportDefault(snapshot,format),filters:[{name:format==='docx'?'Word document':'PDF document',extensions:[format]}]});checkAbort(controller.signal);requireOpen();if(choice.canceled)return null;const exported=await exportFile(snapshot,choice.filePath,{...options,signal:controller.signal,onWarning:async receipt=>{if(!controller.signal.aborted)await dialog.showMessageBox?.(documentWindow(),{type:'warning',message:format==='docx'?'The Word document was saved':'The PDF was saved',detail:receipt.warnings.join('\n')})}});if(options.open&&!controller.signal.aborted)shell.openPath(exported).catch(()=>{});return exported;}finally{exportsActive.delete(controller);owner?.removeListener?.('destroyed',stop);options.signal?.removeEventListener('abort',stop);finish();}}
+async function exportDocument(doc,format,options={},owner){requireOpen();if(!['docx','pdf'].includes(format))throw Error('Unsupported export');const snapshot={...structuredClone({...doc,assets:undefined}),assets:{...doc.assets}},controller=new AbortController(),stop=()=>controller.abort(),finish=beginExport();exportsActive.add(controller);owner?.once?.('destroyed',stop);options.signal?.addEventListener('abort',stop,{once:true});try{if(owner?.isDestroyed?.()||options.signal?.aborted)stop();checkAbort(controller.signal);const choice=await dialog.showSaveDialog(documentWindow(),{title:format==='docx'?'Export Word document':'Export PDF',defaultPath:await exportDefault(snapshot,format),filters:[{name:format==='docx'?'Word document':'PDF document',extensions:[format]}]});checkAbort(controller.signal);requireOpen();if(choice.canceled)return null;
+ // Native Save dialogs can accept a typed extension outside the selected filter.
+ if(path.extname(choice.filePath).toLowerCase()!=='.'+format)throw Error('Choose a filename ending in .'+format+'.');
+ const exported=await exportFile(snapshot,choice.filePath,{...options,signal:controller.signal,onWarning:async receipt=>{if(!controller.signal.aborted)await dialog.showMessageBox?.(documentWindow(),{type:'warning',message:format==='docx'?'The Word document was saved':'The PDF was saved',detail:receipt.warnings.join('\n')})}});if(options.open&&!controller.signal.aborted)shell.openPath(exported).catch(()=>{});return exported;}finally{exportsActive.delete(controller);owner?.removeListener?.('destroyed',stop);options.signal?.removeEventListener('abort',stop);finish();}}
 function register(getWin,getPad=()=>null,seedDocument=(_,doc)=>doc,loadDocument=(event,run)=>Promise.resolve().then(run).then(doc=>seedDocument(event,doc))){
  documentWindow=getWin;
  wordPreviews=require('../word/word-preview-ipc.cjs').registerWordPreviewIPC({ipcMain,tempRoot:app.getPath?.('temp')||require('node:os').tmpdir(),withForeground:run=>withForeground(run),allowedOwner:owner=>owner===getWin()?.webContents||owner===getPad()});

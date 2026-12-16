@@ -20,7 +20,7 @@
    for(const field of fields){if(field.type==='checkbox')field.checked=!!value[field.dataset.k];else field.value=value[field.dataset.k];}
    const read=()=>{const next={};for(const field of fields)next[field.dataset.k]=field.type==='checkbox'?field.checked:field.value;return next;};
    const request=next=>({pageSize:next.pageSize,landscape:next.orientation==='landscape',margin:next.margin,pageNumbers:next.pageNumbers,clean:next.clean,open:next.open});
-   const sync=window.NoteMindDocumentSync,html=new Map(),tokens=new Set(),retiring=new Set();
+   const sync=window.NoteMindDocumentSync,html=new Map(),tokens=new Set(),retiring=new Set(),thumbnails=new Map();
    const back=d.querySelector('[data-back]'),forward=d.querySelector('[data-forward]');
    let serial=0,active=null,closed=false,page=0,pages=0,showPage,folioText='';
    function releasePreview(){
@@ -53,10 +53,17 @@
    }
    async function loadPictures(images,clean,owner){
     if(!images)return;
+    // One conversion per background setting at a time. After a burst of
+    // paging, only the current page can submit another request to Main.
+    const previous=thumbnails.get(clean);
+    if(previous){await previous;if(active!==owner)return;}
     const names=[...new Set(images.map(img=>img.getAttribute('data-asset')))]
      .filter(name=>typeof snapshot.assets[name]==='string'||sync.isRef?.(snapshot.assets[name]));
     if(!names.length)return;
-    const prepared=await sync.call('previewImages',{id:snapshot.id,text:'',assets:sync.copyAssets(snapshot.assets,names),meta:{}},{clean});
+    const request=sync.call('previewImages',{id:snapshot.id,text:'',assets:sync.copyAssets(snapshot.assets,names),meta:{}},{clean});
+    thumbnails.set(clean,request.catch(()=>{}));
+    let prepared;
+    try{prepared=await request;}finally{thumbnails.delete(clean);}
     if(active!==owner){sync.releaseDocument?.(prepared);return;}
     owner.prepared=prepared;
     await Promise.all(images.map(async img=>{

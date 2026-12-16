@@ -94,6 +94,36 @@ test('page numbers with no margins reserve footer room and rebuild picture posit
  f.dialog.querySelector('[data-cancel]').onclick();await f.closing;
 });
 
+test('rapid paging skips superseded thumbnails and closing discards the pending page',async()=>{
+ const f=fixture({holdImages:true}),requests=()=>f.calls.filter(c=>c.operation==='previewImages').map(c=>Object.keys(c.doc.assets)[0]);
+ await f.loaded();
+ const forward=f.dialog.querySelector('[data-forward]');
+ for(let i=0;i<10;i++)forward.onclick();
+ await tick();
+ assert.deepEqual(requests(),['assets/0.png']);
+ f.resolve();await tick();
+ assert.deepEqual(requests(),['assets/0.png','assets/10.png']);
+ forward.onclick();
+ f.dialog.querySelector('[data-cancel]').onclick();await f.closing;
+ f.resolve();await tick();
+ assert.deepEqual(requests(),['assets/0.png','assets/10.png']);
+ assert.equal(f.leases.length,0);
+ assert.equal(f.released.length,3);
+});
+
+test('a failed superseded thumbnail does not block the selected page',async()=>{
+ const f=fixture(),sync=f.context.window.NoteMindDocumentSync,call=sync.call;
+ let fail;
+ sync.call=(operation,doc,options)=>operation==='previewImages'&&doc.assets['assets/0.png']
+  ?new Promise((_,reject)=>{fail=reject;}):call(operation,doc,options);
+ await f.loaded();
+ f.dialog.querySelector('[data-forward]').onclick();
+ fail(Error('Thumbnail unavailable'));await tick();
+ assert.deepEqual(f.leases.map(lease=>lease.name),['assets/1.png']);
+ assert.equal(f.dialog.querySelector('.pdf-note').textContent,'Page 2 of 100');
+ f.dialog.querySelector('[data-cancel]').onclick();await f.closing;
+});
+
 test('switching to clean pictures retires the previous request even if it finishes late',async()=>{
  const f=fixture(),sync=f.context.window.NoteMindDocumentSync,call=sync.call;
  let finish;
