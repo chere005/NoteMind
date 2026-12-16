@@ -70,11 +70,13 @@ async function runWithNativeLock(file,run,options={}){
  if(!capability.available){if(options.requireNative)throw Object.assign(Error(capability.reason),{code:'NOTEMIND_NATIVE_LOCK_UNAVAILABLE'});return run();}
  const id=identity(file,options),queueKey=binding.backend==='win32-mutex'?'win32:'+owner()+':'+id.key:id.platform+':'+id.registry+':'+id.key,deadline=Date.now()+(options.maxWaitMs??5000),pollMs=Math.max(1,options.pollMs??20);
  // Windows mutexes are recursive for one OS thread. Serialize asynchronous JS owners too.
- const previous=queues.get(queueKey)||Promise.resolve();let finish;
- const gate=new Promise(resolve=>finish=resolve),tail=previous.catch(()=>{}).then(()=>gate);queues.set(queueKey,tail);
+ // An idle queue needs no timeout check. A 1 ms export lease can cross a clock
+ // tick here and must still get its first nonblocking kernel attempt.
+ const previous=queues.get(queueKey);let finish;
+ const gate=new Promise(resolve=>finish=resolve),tail=previous?previous.then(()=>gate):gate;queues.set(queueKey,tail);
  void tail.then(()=>{if(queues.get(queueKey)===tail)queues.delete(queueKey);});
  let release;
- try{await waitFor(previous,deadline);release=await acquire(id,binding,deadline,pollMs);return await run();}
+ try{if(previous)await waitFor(previous,deadline);release=await acquire(id,binding,deadline,pollMs);return await run();}
  finally{try{await release?.();}finally{finish();}}
 }
 module.exports={runWithNativeLock,nativeLockCapability};
