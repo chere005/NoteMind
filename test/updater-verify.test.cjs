@@ -41,7 +41,7 @@ function bundleHarness({inside = NAME, bytes = Buffer.from('zip bytes'), sums = 
   const log = [];
   const update = {version: NAME, url: `${DOWNLOAD_PREFIX}v${NAME}/${zipName}`, sumsUrl: sums === null ? '' : `${DOWNLOAD_PREFIX}v${NAME}/${sumsName}`};
   const options = {
-    current: '0.50.0', compareVersions, team: TEAM, tmpdir: tmp, log: message => log.push(message),
+    current: '0.50.0', compareVersions, team: TEAM, arch: 'arm64', tmpdir: tmp, log: message => log.push(message),
     fetchFile: async (url, destination) => { if (fetchFail) throw fetchFail; fs.writeFileSync(destination, bytes); return {sha256: sha(bytes), bytes: bytes.length}; },
     fetchText: async () => sums === undefined ? `${sha(bytes)}  ${zipName}\n` : sums,
     inspect: () => inside,
@@ -55,6 +55,25 @@ test('an update that matches its checksum and carries its own version is kept fo
   assert.equal(fs.readFileSync(prepared.file, 'utf8'), 'zip bytes');
   assert.equal(h.leftovers().length, 1);
   prepared.cleanup();
+  assert.deepEqual(h.leftovers(), []);
+});
+
+test('Intel verifies its own entry in the shared checksum file and inspects the matching binary', async () => {
+  const intel = zipName.replace('arm64', 'x64');
+  const sums = `${'0'.repeat(64)}  ${zipName}\n${sha(Buffer.from('zip bytes'))}  ${intel}\n`;
+  const h = bundleHarness({sums});
+  const update = pickUpdate(release([asset(zipName), asset(intel), asset(sumsName)]), '0.50.0', {arch: 'x64'});
+  assert.equal(update.sumsUrl, h.update.sumsUrl);
+  const inspect = (file, {arch, team}) => {
+    assert.equal(path.basename(file), intel);
+    assert.equal(arch, 'x64');
+    assert.equal(team, TEAM);
+    return NAME;
+  };
+  const prepared = await prepareUpdate(update, {...h.options, arch: 'x64', inspect});
+  prepared.cleanup();
+  const wrong = `${sha(Buffer.from('zip bytes'))}  ${zipName}\n${'0'.repeat(64)}  ${intel}\n`;
+  await assert.rejects(prepareUpdate(update, {...h.options, arch: 'x64', fetchText: async () => wrong}), /does not match the checksum/);
   assert.deepEqual(h.leftovers(), []);
 });
 
@@ -91,7 +110,7 @@ test('with no published checksums the signature checks still run, and the downlo
   assert.deepEqual(failing.leftovers(), []);
 });
 
-test('inspectZip demands exactly NoteMind.app, this bundle id, arm64 and a signature for this team', () => {
+test('inspectZip demands exactly NoteMind.app, this bundle id, matching CPU and a signature for this team', () => {
   const zip = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-inspect-')), 'u.zip');
   fs.writeFileSync(zip, 'x');
   const harness = ({entries = ['NoteMind.app'], id = 'com.seancheren.notemind', archs = 'arm64', failVerify = null} = {}) => {
@@ -107,7 +126,15 @@ test('inspectZip demands exactly NoteMind.app, this bundle id, arm64 and a signa
     return {calls, run, archOf: () => archs};
   };
   const ok = harness();
-  assert.equal(inspectZip(zip, {run: ok.run, team: TEAM, archOf: ok.archOf}), '0.51.0');
+  assert.equal(inspectZip(zip, {run: ok.run, team: TEAM, arch: 'arm64', archOf: ok.archOf}), '0.51.0');
+  const intel = harness({archs: 'x64'});
+  assert.equal(inspectZip(zip, {...intel, team: TEAM, arch: 'x64'}), '0.51.0');
+  assert.throws(() => inspectZip(zip, {...intel, team: TEAM, arch: 'arm64'}), /Apple Silicon/);
+  assert.throws(() => inspectZip(zip, {...ok, team: TEAM, arch: 'x64'}), /Intel/);
+  for (const failVerify of ['--deep', '-R=']) {
+    const bad = harness({archs: 'x64', failVerify});
+    assert.throws(() => inspectZip(zip, {...bad, team: TEAM, arch: 'x64'}), /signature invalid/);
+  }
   assert.ok(!ok.calls.some(call => ['lipo', 'otool', 'xcrun'].includes(call[0])), 'no developer-tools shim on a user\'s Mac');
   assert.ok(ok.calls.some(call => call[0] === 'codesign' && call.includes('--deep') && call.includes('--strict')));
   const requirement = ok.calls.find(call => call.some(part => part.startsWith('-R=')));
@@ -122,7 +149,7 @@ test('inspectZip demands exactly NoteMind.app, this bundle id, arm64 and a signa
     [{archs: null}, /Apple Silicon/],
     [{failVerify: '--deep'}, /signature invalid/],
     [{failVerify: '-R='}, /signature invalid/],
-  ]) { const bad = harness(options); assert.throws(() => inspectZip(zip, {run: bad.run, team: TEAM, archOf: bad.archOf}), pattern); }
+  ]) { const bad = harness(options); assert.throws(() => inspectZip(zip, {run: bad.run, team: TEAM, arch: 'arm64', archOf: bad.archOf}), pattern); }
   assert.throws(() => inspectZip(zip, {run: harness().run, team: null}), /not signed by a team/);
   assert.deepEqual(fs.readdirSync(path.dirname(zip)), ['u.zip'], 'the unpacked app is always removed');
 });
@@ -284,13 +311,14 @@ test('the architecture comes from the Mach-O header, so the update check needs n
   const header = (magic, cpu) => { const buffer = Buffer.alloc(32); buffer.writeUInt32LE(magic, 0); buffer.writeUInt32LE(cpu, 4); return buffer; };
   const write = (name, bytes) => { const file = path.join(dir, name); fs.writeFileSync(file, bytes); return file; };
   assert.equal(machOArch(write('arm64', header(0xfeedfacf, 0x0100000c))), 'arm64');
-  assert.equal(machOArch(write('x86_64', header(0xfeedfacf, 0x01000007))), 'other');
+  assert.equal(machOArch(write('x86_64', header(0xfeedfacf, 0x01000007))), 'x64');
+  assert.equal(machOArch(write('unknown', header(0xfeedfacf, 0x01000012))), 'other');
   const fat = Buffer.alloc(32); fat.writeUInt32BE(0xcafebabe, 0);
   assert.equal(machOArch(write('fat', fat)), 'other', 'a universal file is not an Apple Silicon-only build');
   assert.equal(machOArch(write('script', Buffer.from('#!/bin/sh\necho hi\n'))), null);
   assert.equal(machOArch(write('tiny', Buffer.from('abc'))), null);
   const real = process.platform === 'darwin' && fs.existsSync('/bin/ls') ? machOArch('/bin/ls') : null;
-  if (real) assert.ok(['arm64', 'other'].includes(real), 'reads a real system binary');
+  if (real) assert.ok(['arm64', 'x64', 'other'].includes(real), 'reads a real system binary');
 });
 
 test('nothing on the update path runs an xcrun shim (lipo, otool, swift, ...): users do not have developer tools', () => {

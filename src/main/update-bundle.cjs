@@ -4,7 +4,7 @@
 // Squirrel accepts any zip whose app satisfies the running app's code-signing requirement. That does not stop an older
 // build of NoteMind, signed by the same identity, from being attached to a newer release. So the update is bound three ways:
 //   - the sha256 the release publishes for the zip (NoteMind-<version>-mac-SHA256SUMS.txt) matches the bytes;
-//   - the app inside is NoteMind (bundle id), arm64, and its own version is exactly the release's, and newer than this app;
+//   - the app inside is NoteMind (bundle id), matches this CPU, and has the release's version, newer than this app;
 //   - the app inside verifies and was signed by this team's Developer ID.
 // What passes is served to Squirrel from a file on this Mac, so what was checked is what gets installed.
 
@@ -17,6 +17,8 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 const BUNDLE_ID = 'com.seancheren.notemind';
+const supportedMacArch = arch => arch === 'arm64' || arch === 'x64';
+const assetName = (version, arch = 'arm64') => `NoteMind-${version}-mac-${arch}.zip`;
 const MAX_ZIP_BYTES = 900 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 20 * 1000;
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
@@ -94,10 +96,11 @@ function listedHash(sums, name) {
 
 const MH_MAGIC_64 = 0xfeedfacf;
 const CPU_TYPE_ARM64 = 0x0100000c;
+const CPU_TYPE_X86_64 = 0x01000007;
 
 /**
- * The architecture of a THIN Mach-O file, read from its header: 'arm64', 'other' (another thin CPU, or a fat file, which is
- * not an Apple Silicon-only build), or null when the file is not Mach-O at all. This runs on users' Macs, which may have no
+ * Map a thin Mach-O header to Electron's 'arm64' or 'x64'. Other CPUs and universal files return 'other',
+ * and unrecognised files return null. This runs on users' Macs, which may have no
  * developer tools: /usr/bin/lipo, otool and the like are xcrun shims that fail (or open an install dialog) without them.
  */
 function machOArch(file) {
@@ -109,7 +112,12 @@ function machOArch(file) {
     fs.closeSync(fd);
   }
   const magic = header.readUInt32LE(0);
-  if (magic === MH_MAGIC_64) return header.readUInt32LE(4) === CPU_TYPE_ARM64 ? 'arm64' : 'other';
+  if (magic === MH_MAGIC_64) {
+    const cpu = header.readUInt32LE(4);
+    if (cpu === CPU_TYPE_ARM64) return 'arm64';
+    if (cpu === CPU_TYPE_X86_64) return 'x64';
+    return 'other';
+  }
   if (magic === 0xfeedface || magic === 0xcafebabe || magic === 0xbebafeca || magic === 0xcafebabf || magic === 0xbfbafeca) return 'other';
   return null;
 }
@@ -137,7 +145,8 @@ function defaultRun(command, args) {
 }
 
 /** Unpack the zip beside itself and check the app inside. Returns the app's version. */
-function inspectZip(zip, { run = defaultRun, team, archOf = machOArch } = {}) {
+function inspectZip(zip, { run = defaultRun, team, arch = process.arch, archOf = machOArch } = {}) {
+  if (!supportedMacArch(arch)) throw Error('Unsupported Mac architecture.');
   if (!/^[A-Z0-9]{10}$/.test(team || '')) throw Error('This copy of NoteMind is not signed by a team, so it cannot check an update.');
   const folder = path.join(path.dirname(zip), 'unpacked');
   fs.rmSync(folder, { recursive: true, force: true });
@@ -150,7 +159,9 @@ function inspectZip(zip, { run = defaultRun, team, archOf = machOArch } = {}) {
     const plist = key => String(run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', path.join(app, 'Contents', 'Info.plist')])).trim();
     if (plist('CFBundleIdentifier') !== BUNDLE_ID) throw Error('The update is not NoteMind.');
     const executable = plist('CFBundleExecutable');
-    if (archOf(path.join(app, 'Contents', 'MacOS', path.basename(executable))) !== 'arm64') throw Error('The update is not an Apple Silicon build.');
+    if (archOf(path.join(app, 'Contents', 'MacOS', path.basename(executable))) !== arch) {
+      throw Error(arch === 'x64' ? 'The update is not an Intel build.' : 'The update is not an Apple Silicon build.');
+    }
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
     run('/usr/bin/codesign', ['--verify', '--strict', `-R=${requirementFor(team)}`, app]);
     return plist('CFBundleShortVersionString');
@@ -163,12 +174,13 @@ function inspectZip(zip, { run = defaultRun, team, archOf = machOArch } = {}) {
  * Fetch, check and keep the update. Resolves { file, cleanup } for a zip that passed every check; rejects otherwise,
  * after removing what it wrote. `compareVersions` is the updater's own.
  */
-async function prepareUpdate(update, { current, compareVersions, team = ownTeam(process.execPath), loopback = false, fetchFile = defaultFetchFile, fetchText = defaultFetchText, inspect = inspectZip, run = defaultRun, tmpdir = os.tmpdir(), log = () => {}, rejected = null }) {
+async function prepareUpdate(update, { current, compareVersions, arch = process.arch, team = ownTeam(process.execPath), loopback = false, fetchFile = defaultFetchFile, fetchText = defaultFetchText, inspect = inspectZip, run = defaultRun, tmpdir = os.tmpdir(), log = () => {}, rejected = null }) {
+  if (!supportedMacArch(arch)) throw Error('Unsupported Mac architecture.');
   const folder = fs.mkdtempSync(path.join(tmpdir, 'notemind-update-'));
   const cleanup = () => fs.rmSync(folder, { recursive: true, force: true });
   let key = rejectionKey(update, null);
   try {
-    const file = path.join(folder, `NoteMind-${update.version}-mac-arm64.zip`);
+    const file = path.join(folder, assetName(update.version, arch));
     // The checksum file is small: read it first. A release already refused with this very file is not downloaded again.
     let sumsText = null;
     if (update.sumsUrl) {
@@ -188,7 +200,7 @@ async function prepareUpdate(update, { current, compareVersions, team = ownTeam(
     }
     let inside;
     try {
-      inside = inspect(file, { run, team });
+      inside = inspect(file, { run, team, arch });
     } catch (error) {
       throw new UpdateRejected(error.message, update, key);
     }
@@ -202,4 +214,4 @@ async function prepareUpdate(update, { current, compareVersions, team = ownTeam(
   }
 }
 
-module.exports = { prepareUpdate, inspectZip, machOArch, UpdateRejected, rejectionKey, listedHash, defaultFetchFile, defaultFetchText, allowedAddress, rateLimited, requirementFor, ownTeam, BUNDLE_ID, MAX_ZIP_BYTES };
+module.exports = { prepareUpdate, inspectZip, machOArch, supportedMacArch, assetName, UpdateRejected, rejectionKey, listedHash, defaultFetchFile, defaultFetchText, allowedAddress, rateLimited, requirementFor, ownTeam, BUNDLE_ID, MAX_ZIP_BYTES };

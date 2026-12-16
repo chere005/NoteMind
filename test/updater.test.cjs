@@ -205,8 +205,28 @@ test('simultaneous checks share one answer', async () => {
   assert.equal(h.autoUpdater.checks, 1);
 });
 
-test('a copy that is not the installed arm64 Mac app never checks', async () => {
-  for (const options of [{packaged: false}, {platform: 'win32'}, {platform: 'linux'}, {arch: 'x64'}]) {
+test('each Mac build requests only its own release zip, regardless of asset order', async () => {
+  const doc = release('0.51.0');
+  const intel = {name: 'NoteMind-0.51.0-mac-x64.zip', browser_download_url: zip('0.51.0').replace('arm64', 'x64')};
+  assert.equal(pickUpdate(doc, '0.50.0', {arch: 'x64'}), null, 'Intel cannot use an arm64-only release');
+  assert.equal(pickUpdate(release('0.51.0', {assets: [intel]}), '0.50.0', {arch: 'arm64'}), null);
+  assert.equal(pickUpdate(release('0.51.0', {assets: [{...intel, browser_download_url: zip('0.51.0')}]}), '0.50.0', {arch: 'x64'}), null);
+  doc.assets.push(intel);
+  for (const arch of ['x64', 'arm64']) {
+    const h = harness({arch, releaseDoc: doc, answers: [1], prepare: async (update, options) => {
+      assert.equal(options.arch, arch);
+      return {url: update.url};
+    }});
+    const seen = [];
+    squirrelDownloads(h.autoUpdater, seen);
+    assert.deepEqual(await h.updater.check(), {status: 'ready', version: '0.51.0'});
+    assert.equal(JSON.parse(seen[0].response.text).url, arch === 'x64' ? intel.browser_download_url : zip('0.51.0'));
+    doc.assets.reverse();
+  }
+});
+
+test('an unsupported platform or unpackaged app never checks', async () => {
+  for (const options of [{packaged: false}, {platform: 'win32'}, {platform: 'linux'}, {arch: 'ia32'}]) {
     const h = harness(options);
     assert.deepEqual(await h.updater.check(), {status: 'unsupported'});
     assert.equal(h.fetches(), 0);
@@ -276,5 +296,7 @@ test('a failing install is reported, not thrown', async () => {
 test('the release zip is named the way the updater looks for it', () => {
   const {assetName, ASSET_NAME} = require('../src/main/updater.cjs');
   assert.equal(assetName('0.51.0'), 'NoteMind-0.51.0-mac-arm64.zip');
+  assert.equal(assetName('0.51.0', 'x64'), 'NoteMind-0.51.0-mac-x64.zip');
+  assert.equal(ASSET_NAME.exec(assetName('12.34.56', 'x64'))[2], 'x64');
   assert.equal(ASSET_NAME.exec(assetName('12.34.56'))[1], '12.34.56');
 });

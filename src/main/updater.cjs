@@ -4,7 +4,7 @@
 // Trust: macOS. The release zip holds the signed, notarized app; Squirrel.Mac (Electron's autoUpdater) installs it only when
 // its code signature satisfies the running app's designated requirement, so an update has to be signed by the same developer
 // identity. Before Squirrel sees the zip, update-bundle.cjs also checks it against the release's published checksum and
-// against the app inside (same bundle id, arm64, the release's own version, newer than this app, team signature), so an old
+// against the app inside (same bundle id and CPU, the release's own version, newer than this app, team signature), so an old
 // signed build attached to a new release is refused. Windows installs go through updater-win.cjs.
 //
 // Squirrel needs a server that answers with the zip's address. GitHub's release list has no such document, so a one-shot
@@ -14,14 +14,12 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { prepareUpdate, rateLimited } = require('./update-bundle.cjs');
+const { prepareUpdate, rateLimited, supportedMacArch, assetName } = require('./update-bundle.cjs');
 
 const REPO = 'chere005/NoteMind';
 const LATEST_RELEASE = `https://api.github.com/repos/${REPO}/releases/latest`;
 const DOWNLOAD_PREFIX = `https://github.com/${REPO}/releases/download/`;
-const ASSET_NAME = /^NoteMind-(\d+\.\d+\.\d+)-mac-arm64\.zip$/;
-/** The release asset for a version: the one name scripts/package-update.cjs writes and this module looks for. */
-const assetName = version => `NoteMind-${version}-mac-arm64.zip`;
+const ASSET_NAME = /^NoteMind-(\d+\.\d+\.\d+)-mac-(arm64|x64)\.zip$/;
 const FIRST_CHECK_MS = 30 * 1000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 20 * 1000;
@@ -46,9 +44,10 @@ function compareVersions(a, b) {
 
 /**
  * The update a GitHub "latest release" document offers to `current`, or null.
- * The asset must be the arm64 zip named for the release's own version and must live under the release download address.
+ * The zip must match the current app's architecture and the release version and live under the release download address.
  */
-function pickUpdate(release, current, { prefix = DOWNLOAD_PREFIX } = {}) {
+function pickUpdate(release, current, { prefix = DOWNLOAD_PREFIX, arch = 'arm64' } = {}) {
+  if (!supportedMacArch(arch)) return null;
   if (!release || typeof release !== 'object' || release.draft || release.prerelease) return null;
   const version = parseVersion(release.tag_name);
   if (!version) return null;
@@ -56,9 +55,10 @@ function pickUpdate(release, current, { prefix = DOWNLOAD_PREFIX } = {}) {
   const newer = compareVersions(text, current);
   if (newer === null || newer <= 0) return null;
   const assets = Array.isArray(release.assets) ? release.assets : [];
-  const asset = assets.find(item => item && typeof item.name === 'string' && ASSET_NAME.exec(item.name)?.[1] === text);
+  const name = assetName(text, arch);
+  const asset = assets.find(item => item && item.name === name);
   const url = asset && typeof asset.browser_download_url === 'string' ? asset.browser_download_url : '';
-  if (!url.startsWith(prefix) || url.includes('..')) return null;
+  if (!url.startsWith(prefix) || url.includes('..') || !url.endsWith('/' + name)) return null;
   const sums = assets.find(item => item && item.name === `NoteMind-${text}-mac-SHA256SUMS.txt`);
   const sumsUrl = sums && typeof sums.browser_download_url === 'string' && sums.browser_download_url.startsWith(prefix) && !sums.browser_download_url.includes('..') ? sums.browser_download_url : '';
   return {
@@ -130,7 +130,7 @@ function createMacUpdater({
   log = () => {},
 }) {
   const override = loopbackOverride(env.NOTEMIND_UPDATE_API);
-  const supported = platform === 'darwin' && arch === 'arm64' && (app.isPackaged || !!override);
+  const supported = platform === 'darwin' && supportedMacArch(arch) && (app.isPackaged || !!override);
   const saved = readPrefs(prefsFile);
   let automatic = saved.automatic;
   let rejected = saved.rejected;
@@ -201,7 +201,7 @@ function createMacUpdater({
   async function download(update, manual) {
     // A release that was downloaded and refused is not downloaded again until its files change or another release replaces it;
     // asking by hand tries again.
-    const prepared = await prepareZip(update, { rejected: manual ? null : rejected });
+    const prepared = await prepareZip(update, { arch, rejected: manual ? null : rejected });
     return new Promise((resolve, reject) => {
       const token = crypto.randomBytes(16).toString('hex');
       let port = 0;
@@ -286,7 +286,7 @@ function createMacUpdater({
       if (manual) await note('NoteMind could not check for updates.', error.message);
       return { status: 'error', message: error.message };
     }
-    const update = pickUpdate(release, app.getVersion(), override ? { prefix: override.prefix } : undefined);
+    const update = pickUpdate(release, app.getVersion(), { arch, prefix: override?.prefix });
     if (!update) {
       if (manual) await note('NoteMind is up to date.', `Version ${app.getVersion()}`);
       return { status: 'current' };
