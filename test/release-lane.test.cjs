@@ -82,7 +82,7 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
     if (command.endsWith('ditto')) { fs.mkdirSync(path.join(args[1], 'Contents'), {recursive: true}); return ok(); }
     if (command.endsWith('security')) return ok('  1) AA "Developer ID Application: Example Dev (TEAMID0000)"\n');
     if (command.endsWith('PlistBuddy')) return ok(version + '\n');
-    if (command.endsWith('lipo')) return ok(args.at(-1).includes('/unpacked-x64/') ? intelCpu : 'arm64');
+    if (command.endsWith('lipo')) return ok(args.at(-1).split(path.sep).includes('unpacked-x64') ? intelCpu : 'arm64');
     if (command.endsWith('pgrep')) return state.running ? ok('123\n') : fail();
     if (command.endsWith('osascript')) { state.running = false; return ok(); }
     return ok();
@@ -161,9 +161,10 @@ test('a flagged public scan removes the local tag and pushes nothing', async () 
   await assert.rejects(h.run(), /public scan blocks the push[\s\S]*literals: 300 hits, baseline 123/);
   assert.ok(!h.state.tags.has(TAG));
   assert.ok(!h.calls.some(call => call[0] === 'git' && call[1] === 'push'));
-  const missing = lane();
-  const env = {NOTEMIND_PUBLIC_SCAN: '/nonexistent/scan.sh', NOTEMIND_CODESIGN_IDENTITY: 'Developer ID Application: Example Dev (TEAMID0000)'};
-  await assert.rejects(release({root: missing.root, sh: (c, a, o) => c === 'bash' && a[0] === '-c' ? {status: 0, stdout: ''} : c === 'git' && a[0] === 'rev-parse' && a[1] === '--abbrev-ref' ? {status: 0, stdout: 'main\n'} : c === 'git' && a[0] === 'rev-parse' ? {status: 1, stdout: ''} : c === 'gh' && a[0] === 'api' ? {status: 0, stdout: ''} : c === 'gh' && a[1] === 'view' ? {status: 0, stdout: 'v1.1.0\n'} : {status: 0, stdout: ''}, packageRelease: () => ({zip: 'z', dmg: 'd', sums: 's', hashes: {}}), env, log() {}, platform: 'darwin', arch: 'arm64', spawn: () => ({}), options: {}}), /public-scan\.sh was not found/);
+  const missing = lane({env: {NOTEMIND_PUBLIC_SCAN: '/nonexistent/scan.sh'}});
+  await assert.rejects(missing.run(), /public-scan\.sh was not found/);
+  assert.ok(!missing.state.tags.has(TAG));
+  assert.ok(!missing.calls.some(call => call[0] === 'git' && call[1] === 'push'));
 });
 
 test('the release stays a draft when the Windows installer never arrives, and says how to retry', async () => {
