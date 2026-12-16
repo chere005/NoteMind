@@ -19,3 +19,17 @@ test('window Escape with legacy composition key 229 leaves the menu open',()=>{c
 test('ordinary menu keys still activate, navigate, dismiss and return from submenus',()=>{const action=fixture();action.rowKey('Enter');assert.deepEqual(action.closes,['action']);assert.ok(action.changes.includes('action'));const navigate=fixture();navigate.rootKey('ArrowDown');assert.equal(navigate.document.activeElement,navigate.buttons[1]);const escape=fixture();escape.rootKey('Escape');assert.deepEqual(escape.closes,['dismiss']);const submenu=fixture({nested:true});submenu.rowKey('ArrowRight');assert.equal(submenu.changes.filter(value=>value&&typeof value==='object'&&value.keyboard===true).length,1);const back=fixture({back:true});back.rootKey('ArrowLeft');assert.ok(back.changes.includes('back'));});
 
 for(const backwards of [false,true])test((backwards?'Shift+Tab':'Tab')+' from an actual menu skips visible controls under an inert pane',()=>{const {document}=require('@mixmark-io/domino').createWindow(backwards?'<button id="previous">Previous control</button><section inert><button id="blocked">Loading canvas control</button></section><button id="trigger">Menu</button>':'<button id="trigger">Menu</button><section inert><button id="blocked">Loading canvas control</button></section><button id="next">Next control</button>'),ids=[],controls=Array.from(document.querySelectorAll('button'));for(const node of controls){Object.defineProperty(node,'getClientRects',{value:()=>[{}]});Object.defineProperty(node,'focus',{value:()=>ids.push(node.id)});}const f=fixture({controls,previous:document.getElementById('trigger')});f.rootKey('Tab',{shiftKey:backwards});assert.deepEqual(f.closes,['dismiss']);assert.deepEqual(ids,[backwards?'previous':'next']);});
+
+test('a delayed toolbar opening frame never moves focus back out of a submenu',()=>{
+ const source=fs.readFileSync(require.resolve('../src/renderer/workspace-ui.js'),'utf8');
+ const from=source.indexOf(' function installToolbarKeys(doc)'),to=source.indexOf(' window.NoteMindToolbarKeys=',from);
+ let key,frame,focus;
+ const root={matches:()=>true},row={matches:()=>false,focus:()=>{focus=row;}},subRow={matches:()=>false};
+ const button={closest:selector=>selector==='button'?button:null,getAttribute:name=>name==='aria-haspopup'?'menu':null,click:()=>{focus=root;}};
+ const doc={get activeElement(){return focus;},defaultView:{requestAnimationFrame:fn=>{frame=fn;}},
+  addEventListener:(name,fn)=>{if(name==='keydown')key=fn;},querySelectorAll:()=>[row]};
+ vm.runInNewContext(source.slice(from,to)+';installToolbarKeys(doc)',{doc,window:{addEventListener(){}}});
+ const open=()=>key({target:button,key:'ArrowDown',preventDefault(){}});
+ open();frame();assert.equal(focus,row);
+ open();focus=subRow;frame();assert.equal(focus,subRow);
+});
