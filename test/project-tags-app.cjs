@@ -6,7 +6,7 @@ const path = require('node:path');
 const nmproject = require('../src/archive/nm-project.cjs');
 const workspaces = require('../src/main/workspaces.cjs');
 
-const root = path.resolve('test-results', 'project-tags-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('project-tags');
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;

@@ -7,7 +7,7 @@ const {dragDriver} = require('./helpers/drag-driver.cjs');
 
 // Dragging in the sidebar of a container project (docs/NM-FORMAT-v2.md section 8.2) with real drag events: reorder, a note into a group,
 // a group into a group (and the refusals), a search result into a group, and Move Up/Down in the item menu.
-const root = path.resolve('test-results', 'project-drag-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('project-drag');
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;

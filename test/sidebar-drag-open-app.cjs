@@ -9,7 +9,7 @@ const {dragDriver} = require('./helpers/drag-driver.cjs');
 // group opened this way stays open only when the drop lands inside it. NOTEMIND_DRAG_OPEN=project: a container project's groups;
 // otherwise the Default Workspace's folders. NOTEMIND_SHOTS: the opened group in light and dark.
 const mode = process.env.NOTEMIND_DRAG_OPEN === 'project' ? 'project' : 'folders';
-const root = path.resolve('test-results', 'sidebar-drag-open-' + mode + '-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('sidebar-drag-open-' + mode);
 const data = path.join(root, 'data');
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});
 process.env.NOTEMIND_DATA = data;
