@@ -141,3 +141,22 @@ test('switching to clean pictures retires the previous request even if it finish
  f.dialog.querySelector('[data-cancel]').onclick();await f.closing;
  assert.equal(f.released.length,3);
 });
+
+test('PDF options offer picture size and compression, and hand both to the export',async()=>{
+ const f=fixture(),options=[],geometry=f.context.window.notemind.pdfGeometry;
+ f.context.window.notemind.pdfGeometry=async value=>{options.push(value);return geometry(value);};
+ await f.loaded();
+ const row=f.dialog.querySelector('[data-custom-size]'),field=key=>f.dialog.querySelector('[data-k="'+key+'"]');
+ assert.equal(row.hidden,true);
+ assert.equal(field('imageSize').value,'original');
+ assert.equal(field('compression').value,'light');
+ await change(f,'compression','strong');
+ assert.equal(options.length,0,'compression changes the file, not the page layout');
+ await change(f,'imageSize','custom');await f.loaded();
+ assert.equal(row.hidden,false);
+ await change(f,'customImageSize','1.5');await f.loaded();
+ assert.deepEqual(options.map(o=>[o.imageSize,o.customImageSize]),[['custom',3],['custom',1.5]]);
+ f.dialog.querySelector('[data-go]').onclick();
+ const chosen=await f.closing;
+ assert.deepEqual([chosen.imageSize,chosen.customImageSize,chosen.compression],['custom',1.5,'strong']);
+});

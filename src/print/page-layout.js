@@ -9,6 +9,18 @@ function layoutPrintPages(doc, paper, preview) {
   body.style.setProperty('--page-height',h+'px');
   const heading='h1,h2,h3,h4,h5,h6';
   const media=body.querySelectorAll('img,.notemind-graphic svg');
+  // One longest side for every picture, when the export asks for it. Drawings, graphics and attachment thumbnails keep
+  // their own size, and so does a picture that is under an inch or was set that small, such as an emoji.
+  if(paper.picture)for(const image of body.querySelectorAll('img')){
+    if(image.closest('.graphics-pane,.attachment-card'))continue;
+    const x=Number(image.getAttribute('width'))||image.naturalWidth,y=Number(image.getAttribute('height'))||image.naturalHeight;
+    const set=image.hasAttribute('data-image-width')?parseFloat(image.style.width):0;
+    if(!(x>0&&y>0)||Math.max(x,y)<96||set&&set<96)continue;
+    const side=Math.min(paper.picture,w,h);
+    image.style.width=Math.round(x>=y?side:side*x/y)+'px';
+    image.style.height='auto';
+    image.style.aspectRatio=x+' / '+y;
+  }
   // A thumbnail must occupy the same box as the original, including before decode.
   for(const image of media){
     const x=Number(image.getAttribute('width')),y=Number(image.getAttribute('height'));

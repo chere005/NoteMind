@@ -17,7 +17,7 @@ function conversionInput(value,signal){
  throw Error('Invalid printable image.');
 }
 function createPrintFiles(doc,options){return track(createFiles(doc,options));}
-async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),filesystem=fs,tempRoot=os.tmpdir(),render,signal,cleanImage}={}){
+async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),filesystem=fs,tempRoot=os.tmpdir(),render,signal,cleanImage,compressImage}={}){
  await retryPrintCleanup();
  const folder=await filesystem.mkdtemp(path.join(tempRoot,'notemind-print-')),urls=new Map();let total=0,index=0,closed=false,closing;
  const release=()=>{if(closed)return Promise.resolve();if(closing)return closing;return closing=Promise.resolve().then(()=>filesystem.rm(folder,{recursive:true,force:true})).then(()=>{closed=true;failedCleanups.delete(release);},error=>{closing=null;failedCleanups.add(release);throw error;});};
@@ -25,11 +25,14 @@ async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),
   // The PDF renderer knows exactly which assets it emits. Assign stable URLs
   // during that pass instead of parsing all the Markdown a second time.
   const entries=new Map();
+  // Drawings and graphics stay vectors.
+  const compresses=name=>!!compressImage&&mime(name)!=='image/svg+xml';
   const plan=name=>{
    if(urls.has(name))return urls.get(name);
    const extension=({'image/png':'.png','image/jpeg':'.jpg','image/gif':'.gif','image/webp':'.webp','image/svg+xml':'.svg','image/bmp':'.bmp','image/avif':'.avif'})[mime(name)];
    if(!extension||!Object.hasOwn(doc.assets,name))throw Error('Invalid printable image.');
-   const file=path.join(folder,String(++index)+(cleanImage?'.png':extension));
+   // Chromium reads a picture's format from its bytes: a PNG kept under .jpg still loads.
+   const file=path.join(folder,String(++index)+(compresses(name)?'.jpg':cleanImage?'.png':extension));
    entries.set(name,file);urls.set(name,pathToFileURL(file).href);
    return urls.get(name);
   };
@@ -43,12 +46,17 @@ async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),
   for(const [name,file]of entries){
    signal?.throwIfAborted();
    let value=doc.assets[name];
-   if(cleanImage){
-    // The worker emits a PNG. Write it before decoding another original, keeping
+   const convert=compresses(name)?compressImage:cleanImage;
+   let converted;
+   if(convert){
+    // Write each converted picture before decoding another original, keeping
     // the original name for layout, drawing metadata and repeated references.
-    value=(await cleanImage(conversionInput(value,signal),mime(name),sourceDimensions(value,name))).data;
+    // Nothing back means the original is already the better file.
+    converted=await convert(conversionInput(value,signal),mime(name),sourceDimensions(value,name),name);
+    if(converted)value=converted.data;
     signal?.throwIfAborted();
-   }else if(isPrintSource(value)){reserve(value.bytes);streams.push([value,file]);continue;}
+   }
+   if(!converted&&isPrintSource(value)){reserve(value.bytes);streams.push([value,file]);continue;}
    const write=async bytes=>{reserve(bytes.length);await filesystem.writeFile(file,bytes,{flag:'wx',signal});};
    if(isRawAsset(value))await storage.withRawAssetBytes(value,write);
    else if(ArrayBuffer.isView(value))await write(Buffer.from(value.buffer,value.byteOffset,value.byteLength));

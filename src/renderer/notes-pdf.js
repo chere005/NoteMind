@@ -1,7 +1,7 @@
 (() => {
  // File > Export as PDF…: the options, remembered, and a paginated preview at the chosen paper and margins.
  const stored=()=>{try{return JSON.parse(localStorage.getItem('notemind.pdfExport')||'{}');}catch{return {};}};
- const options=()=>({pageSize:'A4',orientation:'portrait',margin:'normal',pageNumbers:false,clean:false,open:false,...stored()});
+ const options=()=>({pageSize:'A4',orientation:'portrait',margin:'normal',imageSize:'original',customImageSize:'3',compression:'light',pageNumbers:false,clean:false,open:false,...stored()});
  const choose=(label,name,list)=>'<label>'+label+' <select data-k="'+name+'">'+list.map(([value,text])=>'<option value="'+value+'">'+text+'</option>').join('')+'</select></label>';
  const toggle=(label,name)=>'<label class="pdf-toggle"><input type="checkbox" data-k="'+name+'"> '+label+'</label>';
  const captureDocument=()=>window.NoteMindDocumentSync?.capture({...doc,text:currentText()})||structuredClone({...doc,text:currentText()});
@@ -13,13 +13,17 @@
     +choose('Paper','pageSize',[['A4','A4'],['Letter','Letter']])
     +choose('Orientation','orientation',[['portrait','Portrait'],['landscape','Landscape']])
     +choose('Margins','margin',[['normal','Normal (0.75 in)'],['narrow','Narrow (0.5 in)'],['none','None']])
+    +choose('Picture size','imageSize',[['original','As in note'],['small','Small (2 in)'],['medium','Medium (3.25 in)'],['large','Large (5 in)'],['custom','Custom']])
+    +'<label data-custom-size>Longest side (in) <input type="number" data-k="customImageSize" min="1" max="11" step="0.25"></label>'
+    +choose('Picture compression','compression',[['none','None (largest file)'],['light','Light (best quality)'],['medium','Medium'],['strong','Strong (smallest file)']])
     +toggle('Page numbers (1 / N)','pageNumbers')+toggle('Remove picture backgrounds','clean')+toggle('Open after export','open')
     +'</div><div class="pdf-preview"><div class="pdf-frame"><div class="pdf-sheet"><iframe sandbox="allow-same-origin" scrolling="no" title="PDF page preview"></iframe><div class="pdf-folio"></div></div></div><div class="pdf-paging"><button data-back title="Previous page" aria-label="Previous page">‹</button><span class="pdf-note" role="status"></span><button data-forward title="Next page" aria-label="Next page">›</button></div></div></div>'
     +'<div class="dialog-actions"><button data-cancel title="Cancel PDF export">Cancel</button><button data-go title="Choose where to save the PDF">Export…</button></div>';
    const value=options(),fields=[...d.querySelectorAll('[data-k]')],frame=d.querySelector('.pdf-frame'),sheet=d.querySelector('.pdf-sheet'),iframe=d.querySelector('iframe'),folio=d.querySelector('.pdf-folio'),note=d.querySelector('.pdf-note');
    for(const field of fields){if(field.type==='checkbox')field.checked=!!value[field.dataset.k];else field.value=value[field.dataset.k];}
    const read=()=>{const next={};for(const field of fields)next[field.dataset.k]=field.type==='checkbox'?field.checked:field.value;return next;};
-   const request=next=>({pageSize:next.pageSize,landscape:next.orientation==='landscape',margin:next.margin,pageNumbers:next.pageNumbers,clean:next.clean,open:next.open});
+   const request=next=>({pageSize:next.pageSize,landscape:next.orientation==='landscape',margin:next.margin,imageSize:next.imageSize,customImageSize:Number(next.customImageSize),compression:next.compression,pageNumbers:next.pageNumbers,clean:next.clean,open:next.open});
+   const customRow=d.querySelector('[data-custom-size]'),showCustom=()=>{customRow.hidden=read().imageSize!=='custom';};
    const sync=window.NoteMindDocumentSync,html=new Map(),tokens=new Set(),retiring=new Set(),thumbnails=new Map();
    const back=d.querySelector('[data-back]'),forward=d.querySelector('[data-forward]');
    let serial=0,active=null,closed=false,page=0,pages=0,showPage,folioText='';
@@ -130,13 +134,14 @@
    back.onclick=()=>showPage?.(page-1);
    forward.onclick=()=>showPage?.(page+1);
    d.addEventListener('keydown',event=>{
-    if(event.target.tagName==='SELECT'||!showPage)return;
+    if(event.target.tagName==='SELECT'||event.target.type==='number'||!showPage)return;
     if(event.key==='PageDown'||event.key==='ArrowRight'){event.preventDefault();forward.click();}
     if(event.key==='PageUp'||event.key==='ArrowLeft'){event.preventDefault();back.click();}
    });
    function refresh(key){
-    const next=read();save(next);
-    if(key==='open')return;
+    const next=read();save(next);showCustom();
+    // Compression changes the saved file, not the page layout.
+    if(key==='open'||key==='compression'||key==='customImageSize'&&next.imageSize!=='custom')return;
     // Only zero margins need extra footer space. Cleaning replaces pixels in
     // the existing boxes when the preview uses separate thumbnail requests.
     if(showPage&&key==='pageNumbers'&&next.margin!=='none'){
@@ -158,7 +163,7 @@
     tokens.clear();html.clear();iframe.onload=null;iframe.srcdoc='';d.remove();
     void drained.then(()=>resolve(result));
    };
-   document.body.append(d);d.showModal();refresh();
+   document.body.append(d);d.showModal();showCustom();refresh();
   });}finally{if(ownsSnapshot)window.NoteMindDocumentSync?.releaseDocument?.(snapshot);}
  }
  async function exportPdf(){

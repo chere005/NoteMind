@@ -15,7 +15,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const image=fs.readFileSync('test/fixtures/ocr-english.png').toString('base64');
   await js(image=>{addTab({path:null,text:'# Quarterly notes\n\n![Photo](assets/photo.png)\n\n'+Array.from({length:60},(_,i)=>'Line '+i+' of the report.').join('\n\n'),assets:{'assets/photo.png':image},meta:{}});},image);await pause(200);
   await js(()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'exportPDF'})));await pause(900);
-  check(await js(()=>!!document.querySelector('.pdf-dialog')&&document.querySelectorAll('.pdf-dialog [data-k]').length===6),'The dialog offers paper, orientation, margins, page numbers, picture backgrounds and open after export');
+  check(await js(()=>!!document.querySelector('.pdf-dialog')&&document.querySelectorAll('.pdf-dialog [data-k]').length===9),'The dialog offers paper, orientation, margins, picture size and compression, page numbers, picture backgrounds and open after export');
   check(await js(()=>document.querySelector('.pdf-sheet iframe').srcdoc.includes('Quarterly notes')),'The preview shows the Notepad');
   const imageUrl=()=>js(()=>document.querySelector('.pdf-sheet iframe').contentDocument?.images[0]?.src||'');
   const originalPreview=await imageUrl();await setField('clean',true);

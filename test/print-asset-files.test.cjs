@@ -79,3 +79,19 @@ test('cancelling a PDF and a failed render both retire the staging directory',as
  await assert.rejects(withPrintFiles(doc,()=>assert.fail(),{filesystem,signal:AbortSignal.abort()}),{name:'AbortError'});
  await assert.rejects(fs.stat(folder),{code:'ENOENT'});
 });
+
+test('compressed PDFs stage each converted picture as it is made and leave drawings and smaller originals alone',async()=>{
+ const {printHtml}=require('../src/main/documents.cjs');
+ const doc={text:'![Photo](assets/photo.webp)\n\n![Drawing](assets/drawing.svg)\n\n![Kept](assets/kept.jpg)',assets:{'assets/photo.webp':'AQID','assets/drawing.svg':'PHN2Zy8+','assets/kept.jpg':raw(3)},meta:{}};
+ const calls=[],original=Buffer.from([7,8,9]);
+ await withPrintFiles(doc,async files=>{
+  assert.match(files.url('assets/photo.webp'),/\.jpg$/);
+  assert.match(files.url('assets/drawing.svg'),/\.svg$/);
+  assert.deepEqual(await fs.readFile(fileURLToPath(files.url('assets/photo.webp'))),Buffer.from([4]));
+  assert.equal(await fs.readFile(fileURLToPath(files.url('assets/drawing.svg')),'utf8'),'<svg/>');
+  assert.deepEqual(await fs.readFile(fileURLToPath(files.url('assets/kept.jpg'))),original);
+  assert.equal(files.bytes,1+6+3,'only the staged bytes count toward the print limit');
+ },{storage:{withRawAssetBytes:async(_value,write)=>write(original)},render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl}),
+  compressImage:async(_value,type,_dimensions,name)=>{calls.push([name,type]);return name==='assets/kept.jpg'?null:{data:Buffer.from([4])};}});
+ assert.deepEqual(calls,[['assets/photo.webp','image/webp'],['assets/kept.jpg','image/jpeg']]);
+});

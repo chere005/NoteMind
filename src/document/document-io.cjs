@@ -70,9 +70,18 @@ async function previewFile(file,password){
 }
 const publicPages=pages=>pages.map(page=>({...page,image:Buffer.isBuffer(page.image)?base64(page.image):page.image}));
 async function renderPDF(doc,options){
- const {geometry,printOptions}=require('../pdf/pdf-options.cjs');
+ const {geometry,printOptions,pictureCompression}=require('../pdf/pdf-options.cjs');
  const layout=require('../print/page-layout.js');
  const cleanImage=options.clean?(input,type,dimensions)=>queueCall('image',[input,type,true,undefined,dimensions],options.signal):undefined;
+ const compression=pictureCompression(options);
+ const compressImage=compression?async(input,type,dimensions,name)=>{
+  const resized=!doc.meta?.graphicsPanes?.[name]&&!doc.assets?.[name+'.json'];
+  const length=typeof input==='string'?Buffer.byteLength(input,'base64'):input.byteLength??input.bytes;
+  const image=await queueCall('image',[input,type,!!options.clean,compression.pixels(doc.meta?.imageWidths?.[name],resized),dimensions,compression.quality],options.signal);
+  const data=Buffer.isBuffer(image.data)?image.data:Buffer.from(image.data,'base64');
+  // A JPEG already saved smaller than this goes in untouched rather than losing quality twice.
+  return type==='image/jpeg'&&!options.clean&&data.length>=length?null:{data};
+ }:undefined;
  return require('../print/print-asset-files.cjs').withPrintFiles(doc,async files=>{
   const {signal}=options;
   await fs.writeFile(files.file,files.markup,{flag:'wx',signal});
@@ -101,7 +110,7 @@ async function renderPDF(doc,options){
    signal?.removeEventListener('abort',abort);
    if(!w.isDestroyed())w.destroy();
   }
- },{render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl}),signal:options.signal,cleanImage});
+ },{render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl}),signal:options.signal,cleanImage,compressImage});
 }
 let documentWindow=()=>null,wordPreviews=null,disposal=null,quitWaiting=null,quitReady=false;
 async function printDocument(doc,options={},owner){requireOpen();if(!doc||typeof doc.text!=='string')throw Error('Invalid document');if(options.preview)return require('../print/print-preview.cjs').layout(doc,{storage:codec,measure:(data,type)=>call('dimensions',data,type)});const prepared=await require('../print/print-images.cjs').preparePrint({...doc,assets:doc.assets||{},meta:doc.meta||{}},options.clean,(...args)=>call('image',...args));requireOpen();if(!Object.values(prepared.assets).some(value=>isRawAsset(value)||ArrayBuffer.isView(value)))return printHtml(prepared);const lease=await printLeases.open(owner,prepared);try{return printHtml(prepared,{files:true,imageUrl:lease.url}).replace('<meta charset=', '<meta name="notemind-print-assets" content="'+lease.token+'"><meta charset=')}catch(error){await printLeases.release(owner,lease.token);throw error}}
