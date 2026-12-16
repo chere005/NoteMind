@@ -10,3 +10,30 @@ test('print image discovery skips whole-document token graphs and retains exact 
   const doc={text:'![A][image]\n\n[PDF](assets/paper.pdf)\n\n[web](https://example.com)\n\n[image]: assets/a%20b.png',assets:{'assets/a b.png':'A','assets/paper.pdf':'PDF','assets/thumb.png':'THUMB','assets/unused.png':'X'},meta:{attachments:{'assets/paper.pdf':{thumbnail:'assets/thumb.png'}}}};assert.deepEqual([...referencedImages(doc)],['assets/a b.png','assets/thumb.png']);
  }finally{renderer.md.parse=parse;}
 });
+
+test('PDFs stage each emitted image once and request originals immediately, including attachment thumbnails',async t=>{
+ const {printHtml}=require('../src/main/documents.cjs');
+ const doc={text:'![One][a]\n\n![Again](assets/two%20words.png)\n\n[Source](assets/source.pdf)\n\n[a]: assets/two%20words.png',
+  assets:{'assets/two words.png':'AQID','assets/page.jpg':'BAU=','assets/unused.png':'Bg=='},
+  meta:{attachments:{'assets/source.pdf':{thumbnail:'assets/page.jpg'}}}};
+ t.mock.method(require('../src/word/word-markdown.cjs'),'appImageNames',()=>assert.fail('second Markdown parse'));
+ await withPrintFiles(doc,async files=>{
+  assert.equal(files.bytes,5);
+  assert.equal(files.markup.split(files.url('assets/two words.png')).length,3);
+  assert.ok(files.markup.includes(files.url('assets/page.jpg')));
+  assert.doesNotMatch(files.markup,/loading="lazy"/);
+  assert.throws(()=>files.url('assets/unused.png'),/missing/);
+ },{render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl})});
+ const preview=printHtml(doc,{preview:true,imageUrl:()=>''});
+ assert.equal(preview.match(/loading="lazy"/g).length,3);
+});
+
+test('cancelling a PDF and a failed render both retire the staging directory',async()=>{
+ let folder;
+ const filesystem={...fs,mkdtemp:async prefix=>(folder=await fs.mkdtemp(prefix))};
+ const doc={text:'![One](assets/a.png)',assets:{'assets/a.png':'AQID'}};
+ await assert.rejects(withPrintFiles(doc,()=>assert.fail(),{filesystem,render(){throw Error('Bad markup');}}),/Bad markup/);
+ await assert.rejects(fs.stat(folder),{code:'ENOENT'});
+ await assert.rejects(withPrintFiles(doc,()=>assert.fail(),{filesystem,signal:AbortSignal.abort()}),{name:'AbortError'});
+ await assert.rejects(fs.stat(folder),{code:'ENOENT'});
+});

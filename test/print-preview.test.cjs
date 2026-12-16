@@ -15,3 +15,18 @@ test('attachment thumbnails follow the bounded image callback instead of embeddi
 });
 test('private raw assets reserve exact layout dimensions without reading, hashing or embedding source bytes',()=>{const {randomUUID}=require('node:crypto'),asset={rawAssetToken:randomUUID(),bytes:48*1024*1024,chars:64*1024*1024,epoch:1},doc={text:'![Scan](assets/scan.png)',assets:{'assets/scan.png':asset},meta:{}},preview=html(doc,{dimensions:new Map([['assets/scan.png',{width:3000,height:4000}]])});assert.match(preview,/width="3000" height="4000"/);assert.ok(preview.length<10000);assert.ok(!preview.includes(asset.rawAssetToken));assert.ok(!preview.includes('[object Object]'));assert.equal(doc.assets['assets/scan.png'],asset)});
 test('image-only print documents preserve attachment cards using metadata and thumbnails without source PDF bytes',()=>{const doc={text:'[Source](assets/source.pdf)',assets:{'assets/thumb.png':'AQID'},meta:{attachments:{'assets/source.pdf':{title:'Source PDF',pages:3,thumbnail:'assets/thumb.png'}}}},preview=html(doc);assert.match(preview,/attachment-card/);assert.match(preview,/data-asset="assets\/thumb.png"/);assert.match(preview,/3 pages/);assert.ok(!preview.includes('[object Object]'))});
+
+test('sizing a partial preview reads one header per visible reference and skips unreferenced and truncated images',async()=>{
+ const raw=()=>({rawAssetToken:require('node:crypto').randomUUID(),bytes:90000,chars:120000,epoch:1});
+ const first=raw(),unused=raw(),last=raw(),read=[];
+ const doc={text:'![A](assets/one.svg)\n\n![B](assets/one.svg)\n\n'+'x'.repeat(TEXT_LIMIT)+'\n\n![Last](assets/last.svg)',
+  assets:{'assets/one.svg':first,'assets/unused.svg':unused,'assets/last.svg':last}};
+ const storage={async readRawAsset(data,{length}){
+  read.push(data);assert.equal(length,65536);
+  return Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="240"/>');
+ }};
+ const markup=await require('../src/print/print-preview.cjs').layout(doc,{storage,measure:()=>assert.fail('decoded a complete picture')});
+ assert.deepEqual(read,[first]);
+ assert.equal(markup.match(/width="500" height="240"/g).length,2);
+ assert.match(markup,/notemind-preview-truncated/);
+});

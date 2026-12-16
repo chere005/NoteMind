@@ -17,7 +17,7 @@ const checkAbort=signal=>{if(signal?.aborted)throw abortError();};
 const expression=(name,args)=>'window.documentTools['+JSON.stringify(name)+']('+args.map(value=>JSON.stringify(value)??'undefined').join(',')+')';
 async function createWorker(signal,{imageOnly=false}={}){
  requireOpen();checkAbort(signal);const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,partition:'notemind-document-'+crypto.randomUUID()}}),abort=()=>{if(!w.isDestroyed())w.destroy();};signal?.addEventListener('abort',abort,{once:true});
- try{await w.loadFile(path.join(__dirname,imageOnly?'image-conversion-worker.html':'document-worker.html'));await w.webContents.executeJavaScript('new Promise((resolve,reject)=>{let n=0;const t=setInterval(()=>{if(window.documentTools){clearInterval(t);resolve()}else if(++n>100){clearInterval(t);reject(Error("Converter could not load"))}},50)})');checkAbort(signal);requireOpen();return w;}catch(error){if(!w.isDestroyed())w.destroy();if(signal?.aborted)throw abortError();throw error;}finally{signal?.removeEventListener('abort',abort);}
+ try{await w.loadFile(path.join(__dirname,imageOnly?'image-conversion-worker.html':'document-worker.html'));await w.webContents.executeJavaScript('new Promise((resolve,reject)=>{if(window.documentTools)return resolve();let n=0;const t=setInterval(()=>{if(window.documentTools){clearInterval(t);resolve()}else if(++n>100){clearInterval(t);reject(Error("Converter could not load"))}},50)})');checkAbort(signal);requireOpen();return w;}catch(error){if(!w.isDestroyed())w.destroy();if(signal?.aborted)throw abortError();throw error;}finally{signal?.removeEventListener('abort',abort);}
 }
 async function worker(){if(disposed)throw Error('Document tools are closing.');if(helper&&!helper.isDestroyed())return helper;if(pendingHelper)return pendingHelper;pendingHelper=(async()=>{try{const w=await createWorker();if(disposed){w.destroy();throw Error('Document tools are closing.');}helper=w;return w;}finally{pendingHelper=null;}})();return pendingHelper;}
 async function invokeWorker(w,name,args,signal){return withInput(args[0],data=>{const values=[data,...args.slice(1)];if(name==='image'&&ArrayBuffer.isView(data)&&values[4]===undefined)values[4]=imageDimensions(Buffer.from(data.buffer,data.byteOffset,Math.min(data.byteLength,65536)));return executeBytes(code=>w.webContents.executeJavaScript(code),name,values,{signal})})}
@@ -72,21 +72,23 @@ async function renderPDF(doc,options){
  return require('../print/print-asset-files.cjs').withPrintFiles(doc,async files=>{
   const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true}});
   try{
-   await fs.writeFile(files.file,printHtml(doc,{files:true,imageUrl:files.url}),{flag:'wx'});
+   await fs.writeFile(files.file,files.markup,{flag:'wx',signal:options.signal});
    await w.loadFile(files.file);
-   // Decode offscreen pictures too. Only trusted layout code and normalized geometry enter the script.
+   // Export HTML requests every original from the outset. Promoting lazy
+   // images after load can leave Chromium waiting for its print timeout.
+   checkAbort(options.signal);
    await w.webContents.executeJavaScript(`(async()=>{
-    await Promise.all(Array.from(document.images,image=>{image.loading='eager';return image.decode()}));
+    await Promise.all(Array.from(document.images,image=>image.decode()));
     await document.fonts.ready;
     (${layout})(document,${JSON.stringify(geometry(options))},false);
    })()`);
+   checkAbort(options.signal);
    return await w.webContents.printToPDF(printOptions(options));
   }finally{if(!w.isDestroyed())w.destroy();}
- });
+ },{render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl}),signal:options.signal});
 }
 let documentWindow=()=>null,wordPreviews=null,disposal=null,quitWaiting=null,quitReady=false;
-async function previewDimensions(doc){const sizes=new Map();for(const[name,data]of Object.entries(doc.assets||{}))if(mime(name)&&isRawAsset(data)){const header=data.bytes?await codec.readRawAsset(data,{length:Math.min(data.bytes,65536)}):new Uint8Array();const dimensions=imageDimensions(header)||await call('dimensions',data,mime(name));sizes.set(name,dimensions)}return sizes}
-async function printDocument(doc,options={},owner){requireOpen();if(!doc||typeof doc.text!=='string')throw Error('Invalid document');if(options.preview)return require('../print/print-preview.cjs').html(doc,{dimensions:await previewDimensions(doc)});const prepared=await require('../print/print-images.cjs').preparePrint({...doc,assets:doc.assets||{},meta:doc.meta||{}},options.clean,(...args)=>call('image',...args));requireOpen();if(!Object.values(prepared.assets).some(value=>isRawAsset(value)||ArrayBuffer.isView(value)))return printHtml(prepared);const lease=await printLeases.open(owner,prepared);try{return printHtml(prepared,{files:true,imageUrl:lease.url}).replace('<meta charset=', '<meta name="notemind-print-assets" content="'+lease.token+'"><meta charset=')}catch(error){await printLeases.release(owner,lease.token);throw error}}
+async function printDocument(doc,options={},owner){requireOpen();if(!doc||typeof doc.text!=='string')throw Error('Invalid document');if(options.preview)return require('../print/print-preview.cjs').layout(doc,{storage:codec,measure:(data,type)=>call('dimensions',data,type)});const prepared=await require('../print/print-images.cjs').preparePrint({...doc,assets:doc.assets||{},meta:doc.meta||{}},options.clean,(...args)=>call('image',...args));requireOpen();if(!Object.values(prepared.assets).some(value=>isRawAsset(value)||ArrayBuffer.isView(value)))return printHtml(prepared);const lease=await printLeases.open(owner,prepared);try{return printHtml(prepared,{files:true,imageUrl:lease.url}).replace('<meta charset=', '<meta name="notemind-print-assets" content="'+lease.token+'"><meta charset=')}catch(error){await printLeases.release(owner,lease.token);throw error}}
 // Where an export's Save panel starts: beside the document, named like it. A note of a project has no file: it starts in the project file's folder, named after the note.
 async function exportDefault(snapshot,format){
  const project=typeof snapshot.path==='string'?require('../archive/nm-project.cjs').parseNotePath(snapshot.path):null;

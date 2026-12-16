@@ -22,7 +22,7 @@
    const request=next=>({pageSize:next.pageSize,landscape:next.orientation==='landscape',margin:next.margin,pageNumbers:next.pageNumbers,clean:next.clean,open:next.open});
    const sync=window.NoteMindDocumentSync,html=new Map(),tokens=new Set(),retiring=new Set();
    const back=d.querySelector('[data-back]'),forward=d.querySelector('[data-forward]');
-   let serial=0,active=null,closed=false,page=0,pages=0,showPage;
+   let serial=0,active=null,closed=false,page=0,pages=0,showPage,folioText='';
    function releasePreview(){
     const owner=active;active=null;
     if(owner){
@@ -33,12 +33,26 @@
     }
     return Promise.allSettled([...retiring]);
    }
-   async function loadPictures(view,box,clean,owner){
-    if(!sync)return;
-    const images=[...view.querySelectorAll('img[data-asset]')].filter(img=>{
+   // Preview placeholders reserve the final image boxes. Index their columns once
+   // per layout so paging only touches the pictures on the selected sheet.
+   function picturesByPage(view,box){
+    const pictures=new Map();
+    if(!sync)return pictures;
+    view.documentElement.scrollLeft=0;
+    for(const img of view.querySelectorAll('img[data-asset]')){
      const r=img.getBoundingClientRect();
-     return r.width>0&&r.bottom>0&&r.top<box.height&&r.left<box.width-0.5&&r.right>0.5;
-    });
+     if(r.width<=0||r.bottom<=0||r.top>=box.height)continue;
+     const first=Math.max(0,Math.floor((r.left+0.5)/box.width));
+     const last=Math.min(box.pages-1,Math.ceil((r.right-0.5)/box.width)-1);
+     for(let index=first;index<=last;index++){
+      if(!pictures.has(index))pictures.set(index,[]);
+      pictures.get(index).push(img);
+     }
+    }
+    return pictures;
+   }
+   async function loadPictures(images,clean,owner){
+    if(!images)return;
     const names=[...new Set(images.map(img=>img.getAttribute('data-asset')))]
      .filter(name=>typeof snapshot.assets[name]==='string'||sync.isRef?.(snapshot.assets[name]));
     if(!names.length)return;
@@ -56,8 +70,8 @@
    }
    const showError=error=>{note.textContent='Preview unavailable. '+error.message;};
    function save(next){try{localStorage.setItem('notemind.pdfExport',JSON.stringify(next));}catch{}}
-   async function draw(){
-    const mine=++serial,next=read();save(next);
+   async function draw(next){
+    const mine=++serial;
     releasePreview();showPage=null;back.disabled=forward.disabled=true;
     note.textContent='Preparing pages…';sheet.style.visibility='hidden';iframe.onload=null;
     const geometry=await window.notemind.pdfGeometry(request(next));if(mine!==serial)return;
@@ -83,6 +97,7 @@
       if(mine!==serial)return;
       const box=window.NoteMindPageLayout(view,geometry,true);
       const truncated=!!view.querySelector('meta[name=notemind-preview-truncated]');
+      const pictures=picturesByPage(view,box);
       pages=box.pages;
       showPage=index=>{
        releasePreview();
@@ -90,11 +105,12 @@
        active=owner;page=Math.min(pages-1,Math.max(0,index));
        view.documentElement.scrollLeft=page*box.width;
        back.disabled=page===0;forward.disabled=page===pages-1;
-       const count=(page+1)+(truncated?'':' / '+pages);
-       folio.textContent=next.pageNumbers?count:'';
-       note.textContent=truncated?'Page '+count+' · Partial preview':'Page '+(page+1)+' of '+pages;
+       const current=read();
+       folioText=(page+1)+(truncated?'':' / '+pages);
+       folio.textContent=current.pageNumbers?folioText:'';
+       note.textContent=truncated?'Page '+folioText+' · Partial preview':'Page '+(page+1)+' of '+pages;
        sheet.style.visibility='visible';
-       void loadPictures(view,box,next.clean,owner).catch(error=>{
+       void loadPictures(pictures.get(page),current.clean,owner).catch(error=>{
         if(active===owner){releasePreview();showError(error);}
        });
       };
@@ -111,8 +127,20 @@
     if(event.key==='PageDown'||event.key==='ArrowRight'){event.preventDefault();forward.click();}
     if(event.key==='PageUp'||event.key==='ArrowLeft'){event.preventDefault();back.click();}
    });
-   const refresh=()=>{const promise=draw(),mine=serial;promise.catch(error=>{if(mine===serial)showError(error);});};
-   for(const field of fields)field.addEventListener('change',()=>field.dataset.k==='open'?save(read()):refresh());
+   function refresh(key){
+    const next=read();save(next);
+    if(key==='open')return;
+    // Only zero margins need extra footer space. Cleaning replaces pixels in
+    // the existing boxes when the preview uses separate thumbnail requests.
+    if(showPage&&key==='pageNumbers'&&next.margin!=='none'){
+     folio.textContent=next.pageNumbers?folioText:'';
+     return;
+    }
+    if(showPage&&sync&&key==='clean'){showPage(page);return;}
+    const promise=draw(next),mine=serial;
+    promise.catch(error=>{if(mine===serial)showError(error);});
+   }
+   for(const field of fields)field.addEventListener('change',()=>refresh(field.dataset.k));
    let result=null;
    d.querySelector('[data-cancel]').onclick=()=>d.close();
    d.querySelector('[data-go]').onclick=()=>{result=request(read());d.close();};
