@@ -119,3 +119,23 @@ test('copying a selection with pictures carries them, and pasting copies the ass
  assert.equal(JSON.stringify(h.b.doc.meta.graphicsPanes[names[0]]),'{"version":1}');assert.equal(h.b.doc.meta.imageWidths[names[0]],300);
  assert.equal(h.a.doc.assets['assets/word 1.png'],'WORDBYTES');
 });
+
+test('native right-click spelling works when the synchronous dictionary returns nothing',()=>{
+ const {c}=fixture();
+ let context,reply,entries,replacement;
+ const range={startContainer:{},toString:()=>'speling',cloneRange:()=>range};
+ const selection={rangeCount:1,toString:range.toString,getRangeAt:()=>range,removeAllRanges:noop,addRange:r=>assert.equal(r,range)};
+ c.visual=true;c.getSelection=()=>selection;c.markDirty=noop;
+ c.document.execCommand=(command,_,text)=>{assert.equal(command,'insertText');replacement=text;};
+ Object.assign(c.rich,{isContentEditable:true,isConnected:true,closest:()=>null,contains:()=>true,focus:noop,
+  addEventListener(type,fn){if(type==='contextmenu')context=fn;}});
+ Object.assign(c.window.notemind,{onEditorSpelling:fn=>{reply=fn;},spell:{misspelled:()=>false,suggest:()=>[]}});
+ Object.assign(c.window,{NoteMindFormat:{linkItems:()=>[]},NoteMindPicture:{cleanupSelection:()=>[]},notemindMenu:items=>{entries=items;}});
+ vm.runInContext(fs.readFileSync('src/renderer/notes-clipboard.js','utf8'),c);
+ context({isTrusted:true,target:c.rich,currentTarget:c.rich});
+ reply({word:'speling',suggestions:['spelling']});
+ assert.equal(entries[0].label,'spelling');
+ for(const label of ['Add to Dictionary','Paste'])assert.ok(entries.some(entry=>entry.label===label));
+ entries[0].run();
+ assert.equal(replacement,'spelling');
+});

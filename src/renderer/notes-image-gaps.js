@@ -20,7 +20,7 @@
   const isHard = block => isImage(block) || (!!block && block.solid === true);
 
   // blocks: top-level blocks in document order, each {top, bottom, image, solid}; solid marks a block that is not a
-  // Body paragraph (heading, quote, list, code, table, rule). Returns the nearest picture boundary for a press
+  // Body paragraph (heading, quote, list, code, table, rule). Returns the nearest picture or section boundary for a press
   // at y as {index, kind}, with blocks[index] below the boundary, or null.
   // atStart/atEnd say whether the list reaches the first/last block of the document.
   function findGap(blocks, y, options = {}) {
@@ -29,7 +29,12 @@
     for (let index = 0; index <= blocks.length; index += 1) {
       const above = blocks[index - 1];
       const below = blocks[index];
-      if (!isImage(above) && !isImage(below)) continue;
+      if (!isImage(above) && !isImage(below)) {
+        // Sections share the picture insertion behavior only in the whitespace between blocks.
+        if (!above || !below || !(above.section || below.section) ||
+            above.bottom <= above.top || below.bottom <= below.top ||
+            y < above.bottom || y > below.top) continue;
+      }
       if ((above && !isHard(above) && (above.bottom <= above.top || y < above.bottom)) ||
           (below && !isHard(below) && (below.bottom <= below.top || y > below.top))) continue;
       if ((!above && options.atStart === false) || (!below && options.atEnd === false)) continue;
@@ -184,7 +189,8 @@
       const shown = rect.bottom > rect.top;
       const image = shown && isImageBlock(node);
       const solid = shown && !image && isSolidBlock(node);
-      const block = { top: rect.top, bottom: rect.bottom, image, solid };
+      const section = solid && /^(H[1-6]|HR)$/.test(node.tagName);
+      const block = { top: rect.top, bottom: rect.bottom, image, solid, section };
       const bodyEdge = node.nodeType === 1 && node.tagName === 'P' && !image && !node.querySelector(PICTURE) &&
         (y <= rect.top + REACH || y >= rect.bottom - REACH);
       return solid || bodyEdge ? textLines(node, block) : block;

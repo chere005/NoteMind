@@ -273,6 +273,12 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   win.setMenuBarVisibility(true);
 
   const external=url=>{try{if(['https:','http:','mailto:'].includes(new URL(url).protocol))void shell.openExternal(url);}catch{}};
+  // Windows supplies spelling results asynchronously with Chromium's context menu.
+  win.webContents.on('context-menu',(event,{isEditable,misspelledWord,dictionarySuggestions})=>{
+    if(!isEditable)return;
+    event.preventDefault();
+    win.webContents.send('editor-spelling',{word:misspelledWord,suggestions:dictionarySuggestions});
+  });
   win.webContents.on('will-navigate',(event,url)=>{event.preventDefault();external(url);});
   let claimingPad=false;
   const padOwnerFile=process.env.NOTEMIND_PAD_OWNER||(process.env.NOTEMIND_DATA?path.join(projectHome,'pad-owner.json'):require('./app-state.cjs').padOwnerFile(app.getPath('userData')));

@@ -113,19 +113,32 @@
  });
  const hasSelection=()=>visual?!getSelection().isCollapsed||hasPicture():source.selectionStart!==source.selectionEnd;
  // The word under the pointer, when the spell checker does not know it.
- function misspelled(event){
-  if(!visual||!window.notemind.spell)return null;
+ function misspelled(event,spelling){
+  if(!visual||!window.notemind.spell||event.target.closest('[spellcheck=false]'))return null;
+  const selection=getSelection();
+  if(spelling?.word && selection.rangeCount && selection.toString()===spelling.word && rich.contains(selection.anchorNode)){
+   return {word:spelling.word,range:selection.getRangeAt(0).cloneRange()};
+  }
   const range=document.caretRangeFromPoint?.(event.clientX,event.clientY);if(!range||range.startContainer.nodeType!==3||!rich.contains(range.startContainer))return null;
   const text=range.startContainer.data,letter=/[\p{L}'’]/u;let start=range.startOffset,end=start;
   while(start>0&&letter.test(text[start-1]))start--;while(end<text.length&&letter.test(text[end]))end++;
-  const word=text.slice(start,end);if(!word||!window.notemind.spell.misspelled(word))return null;
-  return {node:range.startContainer,start,end,word};
+  const word=text.slice(start,end);
+  if(!word||(word!==spelling?.word&&!window.notemind.spell.misspelled(word)))return null;
+  range.setEnd(range.startContainer,end);range.setStart(range.startContainer,start);
+  return {range,word};
  }
- function items(event){
-  const list=[],hit=misspelled(event);
+ function items(event,spelling){
+  const list=[],hit=misspelled(event,spelling);
   if(hit){
-   const suggestions=window.notemind.spell.suggest(hit.word).slice(0,5);
-   for(const suggestion of suggestions)list.push({label:suggestion,run:()=>{const range=document.createRange();range.setStart(hit.node,hit.start);range.setEnd(hit.node,hit.end);rich.focus();const selection=getSelection();selection.removeAllRanges();selection.addRange(range);document.execCommand('insertText',false,suggestion);richChanged=true;markDirty();}});
+   const suggestions=spelling?.word===hit.word && spelling.suggestions?.length
+    ? spelling.suggestions : window.notemind.spell.suggest(hit.word);
+   for(const suggestion of suggestions.slice(0,5))list.push({label:suggestion,run:()=>{
+    const {range,word}=hit;
+    if(!rich.contains(range.startContainer)||range.toString()!==word)return;
+    rich.focus();
+    const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+    document.execCommand('insertText',false,suggestion);richChanged=true;markDirty();
+   }});
    if(!suggestions.length)list.push({label:'No suggestions',disabled:true});
    list.push({label:'Add to Dictionary',run:()=>window.notemind.addToDictionary(hit.word)},'-');
   }
@@ -138,11 +151,29 @@
  }
  rich.addEventListener('dragstart',()=>{internal=true;});document.addEventListener('dragend',()=>{internal=false;});
  source.addEventListener('paste',event=>{if(paste(event))event.preventDefault();});
+ let pendingMenu;
+ function finishMenu(spelling){
+  if(!pendingMenu)return;
+  const {event,timer,tab}=pendingMenu;
+  clearTimeout(timer);pendingMenu=null;
+  if(tab===activeTab&&visual&&event.target.isConnected)showEditorMenu(event,spelling);
+ }
+ window.notemind.onEditorSpelling?.(finishMenu);
  function editorMenu(event){
   if(event.target.closest('img[data-asset]'))return;
+  clearTimeout(pendingMenu?.timer);pendingMenu=null;
+  if(event.isTrusted && event.currentTarget===rich && event.target.isContentEditable && window.notemind.onEditorSpelling){
+   // Let the native context-menu event reach main. Keep a fallback for hosts without a reply.
+   const {target,currentTarget,clientX,clientY}=event;
+   pendingMenu={tab:activeTab,event:{target,currentTarget,clientX,clientY},timer:setTimeout(finishMenu,250)};
+   return;
+  }
   event.preventDefault();
+  showEditorMenu(event);
+ }
+ function showEditorMenu(event,spelling){
   const cell=event.target.closest('td,th'),footnote=event.target.closest('sup[data-notemind-footnote]');
-  const entries=[...items(event),...window.NoteMindFormat.linkItems(event)];
+  const entries=[...items(event,spelling),...window.NoteMindFormat.linkItems(event)];
   if(event.currentTarget===rich&&window.NoteMindColour?.hasSelection())entries.push('-',...window.NoteMindColour.menuItem());
   if(event.currentTarget===rich){
    const picture=window.NoteMindPicture,selection=picture.cleanupSelection(event.target);

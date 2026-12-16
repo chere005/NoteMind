@@ -9,6 +9,17 @@ const image = (top, bottom) => ({ top, bottom, image: true });
 const text = (top, bottom) => ({ top, bottom, image: false });
 const solid = (top, bottom) => ({ top, bottom, image: false, solid: true });
 
+test('section margins offer a Body line without taking clicks in the text', () => {
+  const section = (top, bottom) => ({ ...solid(top, bottom), section: true });
+  const blocks = [text(0, 20), section(45, 75), section(95, 120), text(130, 150)];
+  for (const [y, index] of [[28, 1], [88, 2], [125, 3]]) {
+    assert.deepEqual(gaps.findGap(blocks, y), { index, kind: 'between' });
+  }
+  for (const y of [18, 47, 72, 99, 132]) assert.equal(gaps.findGap(blocks, y), null);
+  assert.equal(gaps.findGap([section(20, 40)], 15), null);
+  assert.equal(gaps.findGap([text(0, 20), text(35, 55)], 27), null);
+});
+
 test('a press within 10 px of the boundary between two adjacent pictures chooses the gap between them', () => {
   const blocks = [text(0, 26), image(40, 400), image(412, 800), text(812, 838)];
   for (const y of [390, 400, 406, 412, 422]) {
