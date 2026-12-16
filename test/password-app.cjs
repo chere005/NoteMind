@@ -22,7 +22,10 @@ const check = (ok, name) => { if (!ok) throw Error(name); report.checks.push(nam
 const SECRET = 'quetzal secret sentence', TITLE = 'Plans for the quarter with a deliberately long title that has to be clipped somewhere sensible';
 const NAME = 'Quarterly plans, drafts and every other thing I would rather nobody else read';
 const everyFile = dir => fs.readdirSync(dir, {recursive: true, withFileTypes: true}).filter(e => e.isFile()).map(e => path.join(e.parentPath, e.name));
-const leaks = needle => [data, files].flatMap(everyFile).filter(file => !file.endsWith('.log') && fs.readFileSync(file).includes(needle)).map(file => file.slice(root.length + 1));
+// Chromium keeps empty LevelDB LOCK files unreadable on Windows. They can't contain any of the test strings.
+const leaks = needle => [data, files].flatMap(everyFile)
+  .filter(file => !file.endsWith('.log') && fs.statSync(file).size > 0 && fs.readFileSync(file).includes(needle))
+  .map(file => file.slice(root.length + 1));
 function png(width, height) {
   const chunk = (type, body) => { const head = Buffer.alloc(4), tail = Buffer.alloc(4), named = Buffer.concat([Buffer.from(type), body]); head.writeUInt32BE(body.length); tail.writeUInt32BE(zlib.crc32(named)); return Buffer.concat([head, named, tail]); };
   const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header.set([8, 2, 0, 0, 0], 8);
