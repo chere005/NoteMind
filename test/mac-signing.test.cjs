@@ -108,8 +108,18 @@ test('machines without the Developer ID sign ad hoc with a warning and no timest
 test('unexpected bundle identities are rejected before any signing',()=>{
  const h=fixture({namespace:'com.example.other'});assert.throws(h.run,/Unexpected NoteMind/);assert.ok(!h.calls.some(call=>call.file==='/usr/bin/codesign'));
 });
-test('an Intel or universal Mach-O anywhere in the app stops the build before signing',()=>{
- for(const archs of ['x86_64','x86_64 arm64']){const h=fixture({archs});assert.throws(h.run,/Apple Silicon only/);assert.ok(!h.calls.some(call=>call.file==='/usr/bin/codesign'));}
+test('an Intel or universal Mach-O anywhere in an Apple Silicon app stops the build before signing',()=>{
+ for(const archs of ['x86_64','x86_64 arm64']){const h=fixture({archs});assert.throws(h.run,/Expected thin arm64/);assert.ok(!h.calls.some(call=>call.file==='/usr/bin/codesign'));}
+});
+test('Intel signatures require every executable and native dependency to be thin x86_64',()=>{
+ const env={NOTEMIND_MAC_ARCH:'x64',NOTEMIND_CODESIGN_IDENTITY:DEVELOPER_ID};
+ const files=Object.fromEntries(Object.entries(APP_FILES).map(([name,magic])=>[name.replaceAll('arm64','x64'),magic]));
+ const good=fixture({env,files,archs:'x86_64'});good.run();
+ assert.ok(good.signs().some(call=>target(call).endsWith('/darwin_x64/koffi.node')));
+ for(const bad of ['wm-pen','wm-pen-display','koffi.node','NoteMind','Squirrel']){
+  const h=fixture({env,files,archs:file=>file.endsWith('/'+bad)?'arm64':'x86_64'});
+  assert.throws(h.run,/Expected thin x86_64/);assert.equal(h.signs().length,0);
+ }
 });
 test('resolveIdentity prefers the environment, then the only Developer ID Application, never another kind',()=>{
  const exec=()=>'  1) AA "Apple Development: Someone Else (ABCDE12345)"\n';

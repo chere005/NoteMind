@@ -5,12 +5,13 @@
 const cp = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
+const { macTarget } = require('./mac-target.cjs');
 
 const ENTITLEMENTS = path.join(__dirname, '..', 'build', 'entitlements.mac.plist');
 const BUNDLE_SUFFIX = /\.(?:app|framework|xpc)$/;
 const NAMESPACE = /^com\.seancheren\.notemind(?:\.preview)?$/;
 const MACH_O_MAGIC = new Set(['cffaedfe', 'cefaedfe', 'feedfacf', 'feedface']);
-const FAT_MAGIC = new Set(['cafebabe', 'bebafeca']);
+const FAT_MAGIC = new Set(['cafebabe', 'bebafeca', 'cafebabf', 'bfbafeca']);
 
 /** The ten-character Apple team id at the end of an identity name such as "Developer ID Application: Name (TEAMID0000)". */
 const teamOf = identity => /\(([A-Z0-9]{10})\)\s*$/.exec(String(identity || ''))?.[1] ?? null;
@@ -127,8 +128,9 @@ function signables(bundle, { execFileSync, fileSystem }) {
   return found.sort((a, b) => b.parts.length - a.parts.length);
 }
 
-/** Apple Silicon only: every Mach-O in the app, including each bundle's executable, must be a thin arm64 file. */
-function assertArm64(bundle, { execFileSync, fileSystem }) {
+/** Every Mach-O, including each bundle's executable, must be a thin file for this target. */
+function assertMacArch(bundle, arch, { execFileSync = cp.execFileSync, fileSystem = fs } = {}) {
+  const { cpu } = macTarget(arch);
   const files = [];
   const walk = folder => {
     for (const entry of fileSystem.readdirSync(folder, { withFileTypes: true })) {
@@ -146,8 +148,12 @@ function assertArm64(bundle, { execFileSync, fileSystem }) {
     let archs;
     try {
       archs = String(execFileSync('/usr/bin/lipo', ['-archs', file], { windowsHide: true, encoding: 'utf8' })).trim();
-    } catch { continue; }
-    if (archs !== 'arm64') throw Error(`NoteMind is Apple Silicon only, but ${path.relative(bundle, file)} is ${archs || 'not arm64'}.`);
+    } catch (error) {
+      // A Java class can begin with the same magic number as a universal file.
+      if (FAT_MAGIC.has(readMagic(file, fileSystem)) && file.endsWith('.class')) continue;
+      throw error;
+    }
+    if (archs !== cpu) throw Error(`Expected thin ${cpu}, but ${path.relative(bundle, file)} is ${archs || 'unrecognized'}.`);
   }
   return files.length;
 }
@@ -160,7 +166,7 @@ function signMacApp(bundle, { execFileSync = cp.execFileSync, env = process.env,
   const secureTimestamp = !adhoc && env.NOTEMIND_SIGN_TIMESTAMP !== 'none';
   const namespace = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], { windowsHide: true, encoding: 'utf8' }).trim();
   if (!NAMESPACE.test(namespace)) throw Error('Unexpected NoteMind bundle identifier: ' + namespace);
-  assertArm64(bundle, { execFileSync, fileSystem });
+  assertMacArch(bundle, env.NOTEMIND_MAC_ARCH, { execFileSync, fileSystem });
 
   const sign = (file, identifier, { withEntitlements = false } = {}) => {
     const args = ['--force', '--sign', identity, '--identifier', identifier, '--options', 'runtime', secureTimestamp ? '--timestamp' : '--timestamp=none'];
@@ -202,4 +208,4 @@ function auditMacSignature(bundle, { spawn = cp.spawnSync, execFileSync = cp.exe
   return targets.length;
 }
 
-module.exports = { signMacApp, auditMacSignature, signables, assertArm64, resolveIdentity, requireReleaseIdentity, teamOfApp, teamOf, ENTITLEMENTS };
+module.exports = { signMacApp, auditMacSignature, signables, assertMacArch, resolveIdentity, requireReleaseIdentity, teamOfApp, teamOf, ENTITLEMENTS };
