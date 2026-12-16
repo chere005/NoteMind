@@ -16,7 +16,7 @@ const commitOf=(operation,doc)=>['save','autosave'].includes(operation)&&typeof 
 const printSources=new WeakSet();
 function canPrintFromArchive(packet){
  return packet.operation==='printHtml'&&packet.args?.[0]?.preview===true||
-  packet.operation==='exportDocument'&&packet.args?.[0]==='pdf'&&!packet.args?.[1]?.clean;
+  packet.operation==='exportDocument'&&packet.args?.[0]==='pdf';
 }
 class DocumentAssetSessions{
  constructor({maxBytes=384*1024*1024,maxEntries=20000,uuid=randomUUID,raw:backend=null,idleMs=300000,withForeground=run=>run(),referenceFiles=null,admissionMs=180000,busyWaitMs=30000,staleReaderMs=60000,pollMs=5000}={}){Object.assign(this,{maxBytes,maxEntries,uuid,raw:backend,idleMs,withForeground,admissionMs,busyWaitMs,staleReaderMs,pollMs});this.closed=false;this.admissionClosed=false;this.tasks=new Set();this.cleanups=new Set();this.disposals=new Map();this.references=referenceFiles&&backend?new(require('./document-asset-references.cjs').DocumentAssetReferences)({files:referenceFiles,raw:backend,uuid,inspect:(record,name)=>require('./document-asset-source-facts.cjs').inspectAssetSource(referenceFiles,record,name)}):null;this.sessions=new Map();this.states=new Set();this.closedOwners=new WeakSet();this.uploads=new Map();this.readers=new Map();this.waiters=[];this.waking=false;this.stageClaims=0;this.generation=0;this.unsubscribeCapacity=backend?.subscribeRawCapacity?.(()=>this.notify());}

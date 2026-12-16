@@ -28,6 +28,48 @@ test('PDFs stage each emitted image once and request originals immediately, incl
  assert.equal(preview.match(/loading="lazy"/g).length,3);
 });
 
+test('clean PDF writes each PNG before converting the next image, preserving markup and metadata',async t=>{
+ const {printHtml}=require('../src/main/documents.cjs');
+ const name='assets/ink panel.jpg',thumb='assets/page.webp',pdf='assets/source.pdf',picture=raw(4);
+ const doc={text:'![Ink][a]\n\n![Again](assets/ink%20panel.jpg)\n\n[Source](assets/source.pdf)\n\n[a]: assets/ink%20panel.jpg',
+  assets:{[name]:picture,[name+'.json']:'ink',[thumb]:'BAU=','assets/unused.png':'Bg=='},
+  meta:{imageWidths:{[name]:240},graphicsPanes:{[name]:{docked:true}},attachments:{[pdf]:{thumbnail:thumb}}}};
+ const original=structuredClone(doc),events=[];
+ t.mock.method(require('../src/word/word-markdown.cjs'),'appImageNames',()=>assert.fail('second Markdown parse'));
+ const filesystem={...fs,writeFile:async(...args)=>{await fs.writeFile(...args);events.push('wrote');}};
+ await withPrintFiles(doc,async files=>{
+  assert.equal(files.bytes,4);
+  assert.match(files.url(name),/\.png$/);
+  assert.match(files.url(thumb),/\.png$/);
+  assert.equal(files.markup.split(files.url(name)).length,3);
+  assert.equal(files.markup.match(/data-image-width style="width:240px"/g)?.length,2);
+  assert.match(files.markup,/data-graphics-pane="assets\/ink panel.jpg"/);
+  assert.ok(files.markup.includes(files.url(thumb)));
+  assert.deepEqual(await fs.readFile(new URL(files.url(name))),Buffer.from([1,2]));
+  assert.deepEqual(await fs.readFile(new URL(files.url(thumb))),Buffer.from([3,4]));
+ },{filesystem,render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl}),
+  cleanImage:async(value,type)=>{
+   events.push(type);
+   if(value===picture)return {data:Buffer.from([1,2])};
+   assert.equal(value,'BAU=');
+   return {data:'AwQ='};
+  }});
+ assert.deepEqual(events,['image/jpeg','wrote','image/webp','wrote']);
+ assert.deepEqual(doc,original);
+});
+
+test('cancelling background removal stops before the next picture and retires the partial files',async()=>{
+ const control=new AbortController();
+ let folder,count=0;
+ const filesystem={...fs,mkdtemp:async prefix=>(folder=await fs.mkdtemp(prefix))};
+ const doc={text:'![One](assets/a.png)\n\n![Two](assets/b.png)\n\n![Three](assets/c.png)',
+  assets:{'assets/a.png':'AQID','assets/b.png':'BAU=','assets/c.png':'Bg=='}};
+ await assert.rejects(withPrintFiles(doc,()=>assert.fail(),{filesystem,signal:control.signal,
+  cleanImage:async data=>{if(++count===2)control.abort();return {data};}}),{name:'AbortError'});
+ assert.equal(count,2);
+ await assert.rejects(fs.stat(folder),{code:'ENOENT'});
+});
+
 test('cancelling a PDF and a failed render both retire the staging directory',async()=>{
  let folder;
  const filesystem={...fs,mkdtemp:async prefix=>(folder=await fs.mkdtemp(prefix))};

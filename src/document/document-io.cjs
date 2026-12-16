@@ -21,7 +21,12 @@ async function createWorker(signal,{imageOnly=false}={}){
 }
 async function worker(){if(disposed)throw Error('Document tools are closing.');if(helper&&!helper.isDestroyed())return helper;if(pendingHelper)return pendingHelper;pendingHelper=(async()=>{try{const w=await createWorker();if(disposed){w.destroy();throw Error('Document tools are closing.');}helper=w;return w;}finally{pendingHelper=null;}})();return pendingHelper;}
 async function invokeWorker(w,name,args,signal){return withInput(args[0],data=>{const values=[data,...args.slice(1)];if(name==='image'&&ArrayBuffer.isView(data)&&values[4]===undefined)values[4]=imageDimensions(Buffer.from(data.buffer,data.byteOffset,Math.min(data.byteLength,65536)));return executeBytes(code=>w.webContents.executeJavaScript(code),name,values,{signal})})}
-function call(name,...args){const next=helperQueue.catch(()=>{}).then(async()=>invokeWorker(await worker(),name,args));helperQueue=next.then(()=>{},()=>{});return next;}
+function queueCall(name,args,signal){
+ const next=helperQueue.then(async()=>{checkAbort(signal);return invokeWorker(await worker(),name,args,signal);});
+ helperQueue=next.then(()=>{},()=>{});
+ return next;
+}
+function call(name,...args){return queueCall(name,args);}
 async function callCancelable(name,args,signal,{maxRSSBytes,timeoutMs}={}){
  if(!signal&&!maxRSSBytes&&!timeoutMs)return call(name,...args);checkAbort(signal);await require('./document-helper-lifetime.cjs').beforeConverter();checkAbort(signal);const w=await createWorker(signal,{imageOnly:name==='image'||name==='dimensions'}),converterPID=w.webContents.getOSProcessId(),abort=()=>{if(!w.isDestroyed())w.destroy();};let failure,timer,monitor;const stop=message=>{failure ||= Error(message);abort()};
  try{checkAbort(signal);signal?.addEventListener('abort',abort,{once:true});if(timeoutMs)timer=setTimeout(()=>stop('Image conversion timed out.'),timeoutMs);if(maxRSSBytes){if(typeof app.getAppMetrics!=='function'||typeof w.webContents.getOSProcessId!=='function')throw Error('Image conversion could not be supervised.');const started=Date.now(),inspect=()=>{if(w.isDestroyed())return;try{const pid=w.webContents.getOSProcessId();if(!Number.isSafeInteger(pid)||pid<=0)throw Error('Invalid renderer PID.');const rows=app.getAppMetrics();if(!Array.isArray(rows))throw Error('Invalid process metrics.');const row=rows.find(item=>item.pid===pid);if(!row){if(Date.now()-started<250)return;throw Error('Missing renderer metrics.');}const rss=row.memory?.workingSetSize;if(!Number.isFinite(rss)||rss<0)throw Error('Invalid renderer memory.');if(rss*1024>maxRSSBytes)stop('Image conversion exceeded its memory limit.');}catch{stop('Image conversion could not be supervised.');}};inspect();if(failure)throw failure;monitor=setInterval(inspect,50);}return await invokeWorker(w,name,args,signal);}catch(error){if(signal?.aborted)throw abortError();if(failure)throw failure;throw error;}finally{clearTimeout(timer);clearInterval(monitor);signal?.removeEventListener('abort',abort);await require('./document-helper-lifetime.cjs').stopConverter(w,{pid:converterPID});}
@@ -54,10 +59,8 @@ async function exportFile(doc,file,options={}){
  requireOpen();checkAbort(options.signal);const finish=beginExport();try{const ext=path.extname(file).toLowerCase();let bytes;
  if(ext==='.docx'){const receipt=await require('../word/word-export-media.cjs').exportWordWithMedia(doc,file,options,{storage:codec,convertImageFile,tempRoot:app.getPath?.('temp')||require('node:os').tmpdir()});if(receipt.warnings?.length&&typeof options.onWarning==='function')try{await options.onWarning(receipt);}catch(error){if(!receipt.committed)throw error;receipt.warnings.push('The Word document was saved, but its warning could not be shown: '+(error?.message||String(error)));}return receipt.file;}
  if(ext!=='.pdf')throw Error('Choose .docx or .pdf.');const target=require('../main/path-key.cjs').physicalPath(file),guard=require('../main/guarded-write.cjs'),expected=await guard.fingerprintFile(target);checkAbort(options.signal);requireOpen();
- doc=await require('../print/print-images.cjs').preparePrint(doc,options.clean,(...args)=>call('image',...args));
- checkAbort(options.signal);requireOpen();
- if(ext==='.pdf'){bytes=await renderPDF(doc,options);}
- else throw Error('Choose .docx or .pdf.');try{await guard.replaceIfUnchanged(target,bytes,expected,{beforeCommit:()=>checkAbort(options.signal)});}catch(error){if(!error.notemindFileCommitted||typeof options.onWarning!=='function')throw error;const receipt={file,committed:true,warnings:[error.message]};try{await options.onWarning(receipt);}catch(observerError){receipt.warnings.push('The PDF was saved, but its warning could not be shown: '+(observerError?.message||String(observerError)));}}return file;}finally{finish();}
+ bytes=await renderPDF(doc,options);
+ try{await guard.replaceIfUnchanged(target,bytes,expected,{beforeCommit:()=>checkAbort(options.signal)});}catch(error){if(!error.notemindFileCommitted||typeof options.onWarning!=='function')throw error;const receipt={file,committed:true,warnings:[error.message]};try{await options.onWarning(receipt);}catch(observerError){receipt.warnings.push('The PDF was saved, but its warning could not be shown: '+(observerError?.message||String(observerError)));}}return file;}finally{finish();}
 }
 async function previewFile(file,password){
  requireOpen();const bytes=await require('../main/read-limited.cjs').readLimited(file,150*1024*1024,'Open files up to 150 MB.');const ext=path.extname(file).toLowerCase();
@@ -69,10 +72,11 @@ const publicPages=pages=>pages.map(page=>({...page,image:Buffer.isBuffer(page.im
 async function renderPDF(doc,options){
  const {geometry,printOptions}=require('../pdf/pdf-options.cjs');
  const layout=require('../print/page-layout.js');
+ const cleanImage=options.clean?(input,type,dimensions)=>queueCall('image',[input,type,true,undefined,dimensions],options.signal):undefined;
  return require('../print/print-asset-files.cjs').withPrintFiles(doc,async files=>{
   const {signal}=options;
   await fs.writeFile(files.file,files.markup,{flag:'wx',signal});
-  checkAbort(signal);
+  checkAbort(signal);requireOpen();
   const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true}});
   // A stuck renderer may never settle its IPC promise. Let cancellation reach
   // the window cleanup before the caller releases the staged files.
@@ -97,7 +101,7 @@ async function renderPDF(doc,options){
    signal?.removeEventListener('abort',abort);
    if(!w.isDestroyed())w.destroy();
   }
- },{render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl}),signal:options.signal});
+ },{render:imageUrl=>printHtml(doc,{files:true,eagerImages:true,imageUrl}),signal:options.signal,cleanImage});
 }
 let documentWindow=()=>null,wordPreviews=null,disposal=null,quitWaiting=null,quitReady=false;
 async function printDocument(doc,options={},owner){requireOpen();if(!doc||typeof doc.text!=='string')throw Error('Invalid document');if(options.preview)return require('../print/print-preview.cjs').layout(doc,{storage:codec,measure:(data,type)=>call('dimensions',data,type)});const prepared=await require('../print/print-images.cjs').preparePrint({...doc,assets:doc.assets||{},meta:doc.meta||{}},options.clean,(...args)=>call('image',...args));requireOpen();if(!Object.values(prepared.assets).some(value=>isRawAsset(value)||ArrayBuffer.isView(value)))return printHtml(prepared);const lease=await printLeases.open(owner,prepared);try{return printHtml(prepared,{files:true,imageUrl:lease.url}).replace('<meta charset=', '<meta name="notemind-print-assets" content="'+lease.token+'"><meta charset=')}catch(error){await printLeases.release(owner,lease.token);throw error}}

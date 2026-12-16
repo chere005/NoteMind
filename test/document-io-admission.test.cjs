@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {skipWithoutDirectorySync}=require('./helpers/directory-sync.cjs');
 const {skipWithoutSymlinks}=require('./helpers/symlinks.cjs');
 const source=fs.readFileSync(require.resolve('../src/document/document-io.cjs'),'utf8'),tick=()=>new Promise(resolve=>setImmediate(resolve)),deferred=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);return{promise,resolve};};
-function fixture({writeGate,writeStarted,prepareGate,guard,renderGate,renderStarted,renderStep='print',pathKey,saveChoice,onWarning}={}){
+function fixture({writeGate,writeStarted,prepareGate,stageGate,stageStarted,guard,renderGate,renderStarted,renderStep='print',pathKey,saveChoice,onWarning}={}){
  const handlers=new Map(),calls=[],app={on(){},getPath:()=>'/virtual-owned'},output={};let publicCreates=0,publicReads=0;
  class Window{
   constructor(){calls.push('window');this.webContents={executeJavaScript:()=>this.wait('decode'),printToPDF:async()=>{await this.wait('print');return Buffer.from('pdf')}};}
@@ -16,7 +16,14 @@ function fixture({writeGate,writeStarted,prepareGate,guard,renderGate,renderStar
   if(name==='electron')return{app,BrowserWindow:Window,ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},dialog:{showSaveDialog:async()=>{calls.push('save-dialog');return saveChoice||{canceled:true};},showOpenDialog:async()=>{calls.push('open-dialog');return{canceled:true};},showMessageBox:async(_owner,options)=>{calls.push('warning:'+options.message);await onWarning?.(options);return{response:0};}},shell:{openPath:async()=>{calls.push('open-path');}}};
   if(name==='node:fs/promises')return fileSystem;
   if(name==='../main/path-key.cjs')return pathKey||{physicalPath:file=>file};
-  if(name==='../main/guarded-write.cjs')return guard||{fingerprintFile:async()=>null,replaceIfUnchanged:async(file,bytes,_expected,{beforeCommit}={})=>{beforeCommit?.();const temporary=file+'.fixture.tmp';await fileSystem.writeFile(temporary,bytes);await fileSystem.rename(temporary,file);await fileSystem.unlink(temporary);}};
+  if(name==='../main/guarded-write.cjs'){
+   const target=guard||{fingerprintFile:async()=>null,replaceIfUnchanged:async(file,bytes,_expected,{beforeCommit}={})=>{beforeCommit?.();const temporary=file+'.fixture.tmp';await fileSystem.writeFile(temporary,bytes);await fileSystem.rename(temporary,file);await fileSystem.unlink(temporary);}};
+   return {...target,fingerprintFile:async file=>{
+    const expected=await target.fingerprintFile(file);
+    if(prepareGate){calls.push('target-checked');await prepareGate.promise;}
+    return expected;
+   }};
+  }
   if(name==='../ocr/ocr.cjs')return{TextReader:class{dispose(){return Promise.resolve();}},available:()=>true};
   if(name==='../main/documents.cjs')return{importWord(){},printHtml:()=>'<meta charset="utf-8">'};
   if(name==='./document-renderer.cjs')return{mime:()=>null,render(){},imageDimensions(){}};
@@ -24,8 +31,14 @@ function fixture({writeGate,writeStarted,prepareGate,guard,renderGate,renderStar
   if(name==='./document-asset-sessions.cjs')return{isRawAsset:()=>false};
   if(name==='../archive/archive-codec.cjs')return{};
   if(name==='../print/print-file-leases.cjs')return{PrintFileLeases:class{open(){calls.push('print-stage');return Promise.resolve({token:'token',url:()=>''});}release(){return Promise.resolve();}dispose(){return Promise.resolve();}}};
-  if(name==='../print/print-images.cjs')return{preparePrint:async doc=>{calls.push('prepare-print');await prepareGate?.promise;return doc;}};
-  if(name==='../print/print-asset-files.cjs')return{withPrintFiles:async(_doc,run)=>{calls.push('file-stage');try{return await run({file:'/virtual-owned/document.html',url:()=>''});}finally{calls.push('file-release');}}};
+  if(name==='../print/print-images.cjs')return{preparePrint:async doc=>doc};
+  if(name==='../print/print-asset-files.cjs')return{withPrintFiles:async(_doc,run,options)=>{
+   calls.push('file-stage');
+   try{
+    stageStarted?.resolve(options);await stageGate?.promise;
+    return await run({file:'/virtual-owned/document.html',markup:'<body></body>',url:()=>''});
+   }finally{calls.push('file-release');}
+  }};
   if(name==='../pdf/pdf-options.cjs'||name==='../print/page-layout.js')return require(path.join(__dirname,'../src/document',name));
   if(name==='../ocr/ocr-public.cjs')return{PublicOCR:class{constructor(){publicCreates++;}begin(){return'created';}ready(){return'created';}read(_owner,request){publicReads++;request.data=null;return this.closed?Promise.reject(Object.assign(Error('Reading cancelled.'),{name:'AbortError'})):'created';}dispose(){this.closed=true;return Promise.resolve();}}};
   if(name==='../word/word-preview-ipc.cjs')return{registerWordPreviewIPC:()=>({dispose:()=>Promise.resolve()})};
@@ -66,8 +79,21 @@ test('a mismatched Save dialog extension cannot switch the requested export form
   await value.api.dispose();
  }
 });
-test('PDF preprocessing cannot start file-backed print staging after cancellation or final disposal',async()=>{
- const prepareGate=deferred(),value=fixture({prepareGate}),controller=new AbortController(),pending=value.api.exportFile({text:'',assets:{}},'/virtual-owned/cancelled.pdf',{signal:controller.signal}),rejected=assert.rejects(pending,/cancel|closing/);await tick();assert.deepEqual(value.calls,['prepare-print']);controller.abort();const closing=value.api.dispose();prepareGate.resolve();await Promise.all([rejected,closing]);assert.equal(value.calls.includes('file-stage'),false);assert.equal(value.calls.some(call=>call.startsWith('write:')),false);
+test('PDF target inspection cannot start file-backed print staging after cancellation or final disposal',async()=>{
+ const prepareGate=deferred(),value=fixture({prepareGate}),controller=new AbortController(),pending=value.api.exportFile({text:'',assets:{}},'/virtual-owned/cancelled.pdf',{signal:controller.signal}),rejected=assert.rejects(pending,/cancel|closing/);await tick();assert.deepEqual(value.calls,['target-checked']);controller.abort();const closing=value.api.dispose();prepareGate.resolve();await Promise.all([rejected,closing]);assert.equal(value.calls.includes('file-stage'),false);assert.equal(value.calls.some(call=>call.startsWith('write:')),false);
+});
+test('shutdown during background removal retires staged pictures without opening a print window',async()=>{
+ const stageGate=deferred(),stageStarted=deferred(),value=fixture({stageGate,stageStarted});
+ const pending=value.api.exportFile({text:'',assets:{}},'/virtual-owned/clean.pdf',{clean:true});
+ const rejected=assert.rejects(pending,/closing/);
+ const options=await stageStarted.promise;
+ assert.equal(typeof options.cleanImage,'function');
+ const closing=value.api.dispose();
+ stageGate.resolve();
+ await Promise.all([rejected,closing]);
+ assert.equal(value.calls.includes('window'),false);
+ assert.equal(value.calls.includes('committed'),false);
+ assert.equal(value.calls.at(-1),'file-release');
 });
 test('final disposal joins an already-writing export through its final output and cleanup receipt',async()=>{
  const writeGate=deferred(),writeStarted=deferred(),value=fixture({writeGate,writeStarted}),pending=value.api.exportFile({text:'',assets:{}},'/virtual-owned/output.pdf');await writeStarted.promise;let closed=false;const closing=value.api.dispose().then(()=>{closed=true;});
@@ -81,7 +107,7 @@ test('a late OCR packet still reaches its existing cleanup owner after disposal 
 test('PDF export preserves a target edited while asynchronous preparation is pending',async t=>{
  const io=require('node:fs/promises'),folder=await io.mkdtemp(path.join(require('node:os').tmpdir(),'notemind-pdf-export-conflict-'));t.after(()=>io.rm(folder,{recursive:true,force:true}));const file=path.join(folder,'output.pdf');await io.writeFile(file,'original');const prepareGate=deferred(),value=fixture({prepareGate,guard:require('../src/main/guarded-write.cjs')}),pending=value.api.exportFile({text:'',assets:{}},file),rejected=assert.rejects(pending,/changed while/);
  // Bounded by time, not a tick count: Windows file I/O takes about 60 ticks to reach preparation.
- for(const end=Date.now()+5000;Date.now()<end&&!value.calls.includes('prepare-print');)await tick();assert.ok(value.calls.includes('prepare-print'));await io.writeFile(file,'external edit');prepareGate.resolve();await rejected;assert.equal(await io.readFile(file,'utf8'),'external edit');assert.deepEqual(await io.readdir(folder),['output.pdf']);await value.api.dispose();
+ for(const end=Date.now()+5000;Date.now()<end&&!value.calls.includes('target-checked');)await tick();assert.ok(value.calls.includes('target-checked'));await io.writeFile(file,'external edit');prepareGate.resolve();await rejected;assert.equal(await io.readFile(file,'utf8'),'external edit');assert.deepEqual(await io.readdir(folder),['output.pdf']);await value.api.dispose();
 });
 test('PDF export follows the selected physical alias and preserves the link itself',{skip:skipWithoutSymlinks()},async t=>{
  const io=require('node:fs/promises'),folder=await io.mkdtemp(path.join(require('node:os').tmpdir(),'notemind-pdf-export-alias-'));t.after(()=>io.rm(folder,{recursive:true,force:true}));const file=path.join(folder,'output.pdf'),alias=path.join(folder,'alias.pdf');await io.writeFile(file,'original');await io.symlink(file,alias);const value=fixture({guard:require('../src/main/guarded-write.cjs'),pathKey:require('../src/main/path-key.cjs')});assert.equal(await value.api.exportFile({text:'',assets:{}},alias),alias);assert.equal(await io.readFile(file,'utf8'),'pdf');assert.equal((await io.lstat(alias)).isSymbolicLink(),true);await value.api.dispose();

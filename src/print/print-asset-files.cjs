@@ -7,7 +7,7 @@ async function retryPrintCleanup(){const results=await Promise.allSettled([...fa
 async function drainPrintFiles(){do{while(pendingWork.size)await Promise.allSettled([...pendingWork]);await retryPrintCleanup();}while(pendingWork.size||failedCleanups.size);}
 function referencedImages(doc){return new Set(require('../word/word-markdown.cjs').appImageNames(doc));}
 function createPrintFiles(doc,options){return track(createFiles(doc,options));}
-async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),filesystem=fs,tempRoot=os.tmpdir(),render,signal}={}){
+async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),filesystem=fs,tempRoot=os.tmpdir(),render,signal,cleanImage}={}){
  await retryPrintCleanup();
  const folder=await filesystem.mkdtemp(path.join(tempRoot,'notemind-print-')),urls=new Map();let total=0,index=0,closed=false,closing;
  const release=()=>{if(closed)return Promise.resolve();if(closing)return closing;return closing=Promise.resolve().then(()=>filesystem.rm(folder,{recursive:true,force:true})).then(()=>{closed=true;failedCleanups.delete(release);},error=>{closing=null;failedCleanups.add(release);throw error;});};
@@ -19,7 +19,7 @@ async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),
    if(urls.has(name))return urls.get(name);
    const extension=({'image/png':'.png','image/jpeg':'.jpg','image/gif':'.gif','image/webp':'.webp','image/svg+xml':'.svg','image/bmp':'.bmp','image/avif':'.avif'})[mime(name)];
    if(!extension||!Object.hasOwn(doc.assets,name))throw Error('Invalid printable image.');
-   const file=path.join(folder,String(++index)+extension);
+   const file=path.join(folder,String(++index)+(cleanImage?'.png':extension));
    entries.set(name,file);urls.set(name,pathToFileURL(file).href);
    return urls.get(name);
   };
@@ -32,8 +32,20 @@ async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),
   const streams=[];
   for(const [name,file]of entries){
    signal?.throwIfAborted();
-   const value=doc.assets[name];
-   if(isPrintSource(value)){reserve(value.bytes);streams.push([value,file]);continue;}
+   let value=doc.assets[name];
+   if(cleanImage){
+    // The worker emits a PNG. Write it before decoding another original, keeping
+    // the original name for layout, drawing metadata and repeated references.
+    let input=value,dimensions;
+    if(isPrintSource(value)){
+     const source=value;
+     input={byteLength:source.bytes,documentByteStream:()=>require('../archive/lazy-assets.cjs').stream(source,{signal})};
+     const size=source.width&&source.height?source:require('../main/picture-sizes.cjs').shared()?.get(source.crc,source.bytes,name);
+     if(size?.width>0&&size.height>0)dimensions={width:size.width,height:size.height};
+    }else if(!isRawAsset(value)&&!ArrayBuffer.isView(value)&&typeof value!=='string')throw Error('Invalid printable image.');
+    value=(await cleanImage(input,mime(name),dimensions)).data;
+    signal?.throwIfAborted();
+   }else if(isPrintSource(value)){reserve(value.bytes);streams.push([value,file]);continue;}
    const write=async bytes=>{reserve(bytes.length);await filesystem.writeFile(file,bytes,{flag:'wx',signal});};
    if(isRawAsset(value))await storage.withRawAssetBytes(value,write);
    else if(ArrayBuffer.isView(value))await write(Buffer.from(value.buffer,value.byteOffset,value.byteLength));

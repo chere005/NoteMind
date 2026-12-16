@@ -91,13 +91,41 @@ test('PDF layout uses known sizes and export streams only referenced originals f
   assert.equal(reads.length,2);
   open.mock.restore();
 
-  // Background removal still needs image bytes in the converter's usual worker scope.
+  // Cancelling the Save panel must not fetch or retain any additional originals.
+  reads.length=0;
+  f.setOperation(()=>null);
+  assert.equal(await f.client.call('exportDocument',snapshot,'pdf',{clean:true}),null);
+  assert.deepEqual(reads,[]);
+
+  // Background removal uses the same checked originals, one per emitted name.
+  f.setOperation(async source=>{
+   for(const name of names)assert.equal(source.assets[name],doc.assets[name]);
+   return withPrintFiles(source,async files=>{
+    for(const i of [0,2])assert.deepEqual(await fs.readFile(new URL(files.url(names[i]))),pictures[i]);
+    return 'converted';
+   },{tempRoot:dir,render:imageUrl=>printHtml(source,{files:true,imageUrl}),
+    cleanImage:async(input,type,dimensions)=>{
+     const i=reads.length===0?0:2;
+     assert.equal(type,'image/png');
+     assert.deepEqual(dimensions,{width:40+i,height:30+i});
+     assert.equal(input.byteLength,pictures[i].length);
+     const chunks=[];
+     for await(const part of input.documentByteStream())chunks.push(part);
+     const data=Buffer.concat(chunks);
+     assert.deepEqual(data,pictures[i]);
+     return {data};
+    }});
+  });
+  assert.equal(await f.client.call('exportDocument',snapshot,'pdf',{clean:true}),'converted');
+  assert.deepEqual(reads,[names[0],names[2]]);
+  await assert.rejects(withPrintFiles(forged,()=>assert.fail(),{tempRoot:dir,cleanImage:()=>assert.fail()}),/Invalid printable image/);
+  // Other operations still resolve every requested asset in their normal worker scope.
   f.setOperation(async source=>{
    for(const [i,name]of names.entries())
     await f.codec.withRawAssetBytes(source.assets[name],bytes=>assert.deepEqual(bytes,pictures[i]));
-   return 'converted';
+   return 'resolved';
   });
-  assert.equal(await f.client.call('exportDocument',snapshot,'pdf',{clean:true}),'converted');
+  assert.equal(await f.client.call('exportDocument',snapshot,'docx',{}),'resolved');
  }finally{
   await f.client.releaseDocument(snapshot);
   await f.client.releaseDocument(loaded);
