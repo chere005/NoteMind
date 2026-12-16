@@ -64,6 +64,17 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await js(()=>document.querySelector('.pdf-dialog [data-go]').click());
   for(let i=0;i<100&&!fs.existsSync(tall);i++)await pause(100);
   check(await pageCount(tall)===3,'The file has the same three pages as the preview');
+  await js(async()=>{
+   await addTab({path:null,text:'First page.\n\n\\newpage\n\n\\newpage\n\nThird page.',assets:{},meta:{}});
+   window.dispatchEvent(new CustomEvent('notemind-command',{detail:'exportPDF'}));
+  });
+  await pause(800);
+  const breaksPreview=(await box()).folio;
+  const breaks=path.join(root,'manual-breaks.pdf');dialog.showSaveDialog=async()=>({canceled:false,filePath:breaks});
+  await js(()=>document.querySelector('.pdf-dialog [data-go]').click());
+  for(let i=0;i<100&&!fs.existsSync(breaks);i++)await pause(100);
+  check(await pageCount(breaks)===3,'Consecutive manual breaks keep the blank sheet in the PDF');
+  check(breaksPreview==='1 / 3','Consecutive manual breaks keep the blank sheet in the preview');
   fs.writeFileSync(path.join(root,'pdf.png'),(await w.webContents.capturePage()).toPNG());
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;report.state=await js(()=>document.querySelector('.pdf-dialog')?.innerText||document.getElementById('status').textContent).catch(()=>null);}

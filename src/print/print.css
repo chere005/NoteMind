@@ -25,7 +25,8 @@ img,.notemind-graphic svg{max-width:100%;height:auto;max-height:calc(var(--page-
 .notemind-graphic svg{display:block}
 .notemind-graphic-problems{font-size:9pt;color:#5f6670}
 .notemind-graphic-problems code{display:block;white-space:pre-wrap}
-.notemind-page-break{display:none}
-.notemind-page-break+*{break-before:page;margin-top:0}
+/* Each marker starts its own sheet, including two breaks in a row. */
+.notemind-page-break{break-before:page;border:0;height:0;margin:0}
+.notemind-page-break+*{margin-top:0}
 .preview-columns{column-count:1;column-gap:0;column-fill:auto}
-.preview-columns .notemind-page-break+*{break-before:column}
+.preview-columns .notemind-page-break{break-before:column}
