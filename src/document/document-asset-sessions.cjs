@@ -15,7 +15,10 @@ const commitOf=(operation,doc)=>['save','autosave'].includes(operation)&&typeof 
 // Only an owner-checked reference resolved in this process can be read for print.
 const printSources=new WeakSet();
 function canPrintFromArchive(packet){
- return packet.operation==='printHtml'&&packet.args?.[0]?.preview===true||
+ // Restoring a thumbnail's original into the raw cache would also include
+ // that picture in the next recovery draft of an unchanged file.
+ return packet.operation==='previewImages'||
+  packet.operation==='printHtml'&&packet.args?.[0]?.preview===true||
   packet.operation==='exportDocument'&&packet.args?.[0]==='pdf';
 }
 class DocumentAssetSessions{

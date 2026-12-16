@@ -6,6 +6,16 @@ function track(promise){pendingWork.add(promise);promise.finally(()=>pendingWork
 async function retryPrintCleanup(){const results=await Promise.allSettled([...failedCleanups].map(release=>release())),failures=results.filter(result=>result.status==='rejected').map(result=>result.reason);if(failures.length)throw new AggregateError(failures,'Printable image cleanup could not finish.');}
 async function drainPrintFiles(){do{while(pendingWork.size)await Promise.allSettled([...pendingWork]);await retryPrintCleanup();}while(pendingWork.size||failedCleanups.size);}
 function referencedImages(doc){return new Set(require('../word/word-markdown.cjs').appImageNames(doc));}
+function sourceDimensions(value,name){
+ if(!isPrintSource(value))return;
+ const size=value.width&&value.height?value:require('../main/picture-sizes.cjs').shared()?.get(value.crc,value.bytes,name);
+ if(size?.width>0&&size.height>0)return {width:size.width,height:size.height};
+}
+function conversionInput(value,signal){
+ if(isPrintSource(value))return {byteLength:value.bytes,documentByteStream:()=>require('../archive/lazy-assets.cjs').stream(value,{signal})};
+ if(isRawAsset(value)||ArrayBuffer.isView(value)||typeof value==='string')return value;
+ throw Error('Invalid printable image.');
+}
 function createPrintFiles(doc,options){return track(createFiles(doc,options));}
 async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),filesystem=fs,tempRoot=os.tmpdir(),render,signal,cleanImage}={}){
  await retryPrintCleanup();
@@ -36,14 +46,7 @@ async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),
    if(cleanImage){
     // The worker emits a PNG. Write it before decoding another original, keeping
     // the original name for layout, drawing metadata and repeated references.
-    let input=value,dimensions;
-    if(isPrintSource(value)){
-     const source=value;
-     input={byteLength:source.bytes,documentByteStream:()=>require('../archive/lazy-assets.cjs').stream(source,{signal})};
-     const size=source.width&&source.height?source:require('../main/picture-sizes.cjs').shared()?.get(source.crc,source.bytes,name);
-     if(size?.width>0&&size.height>0)dimensions={width:size.width,height:size.height};
-    }else if(!isRawAsset(value)&&!ArrayBuffer.isView(value)&&typeof value!=='string')throw Error('Invalid printable image.');
-    value=(await cleanImage(input,mime(name),dimensions)).data;
+    value=(await cleanImage(conversionInput(value,signal),mime(name),sourceDimensions(value,name))).data;
     signal?.throwIfAborted();
    }else if(isPrintSource(value)){reserve(value.bytes);streams.push([value,file]);continue;}
    const write=async bytes=>{reserve(bytes.length);await filesystem.writeFile(file,bytes,{flag:'wx',signal});};
@@ -67,4 +70,4 @@ async function createFiles(doc,{storage=require('../archive/archive-codec.cjs'),
  }catch(error){try{await release();}catch(cleanupError){const failure=new AggregateError([error,cleanupError],'Printable images could not be staged or removed.');Object.defineProperty(failure,'printFilesCleanup',{value:{release,bytes:total}});throw failure;}throw error}
 }
 function withPrintFiles(doc,run,options){return track((async()=>{const files=await createPrintFiles(doc,options);try{return await run(files)}finally{await files.release()}})());}
-module.exports={createPrintFiles,withPrintFiles,referencedImages,drainPrintFiles};
+module.exports={createPrintFiles,withPrintFiles,referencedImages,drainPrintFiles,conversionInput,sourceDimensions};

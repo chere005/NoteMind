@@ -1,6 +1,7 @@
 // Options previews reserve the full layout but load pixels only for the selected page.
 const {printHtml}=require('../main/documents.cjs'),{mime,imageDimensions}=require('../document/document-renderer.cjs'),{create}=require('../renderer/image-previews.js');
 const {isRawAsset,isPrintSource}=require('../document/document-asset-sessions.cjs'),{base64}=require('../document/document-worker-bytes.cjs');
+const {conversionInput,sourceDimensions}=require('./print-asset-files.cjs');
 const TEXT_LIMIT=256*1024;
 const privateImage=data=>isRawAsset(data)||isPrintSource(data);
 function html(doc,{dimensions=new Map(),unknown}={}){
@@ -25,9 +26,8 @@ function html(doc,{dimensions=new Map(),unknown}={}){
 async function layout(doc,{storage,measure}={}){
  const dimensions=new Map(),unknown=new Map();
  for(const [name,value]of Object.entries(doc.assets||{})){
-  if(!isPrintSource(value))continue;
-  const box=value.width&&value.height?value:require('../main/picture-sizes.cjs').shared()?.get(value.crc,value.bytes,name);
-  if(box?.width>0&&box.height>0)dimensions.set(name,box);
+  const box=sourceDimensions(value,name);
+  if(box)dimensions.set(name,box);
  }
  const markup=html(doc,{dimensions,unknown});
  if(!unknown.size)return markup;
@@ -40,10 +40,7 @@ async function layout(doc,{storage,measure}={}){
    header=Buffer.concat(parts);
   }else header=length?await storage.readRawAsset(data,{length}):new Uint8Array();
   let box=imageDimensions(header);
-  if(!box){
-   const input=isPrintSource(data)?{byteLength:data.bytes,documentByteStream:()=>require('../archive/lazy-assets.cjs').stream(data)}:data;
-   box=await measure(input,mime(name));
-  }
+  if(!box)box=await measure(conversionInput(data),mime(name));
   dimensions.set(name,box);
  }
  return html(doc,{dimensions});
@@ -52,7 +49,13 @@ async function images(doc,options,convert){
  const entries=Object.entries(doc.assets||{}).filter(([name])=>mime(name));
  // The dialog is approximately 320 CSS pixels wide. Bound the complete preview to four megapixels.
  const maxDimension=Math.max(16,Math.min(512,Math.floor(Math.sqrt(4*1024*1024/Math.max(1,entries.length))))),assets={};let bytes=0;
- for(const [name,data]of entries){const image=await convert(data,mime(name),!!options?.clean,maxDimension);const value=Buffer.isBuffer(image.data)?base64(image.data):image.data;bytes+=value.length;if(bytes>24*1024*1024)throw Error('This page contains too many pictures to preview. The full document can still be exported.');assets[name]=value;}
+ for(const [name,data]of entries){
+  const image=await convert(conversionInput(data),mime(name),!!options?.clean,maxDimension,sourceDimensions(data,name));
+  const value=Buffer.isBuffer(image.data)?base64(image.data):image.data;
+  bytes+=value.length;
+  if(bytes>24*1024*1024)throw Error('This page contains too many pictures to preview. The full document can still be exported.');
+  assets[name]=value;
+ }
  return {...doc,assets};
 }
 module.exports={html,layout,images,TEXT_LIMIT};

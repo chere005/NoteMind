@@ -46,6 +46,41 @@ test('the renderer gets references: nothing is read until an asset is read, then
  assert.equal(hash.digest('hex'),sha(pictures[7]));assert.equal(counter.streams,1,'only the asset that was shown was read');
  for await(const chunk of f.client.readChunks(loaded.assets,'assets/p21.png')){void chunk;}assert.equal(counter.streams,2);
 });
+test('displaying PDF thumbnails leaves clean recovery drafts free of original picture bytes',async t=>{
+ const f=await fixture(t),{file,root,dir,pictures}=await noteFile(3),sessions=new NmSessions({workRoot:root});
+ const {session,doc}=await sessions.openDocument(file,{adopt:describeAdopt});
+ const loaded=await f.client.hydrate(await f.server.load(f.owner,()=>doc));
+ const name='assets/p0.png',page={text:'',assets:f.client.copyAssets(loaded.assets,[name]),meta:{}};
+ f.client.retainMany([loaded.assets]);
+ const {images}=require('../src/print/print-preview.cjs');
+ try{
+  for(const clean of [false,true]){
+   f.setOperation(source=>images(source,{clean},async(input,type,remove,limit,box)=>{
+    assert.equal(type,'image/png');assert.equal(remove,clean);assert.equal(limit,512);
+    if(input.documentByteStream){
+     assert.deepEqual(box,{width:40,height:30});
+     const chunks=[];
+     for await(const chunk of input.documentByteStream())chunks.push(chunk);
+     assert.deepEqual(Buffer.concat(chunks),pictures[0]);
+    }else await f.codec.withRawAssetBytes(input,bytes=>assert.deepEqual(bytes,pictures[0]));
+    return {data:Buffer.from('thumbnail')};
+   }));
+   const result=await f.client.call('previewImages',page,{clean});
+   assert.equal(result.assets[name],b64('thumbnail'));
+   await f.client.releaseDocument(result);
+  }
+  f.setOperation(source=>{
+   assert.ok(lazyAssets.isLazy(source.assets[name]),'a clean draft would include the original picture');
+   assert.equal(source.assets[name],doc.assets[name]);
+   return 'draft';
+  });
+  assert.equal(await f.client.call('draft',{...loaded,path:file,dirty:false}),'draft');
+ }finally{
+  await f.client.releaseDocument(loaded);
+  await session.close({discard:true});
+  await fs.rm(dir,{recursive:true,force:true});
+ }
+});
 test('PDF layout uses known sizes and export streams only referenced originals from the open note',async t=>{
  const {layout}=require('../src/print/print-preview.cjs'),{withPrintFiles}=require('../src/print/print-asset-files.cjs');
  const {printHtml}=require('../src/main/documents.cjs');
