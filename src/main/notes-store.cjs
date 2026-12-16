@@ -86,16 +86,16 @@ class NotesStore {
    // Publish a complete owner record atomically, including if the app exits during acquisition.
    await fs.writeFile(candidate,JSON.stringify({pid:process.pid}),{flag:'wx'});
    try{
-    ownerStat=await fs.stat(candidate);
+    ownerStat=await fs.stat(candidate,{bigint:true});
     for(let n=0;n<250;n++)try{await fs.link(candidate,lock);acquired=true;break;}catch(error){
-     if(error.code!=='EEXIST')throw error;const stat=await fs.stat(lock).catch(()=>null);let alive=true;
+     if(error.code!=='EEXIST')throw error;const stat=await fs.stat(lock,{bigint:true}).catch(()=>null);let alive=true;
      try{const owner=JSON.parse(await fs.readFile(lock,'utf8'));if(!Number.isInteger(owner.pid)||owner.pid<=0)throw Error('Invalid owner');try{process.kill(owner.pid,0);}catch(error){if(error.code==='ESRCH')alive=false;}}
-     catch{if(stat&&Date.now()-stat.mtimeMs>1000)alive=false;}
-     if(stat&&!alive){const current=await fs.stat(lock).catch(()=>null);if(current&&current.ino===stat.ino&&current.dev===stat.dev)await fs.unlink(lock).catch(()=>{});}await new Promise(resolve=>setTimeout(resolve,40));
+     catch{if(stat&&Date.now()-Number(stat.mtimeMs)>1000)alive=false;}
+     if(stat&&!alive){const current=await fs.stat(lock,{bigint:true}).catch(()=>null);if(current&&current.ino===stat.ino&&current.dev===stat.dev)await fs.unlink(lock).catch(()=>{});}await new Promise(resolve=>setTimeout(resolve,40));
     }
     if(!acquired)throw Error('The Notepad library is busy. Try again.');
     const {index,encoded}=await this.readIndexState();let next;try{if(valid&&!valid())return false;const result=await fn(index);if(valid&&!valid())return false;next=await archiveCodec.stringifyJson(index);if(valid&&!valid())return false;if(encoded===null||!encoded.equals(next)){if(await atomic(path.join(this.root,'index.json'),next,{valid})===false)return false;}return result;}finally{const {discardPrivateArchiveBytes}=require('../archive/archive-input-ownership.cjs');discardPrivateArchiveBytes(next);discardPrivateArchiveBytes(encoded);}
-   }finally{await fs.unlink(candidate).catch(()=>{});if(acquired){const current=await fs.stat(lock).catch(()=>null);if(current&&current.ino===ownerStat?.ino&&current.dev===ownerStat?.dev)await fs.unlink(lock).catch(()=>{});}}
+   }finally{await fs.unlink(candidate).catch(()=>{});if(acquired){const current=await fs.stat(lock,{bigint:true}).catch(()=>null);if(current&&current.ino===ownerStat?.ino&&current.dev===ownerStat?.dev)await fs.unlink(lock).catch(()=>{});}}
   },{maxWaitMs:10000});
   const result = this.pending.catch(()=>{}).then(run); this.pending=result; return result;
  }

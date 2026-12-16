@@ -19,6 +19,24 @@ for(const kind of ['file','library']){
   const current=await fs.stat(f.lock);assert.equal(current.ino,replacement.ino);assert.equal(current.dev,replacement.dev);assert.equal(JSON.parse(await fs.readFile(f.lock,'utf8')).replacement,true);
  });
 
+ test(kind+' lock release distinguishes file IDs that round to the same Number',async t=>{
+  // Two distinct NTFS file IDs can share the same IEEE-754 representation.
+  let replaced=false;
+  const statWithId=method=>async(file,options)=>{
+   const stat=await fs[method](file,options);
+   const id=replaced?9007199254740993n:9007199254740992n;
+   stat.ino=options?.bigint?id:Number(id);
+   return stat;
+  };
+  const f=await fixture(t,kind,{...fs,stat:statWithId('stat'),lstat:statWithId('lstat')});
+  await f.run(0,async()=>{
+   await fs.unlink(f.lock);
+   await fs.writeFile(f.lock,JSON.stringify({pid:process.pid,replacement:true}));
+   replaced=true;
+  });
+  assert.equal(JSON.parse(await fs.readFile(f.lock,'utf8')).replacement,true);
+ });
+
  test(kind+' live owners are not evicted when their lock timestamp is old',async t=>{
   const f=await fixture(t,kind);await fs.writeFile(f.lock,JSON.stringify({pid:process.pid}));const old=new Date(Date.now()-3600000);await fs.utimes(f.lock,old,old);let entered=false;const pending=f.run(0,async()=>{entered=true;});
   try{await pause(80);assert.equal(entered,false);}finally{await fs.unlink(f.lock).catch(()=>{});await pending;}

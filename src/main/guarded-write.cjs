@@ -5,7 +5,7 @@ async function withFileLock(file,run){
 }
 
 async function removeOwnedLock(lock,stat,contents){
- const current=await fs.lstat(lock).catch(()=>null);
+ const current=await fs.lstat(lock,{bigint:true}).catch(()=>null);
  if(!current?.isFile()||current.ino!==stat.ino||current.dev!==stat.dev)return;
  // Virtual drives can reuse file IDs. Check the owner token too when there is no hard link.
  if(contents!==undefined&&await fs.readFile(lock,'utf8').catch(()=>null)!==contents)return;
@@ -19,7 +19,7 @@ async function withPortableFileLock(file,run){
  await fs.mkdir(path.dirname(file),{recursive:true});
  await fs.writeFile(candidate,owner,{flag:'wx'});
  try{
-  ownerStat=await fs.stat(candidate);
+  ownerStat=await fs.stat(candidate,{bigint:true});
   for(let n=0;n<250;n++){
    try{
     if(!exclusive){
@@ -33,13 +33,13 @@ async function withPortableFileLock(file,run){
     // Claim the same path as older versions. Never overwrite a competing lock.
     const handle=await fs.open(lock,'wx');
     acquired=true;
-    try{ownerStat=await handle.stat();await handle.writeFile(owner);contents=owner;}
+    try{ownerStat=await handle.stat({bigint:true});await handle.writeFile(owner);contents=owner;}
     finally{await handle.close();}
     break;
    }
    catch(error){
     if(acquired||error.code!=='EEXIST')throw error;
-    const stat=await fs.lstat(lock).catch(()=>null);
+    const stat=await fs.lstat(lock,{bigint:true}).catch(()=>null);
     if(stat&&!stat.isFile())throw error;
     const previous=stat&&await fs.readFile(lock,'utf8').catch(()=>null);
     if(previous!=null){
@@ -48,7 +48,7 @@ async function withPortableFileLock(file,run){
       const {pid}=JSON.parse(previous);
       if(!Number.isInteger(pid)||pid<=0)throw Error('Invalid owner');
       try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')dead=true;}
-     }catch{dead=Date.now()-stat.mtimeMs>1000;}
+     }catch{dead=Date.now()-Number(stat.mtimeMs)>1000;}
      if(dead)await removeOwnedLock(lock,stat,previous);
     }
     await new Promise(resolve=>setTimeout(resolve,20));
