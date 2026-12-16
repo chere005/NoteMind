@@ -17,6 +17,15 @@ test('physical aliases share a native lock',async t=>{
  const f=await fixture(t),alias=path.join(f.root,'alias.nm');try{await fs.symlink(f.file,alias);}catch(error){if(process.platform==='win32'&&error.code==='EPERM')return;throw error;}
  const first=child(t,f.file,f.registry);await first.wait('entered');const second=child(t,alias,f.registry);await second.wait('attempting');await pause(40);assert.equal(second.messages.some(m=>m.type==='entered'),false);first.p.send('release');await first.wait('released');await second.wait('entered');second.p.send('release');await second.wait('released');
 });
+test('an uncontended Windows lease tries the mutex even when no waiting time is left', async t=>{
+ const f=await fixture(t),calls=[];
+ const bindings={backend:'win32-mutex',create:()=>7,wait:(handle,ms)=>{calls.push([handle,ms]);return 0},release:()=>1,close:()=>{}};
+ const options={...f,bindings,platform:'win32',maxWaitMs:0};
+ await runWithNativeLock(f.file,async()=>{
+  await assert.rejects(runWithNativeLock(f.file,()=>assert.fail('must not enter a held lease'),options),{code:'NOTEMIND_LOCK_BUSY'});
+ },options);
+ assert.deepEqual(calls,[[7,0]]);
+});
 test('Windows recursive mutex semantics cannot admit overlapping asynchronous JS owners',async t=>{
  const f=await fixture(t),calls=[],names=[],bindings={backend:'win32-mutex',create:(_a,_b,name)=>{names.push(name.toString('utf16le'));return names.length;},wait:handle=>{calls.push(['wait',handle]);return 0},release:handle=>{calls.push(['release',handle]);return 1},close:handle=>calls.push(['close',handle])};let releaseFirst,active=0,overlap=false;
  const gate=new Promise(resolve=>releaseFirst=resolve),options={...f,platform:'win32',bindings},first=runWithNativeLock(f.file,async()=>{active++;await gate;active--},options);await pause(0);const second=runWithNativeLock(f.file,async()=>{if(active)overlap=true},{...options,registry:path.join(f.root,'another-profile')});await pause(20);assert.equal(calls.filter(c=>c[0]==='wait').length,1);releaseFirst();await Promise.all([first,second]);assert.equal(overlap,false);assert.equal(names[0],names[1]);assert.ok(names[0].startsWith('Global\\NoteMindFileLock-v1-'));assert.ok(names[0].endsWith('\0'));assert.equal(calls.filter(c=>c[0]==='release').length,2);assert.equal(calls.filter(c=>c[0]==='close').length,2);
