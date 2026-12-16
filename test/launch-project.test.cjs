@@ -22,8 +22,7 @@ for (const [route, label] of Object.entries(cases)) {
     timeout: 35000,
   }, async () => {
     const results = path.join(repo, 'test-results');
-    fs.mkdirSync(results, {recursive: true});
-    const root = fs.mkdtempSync(path.join(results, `launch-project-${route}-`));
+    const root = require('./helpers/fixture-root.cjs').fixtureRoot(`launch-project-${route}`, results);
     const home = path.join(root, 'home');
     const name = 'Independent Research Project';
     const note = path.join(root, 'Experiments and observations.md');
