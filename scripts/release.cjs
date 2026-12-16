@@ -4,7 +4,7 @@
 //      signing identity is named in full in NOTEMIND_CODESIGN_IDENTITY (never discovered) and is the installed app's team,
 //   2. builds the signed app under the shared heavy-build lock and notarizes, staples and packages it (package-update.cjs),
 //   3. tags, scans the public tree, pushes main and the tag (the tag push starts the Windows installer workflow),
-//   4. creates a DRAFT release with the Mac zip, dmg and checksums,
+//   4. creates a DRAFT release with both Mac builds and checksums,
 //   5. waits for the Windows installer, its blockmap and latest.yml (windows-release.yml uploads them),
 //   6. downloads every file of the DRAFT and verifies it as a user or the updater would see it, and only then publishes,
 //   7. confirms GitHub's latest-release feed offers the new zip, and
@@ -23,7 +23,12 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { names } = require('./mac-release.cjs');
+const { names, targets } = require('./mac-release.cjs');
+const { macTarget } = require('./mac-target.cjs');
+const macFiles = version => targets.flatMap(target => {
+  const { zip, dmg } = names(version, target);
+  return [zip, dmg];
+});
 const { requireReleaseIdentity, teamOfApp } = require('./mac-signing.cjs');
 const { pickUpdate, compareVersions, parseVersion } = require('../src/main/updater.cjs');
 
@@ -54,8 +59,8 @@ const releaseNotes = (version, tag, subject) => `${subject || `NoteMind ${versio
 
 ## Installing
 
-- **macOS** (Apple Silicon): open \`NoteMind-${version}-mac-arm64.dmg\` and drag NoteMind to Applications. The app is signed with a Developer ID and notarized by Apple. Installed copies update themselves.
-- **Windows** (x64): run \`NoteMind-${version}-win-x64-setup.exe\`. The installer is not code-signed, so SmartScreen may say "Windows protected your PC": choose More info, then Run anyway. Installed copies update themselves.
+- **macOS** Open \`NoteMind-${version}-mac-arm64.dmg\` on Apple Silicon or \`NoteMind-${version}-mac-x86_64.dmg\` on Intel and drag NoteMind to Applications. The app is signed with a Developer ID and notarized by Apple. Installed copies update themselves.
+- **Windows** (x64) Run \`NoteMind-${version}-win-x64-setup.exe\`. The installer is unsigned. If SmartScreen says "Windows protected your PC", choose More info, then Run anyway. Installed copies update themselves.
 
 \`NoteMind-${version}-mac-SHA256SUMS.txt\` lists the checksum of each Mac file.
 `;
@@ -178,10 +183,8 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
 
     step('Building the signed app');
     const lockScript = heavyLockScript(root, fileSystem.existsSync, env);
-    if (!lockScript) log('warning: no heavy-build lock script found; building without the lock');
-    const build = lockScript
-      ? sh('bash', ['-c', '. "$1" && heavy_lock "NoteMind release build" && npm run build', 'lane', lockScript], { cwd: root })
-      : sh('npm', ['run', 'build'], { cwd: root });
+    if (!lockScript) throw new ReleaseError('The shared heavy-build lock script is missing.');
+    const build = sh('bash', ['-c', '. "$1" && heavy_lock "NoteMind release build" && NOTEMIND_MAC_ARCH=arm64 npm run build && NOTEMIND_MAC_ARCH=x64 npm run build', 'lane', lockScript], { cwd: root });
     if (build.status !== 0) throw new ReleaseError('npm run build failed.');
 
     step('Notarizing, stapling and packaging');
@@ -204,7 +207,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
   };
 
   /**
-   * Put the tag and main on origin, and make sure the draft release exists with the three Mac files. Every part is idempotent,
+   * Put the tag and main on origin, and make sure the draft release exists with both Mac builds and checksums. Every part is idempotent,
    * so it is also what --resume runs: a failed push or a failed draft upload is repaired by running the lane again with --resume.
    */
   const ship = async ({ made, tag, version, subject }) => {
@@ -220,7 +223,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
         git('push', 'origin', tag);
       }
       const found = findRelease({ sh, root, repo: REPO, tag });
-      const files = [made.zip, made.dmg, made.sums];
+      const files = [...macFiles(version).map(name => path.join(root, 'dist', name)), made.sums];
       if (!found) {
         step('Creating the draft release');
         const directory = fileSystem.mkdtempSync(path.join(os.tmpdir(), 'notemind-notes-'));
@@ -295,7 +298,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
 
         if (!options.noInstall) {
           step('Installing into /Applications');
-          installApp({ sh, app: downloaded.app, version, spawn, fileSystem, log, team, destination: installDestination, extraCopies: [path.join(root, 'dist', 'NoteMind', 'NoteMind.app')] });
+          installApp({ sh, app: downloaded.app, version, spawn, fileSystem, log, team, destination: installDestination, extraCopies: targets.map(target => path.join(root, macTarget(target).bundle)) });
         }
       } catch (error) {
         if (published) throw error;
@@ -320,12 +323,12 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     pinIdentity();
     const dist = name => path.join(root, 'dist', name);
     const hashes = {};
-    for (const name of [file.zip, file.dmg]) {
+    for (const name of macFiles(version)) {
       const line = fileSystem.existsSync(dist(file.sums)) ? fileSystem.readFileSync(dist(file.sums), 'utf8').split('\n').find(entry => entry.endsWith(`  ${name}`)) : null;
       hashes[name] = line?.slice(0, 64);
       if (!hashes[name] || !fileSystem.existsSync(dist(name)) || sha256(dist(name)) !== hashes[name]) throw new ReleaseError(`dist/${name} no longer matches ${file.sums}; build and notarize again.`);
     }
-    const made = { zip: dist(file.zip), dmg: dist(file.dmg), sums: dist(file.sums), hashes };
+    const made = { sums: dist(file.sums), hashes };
     const found = findRelease({ sh, root, repo: REPO, tag });
     if (!found || found.draft) {
       const subject = sh('git', ['tag', '-l', '--format=%(contents:subject)', tag], { cwd: root }).stdout.trim();
@@ -355,29 +358,34 @@ function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macO
   };
 
   const sums = fileSystem.readFileSync(need(file.sums), 'utf8');
-  for (const name of [file.zip, file.dmg]) {
+  for (const name of macFiles(version)) {
     const downloadedHash = sha256(need(name));
     if (downloadedHash !== localHashes[name]) throw new ReleaseError(`${name} on the release differs from the file that was notarized.`);
-    if (!sums.split('\n').some(line => line.startsWith(`${downloadedHash}  ${name}`))) throw new ReleaseError(`${file.sums} does not list ${name} with the release's hash.`);
+    if (!sums.split('\n').some(line => line === `${downloadedHash}  ${name}`)) throw new ReleaseError(`${file.sums} does not list ${name} with the release's hash.`);
     checked.push(name);
   }
 
-  // The zip: unpack it exactly as Squirrel would and judge the app.
-  const unpacked = path.join(scratch, 'unpacked');
-  fileSystem.mkdirSync(unpacked);
-  sh('/usr/bin/ditto', ['-x', '-k', need(file.zip), unpacked]);
-  const app = path.join(unpacked, 'NoteMind.app');
-  sh('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
-  sh('/usr/bin/xcrun', ['stapler', 'validate', app]);
-  verdict(app, 'app');
-  const shown = String(sh('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(app, 'Contents/Info.plist')]).stdout).trim();
-  if (shown !== version) throw new ReleaseError(`The release's app is ${shown}, not ${version}.`);
-  if (sh('/usr/bin/lipo', ['-archs', path.join(app, 'Contents/MacOS/NoteMind')]).stdout.trim() !== 'arm64') throw new ReleaseError('The release\'s app is not arm64.');
+  let nativeApp;
+  for (const target of targets) {
+    const file = names(version, target);
+    // The zip: unpack it exactly as Squirrel would and judge the app.
+    const unpacked = path.join(scratch, 'unpacked-' + target);
+    fileSystem.mkdirSync(unpacked);
+    sh('/usr/bin/ditto', ['-x', '-k', need(file.zip), unpacked]);
+    const app = path.join(unpacked, 'NoteMind.app');
+    sh('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
+    sh('/usr/bin/xcrun', ['stapler', 'validate', app]);
+    verdict(app, 'app');
+    const shown = String(sh('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(app, 'Contents/Info.plist')]).stdout).trim();
+    if (shown !== version) throw new ReleaseError(`The release's app is ${shown}, not ${version}.`);
+    if (sh('/usr/bin/lipo', ['-archs', path.join(app, 'Contents/MacOS/NoteMind')]).stdout.trim() !== macTarget(target).cpu) throw new ReleaseError(`Wrong architecture in ${file.zip}.`);
 
-  // The dmg: stapled, accepted by Gatekeeper, and intact.
-  sh('/usr/bin/xcrun', ['stapler', 'validate', need(file.dmg)]);
-  verdict(need(file.dmg), 'dmg');
-  sh('/usr/bin/hdiutil', ['verify', need(file.dmg)]);
+    // The dmg: stapled, accepted by Gatekeeper, and intact.
+    sh('/usr/bin/xcrun', ['stapler', 'validate', need(file.dmg)]);
+    verdict(need(file.dmg), 'dmg');
+    sh('/usr/bin/hdiutil', ['verify', need(file.dmg)]);
+    if (target === 'arm64') nativeApp = app;
+  }
 
   if (!macOnly) {
     const installer = need(win.installer);
@@ -393,7 +401,7 @@ function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macO
     if (!feed.includes(`version: ${version}`) || !feed.includes(win.installer) || expected !== actual) throw new ReleaseError('latest.yml does not describe the Windows installer on the release.');
     checked.push(win.installer, win.feed);
   }
-  return { checked, app };
+  return { checked, app: nativeApp };
 }
 
 /**
@@ -406,9 +414,11 @@ async function verifyLatestFeed({ sh, root, repo, tag, version, previous, sleep,
     const doc = JSON.parse(sh('gh', ['api', `repos/${repo}/releases/latest`], { cwd: root }).stdout);
     if (doc.tag_name === tag) {
       const probe = previous ? previous.replace(/^v/, '') : '0.0.0';
-      const offer = pickUpdate(doc, probe);
-      if (!offer || offer.version !== version) throw new ReleaseError(`The updater would not offer ${version} to ${probe}.`);
-      if (!offer.sumsUrl) throw new ReleaseError('The updater would see no checksum file for the update.');
+      for (const arch of targets) {
+        const offer = pickUpdate(doc, probe, { arch });
+        if (!offer || offer.version !== version) throw new ReleaseError(`The updater would not offer ${version} to ${probe} on ${arch}.`);
+        if (!offer.sumsUrl) throw new ReleaseError('The updater would see no checksum file for the update.');
+      }
       return;
     }
     last = `GitHub's latest release is ${doc.tag_name}, not ${tag}.`;

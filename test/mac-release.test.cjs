@@ -11,13 +11,14 @@ function fixture({version='1.2.0',built='1.2.0',notaryStatus='Accepted',gatekeep
  const packaged=path.join(app,'Contents/Resources/app/LICENSE');
  fs.mkdirSync(path.dirname(packaged),{recursive:true});fs.writeFileSync(packaged,license);
  fs.writeFileSync(path.join(app,'Contents/MacOS/NoteMind'),Buffer.from('cffaedfe00','hex'));fs.writeFileSync(path.join(app,'Contents/Info.plist'),'');
+ fs.cpSync(app,path.join(root,'dist/NoteMind-x64/NoteMind.app'),{recursive:true});
  const calls=[],log=[],image={packaged,hasLicense:true};let stapleTries=0;
  const exec=(command,args)=>{
   calls.push([command,...args]);
   const tool=path.basename(command),verb=args[0];
   if(tool==='xcrun'&&verb==='stapler'&&args[1]==='staple'&&stapleTries++<stapleFailures)throw Object.assign(Error('x'),{stderr:'Could not find base64 encoded ticket in response (error 65)'});
   if(tool==='PlistBuddy')return built+'\n';
-  if(tool==='lipo')return 'arm64\n';
+  if(tool==='lipo')return args.at(-1).includes('/NoteMind-x64/')?'x86_64\n':'arm64\n';
   if(tool==='security')return identities;
   if(tool==='xcrun'&&verb==='notarytool'){
    if(args[1]==='history'){if(!profileWorks)throw Object.assign(Error('x'),{stderr:'No Keychain password item found for profile'});return '{}';}
@@ -55,14 +56,22 @@ test('the app is notarized and stapled before the update zip is made from it',()
  const submitApp=index(h.calls,'notarytool','submit','NoteMind-notarize.zip'),stapleApp=index(h.calls,'stapler','staple','NoteMind.app'),zipMade=index(h.calls,'ditto','NoteMind-1.2.0-mac-arm64.zip');
  assert.ok(submitApp>0&&submitApp<stapleApp&&stapleApp<zipMade,'notarize, then staple, then zip');
  assert.ok(h.calls.some(call=>call.includes('--keychain-profile')&&call.includes(DEFAULT_PROFILE)),'the DisplayMind profile');
- assert.ok(fs.existsSync(made.zip)&&fs.existsSync(made.dmg)&&fs.existsSync(made.sums));
+ assert.ok(fs.existsSync(made.sums));
+ assert.equal(Object.keys(made.hashes).length,4);
+ for(const arch of ['arm64','x64']){
+  const {zip,dmg}=names('1.2.0',arch);
+  for(const file of [zip,dmg]){
+   assert.equal(made.hashes[file],crypto.createHash('sha256').update(fs.readFileSync(path.join(h.root,'dist',file))).digest('hex'));
+   assert.ok(fs.readFileSync(made.sums,'utf8').includes(made.hashes[file]+'  '+file+'\n'));
+  }
+ }
  const sums=fs.readFileSync(made.sums,'utf8');assert.match(sums,/^[0-9a-f]{64}  NoteMind-1\.2\.0-mac-arm64\.zip$/m);assert.match(sums,/^[0-9a-f]{64}  NoteMind-1\.2\.0-mac-arm64\.dmg$/m);
- assert.equal(made.hashes['NoteMind-1.2.0-mac-arm64.zip'],crypto.createHash('sha256').update(fs.readFileSync(made.zip)).digest('hex'));
+
 });
 test('the dmg is signed, notarized and stapled as its own submission, with a link to Applications',()=>{
  const h=fixture();h.run();const dmg=index(h.calls,'hdiutil','create'),sign=index(h.calls,'codesign','--force','.dmg'),submit=h.calls.findIndex((call,i)=>i>dmg&&call.includes('submit')),staple=index(h.calls,'staple','.dmg');
  assert.ok(dmg>0&&dmg<sign&&sign<submit&&submit<staple);assert.ok(h.calls[sign].includes('--timestamp'));assert.ok(h.calls[sign].includes('Developer ID Application: Example Dev (TEAMID0000)'));
- assert.equal(h.calls.filter(call=>call.includes('submit')).length,2,'exactly two notarization submissions: the app and the dmg');
+ assert.equal(h.calls.filter(call=>call.includes('submit')).length,4,'each app and each dmg is submitted separately');
 });
 test('the disk image displays the shipped license and checks its presence before signing',()=>{
  const h=fixture();h.run();

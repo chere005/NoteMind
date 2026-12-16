@@ -6,16 +6,19 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { auditMacSignature, assertArm64, resolveIdentity, requireReleaseIdentity, teamOf } = require('./mac-signing.cjs');
+const { auditMacSignature, assertMacArch, resolveIdentity, requireReleaseIdentity, teamOf } = require('./mac-signing.cjs');
 const { packagedLicense } = require('./installer-license.cjs');
 const { dmgLicensePlist } = require('./dmg-license.cjs');
 
 /** The notarytool keychain profile (named `DisplayMind`); NOTEMIND_NOTARY_PROFILE overrides it. */
 const DEFAULT_PROFILE = 'DisplayMind';
 
-const names = version => ({
-  zip: `NoteMind-${version}-mac-arm64.zip`,
-  dmg: `NoteMind-${version}-mac-arm64.dmg`,
+const { macTarget } = require('./mac-target.cjs');
+const targets = ['arm64', 'x64'];
+
+const names = (version, target = 'arm64') => ({
+  zip: `NoteMind-${version}-mac-${target}.zip`,
+  dmg: `NoteMind-${version}-mac-${macTarget(target).cpu}.dmg`,
   sums: `NoteMind-${version}-mac-SHA256SUMS.txt`,
 });
 
@@ -93,14 +96,26 @@ function makeTools({ exec = cp.execFileSync, env = process.env, log = console.lo
 
 /**
  * Build the release files in `dist` from the app `npm run build` left there.
- * Returns { zip, dmg, sums, hashes } (paths and sha256 by file name).
+ * Returns { sums, hashes } (paths and sha256 by file name).
  */
-function packageRelease({ root, version, exec = cp.execFileSync, env = process.env, log = console.log, spawn = cp.spawnSync, platform = process.platform, arch = process.arch, fileSystem = fs, notarize = true, sleep = pause } = {}) {
+function packageRelease(options) {
+  const { root, version, fileSystem = fs } = options;
+  const sums = path.join(root, 'dist', names(version).sums);
+  const hashes = {};
+  for (const target of targets) {
+    const pair = packageTarget({ ...options, target });
+    Object.assign(hashes, pair);
+  }
+  fileSystem.writeFileSync(sums, Object.entries(hashes).map(([name, hash]) => `${hash}  ${name}\n`).join(''));
+  return { sums, hashes };
+}
+
+function packageTarget({ root, version, target, exec = cp.execFileSync, env = process.env, log = console.log, spawn = cp.spawnSync, platform = process.platform, arch = process.arch, fileSystem = fs, notarize = true, sleep = pause } = {}) {
   if (platform !== 'darwin' || arch !== 'arm64') throw Error('The release files are made on an Apple Silicon Mac.');
   const tools = makeTools({ exec, env, log, sleep });
   const { run } = tools;
-  const app = path.join(root, 'dist', 'NoteMind', 'NoteMind.app');
-  const file = names(version);
+  const app = path.join(root, macTarget(target).bundle);
+  const file = names(version, target);
   const out = name => path.join(root, 'dist', name);
   if (!fileSystem.existsSync(app)) throw Error(`${app} is missing; run npm run build first.`);
   const license = packagedLicense(path.join(app, 'Contents', 'Resources', 'app'), fileSystem);
@@ -116,7 +131,7 @@ function packageRelease({ root, version, exec = cp.execFileSync, env = process.e
   if (identity === '-' || !team) throw Error('Releases are signed with a Developer ID Application identity; none is available (ad hoc and unnamed identities cannot be notarized).');
 
   log('Checking every signature in the app');
-  assertArm64(app, { execFileSync: (...args) => run(...args), fileSystem });
+  assertMacArch(app, target, { execFileSync: (...args) => run(...args), fileSystem });
   const audited = auditMacSignature(app, { spawn, execFileSync: (...args) => run(...args), fileSystem, team });
   log(`${audited} signatures are Developer ID, hardened and timestamped`);
 
@@ -166,9 +181,7 @@ function packageRelease({ root, version, exec = cp.execFileSync, env = process.e
     fileSystem.rmSync(scratch, { recursive: true, force: true });
   }
 
-  const hashes = { [file.zip]: sha256(out(file.zip)), [file.dmg]: sha256(out(file.dmg)) };
-  fileSystem.writeFileSync(out(file.sums), Object.entries(hashes).map(([name, hash]) => `${hash}  ${name}`).join('\n') + '\n');
-  return { zip: out(file.zip), dmg: out(file.dmg), sums: out(file.sums), hashes };
+  return { [file.zip]: sha256(out(file.zip)), [file.dmg]: sha256(out(file.dmg)) };
 }
 
-module.exports = { packageRelease, makeTools, names, sha256, DEFAULT_PROFILE };
+module.exports = { targets, packageRelease, makeTools, names, sha256, DEFAULT_PROFILE };

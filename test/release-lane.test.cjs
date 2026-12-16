@@ -12,14 +12,15 @@ const VERSION = '1.2.0', TAG = 'v1.2.0';
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const NOTARIZED = 'source=Notarized Developer ID';
 
-function lane({branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, env: extraEnv = {}} = {}) {
+function lane({branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, intelCpu = 'x86_64', omitIntelFeed = false, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, env: extraEnv = {}} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-lane-'));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({version}));
   fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({version: lockVersion, packages: {'': {version: lockVersion}}}));
   const file = names(version), win = winNames(version);
   const calls = [], logs = [];
   const bytes = {zip: Buffer.from('zip bytes'), dmg: Buffer.from('dmg bytes'), installer: Buffer.from('MZ installer bytes'), blockmap: Buffer.from('blockmap')};
-  const local = {[file.zip]: bytes.zip, [file.dmg]: bytes.dmg};
+  const intel = names(version, 'x64');
+  const local = {[file.zip]: bytes.zip, [file.dmg]: bytes.dmg, [intel.zip]: Buffer.from('intel zip'), [intel.dmg]: Buffer.from('intel dmg')};
   const published = {...local, ...(publishedZip ? {[file.zip]: publishedZip} : {})};
   const sumsText = sums ?? Object.entries(local).map(([name, data]) => `${sha(data)}  ${name}`).join('\n') + '\n';
   const feedText = feed ?? `version: ${version}\nfiles:\n  - url: ${win.installer}\n    sha512: ${crypto.createHash('sha512').update(bytes.installer).digest('base64')}\npath: ${win.installer}\n`;
@@ -67,7 +68,7 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
         return ok();
       }
       if (args[0] === 'api' && args[1].endsWith('/releases/latest')) {
-        const assets = [file.zip, file.sums, file.dmg].map(name => ({name, browser_download_url: `${DOWNLOAD_PREFIX}${TAG}/${name}`}));
+        const assets = [...Object.keys(local), file.sums].filter(name => !omitIntelFeed || name !== intel.zip).map(name => ({name, browser_download_url: `${DOWNLOAD_PREFIX}${TAG}/${name}`}));
         return ok(JSON.stringify({tag_name: state.feedCalls++ < staleFeed ? 'v1.1.0' : apiLatest, draft: false, prerelease: false, body: 'n', published_at: '2026-11-23T00:00:00Z', assets}));
       }
       if (args[0] === 'run') return ok('[]');
@@ -81,7 +82,7 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
     if (command.endsWith('ditto')) { fs.mkdirSync(path.join(args[1], 'Contents'), {recursive: true}); return ok(); }
     if (command.endsWith('security')) return ok('  1) AA "Developer ID Application: Example Dev (TEAMID0000)"\n');
     if (command.endsWith('PlistBuddy')) return ok(version + '\n');
-    if (command.endsWith('lipo')) return ok('arm64\n');
+    if (command.endsWith('lipo')) return ok(args.at(-1).includes('/unpacked-x64/') ? intelCpu : 'arm64');
     if (command.endsWith('pgrep')) return state.running ? ok('123\n') : fail();
     if (command.endsWith('osascript')) { state.running = false; return ok(); }
     return ok();
@@ -126,6 +127,8 @@ test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps happen in order');
   const create = h.calls[at(h.calls, 'gh', 'release', 'create')];
   const download = h.calls[at(h.calls, 'gh', 'release', 'download')];
+  assert.ok(create.some(value => value.endsWith('mac-x64.zip')) && create.some(value => value.endsWith('mac-x86_64.dmg')));
+  assert.match(h.calls[at(h.calls, 'bash', 'heavy_lock')].join(' '), /NOTEMIND_MAC_ARCH=arm64 npm run build.*NOTEMIND_MAC_ARCH=x64 npm run build/);
   assert.ok(create.includes('--draft') && create.includes('--verify-tag'));
   assert.ok(create.some(value => value.endsWith('mac-arm64.zip')) && create.some(value => value.endsWith('mac-arm64.dmg')) && create.some(value => value.endsWith('SHA256SUMS.txt')));
   assert.ok(h.calls[at(h.calls, 'gh', 'release', 'edit')].includes('--latest'));
@@ -242,7 +245,8 @@ test('a failed push or a failed draft upload keeps the tag and the notarized fil
 });
 
 function leaveNotarizedFiles(h) {
-  const bytes = {[h.file.zip]: 'zip bytes', [h.file.dmg]: 'dmg bytes'};
+  const intel = names(VERSION, 'x64');
+  const bytes = {[h.file.zip]: 'zip bytes', [h.file.dmg]: 'dmg bytes', [intel.zip]: 'intel zip', [intel.dmg]: 'intel dmg'};
   fs.mkdirSync(path.join(h.root, 'dist'), {recursive: true});
   for (const [name, data] of Object.entries(bytes)) fs.writeFileSync(path.join(h.root, 'dist', name), data);
   fs.writeFileSync(path.join(h.root, 'dist', h.file.sums), Object.entries(bytes).map(([name, data]) => `${sha(Buffer.from(data))}  ${name}`).join('\n') + '\n');
@@ -255,7 +259,7 @@ test('--resume tops up a draft that lost files, and will not push main from a co
   leaveNotarizedFiles(partial);
   await partial.run({resume: true});
   const upload = partial.calls.find(call => call[0] === 'gh' && call[1] === 'release' && call[2] === 'upload');
-  assert.ok(upload && upload.some(value => value.endsWith('.dmg')) && upload.some(value => value.endsWith('SHA256SUMS.txt')) && !upload.some(value => value.endsWith('.zip')), 'only the missing files are uploaded');
+  assert.ok(upload && upload.some(value => value.endsWith('.dmg')) && upload.some(value => value.endsWith('SHA256SUMS.txt')) && !upload.some(value => value.endsWith('mac-arm64.zip')) && upload.some(value => value.endsWith('mac-x64.zip')), 'only the missing files are uploaded');
   assert.ok(!partial.calls.some(call => call[0] === 'git' && call[1] === 'push'), 'the tag is already on origin');
 
   const moved = lane({headMoved: true});
@@ -402,4 +406,13 @@ test('--resume never looks at Windows branches: a tagged release is finished eve
   h.calls.length = 0;
   assert.equal((await h.run({resume: true})).tag, TAG);
   assert.equal(h.calls.some(call => call[0] === 'git' && (call[1] === 'for-each-ref' || call[1] === 'cherry' || call.includes('--prune'))), false);
+});
+
+test('a mislabeled Intel archive blocks publication and an incomplete feed blocks installation', async () => {
+  const bad = lane({intelCpu: 'arm64'});
+  await assert.rejects(bad.run(), /Wrong architecture.*mac-x64/);
+  assert.equal(bad.state.draft.draft, true);
+  const missing = lane({omitIntelFeed: true});
+  await assert.rejects(missing.run(), /would not offer.*x64/);
+  assert.equal(at(missing.calls, 'ditto', '.installing'), -1);
 });

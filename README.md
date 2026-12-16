@@ -6,7 +6,7 @@ Bringing paper notes and a Wacom tablet to Markdown files. A desktop Notepad app
 
 Install Node.js and Python, then `npm install`, `npm run build`, and `npm start`.
 
-The portable Windows application is `dist/NoteMind/NoteMind.exe`. On Linux, launch `dist/NoteMind/NoteMind` and keep the generated runtime files alongside it. On Apple Silicon macOS the build creates `dist/NoteMind/NoteMind.app`, signed with the Developer ID and the hardened runtime (a build without that certificate is signed ad hoc and cannot be released); `npm run package:update` notarizes it. Windows has an installer too (see [docs/RELEASING.md](docs/RELEASING.md)).
+The portable Windows application is `dist/NoteMind/NoteMind.exe`. On Linux, launch `dist/NoteMind/NoteMind` and keep the generated runtime files alongside it. On Apple Silicon macOS the default build creates `dist/NoteMind/NoteMind.app` and `NOTEMIND_MAC_ARCH=x64 npm run build` creates `dist/NoteMind-x64/NoteMind.app` for Intel. Both are signed with the Developer ID and the hardened runtime (a build without that certificate is signed ad hoc and cannot be released); `npm run package:update` notarizes both. Windows has an installer too (see [docs/RELEASING.md](docs/RELEASING.md)).
 
 The app logo lives in `assets/logo.svg`. The build renders its master PNG and platform icons from that source.
 
