@@ -216,8 +216,19 @@ test('a deflated picture must pass the final archive checksum before PDF printin
  try{asset=await lazyAssets.describe({file,archive,name,entryName:name});}finally{await archive.close();}
  const doc={id:'bad-picture',assets:{[name]:asset},text:'![Scan](assets/scan.svg)',meta:{}};
  const loaded=await f.client.hydrate(await f.server.load(f.owner,()=>doc));
- f.setOperation(source=>withPrintFiles(source,()=>assert.fail('print should not start'),{tempRoot:dir}));
- try{await assert.rejects(f.client.call('exportDocument',loaded,'pdf',{}),/archive entry .* is damaged/);}
+ const {executeBytes}=require('../src/document/document-worker-bytes.cjs');
+ const bridge=require('../src/document/document-byte-tools.js')({uuid:randomUUID});
+ const worker={window:{NoteMindDocumentBytes:bridge,documentTools:{image:()=>assert.fail('damaged input reached the decoder')}}};
+ const cleanImage=(input,type)=>executeBytes(code=>vm.runInNewContext(code,worker),'image',[input,type,true]);
+ f.setOperation((source,packet)=>withPrintFiles(source,()=>assert.fail('print should not start'),{
+  tempRoot:dir,cleanImage:packet.args[1].clean?cleanImage:undefined
+ }));
+ try{
+  for(const clean of [false,true]){
+   await assert.rejects(f.client.call('exportDocument',loaded,'pdf',{clean}),/archive entry .* is damaged/);
+   assert.equal(bridge.stats().sessions,0);
+  }
+ }
  finally{await f.client.releaseDocument(loaded);}
  assert.deepEqual(await fs.readdir(dir),['Damaged.nm']);
 });
