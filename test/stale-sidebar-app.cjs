@@ -4,7 +4,7 @@ const path = require('node:path');
 
 // The sidebar and library never list what is gone or is not a note: a missing file's row leaves quietly (no dialog), a linked file that is
 // gone is dropped from the Default Workspace's list, copies and bundles are never indexed, and app state moves out of Documents/NoteMind into userData.
-const root = path.resolve('test-results', 'stale-sidebar-' + Date.now());
+const root = require('./helpers/fixture-root.cjs').fixtureRoot('stale-sidebar');
 const data = path.join(root, 'data'), documents = path.join(root, 'Documents'), notes = path.join(documents, 'NoteMind');
 const shots = process.env.NOTEMIND_SHOTS || '';
 fs.mkdirSync(path.join(data, 'workspaces'), {recursive: true});

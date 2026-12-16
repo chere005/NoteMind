@@ -9,7 +9,7 @@ Module._load=function(request,parent,isMain){
  if(request!=='electron')return loaded;
  return {...loaded,BrowserWindow:class extends BrowserWindow{constructor(options){super({...options,show:false,focusable:false});this.show=()=>{};this.focus=()=>{};}}};
 };
-const root=path.resolve('test-results/projects-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
+const root=require('./helpers/fixture-root.cjs').fixtureRoot('projects');fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 const trash=path.join(root,'Trash');fs.mkdirSync(trash);shell.trashItem=async file=>fs.renameSync(file,path.join(trash,path.basename(file)));
 const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
 const notes=path.join(root,'My Notes'),made=path.join(root,'Made.nmpr');fs.mkdirSync(notes);fs.writeFileSync(path.join(notes,'One.md'),'# One\n');
