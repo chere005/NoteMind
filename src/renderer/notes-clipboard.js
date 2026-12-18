@@ -142,8 +142,34 @@
    if(!suggestions.length)list.push({label:'No suggestions',disabled:true});
    list.push({label:'Add to Dictionary',run:()=>window.notemind.addToDictionary(hit.word)},'-');
   }
-  list.push({label:'Cut',disabled:!hasSelection(),run:()=>native('cut')},{label:'Copy',disabled:!hasSelection(),run:()=>native('copy')},{label:'Paste',run:()=>native('paste')},{label:'Select All',run:selectAll},'-');
+  const selected=hasSelection();
+  list.push({label:'Cut',disabled:!selected,run:()=>native('cut')},{label:'Copy',disabled:!selected,run:()=>native('copy')},
+   {label:'Copy as Markdown',title:selected?'Copy the selection as Markdown':'Copy the whole Notepad as Markdown',run:copyMarkdown},
+   {label:'Paste',run:()=>native('paste')},{label:'Select All',run:selectAll},'-');
   return list;
+ }
+ // Copy as Markdown: the selection, or the whole Notepad when nothing is selected. The rendered page uses the same Markdown the
+ // Notepad saves; the source view copies its text as it is.
+ function markdownToCopy(){
+  if(!visual){const {selectionStart:start,selectionEnd:end,value}=source;return start!==end?value.slice(start,end):value;}
+  const range=clipRange();
+  if(!range)return currentText();
+  // The selection keeps the blocks and styles around it (a list item stays a list item, a word in a heading or in bold keeps them).
+  let content=range.cloneContents();
+  for(let node=range.commonAncestorContainer;node&&node!==rich;node=node.parentNode){
+   if(node.nodeType!==1)continue;
+   const shell=node.cloneNode(false);shell.append(content);content=shell;
+  }
+  const holder=document.createElement('div');holder.append(content);
+  holder.querySelectorAll('[data-editor-control],button').forEach(node=>node.remove());
+  return NoteMindDocument.toMarkdown(holder.innerHTML).trim();
+ }
+ const escapeHtml=text=>text.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+ async function copyMarkdown(){
+  const text=markdownToCopy();
+  try{await navigator.clipboard.writeText(text);}
+  catch{await window.notemind.copyTable({text,html:'<pre>'+escapeHtml(text)+'</pre>'});}
+  say('Copied as Markdown');
  }
  for(const element of [rich,source]){
   element.addEventListener('dragover',event=>{if(event.dataTransfer.types.includes('Files'))event.preventDefault();});
@@ -194,5 +220,5 @@
  }
  rich.addEventListener('contextmenu',editorMenu);
  source.addEventListener('contextmenu',editorMenu);
- window.NoteMindClipboard={paste,drop,items,markdownFromHtml};
+ window.NoteMindClipboard={paste,drop,items,markdownFromHtml,markdownToCopy,copyMarkdown};
 })();
