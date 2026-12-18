@@ -15,3 +15,27 @@
 :is(#rich,.version-preview) blockquote:not(.note-callout){color:var(--pal-text);border-left-color:var(--pal-border)}
 /* A text colour (§4.17) replaces the role colour of the heading, link or code text it holds; backgrounds stay. */
 :is(#rich,.version-preview) .nm-color :is(a,code,mark,u,strong,em,del,s){color:inherit}
+/* The Markdown source view's colours (source-highlight.js) follow the rendered page: headings, links, code, quote and list markers.
+   Only colours, backgrounds and lines: a character keeps the textarea's width. */
+#sourceHighlight .mh-h1{color:var(--pal-heading-1)}
+#sourceHighlight .mh-h2{color:var(--pal-heading-2)}
+#sourceHighlight .mh-h3{color:var(--pal-heading-3)}
+#sourceHighlight :is(.mh-h1,.mh-h2,.mh-h3) .mh-mark{color:inherit;opacity:.6}
+#sourceHighlight :is(.mh-mark,.mh-url,.mh-meta,.mh-info){color:var(--pal-text-muted)}
+#sourceHighlight :is(.mh-link,.mh-alt){color:var(--pal-link)}
+#sourceHighlight :is(.mh-code,.mh-code-block,.mh-fence){color:var(--pal-code-text);background:var(--pal-code-background)}
+#sourceHighlight .mh-code{border-radius:3px}
+#sourceHighlight :is(.mh-list,.mh-task,.mh-callout){color:var(--pal-heading-1)}
+#sourceHighlight .mh-quote{color:color-mix(in srgb,var(--pal-heading-1) 60%,transparent)}
+#sourceHighlight .mh-rule{color:color-mix(in srgb,var(--pal-heading-1) 60%,transparent)}
+#sourceHighlight .mh-strike{text-decoration:line-through}
+#sourceHighlight .mh-highlight{background:var(--pal-highlight-background)}
+#sourceHighlight .mh-color-black{color:var(--pal-color-black)}
+#sourceHighlight .mh-color-gray{color:var(--pal-color-gray)}
+#sourceHighlight .mh-color-red{color:var(--pal-color-red)}
+#sourceHighlight .mh-color-orange{color:var(--pal-color-orange)}
+#sourceHighlight .mh-color-amber{color:var(--pal-color-amber)}
+#sourceHighlight .mh-color-green{color:var(--pal-color-green)}
+#sourceHighlight .mh-color-blue{color:var(--pal-color-blue)}
+#sourceHighlight .mh-color-purple{color:var(--pal-color-purple)}
+#sourceHighlight .mh-color-pink{color:var(--pal-color-pink)}
