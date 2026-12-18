@@ -19,7 +19,12 @@
  const menu=(button,items,label)=>{const r=button.getBoundingClientRect();window.notemindMenu(items,r.left,r.bottom+3,{trigger:button,label});};
  const make=(id,label,image,items)=>{const button=document.createElement('button');button.id=id;button.className='bar-btn toolbar-menu';button.title=label;button.setAttribute('aria-label',label);button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','false');button.innerHTML=svg(image)+'<span class="bar-label-text">'+label+'</span><span class="menu-chevron" aria-hidden="true">'+svg('chevron')+'</span>';button.onclick=()=>menu(button,items(),label);return button;};
  const listItems=()=>[{label:'Bulleted List',icon:'list',run:()=>window.NoteMindStyles.apply('ul')},{label:'Numbered List',icon:'listnum',run:()=>window.NoteMindStyles.apply('ol')},{label:'Checklist',icon:'listcheck',run:()=>window.NoteMindStyles.apply('task')}];
- const datePreference='notemind.insertDateFormat';
+ // Insert → Date uses Long Date until another format is chosen; the latest choice is the default for the rest of the session
+ // (this window, never saved to disk).
+ const dateSession='notemind.insertDateFormat';
+ let dateChoice=null;
+ const sessionDate=()=>{if(dateChoice)return dateChoice;try{return sessionStorage.getItem(dateSession);}catch{return null;}};
+ const chooseDate=id=>{dateChoice=id;try{sessionStorage.setItem(dateSession,id);}catch{}};
  function dateItems(now=new Date(),insertion=null){
   const format=options=>new Intl.DateTimeFormat(undefined,options).format(now);
   const pad=n=>String(n).padStart(2,'0');
@@ -31,14 +36,10 @@
    ['date-time','Date and Time',format({dateStyle:'long',timeStyle:'short'})],
    ['time','Time',format({timeStyle:'short'})]
   ];
-  let saved;
-  try{saved=localStorage.getItem(datePreference);}catch{}
-  const selected=choices.some(([id])=>id===saved)?saved:'full';
+  const saved=sessionDate(),selected=choices.some(([id])=>id===saved)?saved:'long';
+  const insert=text=>{const notes=window.NoteMindNotes;notes.insertTextFor(insertion||notes.captureInsertion(),text);};
   return choices.map(([id,label,text])=>({
-   label,hint:text,checked:id===selected,run:()=>{
-    const notes=window.NoteMindNotes;
-    notes.insertTextFor(insertion||notes.captureInsertion(),text);
-   }
+   label,hint:text,checked:id===selected,format:id,insert:()=>insert(text),run:()=>{chooseDate(id);insert(text);}
   }));
  }
  const MARKDOWN_HIDDEN=new Set(['Citation…','Footnote…','Annotate Selection…','Page Break','Attachment…','Scan Pages…','Timeline…','Link to Notepad…','Highlight','Text Colour','Attachments…']);
@@ -52,7 +53,7 @@
    {label:'Callout',submenu:['NOTE','TIP','IMPORTANT','WARNING','CAUTION'].map(kind=>({label:kind[0]+kind.slice(1).toLowerCase(),run:()=>window.NoteMindReferences?.callout(kind)}))},'-',
    {label:'Image…',icon:'image',run:()=>$('insertImage').click()},{label:'Table…',icon:'table',run:()=>$('insertTable').click()},
    {label:'Page Break',run:()=>window.NoteMindWriting.insertMarkdown('\n\n\\newpage\n\n')},{label:'Attachment…',run:()=>command('attachFiles')},{label:'Scan Pages…',icon:'camera',run:()=>command('scanPages')},'-',
-   {label:'Date',hint:date.hint,title:`Insert ${date.hint}`,run:date.run,submenu:dates},
+   {label:'Date',hint:date.hint,title:`Insert ${date.hint}`,run:date.insert,submenu:dates},
    {label:'Timeline…',run:()=>window.NoteMindGraphicBlocks.create('timeline')},{label:'Link to Notepad…',icon:'link',run:()=>window.NoteMindLibrary.library({link:true,insertion})}
   ];
  }

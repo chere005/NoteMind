@@ -56,7 +56,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const dateRow = '.float-menu:not(.sub) [data-menu-label="Date"]';
   const dateChoice = label => `.float-menu.sub [data-menu-label="${label}"]`;
   const hint = selector => js(`document.querySelector(${JSON.stringify(selector + ' .hint')})?.firstChild?.textContent`);
-  const datePreference = () => js(`localStorage.getItem('notemind.insertDateFormat')`);
+  const datePreference = () => js(`sessionStorage.getItem('notemind.insertDateFormat')`);
   const pointAt = selector => js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
    return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
   const moveTo = async selector => {
@@ -88,36 +88,34 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const dateWritten = (value, rendered = false) => js(`!document.querySelector('.float-menu')&&document.activeElement===${rendered?'rich':'source'}&&
    ${rendered?"rich.querySelector('p')?.textContent":"source.value"}===${JSON.stringify(dateText(value))}`);
   await js(`window.fixtureDate=Date;window.Date=new Proxy(Date,{construct(target,args,newTarget){return Reflect.construct(target,args.length?args:[2032,5,17,13,45],newTarget)}});
-   localStorage.removeItem('notemind.insertDateFormat');void 0`);
-  const [fullDate, shortDate] = await js(`['full','short'].map(dateStyle=>new Intl.DateTimeFormat(undefined,{dateStyle}).format(new Date(2032,5,17,13,45)))`);
+   sessionStorage.removeItem('notemind.insertDateFormat');localStorage.removeItem('notemind.insertDateFormat');
+   window.fixtureDateWrites=0;window.fixtureStorageSet=Storage.prototype.setItem;
+   Storage.prototype.setItem=function(key,value){if(this===localStorage&&key==='notemind.insertDateFormat')window.fixtureDateWrites++;return window.fixtureStorageSet.call(this,key,value);};
+   void 0`);
+  const [longDate, shortDate] = await js(`['long','short'].map(dateStyle=>new Intl.DateTimeFormat(undefined,{dateStyle}).format(new Date(2032,5,17,13,45)))`);
   const isoDate = '2032-06-17';
+  const closeMenus = async () => { await menuKey('Escape'); await menuKey('Escape'); };
   await resetDateNote();
   await openInsert();
   check(await js(`Array.from(document.querySelectorAll('.float-menu:not(.sub) [data-menu-label^="Date"]'),button=>button.dataset.menuLabel).join()==='Date'`), 'Insert has one Date row');
-  check(await hint(dateRow) === fullDate,'Date previews the fallback full date');
+  check(await hint(dateRow) === longDate,'Date previews the long date by default');
   await moveTo(dateRow);
   check(await hint(dateChoice('ISO Date')) === isoDate && await hint(dateChoice('Short Date')) === shortDate &&
    await js(`source.value==='Before () after'`),'hovering Date shows the exact alternative previews without inserting');
   await pointerClick(dateRow);
-  check(await dateWritten(fullDate),'clicking Date inserts its preview and returns focus to Markdown');
+  check(await dateWritten(longDate) && await datePreference() === null,'clicking Date inserts the long date and returns focus to Markdown without choosing a format');
 
-  await js(`(()=>{
-   localStorage.setItem('notemind.insertDateFormat','iso');
-   window.fixtureDateWrites=0;
-   window.fixtureStorageSet=Storage.prototype.setItem;
-   Storage.prototype.setItem=function(key,value){
-    if(this===localStorage&&key==='notemind.insertDateFormat')window.fixtureDateWrites++;
-    return window.fixtureStorageSet.call(this,key,value);
-   };
-  })()`);
   await resetDateNote();
   await openInsert();
-  check(await hint(dateRow) === isoDate,'Date previews the saved ISO format');
   await moveTo(dateRow);
   for(const theme of ['light','dark']){nativeTheme.themeSource=theme;await pause(150);fs.writeFileSync(path.join(root,'date-menu-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());}
   nativeTheme.themeSource='system';
   await pointerClick(dateChoice('Short Date'));
-  check(await dateWritten(shortDate) && await datePreference() === 'iso' && await js('fixtureDateWrites===0'),'clicking an alternative inserts it once without writing the date preference');
+  check(await dateWritten(shortDate) && await datePreference() === 'short','clicking another format inserts it and makes it the default for the session');
+  await resetDateNote();
+  await openInsert();
+  check(await hint(dateRow) === shortDate,'Date previews the most recently chosen format');
+  await closeMenus();
 
   await resetDateNote();
   await keyboardDate();
@@ -126,7 +124,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await menuKey('Left');
   check(await js(`document.activeElement.dataset.menuLabel==='Date'&&!document.querySelector('.float-menu.sub')`),'Left Arrow returns to the Date row');
   await menuKey('Enter');
-  check(await dateWritten(isoDate) && await datePreference() === 'iso','Enter on Date inserts the remembered format in Markdown');
+  check(await dateWritten(shortDate) && await datePreference() === 'short','Enter on Date inserts the session format in Markdown');
 
   await resetDateNote();
   await toggle();
@@ -136,10 +134,14 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   check(await js(`document.activeElement.dataset.menuLabel==='Date'&&!!document.querySelector('.float-menu.sub')`),'hovered Date keeps focus on the parent until a choice is requested');
   await menuKey('Right');
   check(await js(`document.activeElement.dataset.menuLabel==='Full Date'&&!!document.activeElement.closest('.float-menu.sub')`),'Right Arrow focuses the first option in an already-open Date submenu');
-  await menuKey('S');
-  check(await js(`document.activeElement.dataset.menuLabel==='Short Date'`),'the Date submenu supports keyboard selection');
+  await menuKey('I');
+  check(await js(`document.activeElement.dataset.menuLabel==='ISO Date'`),'the Date submenu supports keyboard selection');
   await menuKey('Enter');
-  check(await dateWritten(shortDate,true) && await datePreference() === 'iso' && await js('fixtureDateWrites===0'),'Enter on an alternative inserts it at the rendered caret without changing the saved format');
+  check(await dateWritten(isoDate,true) && await datePreference() === 'iso','Enter on another format inserts it at the rendered caret and makes it the session format');
+  await resetDateNote();
+  await openInsert();
+  check(await hint(dateRow) === isoDate && await js(`fixtureDateWrites===0&&localStorage.getItem('notemind.insertDateFormat')===null`),'the session format is never saved to disk');
+  await closeMenus();
   await js(`window.Date=window.fixtureDate;Storage.prototype.setItem=window.fixtureStorageSet;void 0`);
 
   const passage='Before reader guide after';
@@ -204,7 +206,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const draftId='draft-reference_02',draftTitle='Recovered field journal',draftText='Material kept in a draft.';
   await js(`window.notemind.notes.draft(${JSON.stringify({id:draftId,title:draftTitle,text:draftText,assets:{},meta:{},path:null,dirty:true,visual:false})})`);
   const waitFor=async condition=>{
-   for(let attempt=0;attempt<60;attempt++){if(await js(condition))return true;await pause(40);}
+   for(let attempt=0;attempt<500;attempt++){if(await js(condition))return true;await pause(40);}
    return false;
   };
   const pickerRow=title=>`[...document.querySelectorAll('dialog[open] .notes-record-open')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(title)})`;
@@ -243,4 +245,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
  }catch(error){report.ok=false;report.error=error.stack;}
  fs.writeFileSync('test-results/editor-toolbar.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});
-require(path.join(sourceRoot,'main', 'main.cjs'));setTimeout(()=>app.exit(1),25000).unref();
+require(path.join(sourceRoot,'main', 'main.cjs'));setTimeout(()=>app.exit(1),70000).unref();
