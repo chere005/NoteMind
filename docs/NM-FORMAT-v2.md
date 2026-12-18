@@ -625,6 +625,7 @@ A 48-byte header, then blocks. All integers little-endian.
 ### 11.2 In the app
 
 - A password is asked for when a protected file is first opened, and is held in memory only. Eight hours after it was given, the app saves and closes what is open from the file and asks again at the next open. Quitting forgets it. Each NoteMind window process asks for itself.
+- A protected Notepad locks in place when it loses focus: a tab from another file is shown, its tab closes, or the window loses focus to another app or window (the password window and the app's file and message dialogs do not count). Its tab stays open behind a cover and the password is asked again when it is shown. Its text and unsaved changes stay in the window and its encrypted working copy; the key stays held until the eight hours end.
 - A forgotten password cannot be recovered.
 - The working copy (§7) of a protected file is encrypted with the same key; unsaved changes left by a crash are recovered after the password.
 - Set, change and remove: File › Notepad Password (a `.nm`), Projects › Project Password. A note inside a project uses the project's password. Save As from a protected note, and a note exported from a protected project, keep the password; saving as Markdown or code asks before writing unprotected.

@@ -1,6 +1,6 @@
 'use strict';
-// Password protection in the window (docs/NM-FORMAT-v2.md section 11): the two Password commands, and closing what is shown of
-// a file when its eight hours end.
+// Password protection in the window (docs/NM-FORMAT-v2.md section 11): the two Password commands, locking a protected Notepad
+// in place when it loses focus, and closing what is shown of a file when its eight hours end.
 (()=>{
  const notes=()=>window.NoteMindNotes,say=text=>{$('status').textContent=text;};
  const containerOf=file=>/^(.*\.nmpr)[\\/]notes[\\/]/i.exec(file)?.[1]||file;
@@ -30,7 +30,58 @@
   if(!current?.file||!current.container)return say('Save this project once before setting a password.');
   await manage(current.file);
  }
- window.NoteMindProtect={project:current=>project(current).catch(error=>say(error.message))};
+ // ----- locking in place -----
+ // A protected Notepad locks when it loses focus: another Notepad from a different file is shown, its tab closes, or the window
+ // loses focus. Its tab stays open behind a cover and its password is asked again when it is shown. The text and unsaved changes
+ // stay as they are (the working copy keeps being written), so nothing is lost; the eight-hour lock above still closes it.
+ const left=new Set(),asking=new Map(),editorWrap=rich.parentElement;
+ const keyOf=tab=>tab?.doc?.sealed&&tab.doc.path?low(containerOf(tab.doc.path)):null;
+ const isLocked=tab=>{const key=keyOf(tab);return !!key&&left.has(key);};
+ const cover=document.createElement('div'),coverText=document.createElement('p'),unlock=document.createElement('button');
+ cover.id='protectCover';cover.hidden=true;cover.setAttribute('role','region');cover.setAttribute('aria-label','Locked Notepad');
+ unlock.type='button';unlock.textContent='Unlock…';unlock.title='Enter the password to show this Notepad';
+ cover.append(coverText,unlock);document.body.append(cover);
+ const place=()=>{const r=editorWrap.getBoundingClientRect();Object.assign(cover.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});};
+ new ResizeObserver(()=>{if(!cover.hidden)place();}).observe(editorWrap);
+ let shownTab=null,coverOn=false,askOnFocus=false;
+ function apply(){
+  const on=isLocked(activeTab);
+  if(on)coverText.textContent='“'+NoteMindNames.name(activeTab.doc)+'” is locked.';
+  if(on===coverOn)return;coverOn=on;
+  document.body.classList.toggle('protect-locked',on);
+  for(const element of [editorWrap,$('toolbar'),$('pane'),$('output')])if(element)element.inert=on;
+  cover.hidden=!on;if(on){place();if(document.hasFocus())unlock.focus({preventScroll:true});}
+ }
+ async function ask(tab){
+  const key=keyOf(tab);if(!key||!left.has(key))return true;
+  if(!asking.has(key))asking.set(key,(async()=>{
+   try{if(await window.notemind.protection.verify(tab.doc.path)){left.delete(key);return true;}return false;}
+   catch(error){say(error.message);return false;}
+   finally{asking.delete(key);}
+  })());
+  const ok=await asking.get(key);
+  apply();
+  if(ok&&tab===activeTab&&tabs.includes(tab))(visual?rich:source).focus({preventScroll:true});
+  return ok;
+ }
+ // Called by activateTab after every switch.
+ function activated(){
+  const previous=shownTab;shownTab=activeTab;
+  if(previous&&previous!==activeTab){const key=keyOf(previous);if(key&&key!==keyOf(activeTab))left.add(key);}
+  apply();
+  if(isLocked(activeTab)){const tab=activeTab;setTimeout(()=>{if(tab===activeTab)void ask(tab);},0);}
+ }
+ unlock.addEventListener('click',()=>void ask(activeTab));
+ // The window lost focus to another app or window (main/protect.cjs leaves out the password window and file dialogs).
+ window.notemind.protection?.onBlur?.(()=>{
+  for(const tab of tabs){const key=keyOf(tab);if(key)left.add(key);}
+  askOnFocus=isLocked(activeTab);apply();
+ });
+ window.addEventListener('focus',()=>{if(!askOnFocus)return;askOnFocus=false;if(isLocked(activeTab))void ask(activeTab);});
+ // While the shown Notepad is locked only commands that do not touch its text run.
+ const ALLOWED=new Set(['new','open','save','closeTab','moveTabLeft','moveTabRight','chooseFolder','importDocument','importMarkdown','projectAddFiles','projectDefault','projectNew','projectOpen','projectPassword','projectRename','projectSaveAs','pythonSetup','quickNote','quickReference','shortcuts','sidebarToggle','welcome','welcomeNote','workspaceWindow','searchNotepads','zoomIn','zoomOut','zoomReset','notePassword','paneToggle']);
+ window.addEventListener('notemind-command',event=>{if(isLocked(activeTab)&&!ALLOWED.has(String(event.detail))){event.preventDefault();event.stopImmediatePropagation();say('Unlock this Notepad first.');}},true);
+ window.NoteMindProtect={project:current=>project(current).catch(error=>say(error.message)),activated,isLocked,unlock:()=>ask(activeTab)};
  window.addEventListener('notemind-command',event=>{if(event.detail==='notePassword')void note().catch(error=>say(error.message));});
 
  window.notemind.protection?.onLock(async({id,files})=>{
@@ -43,7 +94,11 @@
     await notes().session();
     say('Password protected Notepads were locked.');
    }
-  }finally{await window.notemind.protection.locked(id);}
+  }finally{
+   // Their password is forgotten now and asked for again at the next open, so they are not also locked in place.
+   for(const file of files)left.delete(low(file));apply();
+   await window.notemind.protection.locked(id);
+  }
  });
  window.notemind.protection?.onLocked(refresh);
 })();

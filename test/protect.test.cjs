@@ -83,3 +83,59 @@ test('a project takes one password for everything in it',async t=>{
  h.answers=[{password:'pw'}];await h.protect.open(path.join(file,'notes',id+'.nm'));
  assert.match((await (await (await h.projects.open(file)).openNote(id)).document()).text,new RegExp(SECRET));
 });
+
+test('a Notepad that lost focus asks for its password again and keeps its key and session',async t=>{
+ const h=await setup(t),file=await note(h);
+ h.answers=[{password:'pw',confirm:'pw'}];
+ await h.protect.manage(file);
+ const session=await h.sessions.open(file);
+ h.asked=[];h.answers=[{password:'wrong'},{password:'pw'}];
+ h.time+=60*60*1000;
+ assert.equal(await h.protect.verify(file),true);
+ assert.deepEqual(h.asked,[{mode:'unlock',name:'Note'}]);
+ assert.equal(h.lastError,'Wrong password.');
+ assert.ok(seal.isUnlocked(seal.coverOf(file),h.time+7.9*60*60*1000),'the eight hours start again from the new password');
+ assert.equal(session.closed,false,'the open copy stays open');
+ h.answers=[];
+ assert.equal(await h.protect.verify(file),false,'closing the password window leaves it locked');
+ assert.ok(seal.coverOf(file),'and keeps the key for the open copy');
+ // Two requests at once share one password window.
+ h.asked=[];h.answers=[{password:'pw'}];
+ assert.deepEqual(await Promise.all([h.protect.verify(file),h.protect.verify(file)]),[true,true]);
+ assert.equal(h.asked.length,1);
+ await assert.rejects(h.protect.verify('relative.nm'),/no file/);
+ await session.close({interactive:false});
+ // Without a password there is nothing to ask.
+ h.answers=[{action:'remove',current:'pw'}];
+ await h.protect.manage(file);
+ h.asked=[];
+ assert.equal(await h.protect.verify(file),true);
+ assert.deepEqual(h.asked,[]);
+});
+
+test('a NoteMind window that loses focus to another app is told; the password window and dialogs do not count',async t=>{
+ const {installProtect}=require('../src/main/protect.cjs'),{EventEmitter}=require('node:events');
+ const app=new EventEmitter(),handlers=new Map(),sent=[];let focused=null;
+ app.whenReady=()=>new Promise(()=>{});app.getPath=()=>os.tmpdir();
+ const windows=[];
+ class Window extends EventEmitter{
+  constructor({url='file:///app/src/renderer/index.html'}={}){super();this.focused=false;this.webContents={id:windows.length+1,getURL:()=>url,send:(...args)=>sent.push([this.webContents.id,...args])};windows.push(this);}
+  isDestroyed(){return false;}isFocused(){return this.focused;}
+  static getFocusedWindow(){return focused;}static getAllWindows(){return windows;}
+ }
+ let release;const dialog={showSaveDialog:()=>new Promise(resolve=>{release=resolve;})};
+ installProtect({app,BrowserWindow:Window,ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},nativeTheme:{},powerMonitor:()=>new EventEmitter(),dialog,nmFiles:{},getWindow:()=>null});
+ assert.ok(handlers.has('protect-verify'));
+ const main=new Window(),other=new Window({url:'file:///app/src/renderer/welcome.html'});
+ const wait=()=>new Promise(resolve=>setTimeout(resolve,250));
+ app.emit('browser-window-blur',{},main);await wait();
+ assert.deepEqual(sent,[[1,'protect:blur']],'another app took focus');
+ sent.length=0;main.focused=true;app.emit('browser-window-blur',{},main);await wait();
+ assert.deepEqual(sent,[],'focus came back before the check');
+ main.focused=false;const saving=dialog.showSaveDialog();app.emit('browser-window-blur',{},main);await wait();
+ assert.deepEqual(sent,[],'a file dialog of the app does not lock');
+ release({canceled:true});await saving;
+ app.emit('browser-window-blur',{},other);await wait();
+ assert.deepEqual(sent,[],'only NoteMind document windows are told');
+ t.after(()=>{app.removeAllListeners();});
+});

@@ -53,7 +53,7 @@ function revealActiveTab(){const container=$('documentTabs'),selected=container.
 
 function rememberCurrent() { if (!activeTab) return; doc.text = currentText(); sourceCaret(); if(!visual)rememberSourceCaret(); activeTab.doc = doc; activeTab.dirty = dirty; activeTab.visual = visual; }
 
-function activateTab(tab) { if (activeTab === tab) return; rememberCurrent(); activeTab = tab; doc = tab.doc; dirty = tab.dirty; visual = tab.visual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; $('status').textContent = 'Ready'; if (visual) visualAccess();(visual?rich:source).focus({preventScroll:true});updateTitle(); window.NoteMindNotes?.changedView(); }
+function activateTab(tab) { if (activeTab === tab) return; rememberCurrent(); activeTab = tab; doc = tab.doc; dirty = tab.dirty; visual = tab.visual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; $('status').textContent = 'Ready'; if (visual) visualAccess();(visual?rich:source).focus({preventScroll:true});updateTitle(); window.NoteMindNotes?.changedView(); window.NoteMindProtect?.activated?.(); }
 
 function addTab(next,options) { if(next?.__notemindAssetTokens?.transfer||next?.__notemindAssetTokens?.lazy)return window.NoteMindDocumentSync.hydrate(next).then(loaded=>addTab(loaded,options));try{return addTabOwned(next,options);}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
 function addTabOwned(next,{placeholder=false,historyView}={}) {

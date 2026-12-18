@@ -1,10 +1,10 @@
 'use strict';
 // Password protection in the app (docs/NM-FORMAT-v2.md section 11): opening a protected .nm or .nmpr, setting, changing and
-// removing its password, and locking it eight hours after the password was given.
+// removing its password, asking again for a Notepad that lost focus, and locking it eight hours after the password was given.
 const path=require('node:path'),nodeFs=require('node:fs'),nodeFsp=require('node:fs/promises'),{createHash}=require('node:crypto');
 const seal=require('../archive/nm-seal.cjs'),zip=require('../archive/nm-zip.cjs');
 
-const SWEEP_MS=15000,ACK_MS=20000;
+const SWEEP_MS=15000,ACK_MS=20000,BLUR_MS=150;
 const nameOf=file=>path.basename(file,path.extname(file));
 const lockedError=file=>new seal.SealError('"'+nameOf(file)+'" is locked.','SEAL_LOCKED');
 
@@ -49,6 +49,22 @@ function createProtect({ask,tell=async()=>{},told=()=>{},nmFiles,notesStore=null
   void remember(target).catch(()=>{});
  }
  const isLocked=async file=>await seal.adopt(seal.containerOf(file),now())==='locked';
+ // A Notepad that lost focus asks for its password again before it is shown (renderer/protect.js). Resolves true when it was
+ // given (the eight hours start again) or the file is not protected any more, false when the window was closed.
+ async function verify(file){
+  if(typeof file!=='string'||!path.isAbsolute(file))throw Error('This Notepad has no file.');
+  const target=seal.containerOf(file);
+  if(!/\.(nm|wm|nmpr)$/i.test(target)||!await seal.sealedId(target))return true;
+  const key='verify:'+target.toLowerCase();
+  let job=waiting.get(key);
+  if(!job){
+   job=ask({mode:'unlock',name:nameOf(target)},async({password})=>await seal.unlock(target,password,{now:now()})?{value:true}:{error:'Wrong password.'}).finally(()=>waiting.delete(key));
+   waiting.set(key,job);
+  }
+  if(!await job)return false;
+  await seal.adopt(target,now());
+  return true;
+ }
 
  // ----- set, change, remove -----
  // Everything unsaved goes into the file and its working copy is closed before the file is rewritten.
@@ -123,14 +139,14 @@ function createProtect({ask,tell=async()=>{},told=()=>{},nmFiles,notesStore=null
 
  const wasAsked=file=>asked.has(seal.containerOf(file).toLowerCase());
 
- return {open,isLocked,wasAsked,manage,sweep,start,stop};
+ return {open,isLocked,verify,wasAsked,manage,sweep,start,stop};
 }
 
 // ----- the app side: the password window and the windows' replies -----
 // The app's one instance, for the main process's open and save paths.
 let installed=null;
 const openFile=(file,options)=>installed?installed.open(file,options):Promise.resolve();
-function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,...options}){
+function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dialog=null,...options}){
  const prompts=new Map(),acks=new Map();let serial=0;
  const parentWindow=()=>{const focused=BrowserWindow.getFocusedWindow();if(focused&&!prompts.has(focused.webContents.id)&&focused.isVisible())return focused;return options.getWindow?.()?.isVisible()?options.getWindow():null;};
  const ask=(info,submit)=>new Promise(resolve=>{
@@ -169,6 +185,24 @@ function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,...o
  ipcMain.handle('password-cancel',event=>{const job=prompts.get(event.sender.id);if(job&&!job.busy)job.finish(null);});
  ipcMain.handle('protect-locked',(event,id)=>{const ack=acks.get(id);if(ack&&ack.sender===event.sender.id)ack.done();});
  ipcMain.handle('protect-manage',(_,file)=>protect.manage(file));
+ ipcMain.handle('protect-verify',(_,file)=>protect.verify(file));
+ // A NoteMind window that loses focus tells its page, which locks the protected Notepads it shows (renderer/protect.js). Focus
+ // that moves to the password window or to a file or message dialog of the app does not count.
+ let dialogs=0;
+ if(dialog)for(const name of ['showOpenDialog','showSaveDialog','showMessageBox']){
+  const original=dialog[name];if(typeof original!=='function')continue;
+  dialog[name]=async function(...args){dialogs++;try{return await original.apply(this,args);}finally{dialogs--;}};
+ }
+ const blurred=window=>{
+  if(!window||window.isDestroyed()||prompts.has(window.webContents.id))return;
+  setTimeout(()=>{
+   if(window.isDestroyed()||window.isFocused()||dialogs>0||!/index\.html/.test(window.webContents.getURL()))return;
+   const focused=BrowserWindow.getFocusedWindow();
+   if(focused&&prompts.has(focused.webContents.id))return;
+   window.webContents.send('protect:blur');
+  },BLUR_MS);
+ };
+ app.on('browser-window-blur',(_,window)=>blurred(window));
  app.whenReady().then(()=>{powerMonitor().on('resume',()=>void protect.sweep());protect.start();});
  app.on('will-quit',()=>protect.stop());
  return installed=protect;

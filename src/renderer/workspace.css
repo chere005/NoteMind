@@ -55,3 +55,8 @@ main{container-type:inline-size;container-name:editor}
 .code-env-actions{grid-column:2;grid-row:1/span 2;display:flex;gap:6px}
 @media(prefers-color-scheme:dark){.code-env-state.found{color:#6fd08f}.code-env-state.missing{color:#f0a07a}}
 .code-env-complete{display:flex;gap:8px;align-items:baseline;font-size:12px;color:var(--wm-muted);margin-top:4px}.code-env-complete-label{font-weight:600;color:var(--wm-text)}.code-env-complete.partial span:last-child{font-style:italic}
+
+/* A protected Notepad locked in place (protect.js): its page, pane and writing bar are hidden and inert behind the cover. */
+#protectCover{position:fixed;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;box-sizing:border-box;background:var(--wm-page);color:var(--wm-soft);font:14px/1.4 system-ui,-apple-system,sans-serif;text-align:center}
+#protectCover p{margin:0;max-width:100%;overflow-wrap:anywhere}
+body.protect-locked :is(.editor-wrap,#pane,#output){visibility:hidden}
