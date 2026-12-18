@@ -193,12 +193,26 @@ jobs:
           # shellcheck disable=SC2086
           ls -l $files
           for i in $(seq 1 60); do
-            found="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .id")"
+            found="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | {draft, assets: [.assets[].name]}")"
             if [ -n "$found" ]; then break; fi
             echo "No release for ${RELEASE_TAG} yet (${i}/60)"
             sleep 30
           done
           [ -n "$found" ] || { echo "::error title=No release::${RELEASE_TAG} has no release to upload into."; exit 1; }
+          # Never replace the files of a published release that already has all three: a retry that raced an earlier build
+          # (the check job reading the release before the upload showed) would swap the installer under installed updaters
+          # and answer 404 while it did. A draft, or a published release still missing a file, is filled.
+          if [ "$(jq -r '.draft' <<< "$found")" = false ]; then
+            complete=true
+            for f in "NoteMind-${VERSION}-win-x64-setup.exe" "NoteMind-${VERSION}-win-x64-setup.exe.blockmap" latest.yml; do
+              jq -e --arg f "$f" '.assets | index($f)' <<< "$found" > /dev/null || complete=false
+            done
+            if [ "$complete" = true ]; then
+              echo "${RELEASE_TAG} is published with every Windows file; nothing is replaced."
+              echo "### ${RELEASE_TAG} is already published with its Windows files; this build uploaded nothing" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           # shellcheck disable=SC2086
           gh release upload "$RELEASE_TAG" $files --clobber
 
@@ -222,11 +236,17 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          have="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | .assets[].name")"
-          printf '%s\n' "$have" | sed 's/^/  /'
-          missing=""
-          for f in "NoteMind-${version}-win-x64-setup.exe" "NoteMind-${version}-win-x64-setup.exe.blockmap" "latest.yml"; do
-            printf '%s\n' "$have" | grep -Fxq "$f" || missing="$missing $f"
+          # The release list can lag an upload by several seconds: look again before calling a file missing, because a
+          # false "missing" starts another build.
+          for look in 1 2 3 4 5 6; do
+            have="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | .assets[].name")"
+            printf '%s\n' "$have" | sed 's/^/  /'
+            missing=""
+            for f in "NoteMind-${version}-win-x64-setup.exe" "NoteMind-${version}-win-x64-setup.exe.blockmap" "latest.yml"; do
+              printf '%s\n' "$have" | grep -Fxq "$f" || missing="$missing $f"
+            done
+            if [ -z "$missing" ]; then break; fi
+            if [ "$look" -lt 6 ]; then sleep 10; fi
           done
           if [ -z "$missing" ]; then
             echo "### ${TAG}: the Windows installer and its update feed are on the release" >> "$GITHUB_STEP_SUMMARY"

@@ -78,3 +78,11 @@ test('the app and the Windows build both carry the updater modules', () => {
   assert.match(build, /process\.platform==='win32'\)copyDependency\('electron-updater'\)/);
   assert.equal(pkg.dependencies['electron-updater'], '6.8.12');
 });
+
+test('the Windows workflow never replaces the files of a published release and looks again before calling one missing', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'windows-release.yml'), 'utf8');
+  const upload = workflow.slice(workflow.indexOf('name: Upload into the release'), workflow.indexOf('# always(): a build'));
+  assert.ok(upload.indexOf('nothing is replaced') > 0 && upload.indexOf('nothing is replaced') < upload.indexOf('gh release upload'));
+  assert.match(upload, /\.draft' <<< "\$found"\)" = false/);
+  assert.match(workflow, /for look in 1 2 3 4 5 6; do[\s\S]*sleep 10[\s\S]*Missing:/);
+});
