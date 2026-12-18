@@ -22,7 +22,9 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   if(protect&&await protect.isLocked(checked(file))){
    if(protect.wasAsked(file)||!await unlock(file))return {locked:true,readOnly:true,rows:[],orphans:[]};
   }
-  return run(async()=>(await open(file)).listing({query:typeof query==='string'?query:''}));
+  const listing=await run(async()=>(await open(file)).listing({query:typeof query==='string'?query:''}));
+  // An open protected project is covered by its key (nm-seal.cjs): the sidebar shows its lock without reading the file again.
+  return listing&&require('../archive/nm-seal.cjs').coverOf(file)?{...listing,sealed:true}:listing;
  });
  handle('project-new-note',async(_,file,parent=[],name)=>{
   const project=await open(file),id=await project.createNote({parent:address(parent),name:typeof name==='string'&&name.trim()?name.trim():undefined});

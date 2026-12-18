@@ -62,6 +62,10 @@
     }
     titleLine(row).append(dots);
   }
+  // A password protected file shows a lock after its name. The library record says so (main/notes-store.cjs lists a protected
+  // file by name with `sealed`), and so does an open tab's document, which is current the moment a password is set.
+  const openSealed=file=>!!file&&typeof tabs!=='undefined'&&tabs.some(tab=>tab.doc?.sealed&&tab.doc.path&&samePath(tab.doc.path,file));
+  function paintLock(row,on){if(on)window.NoteMindLock?.mark(titleLine(row),true);}
   window.addEventListener('notes-files-changed',()=>void refresh());
   async function applyLibraryFilter(filter){const current=++libraryFilterRun;libraryFilter=filter;const hits=await window.notemind.notes.list(filter);if(current!==libraryFilterRun||libraryFilter!==filter)return;libraryHits=hits;render();}
   function draftActions(record){return [
@@ -90,7 +94,7 @@
     }
   }
   function libraryRow(record,top){
-    if(record.path){row({name:record.title,path:record.path,type:'file',library:true,excerpt:record.excerpt,meta:record.meta},0);return;}
+    if(record.path){row({name:record.title,path:record.path,type:'file',library:true,excerpt:record.excerpt,meta:record.meta,sealed:!!record.sealed},0);return;}
     const item=document.createElement('div');item.className='tree-row note-row'+(search?' hit-row':'')+(record.id===activeNoteId?' open':'');item.tabIndex=0;item.dataset.noteId=record.id;item.setAttribute('role','treeitem');if(search)item.id='sidebar-hit-'+searchResults.indexOf(record);item.innerHTML=iconMarkup('doc',15,'row-icon')+'<div class="text"><div class="title"></div><div class="snippet"></div></div>';item.querySelector('.title').textContent=record.title;item.querySelector('.snippet').textContent=record.excerpt||'Unsaved Notepad';item.onclick=()=>window.dispatchEvent(new CustomEvent('notemind-open-preview',{detail:{record}}));item.onkeydown=event=>{if(event.target===item&&(event.key==='Enter'||event.key===' ')){event.preventDefault();item.click();}};
     paintTagDots(item,(record.meta||recordsById.get(record.id)?.meta)?.tags);
     if(!currentProject().readOnly){item.draggable=true;item.addEventListener('dragstart',event=>{dragging={kind:'draft',id:record.id,record};setTimeout(()=>{item.classList.add('dragging-row');if(search)showFolderStrip();},0);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',record.title);});item.addEventListener('dragend',endDrag);if(top)topDropZone(item,'draft:'+record.id);}
@@ -134,7 +138,10 @@
     const reconnect=unavailableRoots.length&&[...roots,...(currentProject()?.files||[])].some(waitingForDocuments);
     window.notemind.watchFolders(folders,reconnect?[...new Set(unavailableRoots.map(parentOf))]:[]).catch(()=>{});
   }
-  function showWorkspace(){watchRoots();rememberWorkspaces();byId('projectMenu').replaceChildren();const icon=iconElement('folder',15);const label=document.createElement('span');label.className='project-name';label.textContent=currentProject().name;byId('projectMenu').className='bar-btn menu label folder-button';byId('projectMenu').append(icon,label);}
+  function showWorkspace(){watchRoots();rememberWorkspaces();byId('projectMenu').replaceChildren();const icon=iconElement('folder',15);const label=document.createElement('span');label.className='project-name';label.textContent=currentProject().name;byId('projectMenu').className='bar-btn menu label folder-button';byId('projectMenu').append(icon,label);paintProjectLock();}
+  // A protected project shows the lock after its name once its tree is listed (project-tree.js passes `sealed`).
+  let sealedProject=null;
+  function paintProjectLock(file){if(file!==undefined)sealedProject=file;const project=currentProject();window.NoteMindLock?.mark(byId('projectMenu'),!!project?.file&&!!sealedProject&&samePath(sealedProject,project.file),12);}
   function persistProject(project){
     if(!registryReady||project.readOnly)return;
     const file=project.file;
@@ -528,7 +535,9 @@
     button.addEventListener('drop', async event => { const operation = intent(event), moving = dragging; if (!operation || !moving) return; event.preventDefault(); event.stopPropagation(); keepOpened(operation === 'inside' ? item.path : parentOf(item.path)); endDrag(); try { if (operation !== 'inside') { if (isRoot) roots = window.sidebarOrder.reorder(roots, moving.path, item.path, operation === 'after'); else if (kind === 'attached') { reorderTop(dragToken(moving), item.path, operation === 'after'); return; } else { const parent = parentOf(item.path), entries = contents.get(parent) || []; const ordered = window.sidebarOrder.reorder(entries.map(entry => entry.path), moving.path, item.path, operation === 'after'); const workspace = workspaces.find(w => w.id === workspaceId); workspace.order ||= {}; workspace.order[parent] = ordered; contents.set(parent, window.sidebarOrder.sortItems(entries, ordered)); } saveWorkspaces(); render(); return; } await moveInto(moving, item.path); } catch (error) { byId('status').textContent = error.message; } });
 
     if(!directory){
-      paintTagDots(button,(item.meta||recordsByPath.get(notePathKey(physicalNotePath(item.path)))?.meta)?.tags);
+      const known=recordsByPath.get(notePathKey(physicalNotePath(item.path)));
+      paintTagDots(button,(item.meta||known?.meta)?.tags);
+      paintLock(button,item.sealed||known?.sealed||openSealed(item.path)||openSealed(physicalNotePath(item.path)));
     }
     rowControls(button,item.name,()=>entryActions(item,isRoot));
     tree.append(button);
@@ -665,7 +674,7 @@
     const container=currentProject();
     // A container project (docs/NM-FORMAT-v2.md section 8.2) lists its own items; nothing is linked.
     if(container.container&&window.NoteMindProjectTree){
-      window.NoteMindProjectTree.render({tree,project:container,query:search,showMenu,iconMarkup,askText,say:text=>{byId('status').textContent=text;},refresh:()=>render()});
+      window.NoteMindProjectTree.render({tree,project:container,query:search,showMenu,iconMarkup,askText,say:text=>{byId('status').textContent=text;},refresh:()=>render(),sealed:on=>paintProjectLock(on?container.file:null)});
       return;
     }
     const attached=attachedFiles().filter(path=>visible({path,attached:true}));

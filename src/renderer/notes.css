@@ -86,6 +86,16 @@ footer #zoomBox,.tablet-footer [data-drawing-zoom]{background:transparent;color:
   border-radius:50%;
   background:var(--tag-color,var(--wm-muted));
 }
+/* The lock beside a password protected Notepad or project (shared/lock-glyph.js): the colour of the row's own icon. */
+.lock-badge { display:inline-flex; flex:none; align-items:center; color:var(--wm-soft,var(--wm-muted)); }
+.lock-badge .lock-glyph { display:block; }
+.note-row.open .lock-badge, .hit-row.open .lock-badge { color:var(--wm-accent); }
+.hit-row.active .lock-badge { color:rgba(255,255,255,.86); }
+.note-row .note-title-line .lock-badge { align-self:flex-start; margin-top:2px; }
+.document-tab>button.has-lock { display:flex; align-items:center; gap:4px; }
+.document-tab>button.has-lock .tab-label { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.notes-record-open strong .lock-badge { display:inline-flex; vertical-align:-1px; margin-left:5px; }
+#projectMenu .lock-badge { margin:0 3px 0 3px; }
 /* Graphic blocks (```timeline): the rendered view shows only the graphic, and the block's frame is the graphic's own box
    (its hover outline and selection box sit on it); wide ones scroll instead of shrinking their text. */
 #rich .notemind-graphic,.preview .notemind-graphic{display:block;box-sizing:border-box;width:fit-content;max-width:100%;margin:14px 0;padding:0;border-radius:6px;overflow-x:auto;overflow-y:hidden;cursor:default;user-select:none;-webkit-user-select:none}

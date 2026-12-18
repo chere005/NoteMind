@@ -125,7 +125,7 @@
     if(insertion&&(r.id===insertion.tab.doc.id||matchesNote(insertion.tab.doc,r)))continue;
     const row=document.createElement('div');row.className='notes-record';
     const button=document.createElement('button');button.type='button';button.className='notes-record-open';
-    button.innerHTML='<strong>'+escape((r.meta?.pinned?'📌 ':'')+r.title)+'</strong><small>'+escape((r.meta?.tags||[]).map(t=>'#'+t).join(' ')+(r.path?' · '+r.path:' · Draft'))+'</small>'+(r.excerpt?'<small>'+escape(r.excerpt)+'</small>':'');
+    button.innerHTML='<strong>'+escape((r.meta?.pinned?'📌 ':'')+r.title)+'</strong><small>'+escape((r.meta?.tags||[]).map(t=>'#'+t).join(' ')+(r.path?' · '+r.path:' · Draft'))+'</small>'+(r.excerpt?'<small>'+escape(r.excerpt)+'</small>':'');if(r.sealed)window.NoteMindLock?.mark(button.querySelector('strong'),true);
     button.onclick=()=>action(async()=>{if(!d.open)return;if(insertion)insertNoteLink(d,insertion,r);else{await N.openRecord(r);d.close();}});
     row.append(button);
     if(!insertion){const more=document.createElement('button');more.textContent='⋯';more.title='Notepad details';more.onclick=()=>action(()=>info(r));row.append(more);}

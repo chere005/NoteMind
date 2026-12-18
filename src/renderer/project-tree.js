@@ -27,6 +27,7 @@
   let data;
   try{data=query?await api().tree(file,query):await api().tree(file);}catch(error){if(mine===serial){tree.replaceChildren(el('div','empty-tree',error.message||'The project could not be read.'));}return;}
   if(mine!==serial||window.NoteMindSidebarPress?.defer('project',()=>render(ctx)))return;
+  ctx.sealed?.(!!(data.locked||data.sealed));
   if(data.locked){
    const view=el('div','sidebar-empty'),buttons=el('div','buttons'),unlock=el('button');unlock.type='button';unlock.textContent='Unlock';unlock.onclick=async()=>{try{if(await api().unlock(file))await refresh();}catch(error){say(error.message||String(error));}};
    buttons.append(unlock);view.append(el('div','title','Password protected'),buttons);tree.replaceChildren(view);window.NoteMindProjectTree.last={project:file,rows:[],readOnly:true};return;

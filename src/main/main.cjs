@@ -302,8 +302,9 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   const formatMenu=require('./keys.cjs').menu(command);
   globalShortcut.register('CommandOrControl+Alt+N',()=>{if(win.isMinimized())win.restore();win.show();win.focus();win.webContents.send('menu:command','quickNote');});
 
-  const recentFiles=[],recentProjects=[];
-  const recentMenu=(list,open)=>list.length?[...list.map(file=>({label:path.basename(file),sublabel:path.dirname(file),click:()=>open(file)})),{type:'separator'},{label:'Clear Menu',click:()=>projectService.recents.clear()}]:[{label:'No Recent Items',enabled:false}];
+  const recentFiles=[],recentProjects=[],recentSealed=new Set();
+  // A password protected file has the lock of the sidebar (lock-menu-icon.cjs); refreshRecents reads only each file's first bytes.
+  const recentMenu=(list,open)=>list.length?[...list.map(file=>({label:path.basename(file),sublabel:path.dirname(file),...(recentSealed.has(file)?{icon:require('./lock-menu-icon.cjs').lockMenuIcon(nativeImage),toolTip:'Password protected'}:{}),click:()=>open(file)})),{type:'separator'},{label:'Clear Menu',click:()=>projectService.recents.clear()}]:[{label:'No Recent Items',enabled:false}];
   const commands=(items,prefix='')=>items.map(([id,label])=>({label,click:command(prefix+id)}));
   async function openLicense(file) {
     const error = await shell.openPath(file);
@@ -384,8 +385,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   ]));
   rebuildMenu=()=>{buildMenu();applyMarkdownMenu();};
   buildMenu();applyMarkdownMenu();if(!process.env.NOTEMIND_WORKSPACE_STARTED)updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
-  const refreshRecents=async()=>{const all=await projectService.recents.read();recentFiles.splice(0,recentFiles.length,...all.files.map(x=>x.path));recentProjects.splice(0,recentProjects.length,...all.projects.map(x=>x.path));rebuildMenu();};
-  projectService.recents.onChange(refreshRecents);refreshRecents();
+  const refreshRecents=async()=>{const all=await projectService.recents.read(),seal=require('../archive/nm-seal.cjs'),files=all.files.map(x=>x.path),projects=all.projects.map(x=>x.path),sealed=await Promise.all([...files,...projects].map(async file=>/\.(nm|wm|nmpr)$/i.test(file)&&!!await seal.sealedId(file).catch(()=>null)?file:null));recentFiles.splice(0,recentFiles.length,...files);recentProjects.splice(0,recentProjects.length,...projects);recentSealed.clear();for(const file of sealed)if(file)recentSealed.add(file);rebuildMenu();};
+  projectService.recents.onChange(refreshRecents);protect.onChange?.(()=>void refreshRecents().catch(()=>{}));refreshRecents();
 
   const log = message => { void fs.appendFile(path.join(app.getPath('userData'), 'startup.log'), `${new Date().toISOString()} ${message}\n`).catch(() => {}); };
   // Off the start-up path: forget library records and recent entries whose file is gone or lives in a copy or bundle.

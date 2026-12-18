@@ -18,6 +18,8 @@
   if(!result)return;
   for(const tab of open)if(tabs.includes(tab))await notes().reloadFromDisk(tab,tab.doc.path);
   refresh();
+  // The library records now say whether the file is protected: the locks beside its name follow at once.
+  await window.NoteMindLibrary?.refresh?.().catch(()=>{});
   say({set:'Password set',change:'Password changed',remove:'Password removed'}[result.action]);
  }
  async function note(){

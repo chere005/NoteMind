@@ -10,10 +10,12 @@ module.exports=function install(getMain,openPath,projectService,openProjectWindo
   getMain().webContents.send('file:open-request',file);
   await remember(file,'file');reveal();
  };
- const rows=(list,kind)=>Promise.all(list.map(async x=>({path:x.path,name:path.basename(x.path,path.extname(x.path)),folder:path.dirname(x.path),kind:kind||path.extname(x.path).slice(1),exists:await fs.access(x.path).then(()=>true,()=>false)})));
+ // A password protected file starts with NMSEAL (docs/NM-FORMAT-v2.md section 11.1): its first bytes are read, never the rest.
+ const sealed=async file=>/\.(nm|wm|nmpr)$/i.test(file)&&!!await require('../archive/nm-seal.cjs').sealedId(file);
+ const rows=(list,kind)=>Promise.all(list.map(async x=>{const exists=await fs.access(x.path).then(()=>true,()=>false);return {path:x.path,name:path.basename(x.path,path.extname(x.path)),folder:path.dirname(x.path),kind:kind||path.extname(x.path).slice(1),exists,...(exists&&await sealed(x.path)?{sealed:true}:{})};}));
  ipcMain.handle('start-info',async()=>{
   const [all,found]=await Promise.all([recents.read(),readDocumentProjects().catch(()=>null)]);
-  const projects=(found?.projects||[]).map(project=>({...project,kind:'project',exists:true,discovered:true}));
+  const projects=await Promise.all((found?.projects||[]).map(async project=>({...project,kind:'project',exists:true,discovered:true,...(await sealed(project.path)?{sealed:true}:{})})));
   const {keyPath}=require('./path-key.cjs'),seen=new Set(projects.map(project=>keyPath(project.path)));
   const recent=all.projects.filter(project=>!seen.has(keyPath(project.path)));
   return {version:app.getVersion(),files:await rows(all.files),projects:[...projects,...await rows(recent,'project')]};

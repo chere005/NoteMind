@@ -1,7 +1,8 @@
 
 
 import { useCallback, useEffect, useRef, useState } from "react"
-type RecentRow={path:string;name:string;folder:string;kind:string;exists:boolean;discovered?:boolean};
+import lockGlyph from "../shared/lock-glyph.js"
+type RecentRow={path:string;name:string;folder:string;kind:string;exists:boolean;discovered?:boolean;sealed?:boolean};
 
 
 
@@ -20,7 +21,11 @@ function Row({ row, onOpen, onForget }: { row: RecentRow; onOpen(row: RecentRow)
            else if (!row.discovered && (event.key === "Delete" || event.key === "Backspace")) { event.preventDefault(); onForget(row) }
          }}>
       <span className="start-row-text">
-        <span className="start-row-name">{row.name}</span>
+        <span className="start-row-title">
+          <span className="start-row-name">{row.name}</span>
+          {row.sealed && <span className="lock-badge" data-start="lock" role="img" aria-label={lockGlyph.LABEL} title={lockGlyph.LABEL}
+                               dangerouslySetInnerHTML={{ __html: lockGlyph.svg(12) }} />}
+        </span>
         <span className="start-row-folder">{row.exists ? row.folder : "not found"}</span>
       </span>
       <span className="start-row-kind" data-start="kind">{KIND_WORDS[row.kind]}</span>

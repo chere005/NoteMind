@@ -100,6 +100,8 @@ function createProtect({ask,tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,no
   const result=await session.close({interactive:true});
   if(result?.kept||result?.discarded)throw Error('The unsaved changes of this file could not be written. Nothing was changed.');
  }
+ // Told after a password was set, changed or removed (the Open Recent menus show which files are protected).
+ const changes=[];
  const forgetUnused=salt=>{if(salt&&!seal.pathsOf(salt).some(file=>/\.(nm|wm|nmpr)$/i.test(file))){seal.forget(salt);copies.delete(salt);away.delete(salt);}};
  async function apply(file,sessions,{password,old}){
   await release(file,sessions);
@@ -113,6 +115,7 @@ function createProtect({ask,tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,no
    await remember(file);
    dropCopies(copies.get(salt));
   }
+  for(const listener of changes)try{listener(file);}catch{}
  }
  const chosen=(password,confirm)=>!password?'Enter a password.':password!==confirm?'The passwords do not match.':null;
  // The password window for one file. Resolves to {action:'set'|'change'|'remove'}, or null when nothing was changed.
@@ -163,7 +166,7 @@ function createProtect({ask,tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,no
 
  const wasAsked=file=>asked.has(seal.containerOf(file).toLowerCase());
 
- return {open,isLocked,verify,leave,isAway,wasAsked,manage,sweep,start,stop};
+ return {open,isLocked,verify,leave,isAway,wasAsked,manage,sweep,start,stop,onChange:fn=>{changes.push(fn);}};
 }
 
 // ----- the app side: the password window and the windows' replies -----
