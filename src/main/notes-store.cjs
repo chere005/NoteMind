@@ -201,7 +201,7 @@ class NotesStore {
  }); }
  async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...(r.sealed?{pinned:meta?.pinned??r.meta?.pinned}:meta)});return r;}); }
  async record(id) { const r=(await this.readIndex()).records[id]; if(!r || r.deleted) throw Error(r?.deleted===PERMANENT?'This draft was permanently deleted.':'This Notepad could not be found. Restore it from Recently Deleted if needed.'); return r; }
- async rename(from,to) { return this.transaction(index=>{for(const r of Object.values(index.records)){if(r.path && (keyPath(r.path)===keyPath(from)||keyPath(r.path).startsWith(keyPath(from)+path.sep))) r.path=to+r.path.slice(from.length);}}); }
+ async rename(from,to) { return this.transaction(index=>{for(const r of Object.values(index.records)){if(r.path && (keyPath(r.path)===keyPath(from)||keyPath(r.path).startsWith(keyPath(from)+path.sep))){r.path=to+r.path.slice(from.length);if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}}); }   // a protected file is listed by its file name, so its title follows
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
   const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta});check();

@@ -10,8 +10,8 @@ module.exports=function install(getMain,openPath,projectService,openProjectWindo
   getMain().webContents.send('file:open-request',file);
   await remember(file,'file');reveal();
  };
- // A password protected file starts with NMSEAL (docs/NM-FORMAT-v2.md section 11.1): its first bytes are read, never the rest.
- const sealed=async file=>/\.(nm|wm|nmpr)$/i.test(file)&&!!await require('../archive/nm-seal.cjs').sealedId(file);
+ // A password protected file starts with NMSEAL (docs/NM-FORMAT-v2.md section 11.1): sealed-files.cjs reads its first bytes once.
+ const sealed=file=>require('./sealed-files.cjs').isSealed(file);
  const rows=(list,kind)=>Promise.all(list.map(async x=>{const exists=await fs.access(x.path).then(()=>true,()=>false);return {path:x.path,name:path.basename(x.path,path.extname(x.path)),folder:path.dirname(x.path),kind:kind||path.extname(x.path).slice(1),exists,...(exists&&await sealed(x.path)?{sealed:true}:{})};}));
  ipcMain.handle('start-info',async()=>{
   const [all,found]=await Promise.all([recents.read(),readDocumentProjects().catch(()=>null)]);

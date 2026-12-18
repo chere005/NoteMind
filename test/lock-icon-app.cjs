@@ -70,7 +70,8 @@ app.on('browser-window-created', (_, w) => {
     // The lock of a sidebar row, a tab and a list row: [present, its accessible name, its tooltip].
     const rowLock = file => run(`(()=>{const row=[...document.querySelectorAll('#sidebarTree .note-row')].find(r=>r.dataset.path===${JSON.stringify(file)});if(!row)return null;const all=row.querySelectorAll('.lock-badge'),lock=all[0];return [all.length,lock?.getAttribute('role')||'',lock?.getAttribute('aria-label')||'',lock?.title||'',!!lock?.closest('.note-title-line')]})()`);
     const tabLock = file => run(`(()=>{const i=tabs.findIndex(t=>t.doc.path===${JSON.stringify(file)});if(i<0)return null;const tab=document.querySelectorAll('#documentTabs .document-tab')[i],lock=tab?.querySelector('.lock-badge');return [tab?.querySelectorAll('.lock-badge').length??-1,lock?.getAttribute('aria-label')||'',tab?.querySelector('.name').textContent||'']})()`);
-    const recentItem = (menu, file) => { const item = Menu.getApplicationMenu().items.find(i => i.label === menu).submenu.items.find(i => i.label === 'Open Recent').submenu.items.find(i => i.label === path.basename(file)); return item ? {icon: !!item.icon && !item.icon.isEmpty(), toolTip: item.toolTip || ''} : null; };
+    const recentItem = (menu, file) => { const item = Menu.getApplicationMenu().items.find(i => i.label === menu).submenu.items.find(i => i.label === 'Open Recent').submenu.items.find(i => i.label === path.basename(file)); return item ? {icon: !!item.icon && !item.icon.isEmpty() && item.icon.toBitmap().some((v, i) => i % 4 === 3 && v > 0), width: item.icon && !item.icon.isEmpty() ? item.icon.getSize().width : 0, toolTip: item.toolTip || ''} : null; };
+    const recentNames = menu => Menu.getApplicationMenu().items.find(i => i.label === menu).submenu.items.find(i => i.label === 'Open Recent').submenu.items.map(i => i.label);
     try {
       check(await until(() => run('!!window.NoteMindNotes?.ready')), 'the window is ready');
       await run('window.confirm=()=>true;true');
@@ -124,6 +125,7 @@ app.on('browser-window-created', (_, w) => {
       check((await tabLock(PLAIN))?.[0] === 0, 'the plain tab still has none');
       check(await run(`(()=>{const i=tabs.findIndex(t=>t.doc.path===${JSON.stringify(PROTECTED)}),tab=document.querySelectorAll('#documentTabs .document-tab')[i],label=tab.querySelector('.tab-label').getBoundingClientRect(),lock=tab.querySelector('.lock-badge').getBoundingClientRect(),button=tab.querySelector('.name').getBoundingClientRect();return lock.width>=9&&lock.left>=label.right-1&&lock.right<=button.right+1&&tab.querySelector('.tab-label').scrollWidth>tab.querySelector('.tab-label').clientWidth})()`), 'a long tab name is clipped and its lock stays visible');
       check(await until(() => recentItem('File', PROTECTED)?.icon, 3000), 'Open Recent shows the lock for it');
+      check(!recentItem('File', PLAIN).icon && recentItem('File', PLAIN).width === recentItem('File', PROTECTED).width && recentItem('File', PLAIN).width > 0 && !recentItem('File', PLAIN).toolTip, 'the plain entry beside it has a clear image of the same size, so the names line up');
       await shot(w, 'tabs');
 
       // The Notepads list.
@@ -145,6 +147,19 @@ app.on('browser-window-created', (_, w) => {
       welcome.setContentSize(780, 520);
       await shot(welcome, 'welcome');
       welcome.close();
+
+      // The open protected Notepad renamed: Open Recent, the sidebar and the Notepads list follow it, with the lock.
+      const RENAMED = path.join(notes, 'Reconciliation.nm');
+      check(await run(`window.notemind.renameEntry(${JSON.stringify(PROTECTED)},'Reconciliation.nm').then(to=>{window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from:${JSON.stringify(PROTECTED)},to}}));return to})`) === RENAMED, 'the protected Notepad is renamed');
+      check(await until(() => recentItem('File', RENAMED)?.icon && recentItem('File', RENAMED).toolTip === 'Password protected', 3000), 'Open Recent lists the new name with the lock');
+      check(!recentNames('File').includes(path.basename(PROTECTED)), 'and not the old name: ' + JSON.stringify(recentNames('File')));
+      check(await until(async () => (await rowLock(RENAMED))?.[0] === 1, 5000), 'the sidebar row under the new name has the lock');
+      await run('window.NoteMindLibrary.library().then(()=>true)');
+      check(await until(() => run(`[...document.querySelectorAll('.notes-record-open')].length>=3`)), 'the Notepads list opens again');
+      const relisted = await run(`[...document.querySelectorAll('.notes-record-open')].map(b=>[b.querySelector('strong').textContent,b.querySelectorAll('strong .lock-badge').length])`);
+      check(relisted.some(([name, locks]) => name === 'Reconciliation' && locks === 1) && !relisted.some(([name]) => /^Salaries/.test(name)), 'the Notepads list shows the new name with the lock: ' + JSON.stringify(relisted));
+      await shot(w, 'renamed');
+      await run(`document.querySelector('dialog[open]')?.close();true`);
 
       // A protected project: the lock follows its name at the foot of the sidebar.
       const nmproject = require('../src/archive/nm-project.cjs'), {ProjectSessions} = require('../src/archive/nm-project-session.cjs');

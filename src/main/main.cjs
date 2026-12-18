@@ -303,8 +303,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   globalShortcut.register('CommandOrControl+Alt+N',()=>{if(win.isMinimized())win.restore();win.show();win.focus();win.webContents.send('menu:command','quickNote');});
 
   const recentFiles=[],recentProjects=[],recentSealed=new Set();
-  // A password protected file has the lock of the sidebar (lock-menu-icon.cjs); refreshRecents reads only each file's first bytes.
-  const recentMenu=(list,open)=>list.length?[...list.map(file=>({label:path.basename(file),sublabel:path.dirname(file),...(recentSealed.has(file)?{icon:require('./lock-menu-icon.cjs').lockMenuIcon(nativeImage),toolTip:'Password protected'}:{}),click:()=>open(file)})),{type:'separator'},{label:'Clear Menu',click:()=>projectService.recents.clear()}]:[{label:'No Recent Items',enabled:false}];
+  // A password protected file has the lock of the sidebar (lock-menu-icon.cjs); refreshRecents learns which from sealed-files.cjs.
+  const recentMenu=(list,open)=>{if(!list.length)return [{label:'No Recent Items',enabled:false}];const icons=require('./lock-menu-icon.cjs').recentIcons(list,file=>recentSealed.has(file),nativeImage);return [...list.map((file,i)=>({label:path.basename(file),sublabel:path.dirname(file),...icons[i],click:()=>open(file)})),{type:'separator'},{label:'Clear Menu',click:()=>projectService.recents.clear()}];};
   const commands=(items,prefix='')=>items.map(([id,label])=>({label,click:command(prefix+id)}));
   async function openLicense(file) {
     const error = await shell.openPath(file);
@@ -385,7 +385,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   ]));
   rebuildMenu=()=>{buildMenu();applyMarkdownMenu();};
   buildMenu();applyMarkdownMenu();if(!process.env.NOTEMIND_WORKSPACE_STARTED)updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
-  const refreshRecents=async()=>{const all=await projectService.recents.read(),seal=require('../archive/nm-seal.cjs'),files=all.files.map(x=>x.path),projects=all.projects.map(x=>x.path),sealed=await Promise.all([...files,...projects].map(async file=>/\.(nm|wm|nmpr)$/i.test(file)&&!!await seal.sealedId(file).catch(()=>null)?file:null));recentFiles.splice(0,recentFiles.length,...files);recentProjects.splice(0,recentProjects.length,...projects);recentSealed.clear();for(const file of sealed)if(file)recentSealed.add(file);rebuildMenu();};
+  const refreshRecents=async()=>{const all=await projectService.recents.read(),{isSealed}=require('./sealed-files.cjs'),files=all.files.map(x=>x.path),projects=all.projects.map(x=>x.path),sealed=await Promise.all([...files,...projects].map(async file=>await isSealed(file)?file:null));recentFiles.splice(0,recentFiles.length,...files);recentProjects.splice(0,recentProjects.length,...projects);recentSealed.clear();for(const file of sealed)if(file)recentSealed.add(file);rebuildMenu();};
   projectService.recents.onChange(refreshRecents);protect.onChange?.(()=>void refreshRecents().catch(()=>{}));refreshRecents();
 
   const log = message => { void fs.appendFile(path.join(app.getPath('userData'), 'startup.log'), `${new Date().toISOString()} ${message}\n`).catch(() => {}); };
@@ -766,7 +766,7 @@ ipcMain.handle('rename-entry', (_, source, name) => fileOperationRequests.run(as
  if(!sameFile){try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }}
  await settleDocumentWrites(source);
  const settled=await nmFiles.settleOpenCopies(source);   // the file holds everything typed, and no working copy stays at the old path
- await fileActions.rename(source,target);await notesStore.rename(source,target);
+ await fileActions.rename(source,target);await notesStore.rename(source,target);await projectService.recents.moved(source,target).catch(()=>{});
  await nmFiles.reopenMoved(settled,source,target);
  notesIPC.send();return target;
 }));
@@ -792,7 +792,7 @@ ipcMain.handle('move-entry', (_, source, folder) => fileOperationRequests.run(as
  try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
  await settleDocumentWrites(src);
  const settled=await nmFiles.settleOpenCopies(src);
- await fileActions.rename(src,target);await notesStore.rename(src,target);
+ await fileActions.rename(src,target);await notesStore.rename(src,target);await projectService.recents.moved(src,target).catch(()=>{});
  await nmFiles.reopenMoved(settled,src,target);
  notesIPC.send();return target;
 }));
@@ -840,7 +840,7 @@ ipcMain.handle('quick-reference',()=>fileOperationRequests.run(async()=>{
   return file;
 }));
 ipcMain.handle('project-history',(_,label,before,after)=>fileOperationRequests.run(()=>fileActions.project(String(label),before,after)));
-ipcMain.handle('file-history',(_,which)=>fileOperationRequests.run(async()=>{if(!['undo','redo'].includes(which))throw Error('Invalid action');const settled=new Map();for(const file of fileActions.pending(which))settled.set(file,await nmFiles.settleOpenCopies(file));const result=await fileActions.step(which);if(result?.change){await notesStore.rename(result.change.from,result.change.to);await nmFiles.reopenMoved(settled.get(result.change.from),result.change.from,result.change.to);}await notesStore.reconcileDeleted(result?.restored);notesIPC.send();return result;}));
+ipcMain.handle('file-history',(_,which)=>fileOperationRequests.run(async()=>{if(!['undo','redo'].includes(which))throw Error('Invalid action');const settled=new Map();for(const file of fileActions.pending(which))settled.set(file,await nmFiles.settleOpenCopies(file));const result=await fileActions.step(which);if(result?.change){await notesStore.rename(result.change.from,result.change.to);await projectService.recents.moved(result.change.from,result.change.to).catch(()=>{});await nmFiles.reopenMoved(settled.get(result.change.from),result.change.from,result.change.to);}await notesStore.reconcileDeleted(result?.restored);notesIPC.send();return result;}));
 
 ipcMain.handle('reveal-path', (_, source) => {refuseNote(source,'It is not a file on disk.');return shell.showItemInFolder(source);});
 

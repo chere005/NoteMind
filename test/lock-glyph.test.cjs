@@ -67,6 +67,84 @@ test('the menu lock is the same outline, transparent around it and hollow inside
  assert.equal(menuIcon.lockMenuIcon(native,'darwin'),image);assert.equal(made,1,'made once');
 });
 
+test('off macOS the menu lock is a middle grey that reads on a light and a dark menu',()=>{
+ const black=menuIcon.bitmap(2),grey=menuIcon.bitmap(2,menuIcon.GREY);
+ for(let i=0;i<grey.pixels.length;i+=4){
+  assert.equal(grey.pixels[i+3],black.pixels[i+3],'the same outline');
+  if(grey.pixels[i+3])assert.deepEqual([...grey.pixels.subarray(i,i+3)],[menuIcon.GREY,menuIcon.GREY,menuIcon.GREY]);
+ }
+ const luminance=v=>{const c=v/255;return c<=0.03928?c/12.92:((c+0.055)/1.055)**2.4;},ratio=(a,b)=>(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05),lock=luminance(menuIcon.GREY);
+ assert.ok(ratio(lock,1)>=3,'on a white menu');
+ assert.ok(ratio(lock,luminance(0x2b))>=3,'on a dark menu (#2B2B2B)');
+ const images=[],native={createFromBitmap(buffer){const image={buffer,setTemplateImage(){this.template=true;}};images.push(image);return image;}};
+ const win=menuIcon.lockMenuIcon(native,'win32');
+ assert.equal(win.template,undefined,'not a template: Windows and Linux draw it as it is');
+ assert.ok(win.buffer.some((v,i)=>i%4===0&&v===menuIcon.GREY));
+ const blank=menuIcon.blankMenuIcon(native,'win32');
+ assert.equal(blank.buffer.length,32*32*4);assert.ok(blank.buffer.every(v=>v===0),'the clear image is empty');
+});
+
+test('in an Open Recent list with a protected file every entry has an image of the same size, so the names line up',()=>{
+ const native={createFromBitmap(buffer,options){return {options,empty:buffer.every(v=>v===0),setTemplateImage(){}};}};
+ const locked=new Set(['/a/Diary.nm']),sealed=file=>locked.has(file);
+ const icons=menuIcon.recentIcons(['/a/Plan.nm','/a/Diary.nm','/a/Notes.md'],sealed,native,'darwin');
+ assert.equal(icons[1].icon.empty,false);assert.equal(icons[1].toolTip,'Password protected');
+ for(const i of [0,2]){assert.equal(icons[i].icon.empty,true);assert.equal(icons[i].toolTip,undefined);assert.deepEqual(icons[i].icon.options,icons[1].icon.options);}
+ assert.deepEqual(menuIcon.recentIcons(['/a/Plan.nm','/a/Notes.md'],sealed,native,'darwin'),[{},{}],'a list with no protected file has no images');
+});
+
+test('which recent files are protected is read once per file version, never for a file that is not on this Mac',async t=>{
+ const {createSealedFiles}=require('../src/main/sealed-files.cjs');
+ const dir=await fsp.mkdtemp(path.join(os.tmpdir(),'nm-sealed-'));t.after(()=>fsp.rm(dir,{recursive:true,force:true}));
+ const locked=path.join(dir,'Diary.nm'),plain=path.join(dir,'Plan.nm'),text=path.join(dir,'Readme.md');
+ fs.writeFileSync(locked,'x');fs.writeFileSync(plain,'PK');fs.writeFileSync(text,'NMSEAL');
+ const reads=[],read=async file=>{reads.push(path.basename(file));return fs.readFileSync(file,'utf8').startsWith('NMSEAL')?'id':null;};
+ const files=createSealedFiles({read,platform:'linux'});
+ fs.writeFileSync(locked,'NMSEAL');
+ assert.equal(await files.isSealed(locked),true);
+ assert.equal(await files.isSealed(plain),false);
+ assert.equal(await files.isSealed(text),false,'only NoteMind files and projects');
+ assert.equal(await files.isSealed(path.join(dir,'Gone.nm')),false);
+ assert.deepEqual(reads,['Diary.nm','Plan.nm']);
+ for(let i=0;i<5;i++){await files.isSealed(locked);await files.isSealed(plain);}
+ assert.equal(reads.length,2,'listed again: a stat each, no read');
+ fs.writeFileSync(plain,'NMSEAL protected now');const later=new Date(Date.now()+5000);fs.utimesSync(plain,later,later);
+ assert.equal(await files.isSealed(plain),true,'a changed file is read again');
+ assert.deepEqual(reads,['Diary.nm','Plan.nm','Plan.nm']);
+ fs.renameSync(locked,path.join(dir,'Journal.nm'));
+ assert.equal(await files.isSealed(locked),false,'renamed away: no lock at the old name');
+ assert.equal(await files.isSealed(path.join(dir,'Journal.nm')),true);
+ // An iCloud file kept only in the cloud: it has a size but no blocks on this Mac, and opening it would download it.
+ const cloud=createSealedFiles({read,platform:'darwin',stat:async()=>({isFile:()=>true,size:4096,blocks:0,mtimeMs:1,ino:9})});
+ const before=reads.length;
+ assert.equal(await cloud.isSealed(path.join(dir,'Offloaded.nm')),false);
+ assert.equal(reads.length,before,'not opened');
+ const bounded=createSealedFiles({read:async()=>null,stat:async()=>({isFile:()=>true,size:1,blocks:1,mtimeMs:1,ino:1})});
+ for(let i=0;i<require('../src/main/sealed-files.cjs').LIMIT+40;i++)await bounded.isSealed('/x/'+i+'.nm');
+ assert.equal(bounded.size(),require('../src/main/sealed-files.cjs').LIMIT,'the cache stays bounded');
+});
+
+test('a renamed or moved file keeps its place in Open Recent, inside a renamed folder too',async t=>{
+ const dir=await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(),'nm-recent-')));t.after(()=>fsp.rm(dir,{recursive:true,force:true}));
+ const recents=require('../src/main/recents.cjs')(path.join(dir,'recent.json'));
+ const a=path.join(dir,'Diary.nm'),folder=path.join(dir,'Work'),b=path.join(folder,'Plan.nm'),c=path.join(dir,'Workshop.nm');
+ await recents.remember(c);await recents.remember(b);await recents.remember(a);
+ await recents.moved(a,path.join(dir,'Journal.nm'));
+ await recents.moved(folder,path.join(dir,'Archive'));
+ assert.deepEqual((await recents.read()).files.map(x=>x.path),[path.join(dir,'Journal.nm'),path.join(dir,'Archive','Plan.nm'),c],'Workshop.nm is not inside Work');
+});
+
+test('a renamed protected Notepad is listed by its new name',async t=>{
+ const h=await setup(t),file=await note(h,'Diary.nm','# Diary\n');
+ await seal.rewrite(file,await seal.create('pw'));
+ const opened=await h.store.register({path:file,text:'# Diary\n',assets:{}});
+ assert.equal(opened.sealed,true);
+ const target=path.join(h.dir,'Journal.nm');fs.renameSync(file,target);
+ await h.store.rename(file,target);
+ const record=(await h.store.list({paths:[target]})).find(r=>r.path===target);
+ assert.equal(record.title,'Journal');assert.equal(record.sealed,true);
+});
+
 async function setup(t){
  const dir=await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(),'nm-lock-')));
  const work=path.join(dir,'work'),data=path.join(dir,'data'),options={workRoot:work,setTimer:()=>null,clearTimer:()=>{},tempDirectory:dir};
@@ -145,7 +223,10 @@ test('every list of Notepads by name draws the lock from what it already has',()
  assert.match(tree,/ctx\.sealed\?\.\(!!\(data\.locked\|\|data\.sealed\)\);/);
  assert.match(start,/row\.sealed && <span className="lock-badge" data-start="lock" role="img"/);
  assert.ok(fs.readFileSync(require.resolve('../src/generated/welcome.js'),'utf8').includes('Password protected'),'the Welcome bundle is rebuilt');
- assert.match(main,/recentSealed\.has\(file\)\?\{icon:require\('\.\/lock-menu-icon\.cjs'\)\.lockMenuIcon\(nativeImage\),toolTip:'Password protected'\}/);
+ assert.match(main,/recentIcons\(list,file=>recentSealed\.has\(file\),nativeImage\)/);
+ assert.match(main,/require\('\.\/sealed-files\.cjs'\)/,'Open Recent asks the cached header check');
+ assert.equal((main.match(/projectService\.recents\.moved\(/g)||[]).length,3,'rename, move and undo or redo of either keep Open Recent current');
+ assert.ok(!fs.readFileSync(require.resolve('../src/renderer/welcome.css'),'utf8').includes('.missing .lock-badge'),'a missing file never has a lock');
  assert.match(main,/protect\.onChange\?\.\(/);
  // Nothing that draws a lock decrypts or reads a whole file.
  for(const source of [shell,renderer,library,tree,start])assert.ok(!/unlock\(|readFile|sealedId/.test(source.split('\n').filter(line=>/Lock|sealed/.test(line)).join('\n')));

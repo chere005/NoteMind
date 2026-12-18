@@ -74,7 +74,6 @@
 .start-row-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .start-row-title .lock-badge { display: inline-flex; flex: none; color: var(--wm-soft); }
 .start-row-title .lock-badge svg { display: block; }
-.start-row.missing .lock-badge { color: var(--wm-faint); }
 .start-row-folder { font-size: 11px; color: var(--wm-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .start-row-kind {
   flex: none;
