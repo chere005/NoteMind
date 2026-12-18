@@ -34,7 +34,7 @@ async function answer(values, {button = 'ok'} = {}) {
   press(run, button);
   return {window, run};
 }
-setTimeout(() => { report.error = 'stopped after ' + report.checks.at(-1); finish(1); }, 100000);
+setTimeout(() => { report.error = 'stopped after ' + report.checks.at(-1); finish(1); }, 160000);
 let started = false;
 app.on('browser-window-created', (_, w) => {
   if (started) return;
@@ -69,6 +69,7 @@ app.on('browser-window-created', (_, w) => {
       await run(`Promise.resolve(activateTab(${protectedTab})).then(()=>true)`);
       check(await run(`activeTab===${protectedTab}`) && await locked(), 'coming back shows the cover at once');
       check(!(await textShown()).includes(SECRET), 'its text is hidden');
+      check(await run("['wordCount','savedAt','heading'].every(id=>!document.getElementById(id)||getComputedStyle(document.getElementById(id)).visibility==='hidden')"), 'the footer and the writing bar show nothing of it');
       for (const theme of ['light', 'dark']) { nativeTheme.themeSource = theme; await pause(200); fs.writeFileSync(path.join(root, 'locked-' + theme + '.png'), (await w.webContents.capturePage()).toPNG()); }
       nativeTheme.themeSource = 'system';
       const {run: inPrompt} = await answer({password: 'wrong'});
@@ -101,6 +102,37 @@ app.on('browser-window-created', (_, w) => {
       await run('window.NoteMindNotes.saveActive().then(()=>true)');
       check(await until(() => run('activeTab.dirty===false')), 'the change saves');
       check(!fs.readFileSync(file).includes(SECRET), 'the file stays encrypted');
+
+      // Locked in place, the held key opens nothing else: a copy made in Finder asks for the password.
+      const other = "tabs.find(t=>!t.doc.path)";
+      await run(`activateTab(${other});true`);
+      check(await until(() => run(`activeTab===${other}`)), 'the other note is shown again');
+      const copy = path.join(files, 'Focus copy.nm');
+      fs.copyFileSync(file, copy);
+      const before = prompts();
+      const copying = run(`openPathRequest(${JSON.stringify(copy)}).then(()=>'opened',error=>error.message)`);
+      check(await until(() => !!newPrompt()) && before === 0, 'opening a copy of the locked note asks for its password');
+      await answer({password: ''}, {button: 'cancel'});
+      const copied = await copying;
+      check(copied !== 'opened' && !(await run(`tabs.some(t=>t.doc.path===${JSON.stringify(copy)})`)), 'cancelling leaves the copy closed: ' + copied);
+      check(!(await textShown()).includes(SECRET), 'and nothing of it shows');
+      const reopening = run(`openPathRequest(${JSON.stringify(copy)}).then(()=>'opened',error=>error.message)`);
+      await answer({password: 'pw'});
+      check(await reopening === 'opened' && await until(async () => (await textShown()).includes(SECRET)), 'with the password the copy opens');
+      await run(`activateTab(${protectedTab});true`);
+      await pause(400);
+      check(prompts() === 0 && !(await locked()) && (await textShown()).includes(SECRET + EDIT), 'the password given for the copy shows the original tab too');
+      await run(`(async()=>{const tab=tabs.find(t=>t.doc.path===${JSON.stringify(copy)});await closeTab(tab,{confirmed:true});return true})()`);
+
+      // A locked tab whose file is renamed in the sidebar stays locked.
+      await run(`activateTab(${other});true`);
+      const renamed = path.join(files, 'Focus2.nm');
+      await run(`window.notemind.renameEntry(${JSON.stringify(file)},'Focus2.nm').then(to=>{window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from:${JSON.stringify(file)},to}}));return to;})`);
+      check(await until(() => run(`tabs.some(t=>t.doc.path===${JSON.stringify(renamed)})`)), 'the tab follows the rename');
+      await run(`activateTab(tabs.find(t=>t.doc.path===${JSON.stringify(renamed)}));true`);
+      check(await until(locked) && !(await textShown()).includes(SECRET), 'the renamed note is still locked');
+      await answer({password: 'pw'});
+      check(await until(async () => (await textShown()).includes(SECRET + EDIT)), 'its password shows it');
       finish(0);
     } catch (error) {
       report.error = error.stack;

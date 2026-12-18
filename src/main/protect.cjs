@@ -10,8 +10,12 @@ const lockedError=file=>new seal.SealError('"'+nameOf(file)+'" is locked.','SEAL
 
 // `ask(info, submit)` shows the password window and resolves to submit's value, or null when it is closed.
 // `tell(files)` asks every window to save and close what it shows of these files, and resolves when they have.
-function createProtect({ask,tell=async()=>{},told=()=>{},nmFiles,notesStore=null,userData,settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now()}){
+// `shown(files)` tells the windows that the password of these files was given again after they locked in place.
+function createProtect({ask,tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,notesStore=null,userData,settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now()}){
  const waiting=new Map(),asked=new Set(),copies=new Map();   // copies: salt -> hashes of the PDFs inside, whose app copies go when it locks
+ // Salts of protected files locked in place (renderer/protect.js): the key stays for the copies already open, but anything else
+ // that opens the same content (the file again, a copy, a duplicate, another note of the project) asks for the password first.
+ const away=new Set();
  const originals=()=>path.join(userData(),'PDF Markup','Originals');
  const pictures=()=>path.join(userData(),'Picture Cache');
 
@@ -36,6 +40,10 @@ function createProtect({ask,tell=async()=>{},told=()=>{},nmFiles,notesStore=null
  async function open(file,{ask:prompt=true,held=false}={}){
   const target=seal.containerOf(file);
   if(held&&seal.coverOf(target))return;
+  const salt=away.size?await seal.sealedId(target):null;
+  if(salt&&away.has(salt)&&seal.isUnlocked(salt,now())){
+   if(!prompt||!await again(target,salt))throw lockedError(target);
+  }
   if(await seal.adopt(target,now())!=='locked')return;
   if(!prompt)throw lockedError(target);
   const key=target.toLowerCase();asked.add(key);
@@ -45,23 +53,39 @@ function createProtect({ask,tell=async()=>{},told=()=>{},nmFiles,notesStore=null
    waiting.set(key,job);
   }
   if(!await job)throw lockedError(target);
+  const id=await seal.sealedId(target);if(id&&away.delete(id))shown(seal.pathsOf(id));
   await seal.adopt(target,now());
   void remember(target).catch(()=>{});
  }
+ // The password of a file locked in place, asked once however many requests wait for it; the eight hours start again.
+ function again(target,salt){
+  const key='verify:'+salt;
+  let job=waiting.get(key);
+  if(!job){
+   job=ask({mode:'unlock',name:nameOf(target)},async({password})=>await seal.unlock(target,password,{now:now()})?{value:true}:{error:'Wrong password.'}).then(ok=>{
+    if(ok&&away.delete(salt))shown(seal.pathsOf(salt));
+    return !!ok;
+   }).finally(()=>waiting.delete(key));
+   waiting.set(key,job);
+  }
+  return job;
+ }
+ // The window locked these files in place (another tab shown, the tab closed, the window lost focus).
+ function leave(files){
+  for(const file of Array.isArray(files)?files:[]){
+   if(typeof file!=='string'||!path.isAbsolute(file))continue;
+   const salt=seal.coverOf(seal.containerOf(file));if(salt)away.add(salt);
+  }
+ }
+ const isAway=file=>{const salt=typeof file==='string'?seal.coverOf(seal.containerOf(file)):null;return !!salt&&away.has(salt);};
  const isLocked=async file=>await seal.adopt(seal.containerOf(file),now())==='locked';
  // A Notepad that lost focus asks for its password again before it is shown (renderer/protect.js). Resolves true when it was
  // given (the eight hours start again) or the file is not protected any more, false when the window was closed.
  async function verify(file){
   if(typeof file!=='string'||!path.isAbsolute(file))throw Error('This Notepad has no file.');
-  const target=seal.containerOf(file);
-  if(!/\.(nm|wm|nmpr)$/i.test(target)||!await seal.sealedId(target))return true;
-  const key='verify:'+target.toLowerCase();
-  let job=waiting.get(key);
-  if(!job){
-   job=ask({mode:'unlock',name:nameOf(target)},async({password})=>await seal.unlock(target,password,{now:now()})?{value:true}:{error:'Wrong password.'}).finally(()=>waiting.delete(key));
-   waiting.set(key,job);
-  }
-  if(!await job)return false;
+  const target=seal.containerOf(file),salt=/\.(nm|wm|nmpr)$/i.test(target)?await seal.sealedId(target):null;
+  if(!salt)return true;
+  if(!await again(target,salt))return false;
   await seal.adopt(target,now());
   return true;
  }
@@ -76,7 +100,7 @@ function createProtect({ask,tell=async()=>{},told=()=>{},nmFiles,notesStore=null
   const result=await session.close({interactive:true});
   if(result?.kept||result?.discarded)throw Error('The unsaved changes of this file could not be written. Nothing was changed.');
  }
- const forgetUnused=salt=>{if(salt&&!seal.pathsOf(salt).some(file=>/\.(nm|wm|nmpr)$/i.test(file))){seal.forget(salt);copies.delete(salt);}};
+ const forgetUnused=salt=>{if(salt&&!seal.pathsOf(salt).some(file=>/\.(nm|wm|nmpr)$/i.test(file))){seal.forget(salt);copies.delete(salt);away.delete(salt);}};
  async function apply(file,sessions,{password,old}){
   await release(file,sessions);
   const salt=password===null?null:await seal.create(password,{now:now()});
@@ -126,7 +150,7 @@ function createProtect({ask,tell=async()=>{},told=()=>{},nmFiles,notesStore=null
   }
   for(const file of covered){await remember(file).catch(()=>{});zip.dropCached(file);}
   dropCopies(copies.get(salt));copies.delete(salt);
-  seal.forget(salt);
+  seal.forget(salt);away.delete(salt);
   told();
  }
  function sweep(){
@@ -139,7 +163,7 @@ function createProtect({ask,tell=async()=>{},told=()=>{},nmFiles,notesStore=null
 
  const wasAsked=file=>asked.has(seal.containerOf(file).toLowerCase());
 
- return {open,isLocked,verify,wasAsked,manage,sweep,start,stop};
+ return {open,isLocked,verify,leave,isAway,wasAsked,manage,sweep,start,stop};
 }
 
 // ----- the app side: the password window and the windows' replies -----
@@ -169,7 +193,8 @@ function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dial
   })));
  };
  const told=()=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.webContents.send('protect:locked');};
- const protect=createProtect({...options,ask,tell,told,userData:()=>app.getPath('userData')});
+ const shown=files=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed()&&/index\.html/.test(window.webContents.getURL()))window.webContents.send('protect:shown',files);};
+ const protect=createProtect({...options,ask,tell,told,shown,userData:()=>app.getPath('userData')});
  ipcMain.handle('password-info',event=>prompts.get(event.sender.id)?.info??null);
  ipcMain.handle('password-submit',async(event,values)=>{
   const job=prompts.get(event.sender.id);if(!job||job.busy)return {};
@@ -186,8 +211,10 @@ function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dial
  ipcMain.handle('protect-locked',(event,id)=>{const ack=acks.get(id);if(ack&&ack.sender===event.sender.id)ack.done();});
  ipcMain.handle('protect-manage',(_,file)=>protect.manage(file));
  ipcMain.handle('protect-verify',(_,file)=>protect.verify(file));
+ ipcMain.handle('protect-leave',(_,files)=>protect.leave(files));
  // A NoteMind window that loses focus tells its page, which locks the protected Notepads it shows (renderer/protect.js). Focus
- // that moves to the password window or to a file or message dialog of the app does not count.
+ // that moves to the password window, to a file or message dialog of the app, or to the window's own drawing window on a pen
+ // display (`companion`) does not count.
  let dialogs=0;
  if(dialog)for(const name of ['showOpenDialog','showSaveDialog','showMessageBox']){
   const original=dialog[name];if(typeof original!=='function')continue;
@@ -198,7 +225,7 @@ function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dial
   setTimeout(()=>{
    if(window.isDestroyed()||window.isFocused()||dialogs>0||!/index\.html/.test(window.webContents.getURL()))return;
    const focused=BrowserWindow.getFocusedWindow();
-   if(focused&&prompts.has(focused.webContents.id))return;
+   if(focused&&(prompts.has(focused.webContents.id)||options.companion?.(focused,window)))return;
    window.webContents.send('protect:blur');
   },BLUR_MS);
  };

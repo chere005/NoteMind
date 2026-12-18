@@ -76,7 +76,7 @@ const pdfReferences=require('../pdf/pdf-reference-service.cjs').register();
 const documentIO=require('../document/document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();}),{signal}));
 const notepadFormat=require('../archive/notepad-format.cjs');
 // Password protection: the password window, opening, setting and the eight-hour lock (protect.cjs).
-const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,getWindow:()=>win,settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});
+const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,getWindow:()=>win,companion:(focused,window)=>window===win&&!!padController?.contents()&&focused.webContents===padController.contents(),settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});
 const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
@@ -646,6 +646,8 @@ ipcMain.handle('search-folder', async (_, folder, query, skip = []) => {
       if (entry.isDirectory()) { if (!excluded.has(file)) pending.push(file); continue; }
 
       if (!entry.isFile() || !/\.(nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name)) continue;
+
+      if (protect.isAway(file)) continue;   // a protected Notepad locked in place shows nothing of its text until its password is given again
 
       if (++seen > 5000) break;
 

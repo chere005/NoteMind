@@ -113,6 +113,37 @@ test('a Notepad that lost focus asks for its password again and keeps its key an
  assert.deepEqual(h.asked,[]);
 });
 
+test('while a Notepad is locked in place, every other way to its content asks for the password first',async t=>{
+ const shown=[];
+ const h=await setup(t),file=await note(h);
+ h.protect=createProtect({
+  ask:async(info,submit)=>{h.asked.push(info);for(;;){const values=h.answers.shift();if(!values)return null;const result=await submit(values);if(!result.error)return result.value;h.lastError=result.error;}},
+  shown:files=>shown.push(files),nmFiles:{sessions:()=>h.sessions,projectSessions:()=>h.projects,recoverer:()=>({beforeOpen:async()=>{}})},notesStore:h.store,userData:()=>h.data,now:()=>h.time,
+ });
+ h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);
+ const session=await h.sessions.open(file),copy=path.join(path.dirname(file),'Note copy.nm');
+ h.protect.leave([file,'relative.nm',42]);
+ assert.equal(h.protect.isAway(file),true);
+ fs.copyFileSync(file,copy);
+ h.asked=[];h.answers=[];
+ await assert.rejects(h.protect.open(copy),{code:'SEAL_LOCKED'},'a copy made while it is locked does not open on the held key');
+ await assert.rejects(h.protect.open(file),{code:'SEAL_LOCKED'},'nor does the file itself');
+ await assert.rejects(h.protect.open(copy,{ask:false}),{code:'SEAL_LOCKED'});
+ assert.equal(h.asked.length,2);
+ assert.equal(seal.coverOf(copy),null,'the copy is not readable');
+ await h.protect.open(file,{held:true,ask:false});   // the open copy can still be saved
+ assert.equal(session.closed,false);
+ // Two opens at once share one password window; the right password opens it and shows the locked tabs again.
+ h.asked=[];h.answers=[{password:'wrong'},{password:'pw'}];
+ await Promise.all([h.protect.open(copy),h.protect.verify(file)]);
+ assert.equal(h.asked.length,1);assert.equal(h.lastError,'Wrong password.');
+ assert.equal(h.protect.isAway(file),false);
+ assert.ok(shown.length===1&&shown[0].some(item=>item.toLowerCase()===file.toLowerCase()),'the windows are told: '+JSON.stringify(shown));
+ assert.ok(seal.coverOf(copy));
+ h.asked=[];await h.protect.open(copy);assert.equal(h.asked.length,0,'after the password, nothing is asked again');
+ await session.close({interactive:false});
+});
+
 test('a NoteMind window that loses focus to another app is told; the password window and dialogs do not count',async t=>{
  const {installProtect}=require('../src/main/protect.cjs'),{EventEmitter}=require('node:events');
  const app=new EventEmitter(),handlers=new Map(),sent=[];let focused=null;
@@ -124,8 +155,8 @@ test('a NoteMind window that loses focus to another app is told; the password wi
   static getFocusedWindow(){return focused;}static getAllWindows(){return windows;}
  }
  let release;const dialog={showSaveDialog:()=>new Promise(resolve=>{release=resolve;})};
- installProtect({app,BrowserWindow:Window,ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},nativeTheme:{},powerMonitor:()=>new EventEmitter(),dialog,nmFiles:{},getWindow:()=>null});
- assert.ok(handlers.has('protect-verify'));
+ installProtect({app,BrowserWindow:Window,ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},nativeTheme:{},powerMonitor:()=>new EventEmitter(),dialog,nmFiles:{},getWindow:()=>null,companion:(focusedWindow,window)=>window===windows[0]&&focusedWindow.webContents.getURL()==='about:blank'});
+ assert.ok(handlers.has('protect-verify')&&handlers.has('protect-leave'));
  const main=new Window(),other=new Window({url:'file:///app/src/renderer/welcome.html'});
  const wait=()=>new Promise(resolve=>setTimeout(resolve,250));
  app.emit('browser-window-blur',{},main);await wait();
@@ -137,5 +168,11 @@ test('a NoteMind window that loses focus to another app is told; the password wi
  release({canceled:true});await saving;
  app.emit('browser-window-blur',{},other);await wait();
  assert.deepEqual(sent,[],'only NoteMind document windows are told');
+ const pad=new Window({url:'about:blank'});focused=pad;
+ app.emit('browser-window-blur',{},main);await wait();
+ assert.deepEqual(sent,[],'the drawing window on a pen display is part of the document window');
+ focused=other;app.emit('browser-window-blur',{},main);await wait();
+ assert.deepEqual(sent,[[1,'protect:blur']],'another app window is not');
+ sent.length=0;focused=null;
  t.after(()=>{app.removeAllListeners();});
 });
