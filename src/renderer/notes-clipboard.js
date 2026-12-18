@@ -159,6 +159,11 @@
   for(let node=range.commonAncestorContainer;node&&node!==rich;node=node.parentNode){
    if(node.nodeType!==1)continue;
    const shell=node.cloneNode(false);shell.append(content);content=shell;
+   // A numbered list starts at the first item copied, so item 3 stays 3.
+   if(node.tagName==='OL'){
+    const items=[...node.children].filter(item=>item.tagName==='LI'),first=items.findIndex(item=>range.intersectsNode(item));
+    if(first>0)shell.setAttribute('start',String((parseInt(node.getAttribute('start'),10)||1)+first));
+   }
   }
   const holder=document.createElement('div');holder.append(content);
   holder.querySelectorAll('[data-editor-control],button').forEach(node=>node.remove());

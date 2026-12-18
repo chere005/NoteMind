@@ -5,7 +5,7 @@ const root=path.resolve('test-results/copy-markdown-app-'+Date.now());fs.mkdirSy
 for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
 const finish=code=>{report.ok=code===0;fs.writeFileSync('test-results/copy-markdown-app.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(code);};
-const NOTE='# Plans\n\nSome **bold** words and a [guide](https://example.invalid/guide).\n\n- first\n- second\n';
+const NOTE='# Plans\n\nSome **bold** words and a [guide](https://example.invalid/guide).\n\n- first\n- second\n\nSteps:\n\n1. one\n2. two\n3. three\n';
 app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;
  const js=(fn,...args)=>w.webContents.executeJavaScript('('+fn.toString()+')('+args.map(x=>JSON.stringify(x)).join(',')+')');
  const check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name);};
@@ -31,6 +31,14 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await menu('rich');
   const list=await choose('Copy as Markdown');
   check(/^- +first\n- +second$/.test(list),'a selected list keeps its Markdown list markers: '+JSON.stringify(list));
+  await js(()=>{const r=document.createRange();r.selectNodeContents(rich.querySelectorAll('ol li')[2]);getSelection().removeAllRanges();getSelection().addRange(r);});
+  await menu('rich');
+  const third=await choose('Copy as Markdown');
+  check(/^3\. +three$/.test(third),'an item of a numbered list keeps its number: '+JSON.stringify(third));
+  await js(()=>{const items=rich.querySelectorAll('ol li'),r=document.createRange();r.setStart(items[1].firstChild,0);r.setEnd(items[2].firstChild,5);getSelection().removeAllRanges();getSelection().addRange(r);});
+  await menu('rich');
+  const two=await choose('Copy as Markdown');
+  check(/^2\. +two\n3\. +three$/.test(two),'and so do several: '+JSON.stringify(two));
   await js(()=>{const strong=rich.querySelector('strong'),r=document.createRange();r.setStart(strong.firstChild,1);r.setEnd(strong.firstChild,3);getSelection().removeAllRanges();getSelection().addRange(r);});
   await menu('rich');
   const part=await choose('Copy as Markdown');
