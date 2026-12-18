@@ -75,18 +75,47 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   report.step='long note';await js(text=>{source.value=text;},big);
   check(await js(()=>!window.NoteMindSourceHighlight.shown&&window.NoteMindSourceHighlight.pending&&source.classList.contains('highlighted')===false),'a long note shows the plain textarea until its colours are drawn');
   check(await until(()=>js(()=>window.NoteMindSourceHighlight.shown),20000),'the colours of a long note appear after idle drawing');
-  const timing={...await typing(),plain};
+  const coloured=await typing();
+  report.step='the same note without colours';
+  await js(()=>{window.NoteMindSourceHighlight.enabled=false;});
+  const uncoloured=(await typing()).keystroke;
+  await js(()=>{window.NoteMindSourceHighlight.enabled=true;});
+  check(await until(()=>js(()=>window.NoteMindSourceHighlight.shown),20000),'the colours come back');
+  const timing={...coloured,plain,uncoloured};
   report.keystroke=timing;
   check(await layerText()===await js(()=>source.value),'the long note layer matches after typing');
-  check(timing.colouring<4&&timing.keystroke<timing.plain*1.5+8,'a keystroke in a 20,000-line note: colouring '+timing.colouring.toFixed(2)+' ms, with layout '+timing.keystroke.toFixed(1)+' ms, plain textarea '+timing.plain.toFixed(1)+' ms (medians)');
+  // The colours may add a little to a keystroke over the same note without them, not a share of the textarea's own layout.
+  check(timing.colouring<4&&timing.keystroke<timing.uncoloured*1.12+4,'a keystroke in a 20,000-line note: colouring '+timing.colouring.toFixed(2)+' ms, with layout '+timing.keystroke.toFixed(1)+' ms, the same note without colours '+timing.uncoloured.toFixed(1)+' ms, a plain text tab '+timing.plain.toFixed(1)+' ms (medians)');
+  // Switching between two notes costs what the plain textarea costs: the shown note's colours come afterwards, in idle time.
+  // Each switch starts from a note whose colours are drawn.
+  const switching=(size,ext)=>js(async(size,ext)=>{
+   const make=seed=>{const out=[];let n=0;for(let i=0;n<size;i++){const line=i%40===0?'## Part '+seed+' '+i:'Line '+seed+' '+i+' with [a link](https://example.invalid/'+i+') and `code` here.';out.push(line);n+=line.length+1;}return out.join('\n');};
+   const made=[make('a'),make('b')].map((text,i)=>{addTab({path:'/nonexistent/switch-'+size+'-'+i+ext,text,assets:{},meta:{},visual:false});switchMode(false);return activeTab;});
+   const times=[];
+   const drawn=async()=>{for(let i=0;i<300&&(window.NoteMindSourceHighlight.pending||(ext==='.md'&&!window.NoteMindSourceHighlight.shown));i++)await new Promise(resolve=>setTimeout(resolve,50));await new Promise(resolve=>setTimeout(resolve,100));};
+   for(let i=0;i<8;i++){await drawn();const start=performance.now();activateTab(made[i%2]);void source.offsetHeight;document.body.getBoundingClientRect();times.push(performance.now()-start);}
+   return {median:[...times].sort((a,b)=>a-b)[4],ids:made.map(tab=>tab.id),times};
+  },size,ext);
+  const closeAll=ids=>js(async ids=>{for(const tab of tabs.filter(tab=>ids.includes(tab.id)))await closeTab(tab,{confirmed:true});activateTab(tabs.find(tab=>!tab.doc.path));return true;},ids);
+  report.switching={};
+  for(const size of [90_000,1_100_000]){
+   report.step='switching '+size;
+   const plainSwitch=await switching(size,'.txt');await closeAll(plainSwitch.ids);await pause(300);
+   const markdownSwitch=await switching(size,'.md');
+   report.switching[size]={markdown:markdownSwitch,plain:plainSwitch};
+   check(markdownSwitch.median<=plainSwitch.median*1.25+8,'switching between two '+size+'-character notes: '+markdownSwitch.median.toFixed(1)+' ms coloured, '+plainSwitch.median.toFixed(1)+' ms plain (medians)');
+   check(await until(()=>js(()=>window.NoteMindSourceHighlight.shown&&!window.NoteMindSourceHighlight.pending),20000)&&await layerText()===await js(()=>source.value),'then the shown note is coloured ('+size+')');
+   check(await aligned(),'and lines up ('+size+')');
+   await closeAll(markdownSwitch.ids);await pause(300);
+  }
   // Code files and the rendered page have no layer.
   const code=path.join(root,'check.py');fs.writeFileSync(code,'# a comment\nprint(1)\n');
   await js(file=>openPathRequest(file),code);
   await until(()=>js(file=>activeTab?.doc.path===file,code));
   check(await js(()=>!visual&&!window.NoteMindSourceHighlight.shown&&!source.classList.contains('highlighted')&&getComputedStyle(source).color!=='rgba(0, 0, 0, 0)'),'a code file keeps the plain textarea');
-  await js(()=>{activateTab(tabs.find(t=>!t.doc.path));switchMode(true);});await pause(100);
-  check(await js(()=>!window.NoteMindSourceHighlight.shown&&document.getElementById('sourceHighlight').childElementCount===0),'the rendered page drops the layer');
+  await js(()=>{activateTab(tabs.find(t=>!t.doc.path));switchMode(true);});
+  check(await until(()=>js(()=>!window.NoteMindSourceHighlight.shown&&document.querySelectorAll('.source-highlight').length===1&&document.getElementById('sourceHighlight').childElementCount===0)),'the rendered page drops the layer');
   finish(0);
  }catch(error){report.error=error.stack;finish(1);}
 });});
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main','main.cjs'));setTimeout(()=>{report.error='timed out after '+report.checks.at(-1);finish(1);},150000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main','main.cjs'));setTimeout(()=>{report.error='timed out after '+report.checks.at(-1);finish(1);},280000).unref();

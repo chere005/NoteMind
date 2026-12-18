@@ -101,3 +101,14 @@ test('typing in a long note redraws a few lines, not the note',()=>{
  const opened=H.update(model,text.slice(0,middle)+'\n```\n'+text.slice(middle),{extensions:true});
  assert.ok(opened.remove>5000,'a new fence redraws to the end: '+opened.remove);
 });
+
+test('a change larger than the limit is left to a fresh drawing, and the model is untouched',()=>{
+ const body=Array.from({length:3000},(_,i)=>'Line '+i+' with `code`.').join('\n'),other=Array.from({length:3000},(_,i)=>'Other '+i+' **bold**.').join('\n');
+ const {model}=H.create(body,{extensions:true}),before={text:model.text,lines:[...model.lines],states:[...model.states]};
+ assert.equal(H.update(model,other,{extensions:true},0,20000),null,'another note of about the same length');
+ assert.deepEqual({text:model.text,lines:model.lines,states:model.states},before);
+ const typed=body.slice(0,100)+'x'+body.slice(100);
+ const change=H.update(model,typed,{extensions:true},101,20000);
+ assert.ok(change&&change.remove<=3,'a keystroke stays a patch');
+ assert.equal(model.text,typed);
+});

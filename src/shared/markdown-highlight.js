@@ -113,7 +113,9 @@
  }
  // `near` (optional) is where the edit probably is in the new text, the caret: the text outside a window around it is compared as
  // whole strings (native and fast), and only the window character by character. The result is the same without it.
- function update(model,text,options={},near=null){
+ // `max` (optional): when more than this many characters changed (another note, a paste over everything) it returns null and leaves
+ // the model as it was, for a fresh drawing instead of a line-by-line patch of the whole text.
+ function update(model,text,options={},near=null,max=Infinity){
   const old=model.text,lines=model.lines,all=model.states,limit=Math.min(old.length,text.length),grown=text.length-old.length;
   let prefix=0,suffix=0;
   if(Number.isInteger(near)){
@@ -123,6 +125,7 @@
   while(prefix<limit&&old.charCodeAt(prefix)===text.charCodeAt(prefix))prefix++;
   suffix=Math.min(suffix,limit-prefix);
   while(suffix<limit-prefix&&old.charCodeAt(old.length-1-suffix)===text.charCodeAt(text.length-1-suffix))suffix++;
+  if(Math.max(old.length,text.length)-prefix-suffix>max)return null;
   // The old lines holding the changed span, and one more on each side (setext headings and front matter look at their neighbours).
   let first=0,start=0;while(first<lines.length-1&&start+lines[first].length<prefix){start+=lines[first].length+1;first++;}
   let last=first,end=start+lines[first].length;const oldEnd=old.length-suffix;
