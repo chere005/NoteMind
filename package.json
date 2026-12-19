@@ -81,6 +81,8 @@
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "shortcutName": "NoteMind",
+      "menuCategory": "MindSuite",
+      "include": "installer-start-menu.nsh",
       "differentialPackage": true
     },
     "publish": [
