@@ -4,8 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '../..');
+const {buildWorkers} = require('../../scripts/build-workers.cjs');
+let workersReady = false;
 
 function hiddenCheck(name, timeout) {
+  // The app loads its worker bundles from src/generated/, which only a build makes; a fresh checkout has none.
+  if (!workersReady) { buildWorkers(); workersReady = true; }
   const report = path.join(root, 'test-results', name + '.json');
   fs.rmSync(report, {force: true});
   const env = {...process.env};
