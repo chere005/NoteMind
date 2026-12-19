@@ -144,6 +144,10 @@ app.on('browser-window-created', (_, window) => {
       // ---- the open drawing (live pane) follows the theme and switches while open
       await JS(() => document.querySelector('#rich .graphics-pane [data-edit-graphics]')?.click());
       await until('the drawing pane', () => JS(() => !!document.querySelector('#pane [data-tablet=surface]')));
+      // The pane may already be open on an empty sheet, so wait for the drawing itself; if it never loads, say why.
+      await until('the pane to open "Paper drawing"', () => JS(() => document.querySelector('#pane .sheet-tab[aria-selected=true]')?.textContent.includes('Paper drawing'))).catch(async error => {
+        throw Error(error.message + ' (pane tab: ' + await JS(() => JSON.stringify(document.querySelector('#pane .sheet-tab[aria-selected=true]')?.textContent || null)) + ', status: ' + await JS(() => JSON.stringify(document.querySelector('#status')?.textContent || '')) + ')');
+      });
       await pause(900);
       // The open sheet is fitted in the pane; scan its box for the ink colours it should show.
       const live = async label => {

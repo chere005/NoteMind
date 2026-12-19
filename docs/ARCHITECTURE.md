@@ -31,7 +31,7 @@ NoteMind is an Electron app written in plain JavaScript (CommonJS `.cjs` in the 
 | `vendor/` | Patched PDF.js (`scripts/pdfjs-patch.cjs`) |
 | `helpers/` | Native pen helpers and the OCR models |
 
-`generated/` is produced by `scripts/build-documents.cjs` and `scripts/build-tablet.cjs`. `scripts/build.cjs` syntax-checks every script under `src/` and copies `src/` whole into the packaged app, so the folders ship as they are.
+`generated/` is produced by `scripts/build-documents.cjs` and `scripts/build-tablet.cjs`; the worker bundles in it are ignored by Git and made by `scripts/build-workers.cjs`, which the build, `npm start` and the hidden app checks run, so a fresh checkout works without a build. `scripts/build.cjs` syntax-checks every script under `src/` and copies `src/` whole into the packaged app, so the folders ship as they are.
 
 Paths that cross folders are relative requires, relative `<script>` and `<link>` paths in the HTML, and `path.join(__dirname, …)` loads of the icon, preload, HTML pages and helpers. Worker URLs built in the renderer (`new URL('../generated/…', document.baseURI)`) are relative to `renderer/index.html`.
 
