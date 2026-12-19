@@ -5,7 +5,7 @@
 // its code signature satisfies the running app's designated requirement, so an update has to be signed by the same developer
 // identity. Before Squirrel sees the zip, update-bundle.cjs also checks it against the release's published checksum and
 // against the app inside (same bundle id and CPU, the release's own version, newer than this app, team signature), so an old
-// signed build attached to a new release is refused. Windows installs go through updater-win.cjs.
+// signed build attached to a new release is refused. Windows and Linux (AppImage) updates go through updater-electron.cjs.
 //
 // Squirrel needs a server that answers with the zip's address. GitHub's release list has no such document, so a one-shot
 // server on 127.0.0.1 gives it the answer once the release list says a newer version exists.
@@ -108,7 +108,7 @@ function defaultFetchJson(url) {
 
 function createUpdater(options) {
   const platform = options.platform ?? process.platform;
-  if (platform === 'win32') return require('./updater-win.cjs').createWindowsUpdater(options);
+  if (platform === 'win32' || platform === 'linux') return require('./updater-electron.cjs').createElectronUpdater({ ...options, platform });
   return createMacUpdater(options);
 }
 

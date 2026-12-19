@@ -1,0 +1,364 @@
+# The Linux AppImages for a NoteMind release. The Mac files are made and uploaded by the local release lane (`npm run release`),
+# the Windows installer by windows-release.yml. Pushing a tag v<major>.<minor>.<patch> (or running this workflow by hand for an
+# existing tag) runs:
+#
+#   linux     (ubuntu-latest: x86_64, ubuntu-24.04-arm: arm64)  the tag must be the version in package.json; build, make the
+#                               AppImage with electron-builder (NoteMind-<version>-linux-<cpu>.AppImage and its update feed,
+#                               latest-linux.yml or latest-linux-arm64.yml), check what is inside it, then start it under Xvfb
+#                               with a throwaway data folder: it must open a window and stay up 20 s, and the screen must not
+#                               be blank. Then wait for the release the lane creates and upload the two files into it. Not
+#                               signed, like the Windows installer.
+#   check     (ubuntu)          all four files must be on the release; if one is missing this dispatches itself again for the
+#                               same tag (input `attempt`, at most 3 runs) and after the third leaves the lane to report it.
+#
+# The in-app updater on Linux (electron-updater, AppImage only) reads latest-linux.yml or latest-linux-arm64.yml from the latest
+# published release. The release lane publishes the release only after these files are on its draft.
+#
+# The smoke test's screenshot is printed into the job log as base64 between "LINUX-SMOKE-PNG-BEGIN <cpu>" and
+# "LINUX-SMOKE-PNG-END" (no artifacts, see below), after the app's stdout and stderr.
+#
+# Preflight (workflow_dispatch with preflight=true): the same build, checks and smoke test, nothing uploaded:
+#   gh workflow run linux-release.yml --ref <branch> -f preflight=true
+#
+# QUIET CI (AgentSuite/ci.md; `python3 ../AgentSuite/tools/check-workflows.py .` checks it). A person's run only hands off to
+# github-actions[bot], whose run does the work, so nobody is mailed whatever happens. Every job is continue-on-error.
+# Retry by dispatching, never `gh run rerun`:
+#   gh workflow run linux-release.yml --ref v<version> -f tag=v<version>
+name: Linux AppImages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build, e.g. v1.2.0 (it must be the version in package.json). Not needed in preflight."
+        required: false
+        type: string
+      preflight:
+        description: "Preflight: build, check and smoke-test the AppImages, upload nothing"
+        required: false
+        default: false
+        type: boolean
+      attempt:
+        description: "Set by the workflow itself when it retries a missing file (1 = the first run)"
+        required: false
+        default: "1"
+        type: string
+
+# Nothing here may write by default. Only the linux job's upload step needs write access, and the job declares it (below).
+permissions:
+  contents: read
+
+# A person's run (handoff only) gets a group of its own: it must never queue behind, or be cancelled by, the bot's run.
+concurrency:
+  group: ${{ github.triggering_actor != 'github-actions[bot]' && format('handoff-{0}', github.run_id) || format('{0}{1}', inputs.preflight && 'linux-preflight-' || 'linux-', inputs.tag || github.ref_name) }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  # A person's run does only this: hand the same work to the bot (see QUIET CI above). Identical in every workflow.
+  handoff:
+    name: Hand off to the bot
+    if: github.triggering_actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUTS: ${{ toJSON(inputs) }}
+      # What a push hands over: a tag push builds that tag.
+      PUSH_INPUTS: ${{ github.ref_type == 'tag' && format('{{"tag":"{0}"}}', github.ref_name) || '{}' }}
+    steps:
+      - name: Dispatch this workflow as github-actions[bot]
+        shell: bash
+        run: |
+          set -euo pipefail
+          wf="${GITHUB_WORKFLOW_REF%%@*}"; wf="${wf##*/}"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then json="$INPUTS"; else json="$PUSH_INPUTS"; fi
+          [ -n "$json" ] && [ "$json" != null ] || json='{}'
+          json=$(jq -c 'with_entries(select(.value != null) | .value |= tostring)' <<< "$json")
+          echo "dispatching $wf at $GITHUB_REF_NAME with $json"
+          for i in 1 2 3 4 5; do
+            if gh workflow run "$wf" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" --json <<< "$json"; then
+              echo "### Handed off to github-actions[bot]" >> "$GITHUB_STEP_SUMMARY"
+              echo "The work runs in the bot's run of $wf on $GITHUB_REF_NAME (Actions tab)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep $((i * 10))
+          done
+          echo "::error title=Handoff failed::could not dispatch $wf; nothing was built"
+          exit 1
+
+  linux:
+    name: linux ${{ matrix.cpu }}
+    if: github.triggering_actor == 'github-actions[bot]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: x86_64
+            arch: x64
+            runner: ubuntu-latest
+          - cpu: arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    continue-on-error: true
+    # contents: write is for the last step, which uploads two files into the draft release. The token is never written to
+    # .git/config (persist-credentials: false) and is handed to that one step only, not to npm or the build. Splitting the
+    # upload into its own job would need upload-artifact/download-artifact, which AgentSuite/ci.md forbids.
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      CPU: ${{ matrix.cpu }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      # Actions are pinned to the commit their v5 tag pointed at on 2026-11-23 (the same pins as windows-release.yml).
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.preflight == true && github.sha || format('refs/tags/{0}', env.TAG) }}
+
+      - name: The tag is the app's version
+        id: version
+        run: |
+          set -euo pipefail
+          read -r pkg lock lockroot < <(node -e '
+            const fs = require("fs");
+            const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
+            const lock = read("package-lock.json");
+            console.log(read("package.json").version, lock.version, lock.packages?.[""]?.version);
+          ')
+          if [ "$pkg" != "$lock" ] || [ "$pkg" != "$lockroot" ]; then
+            echo "::error title=Version files differ::package.json says $pkg, package-lock.json says $lock (and $lockroot for the root package)."
+            exit 1
+          fi
+          tag="${TAG:-}"
+          if [ -z "$tag" ]; then
+            if [ "${{ inputs.preflight }}" != "true" ]; then
+              echo "::error title=No tag::Name the tag to build (gh workflow run linux-release.yml -f tag=v<version>)."
+              exit 1
+            fi
+            tag="v$pkg"
+          fi
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error title=Not a version tag::'$tag' is not v<major>.<minor>.<patch>."
+            exit 1
+          fi
+          if [ "$tag" != "v$pkg" ]; then
+            echo "::error title=Tag and version differ::The tag is $tag but package.json and package-lock.json say $pkg."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$pkg" >> "$GITHUB_OUTPUT"
+          echo "APPIMAGE_NAME=NoteMind-$pkg-linux-$CPU.AppImage" >> "$GITHUB_ENV"
+          if [ "$ARCH" = x64 ]; then echo "FEED_NAME=latest-linux.yml" >> "$GITHUB_ENV"; else echo "FEED_NAME=latest-linux-arm64.yml" >> "$GITHUB_ENV"; fi
+
+      # Electron's runtime libraries, Xvfb for the icon render in the build and for the smoke test, and the screenshot tools.
+      # libfuse2 is left out on purpose: the smoke test runs the AppImage with APPIMAGE_EXTRACT_AND_RUN=1.
+      - name: Tools (Xvfb, Electron's libraries, screenshot)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth x11-utils xdotool imagemagick file \
+            libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libatk-bridge2.0-0t64 libatk1.0-0t64 libcups2t64 libdrm2 \
+            libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libdbus-1-3 libgl1-mesa-dri >/dev/null
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      # The build renders the icon in a hidden Electron window, which needs a display on Linux.
+      - run: xvfb-run -a npm run build
+      - run: npm run package:linux
+
+      - name: The AppImage carries the app, its update feed address, file types and desktop entry
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l dist/installer
+          image="dist/installer/$APPIMAGE_NAME"
+          file "$image"
+          echo "::group::$FEED_NAME"; cat "dist/installer/$FEED_NAME"; echo "::endgroup::"
+          grep -qx "version: $VERSION" "dist/installer/$FEED_NAME" || { echo "::error::$FEED_NAME names another version"; exit 1; }
+          grep -qx "path: $APPIMAGE_NAME" "dist/installer/$FEED_NAME" || { echo "::error::$FEED_NAME does not name $APPIMAGE_NAME"; exit 1; }
+          rm -rf inspect && mkdir inspect
+          (cd inspect && "../$image" --appimage-extract > /dev/null)
+          root=inspect/squashfs-root
+          echo "::group::NoteMind.desktop"; cat "$root/NoteMind.desktop"; echo "::endgroup::"
+          grep -qx 'Exec=AppRun %U' "$root/NoteMind.desktop" || { echo "::error::the desktop entry does not start AppRun"; exit 1; }
+          grep -qx 'Categories=Office;' "$root/NoteMind.desktop" || { echo "::error::the desktop entry is not in Office"; exit 1; }
+          grep -q '^MimeType=.*application/x-notemind;.*application/x-notemind-project;' "$root/NoteMind.desktop" || { echo "::error::the desktop entry has no .nm/.nmpr types"; exit 1; }
+          grep -q 'pattern="\*\.nm"' "$root/usr/share/mime/packages/NoteMind.xml" || { echo "::error::no MIME package for .nm"; exit 1; }
+          grep -q 'pattern="\*\.nmpr"' "$root/usr/share/mime/packages/NoteMind.xml" || { echo "::error::no MIME package for .nmpr"; exit 1; }
+          test -e "$root/NoteMind.png" && test -e "$root/.DirIcon" || { echo "::error::no icon"; exit 1; }
+          for f in NoteMind AppRun resources/app-update.yml resources/app/package.json resources/app/node_modules/electron-updater/package.json \
+            "resources/app/node_modules/@koromix/koffi-linux-$ARCH/package.json" resources/app/src/helpers/text-ocr/worker.mjs; do
+            test -e "$root/$f" || { echo "::error::the AppImage has no $f"; exit 1; }
+          done
+          test ! -e "$root/electron" || { echo "::error::the AppImage carries the unrenamed runtime too"; exit 1; }
+          grep -qx 'repo: NoteMind' "$root/resources/app-update.yml" || { echo "::error::app-update.yml names another repository"; exit 1; }
+          installed=$(node -p "require('./$root/resources/app/package.json').version")
+          [ "$installed" = "$VERSION" ] || { echo "::error::the AppImage holds NoteMind $installed"; exit 1; }
+          kind=$(file -b "$root/NoteMind"); echo "NoteMind: $kind"
+          want=x86-64; [ "$ARCH" = x64 ] || want=aarch64
+          case "$kind" in *"$want"*) ;; *) echo "::error::NoteMind is not built for $CPU"; exit 1 ;; esac
+          rm -rf inspect
+
+      # What a user does: chmod +x and run. APPIMAGE_EXTRACT_AND_RUN=1 runs it without FUSE (runners have no libfuse2). No
+      # --no-sandbox is passed: the AppImage's AppRun probes `unshare -Ur true` and adds it itself only where unprivileged user
+      # namespaces are off (Ubuntu 24.04's AppArmor default), which is exactly what a user's copy does; the log says which.
+      - name: Smoke test under Xvfb (20 s, window, screenshot)
+        run: |
+          set +e -uo pipefail
+          image="$PWD/dist/installer/$APPIMAGE_NAME"
+          chmod +x "$image"
+          if unshare -Ur true 2>/dev/null; then echo "user namespaces available: Chromium's sandbox runs"; else echo "user namespaces off: AppRun adds --no-sandbox"; fi
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
+          Xvfb :99 -screen 0 1440x900x24 -nolisten tcp > xvfb.log 2>&1 &
+          sleep 2
+          data=$(mktemp -d)
+          home=$(mktemp -d)
+          APPIMAGE_EXTRACT_AND_RUN=1 NOTEMIND_DATA="$data" HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+            setsid "$image" > app.log 2>&1 &
+          pid=$!
+          alive=1
+          for _ in $(seq 20); do sleep 1; kill -0 "$pid" 2>/dev/null || { alive=0; break; }; done
+          xwininfo -root -tree | sed -n 1,40p || true
+          windows=$(xdotool search --onlyvisible --name 'NoteMind' 2>/dev/null | wc -l)
+          import -display :99 -window root shot.png || true
+          colours=$(identify -format %k shot.png 2>/dev/null || echo 0)
+          [ "$alive" = 0 ] || { kill -TERM -- "-$pid" 2>/dev/null; sleep 3; kill -KILL -- "-$pid" 2>/dev/null || true; }
+          code=0; wait "$pid" || code=$?
+          echo "::group::app stdout/stderr"; cat app.log; echo "::endgroup::"
+          echo "alive after 20 s: $alive; exit code $code; visible NoteMind windows: $windows; screenshot colours: $colours"
+          echo "LINUX-SMOKE-PNG-BEGIN $CPU"; base64 -w 0 shot.png || true; echo; echo "LINUX-SMOKE-PNG-END"
+          {
+            echo "### NoteMind $APPIMAGE_NAME"
+            echo "alive after 20 s: $alive, visible NoteMind windows: $windows, screenshot colours: $colours"
+          } >> "$GITHUB_STEP_SUMMARY"
+          fail=0
+          [ "$alive" = 1 ] || { echo "::error::NoteMind exited (code $code) before 20 s"; fail=1; }
+          if grep -nE 'A JavaScript error occurred|Uncaught (Exception|Error)|Cannot find module|crashed with signal|Trace/breakpoint trap|Segmentation fault|FATAL:' app.log; then echo "::error::NoteMind printed a crash or an uncaught error"; fail=1; fi
+          [ "$windows" -ge 1 ] || { echo "::error::no visible NoteMind window"; fail=1; }
+          [ "$colours" -ge 8 ] || { echo "::error::the screen is blank ($colours colours)"; fail=1; }
+          exit $fail
+
+      # The release lane creates the draft release for the tag a moment after the tag is pushed; wait for it.
+      - name: Upload into the release
+        if: inputs.preflight != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          files="dist/installer/$APPIMAGE_NAME dist/installer/$FEED_NAME"
+          # shellcheck disable=SC2086
+          ls -l $files
+          for i in $(seq 1 60); do
+            found="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | {draft, assets: [.assets[].name]}")"
+            if [ -n "$found" ]; then break; fi
+            echo "No release for ${RELEASE_TAG} yet (${i}/60)"
+            sleep 30
+          done
+          [ -n "$found" ] || { echo "::error title=No release::${RELEASE_TAG} has no release to upload into."; exit 1; }
+          # Never replace this CPU's pair once both files are on the release, draft or published: a retry dispatched for the
+          # other CPU (or one that raced an earlier build) would swap the AppImage under installed updaters, or under the lane
+          # while it verifies the draft. A release missing either file gets both, so the AppImage and its feed always match.
+          complete=true
+          for f in "$APPIMAGE_NAME" "$FEED_NAME"; do
+            jq -e --arg f "$f" '.assets | index($f)' <<< "$found" > /dev/null || complete=false
+          done
+          if [ "$complete" = true ]; then
+            echo "${RELEASE_TAG} already has ${APPIMAGE_NAME} and ${FEED_NAME}; nothing is replaced."
+            echo "### ${RELEASE_TAG} already has its linux-${CPU} files; this build uploaded nothing" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          gh release upload "$RELEASE_TAG" $files --clobber
+
+  # always(): a build GitHub never gave a runner must not skip this. Nothing to retry when no tag was named.
+  check:
+    name: check
+    if: ${{ always() && github.triggering_actor == 'github-actions[bot]' && inputs.preflight != true && (github.event_name == 'push' || inputs.tag != '') }}
+    needs: [linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ATTEMPT: ${{ inputs.attempt || '1' }}
+      MAX_ATTEMPTS: "3"
+    steps:
+      - name: Every Linux file is on the release
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          # The release list can lag an upload by several seconds: look again before calling a file missing, because a
+          # false "missing" starts another build.
+          for look in 1 2 3 4 5 6; do
+            have="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | .assets[].name")"
+            printf '%s\n' "$have" | sed 's/^/  /'
+            missing=""
+            for f in "NoteMind-${version}-linux-x86_64.AppImage" "latest-linux.yml" "NoteMind-${version}-linux-arm64.AppImage" "latest-linux-arm64.yml"; do
+              printf '%s\n' "$have" | grep -Fxq "$f" || missing="$missing $f"
+            done
+            if [ -z "$missing" ]; then break; fi
+            if [ "$look" -lt 6 ]; then sleep 10; fi
+          done
+          if [ -z "$missing" ]; then
+            echo "### ${TAG}: both Linux AppImages and their update feeds are on the release" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "Missing:${missing}"
+          wf="${GITHUB_WORKFLOW_REF%%@*}"; wf="${wf##*/}"
+          if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+            next=$((ATTEMPT + 1))
+            gh workflow run "$wf" --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f "tag=$TAG" -f "attempt=$next"
+            echo "### Run $ATTEMPT of $MAX_ATTEMPTS left a file missing; run $next builds again" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### ${TAG} is still missing${missing} after ${MAX_ATTEMPTS} runs" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Linux files missing::${TAG} is missing${missing} after ${MAX_ATTEMPTS} runs."
+            exit 1
+          fi
+
+  # Preflight only: what each job concluded.
+  summary:
+    name: summary (preflight)
+    if: always() && github.triggering_actor == 'github-actions[bot]' && inputs.preflight == true
+    needs: [linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Job results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## Linux AppImages preflight: job results"
+            echo
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            gh run view "$GITHUB_RUN_ID" --json jobs --jq '.jobs[] | select(.name | startswith("summary") | not) | "| \(.name) | \(.conclusion // .status) |"'
+          } >> "$GITHUB_STEP_SUMMARY"

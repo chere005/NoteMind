@@ -323,7 +323,7 @@ test('the architecture comes from the Mach-O header, so the update check needs n
 
 test('nothing on the update path runs an xcrun shim (lipo, otool, swift, ...): users do not have developer tools', () => {
   const shims = /['"`/](?:lipo|otool|swift|swiftc|xcodebuild|xcrun|clang|git|make|python3?|ruby|perl)['"`]/;
-  for (const file of ['src/main/update-bundle.cjs', 'src/main/updater.cjs', 'src/main/updater-win.cjs']) {
+  for (const file of ['src/main/update-bundle.cjs', 'src/main/updater.cjs', 'src/main/updater-electron.cjs']) {
     const code = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split('\n').filter(line => !/^\s*(?:\/\/|\*|\/\*)/.test(line)).join('\n');
     assert.doesNotMatch(code, shims, `${file} spawns a developer-tools shim`);
   }

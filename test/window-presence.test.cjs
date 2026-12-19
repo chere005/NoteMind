@@ -66,3 +66,17 @@ test('standalone Electron scripts never launch the test directory as an app', ()
   startWelcome({app, env: {NOTEMIND_LAUNCH_ARGS: JSON.stringify(args)}, spawnProcess: (_, argv) => { launched = argv; return {}; }});
   assert.deepEqual(launched, [...args, '--welcome']);
 });
+
+test('a new window process starts the AppImage on Linux (its mount and sandbox choice belong to it), the binary everywhere else', () => {
+  const {selfExecutable} = require('../src/main/window-process.cjs');
+  const appImage = '/home/user/Applications/NoteMind-3.1.0-linux-x86_64.AppImage';
+  assert.equal(selfExecutable({platform: 'linux', env: {APPIMAGE: appImage}, execPath: '/tmp/.mount_NoteMi/NoteMind'}), appImage);
+  assert.equal(selfExecutable({platform: 'linux', env: {}, execPath: '/opt/NoteMind/NoteMind'}), '/opt/NoteMind/NoteMind');
+  assert.equal(selfExecutable({platform: 'linux', env: {APPIMAGE: 'relative.AppImage'}, execPath: '/opt/NoteMind/NoteMind'}), '/opt/NoteMind/NoteMind');
+  for (const platform of ['darwin', 'win32']) assert.equal(selfExecutable({platform, env: {APPIMAGE: appImage}, execPath: '/x/NoteMind'}), '/x/NoteMind');
+  let call;
+  startWelcome({app: {isPackaged: true}, env: {APPIMAGE: appImage}, spawnProcess: (...args) => { call = args; return {}; }});
+  assert.equal(call[0], process.platform === 'linux' ? appImage : process.execPath);
+  const features = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'features.cjs'), 'utf8');
+  assert.match(features, /const execPath=require\('\.\/window-process\.cjs'\)\.selfExecutable\(\);\s*const child = spawn\(execPath,args,/, 'project windows start the same way');
+});

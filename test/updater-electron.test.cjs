@@ -5,9 +5,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {createUpdater} = require('../src/main/updater.cjs');
-const {createWindowsUpdater} = require('../src/main/updater-win.cjs');
+const {createWindowsUpdater, createLinuxUpdater} = require('../src/main/updater-electron.cjs');
 
-function harness({version = '1.1.0', packaged = true, arch = 'x64', hasFeedFile = true, check = async () => ({updateInfo: {version: '1.2.0'}}), download = async () => {}, answers = [], clock = {time: 1000}} = {}) {
+function harness({platform = 'win32', appImage = '/home/user/Applications/NoteMind-1.1.0-linux-x86_64.AppImage', version = '1.1.0', packaged = true, arch = 'x64', hasFeedFile = true, check = async () => ({updateInfo: {version: '1.2.0'}}), download = async () => {}, answers = [], clock = {time: 1000}} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-win-updater-'));
   const dialogs = [], timers = [], events = [];
   const engine = Object.assign(new EventEmitter(), {
@@ -18,14 +18,14 @@ function harness({version = '1.1.0', packaged = true, arch = 'x64', hasFeedFile 
   });
   let loaded = 0;
   const options = {
-    app: {getVersion: () => version, isPackaged: packaged, getPath: () => dir}, arch, resourcesPath: 'C:\\NoteMind\\resources',
+    app: {getVersion: () => version, isPackaged: packaged, getPath: () => dir}, arch, resourcesPath: platform === 'linux' ? '/tmp/.mount_NoteMi/resources' : 'C:\\NoteMind\\resources', env: appImage ? {APPIMAGE: appImage} : {},
     exists: file => hasFeedFile && file.endsWith('app-update.yml'),
     loadAutoUpdater: () => { loaded++; return engine; },
     dialog: {showMessageBox: async (...args) => { dialogs.push(args.at(-1)); return {response: answers.length ? answers.shift() : 0}; }},
     now: () => clock.time, setTimer: (fn, ms) => { const timer = {fn, ms, cleared: false, unref() {}}; timers.push(timer); return timer; },
     clearTimer: timer => { if (timer) timer.cleared = true; }, prefsFile: path.join(dir, 'updates.json'), log: message => events.push(message),
   };
-  return {updater: createWindowsUpdater(options), options, engine, dialogs, timers, events, clock, loaded: () => loaded};
+  return {updater: (platform === 'linux' ? createLinuxUpdater : createWindowsUpdater)(options), options, engine, dialogs, timers, events, clock, loaded: () => loaded};
 }
 
 test('createUpdater picks the Windows updater on win32 and never loads electron-updater elsewhere', () => {
@@ -139,4 +139,55 @@ test('simultaneous checks share one answer', async () => {
   const [a, b] = await Promise.all([h.updater.check(), h.updater.check()]);
   assert.equal(a, b);
   assert.equal(h.engine.checks, 1);
+});
+
+test('createUpdater picks the electron-updater path on Linux, and only an AppImage with its feed address checks', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-linux-pick-'));
+  const base = {app: {getVersion: () => '1.1.0', isPackaged: true, getPath: () => dir}, autoUpdater: new EventEmitter(), dialog: {}, prefsFile: path.join(dir, 'u.json'), platform: 'linux', resourcesPath: '/opt/NoteMind/resources', exists: () => true};
+  assert.equal(createUpdater({...base, arch: 'x64', env: {APPIMAGE: '/home/user/NoteMind.AppImage'}}).isSupported(), true);
+  assert.equal(createUpdater({...base, arch: 'arm64', env: {APPIMAGE: '/home/user/NoteMind.AppImage'}}).isSupported(), true);
+  assert.equal(createUpdater({...base, arch: 'x64', env: {}}).isSupported(), false, 'the portable folder is not an AppImage');
+});
+
+test('on Linux the x86_64 and arm64 AppImages update; a portable folder, an unpackaged run or another CPU never loads electron-updater', async () => {
+  for (const arch of ['x64', 'arm64']) {
+    const h = harness({platform: 'linux', arch, answers: [0]});
+    assert.equal(h.updater.isSupported(), true, arch);
+    assert.deepEqual(await h.updater.check(), {status: 'ready', version: '1.2.0'});
+    assert.equal(h.engine.allowDowngrade, false);
+    assert.equal(h.engine.allowPrerelease, false);
+    assert.deepEqual(h.engine.installs, [[true, true]], 'Restart replaces the AppImage and starts the new one');
+  }
+  for (const options of [{appImage: null}, {appImage: 'NoteMind.AppImage'}, {packaged: false}, {hasFeedFile: false}, {arch: 'ia32'}, {arch: 'arm'}]) {
+    const h = harness({platform: 'linux', ...options});
+    assert.deepEqual(await h.updater.check(), {status: 'unsupported'}, JSON.stringify(options));
+    assert.equal(h.loaded(), 0, 'electron-updater is not even loaded');
+    await h.updater.check({manual: true});
+    assert.equal(h.dialogs.length, 1);
+    assert.match(h.dialogs[0].message, /updates itself when it runs from its AppImage/);
+    h.updater.start();
+    assert.equal(h.timers.length, 0, 'no background checks');
+  }
+});
+
+test('on Linux an equal, older or pre-release version is never installed, a release without Linux files is not an error, and a 429 backs off', async () => {
+  for (const offered of ['1.1.0', '1.0.9', '1.2.0-beta.1']) {
+    const h = harness({platform: 'linux', check: async () => ({updateInfo: {version: offered}})});
+    assert.deepEqual(await h.updater.check(), {status: 'current'}, offered);
+    assert.equal(h.engine.downloads, 0);
+  }
+  const missing = harness({platform: 'linux', check: async () => { throw Object.assign(Error('Cannot find latest-linux.yml'), {code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND'}); }});
+  assert.deepEqual(await missing.updater.check({manual: true}), {status: 'current'});
+  assert.match(missing.dialogs[0].message, /up to date/);
+  const limited = harness({platform: 'linux', check: async () => { throw Object.assign(Error('limited'), {statusCode: 429}); }});
+  assert.equal((await limited.updater.check()).status, 'rate-limited');
+  await limited.updater.check();
+  assert.equal(limited.engine.checks, 1);
+});
+
+test('the Windows rule is unchanged: an AppImage variable does not make a Windows copy without its feed address update', async () => {
+  const h = harness({hasFeedFile: false});
+  assert.deepEqual(await h.updater.check(), {status: 'unsupported'});
+  await h.updater.check({manual: true});
+  assert.match(h.dialogs[0].message, /checked by the installed NoteMind app/);
 });

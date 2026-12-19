@@ -24,7 +24,10 @@ cp.execFileSync(process.execPath, ['scripts/build-documents.cjs'], { windowsHide
 cp.execFileSync(process.execPath, ['scripts/build-tablet.cjs'], { windowsHide: true, stdio: 'inherit' });
 const renderer = mac ? require('../test/helpers/electron-bin.cjs').electronBin() : require('electron');
 if (mac && renderer === require('electron')) throw Error('Could not prepare the hidden Electron runtime for icons.');
-cp.execFileSync(renderer, ['scripts/build-icon.cjs'], { stdio: 'inherit',windowsHide:true });
+// On Linux the development Electron's chrome-sandbox is not setuid root, and where unprivileged user namespaces are off
+// (Ubuntu 24.04's AppArmor default, CI runners) Chromium refuses to start. This run only draws the app's own SVG into a hidden
+// window, so it runs unsandboxed there; the shipped AppImage decides for itself in its AppRun. It needs a display (CI: xvfb-run).
+cp.execFileSync(renderer, [...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'scripts/build-icon.cjs'], { stdio: 'inherit',windowsHide:true });
 fs.mkdirSync('dist', { recursive: true });
 // Syntax-check every hand-written script under src/. Generated bundles, vendored code, models and the TypeScript tablet sources are skipped.
 const checkScripts = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -54,8 +57,8 @@ if (mac || fs.existsSync(runtime)) {
   const dependencies=new Set();function copyDependency(name,from=process.cwd()){if(name.startsWith("@types/")||require("node:module").isBuiltin(name))return;const {root:folder,pkg}=require('./package-root.cjs')(name,from);if(dependencies.has(pkg.name))return;dependencies.add(pkg.name);fs.cpSync(folder,`${appDir}/node_modules/${pkg.name}`,{recursive:true});for(const child of Object.keys(pkg.dependencies||{}))copyDependency(child,folder);}
   for (const name of copiedPackages) copyDependency(name);
   require('./ocr-runtime.cjs').copyOcrRuntime(`${appDir}/node_modules`, { arch: mac?.arch ?? process.arch });
-  // Only the Windows installer updates through electron-updater; the Mac app updates through Squirrel.Mac and does not carry it.
-  if(process.platform==='win32')copyDependency('electron-updater');
+  // The Windows installer and the Linux AppImages update through electron-updater; the Mac app updates through Squirrel.Mac and does not carry it.
+  if(process.platform==='win32'||process.platform==='linux')copyDependency('electron-updater');
   if (process.platform === 'linux') refreshLinuxEntry('dist/NoteMind');
   if (process.platform === 'win32') refreshWindowsEntry('dist/NoteMind');
   if(process.platform==='win32')cp.execFileSync(process.execPath,['scripts/stamp-icon.cjs'],{stdio:'inherit',windowsHide:true});

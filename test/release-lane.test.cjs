@@ -4,15 +4,24 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {release, installApp, ReleaseError, winNames} = require('../scripts/release.cjs');
+const {release, installApp, ReleaseError, winNames, linuxFiles, releaseNotes} = require('../scripts/release.cjs');
+const {linuxNames} = require('../scripts/package-linux.cjs');
 const {names} = require('../scripts/mac-release.cjs');
 const {DOWNLOAD_PREFIX} = require('../src/main/updater.cjs');
 
 const VERSION = '1.2.0', TAG = 'v1.2.0';
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const NOTARIZED = 'source=Notarized Developer ID';
+/** The first bytes of a type-2 AppImage for a CPU (ELF64, 'AI' 0x02 at offset 8, e_machine at 18), then a body. */
+function appImage(arch, body = 'squashfs') {
+  const header = Buffer.alloc(64);
+  header[0] = 0x7f; header.write('ELF', 1, 'latin1'); header[4] = 2; header[5] = 1; header[8] = 0x41; header[9] = 0x49; header[10] = 0x02;
+  header.writeUInt16LE(arch === 'x64' ? 0x3e : 0xb7, 18);
+  return Buffer.concat([header, Buffer.from(body + arch)]);
+}
+const linuxFeed = (version, name, bytes) => { const sum = crypto.createHash('sha512').update(bytes).digest('base64'); return `version: ${version}\nfiles:\n  - url: ${name}\n    sha512: ${sum}\n    size: ${bytes.length}\npath: ${name}\nsha512: ${sum}\n`; };
 
-function lane({branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, intelCpu = 'x86_64', omitIntelFeed = false, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, env: extraEnv = {}} = {}) {
+function lane({branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, intelCpu = 'x86_64', omitIntelFeed = false, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, linux = 'ready', linuxBytes = {}, linuxFeeds = {}, env: extraEnv = {}} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-lane-'));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({version}));
   fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({version: lockVersion, packages: {'': {version: lockVersion}}}));
@@ -24,7 +33,12 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
   const published = {...local, ...(publishedZip ? {[file.zip]: publishedZip} : {})};
   const sumsText = sums ?? Object.entries(local).map(([name, data]) => `${sha(data)}  ${name}`).join('\n') + '\n';
   const feedText = feed ?? `version: ${version}\nfiles:\n  - url: ${win.installer}\n    sha512: ${crypto.createHash('sha512').update(bytes.installer).digest('base64')}\npath: ${win.installer}\n`;
-  const state = {remoteTags: new Set(), feedCalls: 0, draft: null, assetsOnRelease: [], pushed: [], tags: new Set(tagExists ? [TAG] : []), clock: 0, windowsAt: windows === 'ready' ? 0 : windows === 'late' ? 90 * 1000 : Infinity, running, installed: false};
+  const linuxNamed = Object.fromEntries(['x64', 'arm64'].map(arch => [arch, linuxNames(version, arch)]));
+  const linuxPublished = Object.fromEntries(['x64', 'arm64'].flatMap(arch => {
+    const {appImage: name, feed: feedName} = linuxNamed[arch], data = linuxBytes[arch] ?? appImage(arch);
+    return [[name, data], [feedName, Buffer.from(linuxFeeds[arch] ?? linuxFeed(version, name, appImage(arch)))]];
+  }));
+  const state = {remoteTags: new Set(), feedCalls: 0, draft: null, assetsOnRelease: [], pushed: [], tags: new Set(tagExists ? [TAG] : []), clock: 0, windowsAt: windows === 'ready' ? 0 : windows === 'late' ? 90 * 1000 : Infinity, linuxAt: linux === 'ready' || linux === 'none' ? 0 : linux === 'late' ? 150 * 1000 : Infinity, running, installed: false};
   const sh = (command, args, opts = {}) => {
     calls.push([path.basename(command), ...args]);
     const key = [path.basename(command), ...args].join(' ');
@@ -53,7 +67,7 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
     if (command === 'gh') {
       if (args[0] === 'auth') return ok();
       if (args[0] === 'api' && args[1].includes('/releases?per_page')) {
-        if (state.draft) return ok(JSON.stringify({draft: state.draft.draft, assets: [...state.draft.assets, ...(state.clock >= state.windowsAt ? [win.installer, win.blockmap, win.feed] : [])]}) + '\n');
+        if (state.draft) return ok(JSON.stringify({draft: state.draft.draft, assets: [...state.draft.assets, ...(state.clock >= state.windowsAt ? [win.installer, win.blockmap, win.feed] : []), ...(state.clock >= state.linuxAt ? Object.keys(linuxPublished) : [])]}) + '\n');
         return releaseExists ? ok(JSON.stringify({draft: false, assets: []}) + '\n') : ok('');
       }
       if (args[0] === 'release' && args[1] === 'view') return latestTag ? ok(latestTag + '\n') : fail();
@@ -63,7 +77,7 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
       if (args[0] === 'release' && args[1] === 'edit') { state.draft.draft = false; return ok(); }
       if (args[0] === 'release' && args[1] === 'download') {
         const dir = args[args.indexOf('--dir') + 1];
-        const files = {...published, [file.sums]: Buffer.from(sumsText), ...(windows !== 'none' && !options.macOnly ? {[win.installer]: bytes.installer, [win.blockmap]: bytes.blockmap, [win.feed]: Buffer.from(feedText)} : {})};
+        const files = {...published, [file.sums]: Buffer.from(sumsText), ...(windows !== 'none' && !options.macOnly ? {[win.installer]: bytes.installer, [win.blockmap]: bytes.blockmap, [win.feed]: Buffer.from(feedText)} : {}), ...(linux !== 'never' && linux !== 'none' && !options.macOnly ? linuxPublished : {})};
         for (const [name, data] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), data);
         return ok();
       }
@@ -127,6 +141,8 @@ test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps happen in order');
   const create = h.calls[at(h.calls, 'gh', 'release', 'create')];
   const download = h.calls[at(h.calls, 'gh', 'release', 'download')];
+  for (const name of [...linuxFiles(VERSION), h.win.installer, h.win.feed]) assert.ok(result.assets.includes(name), name + ' is verified before publishing');
+  assert.deepEqual(linuxFiles(VERSION), ['NoteMind-1.2.0-linux-x86_64.AppImage', 'latest-linux.yml', 'NoteMind-1.2.0-linux-arm64.AppImage', 'latest-linux-arm64.yml']);
   assert.ok(create.some(value => value.endsWith('mac-x64.zip')) && create.some(value => value.endsWith('mac-x86_64.dmg')));
   assert.match(h.calls[at(h.calls, 'bash', 'heavy_lock')].join(' '), /NOTEMIND_MAC_ARCH=arm64 npm run build.*NOTEMIND_MAC_ARCH=x64 npm run build/);
   assert.ok(create.includes('--draft') && create.includes('--verify-tag'));
@@ -416,4 +432,101 @@ test('a mislabeled Intel archive blocks publication and an incomplete feed block
   const missing = lane({omitIntelFeed: true});
   await assert.rejects(missing.run(), /would not offer.*x64/);
   assert.equal(at(missing.calls, 'ditto', '.installing'), -1);
+});
+
+test('the release waits for the Linux AppImages too, and a late Linux build is waited for, not skipped', async () => {
+  const h = lane({linux: 'late'});
+  const result = await h.run();
+  assert.ok(h.state.clock >= 150 * 1000);
+  assert.ok(result.assets.includes('NoteMind-1.2.0-linux-arm64.AppImage'));
+  assert.ok(h.logs.some(line => /Waiting for the Windows and Linux files/.test(line)));
+  assert.ok(at(h.calls, 'gh', 'release', 'edit') > at(h.calls, 'gh', 'release', 'download'));
+});
+
+test('the release stays a draft when the Linux files never arrive, dispatches linux-release.yml once, and names the ways forward', async () => {
+  const h = lane({linux: 'never', options: {waitMinutes: 10}});
+  await assert.rejects(h.run(), error => error instanceof ReleaseError && error.code === 2 && /Linux files/.test(error.message) && /latest-linux-arm64\.yml/.test(error.message)
+    && /gh workflow run linux-release\.yml/.test(error.message) && /--resume --skip-linux/.test(error.message) && !/windows-release\.yml/.test(error.message));
+  assert.ok(!h.calls.some(call => call[0] === 'gh' && call[1] === 'release' && call[2] === 'edit'), 'never published');
+  const dispatches = h.calls.filter(call => call[0] === 'gh' && call[1] === 'workflow');
+  assert.deepEqual(dispatches.map(call => call[3]), ['linux-release.yml'], 'only the missing platform is dispatched, once');
+  const both = lane({linux: 'never', windows: 'never', options: {waitMinutes: 10}});
+  await assert.rejects(both.run(), error => /Windows and Linux files/.test(error.message) && /windows-release\.yml/.test(error.message) && /linux-release\.yml/.test(error.message) && /--resume --mac-only/.test(error.message));
+  assert.deepEqual(both.calls.filter(call => call[0] === 'gh' && call[1] === 'workflow').map(call => call[3]), ['windows-release.yml', 'linux-release.yml']);
+});
+
+test('--skip-linux publishes with Windows but without Linux, and does not check for the AppImages', async () => {
+  const h = lane({linux: 'never', options: {skipLinux: true}});
+  const result = await h.run();
+  assert.ok(result.assets.includes(h.win.installer));
+  assert.ok(!result.assets.some(name => /linux/.test(name)));
+  assert.ok(h.logs.some(line => /--skip-linux/.test(line)));
+  assert.ok(!h.calls.some(call => call[0] === 'gh' && call[1] === 'workflow'));
+  const create = h.calls[at(h.calls, 'gh', 'release', 'create')];
+  assert.ok(create.includes('--draft'));
+  const windowsMissing = lane({linux: 'never', windows: 'never', options: {skipLinux: true, waitMinutes: 10}});
+  await assert.rejects(windowsMissing.run(), error => /The Windows files/.test(error.message) && !/linux-release/.test(error.message));
+});
+
+test('--mac-only still publishes without Windows and Linux', async () => {
+  const h = lane({windows: 'never', linux: 'never', options: {macOnly: true}});
+  const result = await h.run();
+  assert.ok(!result.assets.some(name => /linux|win/.test(name)));
+  assert.ok(h.calls.some(call => call[0] === 'gh' && call[2] === 'edit'));
+});
+
+test('a broken AppImage or feed on the draft is caught before publishing', async () => {
+  const other = Buffer.from('a different build');
+  for (const [options, pattern] of [
+    [{linuxBytes: {x64: appImage('arm64')}}, /NoteMind-1\.2\.0-linux-x86_64\.AppImage on the release is not built for x86_64/],
+    [{linuxBytes: {arm64: Buffer.concat([Buffer.from('#!/bin/sh\n'), Buffer.alloc(64)])}}, /linux-arm64\.AppImage on the release is not an ELF/],
+    [{linuxBytes: {x64: (() => { const bytes = appImage('x64'); bytes[10] = 1; return bytes; })()}}, /no AppImage type-2 magic/],
+    [{linuxFeeds: {arm64: linuxFeed(VERSION, 'NoteMind-1.2.0-linux-arm64.AppImage', other)}}, /latest-linux-arm64\.yml on the release lists a sha512 that is not/],
+    [{linuxFeeds: {x64: linuxFeed('1.1.0', 'NoteMind-1.1.0-linux-x86_64.AppImage', appImage('x64'))}}, /latest-linux\.yml on the release names another version/],
+    [{linux: 'none'}, /The release has no NoteMind-1\.2\.0-linux-x86_64\.AppImage/],
+  ]) {
+    const h = lane(options);
+    await assert.rejects(h.run(), pattern, JSON.stringify(Object.keys(options)));
+    assert.ok(!h.calls.some(call => call[0] === 'gh' && call[1] === 'release' && call[2] === 'edit'), 'a bad draft is never published');
+    assert.ok(h.state.draft.draft, 'still a draft');
+  }
+});
+
+test('the release notes tell Linux users to chmod +x and run the AppImage, and leave out a platform the release skips', () => {
+  const notes = releaseNotes('1.2.0', TAG, 'Subject');
+  assert.match(notes, /\*\*Linux\*\* \(x86_64, arm64\)[^\n]*NoteMind-1\.2\.0-linux-x86_64\.AppImage[^\n]*chmod \+x[^\n]*run it[^\n]*updates itself/);
+  assert.match(notes, /\*\*Windows\*\*/);
+  assert.doesNotMatch(releaseNotes('1.2.0', TAG, 'Subject', {linux: false}), /Linux/);
+  const macOnly = releaseNotes('1.2.0', TAG, 'Subject', {windows: false, linux: false});
+  assert.doesNotMatch(macOnly, /Windows|Linux/);
+  assert.match(macOnly, /\*\*macOS\*\*/);
+});
+
+test('a --skip-linux release writes notes without the Linux line', async () => {
+  const h = lane({linux: 'never', options: {skipLinux: true}});
+  let notes = null;
+  const original = fs.writeFileSync;
+  fs.writeFileSync = function (file, data, ...rest) { if (String(file).endsWith('notes.md')) notes = String(data); return original.call(this, file, data, ...rest); };
+  try { await h.run(); } finally { fs.writeFileSync = original; }
+  assert.ok(notes && /\*\*Windows\*\*/.test(notes) && !/Linux/.test(notes));
+});
+
+test('--resume --skip-linux on a draft made with every platform rewrites its notes when it publishes', async () => {
+  const h = lane({linux: 'never', options: {waitMinutes: 10}});
+  const draftNotes = [];
+  const keep = fs.writeFileSync;
+  fs.writeFileSync = function (file, data, ...rest) { if (String(file).endsWith('notes.md')) draftNotes.push(String(data)); return keep.call(this, file, data, ...rest); };
+  try { await assert.rejects(h.run(), /--resume --skip-linux/); } finally { fs.writeFileSync = keep; }
+  assert.match(draftNotes[0], /\*\*Linux\*\*/, 'the draft was made with the Linux line');
+  leaveNotarizedFiles(h);
+  const written = [];
+  const original = fs.writeFileSync;
+  fs.writeFileSync = function (file, data, ...rest) { if (String(file).endsWith('notes.md')) written.push(String(data)); return original.call(this, file, data, ...rest); };
+  try { await h.run({resume: true, skipLinux: true}); } finally { fs.writeFileSync = original; }
+  const edit = h.calls.find(call => call[0] === 'gh' && call[1] === 'release' && call[2] === 'edit');
+  assert.ok(edit.includes('--notes-file') && edit.includes('--draft=false'));
+  assert.ok(written.length >= 1 && written.every(text => /\*\*Windows\*\*/.test(text) && !/Linux/.test(text)));
+  const plain = lane();
+  await plain.run();
+  assert.ok(!plain.calls.find(call => call[0] === 'gh' && call[2] === 'edit').includes('--notes-file'), 'a full release keeps the draft\'s notes');
 });

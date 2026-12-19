@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawn} = require('node:child_process');
-const {windowProcessHidden} = require('./window-process.cjs');
+const {windowProcessHidden, selfExecutable} = require('./window-process.cjs');
 
 // A project window is its own process. NOTEMIND_ORIGIN keeps the environment the first (main) process had,
 // so the process that closes the last window can start the main NoteMind again with that environment.
@@ -29,7 +29,7 @@ function launchArgs(app, env = process.env) {
 
 // Starts the main NoteMind with its Welcome screen. The single-instance lock makes a running main NoteMind show it
 // (and a second request exit), so racing callers still produce exactly one Welcome window.
-function startWelcome({app, env = process.env, execPath = process.execPath, spawnProcess = spawn}) {
+function startWelcome({app, env = process.env, execPath = selfExecutable({env}), spawnProcess = spawn}) {
   if (env.NOTEMIND_NO_WELCOME_HANDOFF) return null;
   const args = launchArgs(app, env);
   if (!args) return null;

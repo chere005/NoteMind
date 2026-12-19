@@ -1,11 +1,13 @@
 'use strict';
-// Windows updates, through electron-updater and the latest.yml that electron-builder writes beside the NSIS installer.
+// Windows and Linux updates, through electron-updater and the feed electron-builder writes beside each build: latest.yml for
+// the NSIS installer, latest-linux.yml (x86_64) and latest-linux-arm64.yml (arm64) for the AppImages.
 //
-// Trust: the installer is not Authenticode-signed (the owner chose to skip a certificate), so an update is as trustworthy as
-// HTTPS to GitHub plus the sha512 in latest.yml, which electron-updater checks against the downloaded installer and refuses
-// on a mismatch. This module adds the same version rules as the Mac updater (never an older or equal version, never a
-// pre-release) and the same behaviour: quiet background checks, a restart prompt, Help > Check for Updates, a rate-limit
-// back-off. It has not been run on Windows: the unit tests drive it with a fake electron-updater.
+// Trust: neither the Windows installer (no Authenticode certificate, by the owner's decision) nor the AppImage is signed, so an
+// update is as trustworthy as HTTPS to GitHub plus the sha512 in the feed, which electron-updater checks against the download
+// and refuses on a mismatch. This module adds the same version rules as the Mac updater (never an older or equal version,
+// never a pre-release) and the same behaviour: quiet background checks, a restart prompt, Help > Check for Updates, a
+// rate-limit back-off. On Linux only a copy running from its AppImage updates (electron-updater replaces the AppImage file);
+// a portable folder or a source checkout never checks. The unit tests drive it with a fake electron-updater.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,11 +27,24 @@ function readAutomatic(file) {
 const statusOf = error => Number(error?.statusCode ?? error?.status ?? 0);
 const isMissingFeed = error => error?.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' || statusOf(error) === 404;
 
-function createWindowsUpdater({
+/** Whether this copy can update itself, and what Help > Check for Updates says when it cannot. */
+function updateSupport({ platform, arch, app, resourcesPath, exists, env }) {
+  // Only an installed build has app-update.yml in its resources: the NSIS install on Windows, the AppImage on Linux.
+  const feedFile = !!app.isPackaged && !!resourcesPath && exists(path.join(resourcesPath, 'app-update.yml'));
+  if (platform === 'linux') {
+    const appImage = typeof env.APPIMAGE === 'string' && path.isAbsolute(env.APPIMAGE);
+    return { supported: (arch === 'x64' || arch === 'arm64') && appImage && feedFile, unsupported: 'NoteMind updates itself when it runs from its AppImage.' };
+  }
+  return { supported: arch === 'x64' && feedFile, unsupported: 'Updates are checked by the installed NoteMind app.' };
+}
+
+function createElectronUpdater({
   app,
   dialog,
   getWindow = () => null,
+  platform = process.platform,
   arch = process.arch,
+  env = process.env,
   resourcesPath = process.resourcesPath,
   exists = fs.existsSync,
   loadAutoUpdater = () => require('electron-updater').autoUpdater,
@@ -39,8 +54,7 @@ function createWindowsUpdater({
   prefsFile = path.join(app.getPath('userData'), 'updates.json'),
   log = () => {},
 }) {
-  // Only the installed (NSIS) app has app-update.yml in its resources; the portable folder and a source checkout do not.
-  const supported = arch === 'x64' && !!app.isPackaged && !!resourcesPath && exists(path.join(resourcesPath, 'app-update.yml'));
+  const { supported, unsupported } = updateSupport({ platform, arch, app, resourcesPath, exists, env });
   let automatic = readAutomatic(prefsFile);
   let autoUpdater = null;
   let running = null;
@@ -119,7 +133,7 @@ function createWindowsUpdater({
       result = await engine().checkForUpdates();
     } catch (error) {
       if (statusOf(error) === 403 || statusOf(error) === 429) return limited(error, manual);
-      if (isMissingFeed(error)) result = null; // a release without Windows files is simply not an update for us
+      if (isMissingFeed(error)) result = null; // a release without this platform's files is simply not an update for us
       else {
         log(`check failed: ${error.message}`);
         if (manual) await note('NoteMind could not check for updates.', error.message);
@@ -150,7 +164,7 @@ function createWindowsUpdater({
 
   function check({ manual = false } = {}) {
     if (!supported) {
-      if (manual) void note('Updates are checked by the installed NoteMind app.', `This copy is version ${app.getVersion()}.`);
+      if (manual) void note(unsupported, `This copy is version ${app.getVersion()}.`);
       return Promise.resolve({ status: 'unsupported' });
     }
     if (running) return running;
@@ -197,4 +211,7 @@ function createWindowsUpdater({
   return { check, start, setAutomatic, dispose, isAutomatic: () => automatic, isSupported: () => supported };
 }
 
-module.exports = { createWindowsUpdater };
+const createWindowsUpdater = options => createElectronUpdater({ ...options, platform: 'win32' });
+const createLinuxUpdater = options => createElectronUpdater({ ...options, platform: 'linux' });
+
+module.exports = { createElectronUpdater, createWindowsUpdater, createLinuxUpdater, updateSupport };

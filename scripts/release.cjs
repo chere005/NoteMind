@@ -3,15 +3,17 @@
 //   1. checks the version, the tree and the tag are releasable (never a downgrade, never an existing tag or release), that the
 //      signing identity is named in full in NOTEMIND_CODESIGN_IDENTITY (never discovered) and is the installed app's team,
 //   2. builds the signed app under the shared heavy-build lock and notarizes, staples and packages it (package-update.cjs),
-//   3. tags, scans the public tree, pushes main and the tag (the tag push starts the Windows installer workflow),
+//   3. tags, scans the public tree, pushes main and the tag (the tag push starts the Windows and Linux workflows),
 //   4. creates a DRAFT release with both Mac builds and checksums,
-//   5. waits for the Windows installer, its blockmap and latest.yml (windows-release.yml uploads them),
+//   5. waits for the Windows installer, its blockmap and latest.yml (windows-release.yml uploads them) and for both Linux
+//      AppImages with latest-linux.yml and latest-linux-arm64.yml (linux-release.yml uploads them),
 //   6. downloads every file of the DRAFT and verifies it as a user or the updater would see it, and only then publishes,
 //   7. confirms GitHub's latest-release feed offers the new zip, and
 //   8. installs the verified app into /Applications.
-// `--mac-only` publishes without waiting for the Windows files (the release then has no Windows update feed).
+// `--mac-only` publishes without waiting for the Windows and Linux files (the release then has no Windows or Linux update feed).
+// `--skip-linux` publishes with the Windows files but without the Linux ones (when linux-release.yml failed; no Linux update feed).
 // `--resume` continues a run that stopped after the tag was made, using the notarized files in dist: it pushes whatever is not on
-// origin, creates the draft or uploads the files it lacks, waits for Windows, verifies and publishes. A release that is already
+// origin, creates the draft or uploads the files it lacks, waits for Windows and Linux, verifies and publishes. A release that is already
 // published is verified and installed without being published again.
 // `--skip-windows=<branch>[,<branch>]` releases without the named origin/windows/* branch (exact name, e.g. windows/sidebar-fix; repeatable). Without it the
 // lane refuses while any origin/windows/* branch has commits that are not in HEAD (they are the Mac's to fold in first). `--resume` never runs that check.
@@ -31,10 +33,15 @@ const macFiles = version => targets.flatMap(target => {
 });
 const { requireReleaseIdentity, teamOfApp } = require('./mac-signing.cjs');
 const { pickUpdate, compareVersions, parseVersion } = require('../src/main/updater.cjs');
+const { linuxNames, appImageProblem, feedProblem, readHeader } = require('./package-linux.cjs');
 
 const REPO = 'chere005/NoteMind';
 const WINDOWS_WORKFLOW = 'windows-release.yml';
 const winNames = version => ({ installer: `NoteMind-${version}-win-x64-setup.exe`, blockmap: `NoteMind-${version}-win-x64-setup.exe.blockmap`, feed: 'latest.yml' });
+const LINUX_WORKFLOW = 'linux-release.yml';
+const LINUX_ARCHS = ['x64', 'arm64'];
+/** Both AppImages and both update feeds, in the order the lane lists them. */
+const linuxFiles = version => LINUX_ARCHS.flatMap(arch => { const { appImage, feed } = linuxNames(version, arch); return [appImage, feed]; });
 /** The release for a tag, drafts included (gh release view cannot see a draft by tag): { draft, assets: [names] } or null. */
 function findRelease({ sh, root, repo, tag }) {
   const listed = sh('gh', ['api', `repos/${repo}/releases?per_page=100`, '--paginate', '--jq', `.[] | select(.tag_name == "${tag}") | {draft, assets: [.assets[].name]}`], { cwd: root }).stdout;
@@ -55,13 +62,14 @@ function defaultSh(command, args, { cwd, allowFail = false, input } = {}) {
   return { status: result.status, stdout: result.stdout || '', stderr: result.stderr || '' };
 }
 
-const releaseNotes = (version, tag, subject) => `${subject || `NoteMind ${version}`}
+const releaseNotes = (version, tag, subject, { windows = true, linux = true } = {}) => `${subject || `NoteMind ${version}`}
 
 ## Installing
 
 - **macOS** Open \`NoteMind-${version}-mac-arm64.dmg\` on Apple Silicon or \`NoteMind-${version}-mac-x86_64.dmg\` on Intel and drag NoteMind to Applications. The app is signed with a Developer ID and notarized by Apple. Installed copies update themselves.
-- **Windows** (x64) Run \`NoteMind-${version}-win-x64-setup.exe\`. The installer is unsigned. If SmartScreen says "Windows protected your PC", choose More info, then Run anyway. Installed copies update themselves.
-
+${windows ? `- **Windows** (x64) Run \`NoteMind-${version}-win-x64-setup.exe\`. The installer is unsigned. If SmartScreen says "Windows protected your PC", choose More info, then Run anyway. Installed copies update themselves.
+` : ''}${linux ? `- **Linux** (x86_64, arm64) Download \`NoteMind-${version}-linux-x86_64.AppImage\` (or \`NoteMind-${version}-linux-arm64.AppImage\` on ARM), make it executable with \`chmod +x NoteMind-${version}-linux-*.AppImage\` and run it. The AppImage is unsigned and updates itself. If it does not start, install FUSE 2 (\`libfuse2t64\`, or \`libfuse2\` before Ubuntu 24.04).
+` : ''}
 \`NoteMind-${version}-mac-SHA256SUMS.txt\` lists the checksum of each Mac file.
 `;
 
@@ -229,7 +237,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
         const directory = fileSystem.mkdtempSync(path.join(os.tmpdir(), 'notemind-notes-'));
         try {
           const notes = path.join(directory, 'notes.md');
-          fileSystem.writeFileSync(notes, releaseNotes(version, tag, subject));
+          fileSystem.writeFileSync(notes, releaseNotes(version, tag, subject, { windows: !options.macOnly, linux: !options.macOnly && !options.skipLinux }));
           gh('release', 'create', tag, '--repo', REPO, '--draft', '--verify-tag', '--title', `NoteMind ${version}`, '--notes-file', notes, ...files);
         } finally {
           fileSystem.rmSync(directory, { recursive: true, force: true });
@@ -259,37 +267,53 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     const assetNames = () => (findRelease({ sh, root, repo: REPO, tag })?.assets || []);
     const latest = sh('gh', ['release', 'view', '--repo', REPO, '--json', 'tagName', '--jq', '.tagName'], { cwd: root, allowFail: true });
     const previous = latest.status === 0 && latest.stdout.trim() !== tag ? latest.stdout.trim() : '';
+    const withLinux = !options.macOnly && !options.skipLinux;
     if (!published && !options.macOnly) {
-      step('Waiting for the Windows installer');
-      const needed = [win.installer, win.blockmap, win.feed];
+      // Each workflow uploads its own files; one that GitHub never started (a lost tag push) is dispatched once after 3 minutes.
+      const workflows = [{ name: 'Windows', file: WINDOWS_WORKFLOW, needed: [win.installer, win.blockmap, win.feed] }, ...(withLinux ? [{ name: 'Linux', file: LINUX_WORKFLOW, needed: linuxFiles(version) }] : [])];
+      step(`Waiting for the ${workflows.map(item => item.name).join(' and ')} files`);
+      if (!withLinux) log('--skip-linux: publishing without the Linux AppImages');
       const deadline = now() + (options.waitMinutes ?? 45) * 60 * 1000;
-      let dispatched = false;
+      const dispatched = new Set();
       const started = now();
       for (;;) {
         const have = assetNames();
-        if (needed.every(name => have.includes(name))) break;
-        if (!dispatched && now() - started > 3 * 60 * 1000) {
-          const runs = sh('gh', ['run', 'list', '--repo', REPO, '--workflow', WINDOWS_WORKFLOW, '--limit', '10', '--json', 'headBranch'], { cwd: root, allowFail: true });
-          const known = runs.status === 0 && JSON.parse(runs.stdout || '[]').some(item => item.headBranch === tag);
-          if (!known) sh('gh', ['workflow', 'run', WINDOWS_WORKFLOW, '--repo', REPO, '--ref', tag, '-f', `tag=${tag}`], { cwd: root });
-          dispatched = true;
+        const waiting = workflows.filter(item => !item.needed.every(name => have.includes(name)));
+        if (!waiting.length) break;
+        if (now() - started > 3 * 60 * 1000) {
+          for (const item of waiting) {
+            if (dispatched.has(item.file)) continue;
+            const runs = sh('gh', ['run', 'list', '--repo', REPO, '--workflow', item.file, '--limit', '10', '--json', 'headBranch'], { cwd: root, allowFail: true });
+            const known = runs.status === 0 && JSON.parse(runs.stdout || '[]').some(run => run.headBranch === tag);
+            if (!known) sh('gh', ['workflow', 'run', item.file, '--repo', REPO, '--ref', tag, '-f', `tag=${tag}`], { cwd: root });
+            dispatched.add(item.file);
+          }
         }
-        if (now() > deadline) throw new ReleaseError(`The Windows files (${needed.filter(name => !have.includes(name)).join(', ')}) are not on the draft ${tag}. The draft stays unpublished. Retry the build with: gh workflow run ${WINDOWS_WORKFLOW} --repo ${REPO} --ref ${tag} -f tag=${tag}; then run this lane again with --resume (or --resume --mac-only to publish without Windows).`, 2);
+        if (now() > deadline) {
+          const missing = waiting.flatMap(item => item.needed.filter(name => !have.includes(name)));
+          const retry = waiting.map(item => `gh workflow run ${item.file} --repo ${REPO} --ref ${tag} -f tag=${tag}`).join(' and ');
+          const without = waiting.some(item => item.name === 'Windows') ? '--resume --mac-only to publish without Windows and Linux' : '--resume --skip-linux to publish without Linux';
+          throw new ReleaseError(`The ${waiting.map(item => item.name).join(' and ')} files (${missing.join(', ')}) are not on the draft ${tag}. The draft stays unpublished. Retry the build with: ${retry}; then run this lane again with --resume (or ${without}).`, 2);
+        }
         await sleep(30 * 1000);
       }
-    } else if (!published) log('--mac-only: publishing without the Windows installer');
+    } else if (!published) log('--mac-only: publishing without the Windows installer and the Linux AppImages');
 
     // Everything is judged on the draft, before a user or an updater can fetch any of it.
     step(published ? `Downloading the published files and verifying them (${tag} is already published)` : 'Downloading the draft\'s files and verifying them before publishing');
     const scratch = fileSystem.mkdtempSync(path.join(os.tmpdir(), 'notemind-verify-'));
     try {
-      const downloaded = verifyAssets({ sh, root, repo: REPO, tag, version, scratch, localHashes: made.hashes, macOnly: !!options.macOnly, spawn, fileSystem });
+      const downloaded = verifyAssets({ sh, root, repo: REPO, tag, version, scratch, localHashes: made.hashes, macOnly: !!options.macOnly, linux: withLinux, spawn, fileSystem });
       log(`verified ${downloaded.checked.join(', ')}`);
 
       const afterPublish = 'The release is published. Finish it (check the feed, install) with: npm run release -- --resume';
       if (!published) {
         step('Publishing');
-        gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest');
+        // A draft made before --mac-only or --skip-linux was chosen (a --resume) still lists the skipped platforms: rewrite its notes.
+        const skipping = options.macOnly || options.skipLinux;
+        const notes = skipping ? path.join(scratch, 'notes.md') : null;
+        if (notes) fileSystem.writeFileSync(notes, releaseNotes(version, tag, sh('git', ['tag', '-l', '--format=%(contents:subject)', tag], { cwd: root }).stdout.trim(), { windows: !options.macOnly, linux: withLinux }));
+        gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest', ...(notes ? ['--notes-file', notes] : []));
       }
       try {
         step('Checking GitHub\'s latest-release feed');
@@ -343,7 +367,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
  * Fetch every asset of the release (a draft's included: gh finds a draft by its tag) and check it the way a user, the updater
  * or Gatekeeper would. Nothing here depends on the release being public.
  */
-function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macOnly, spawn, fileSystem = fs }) {
+function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macOnly, linux = !macOnly, spawn, fileSystem = fs }) {
   const file = names(version), win = winNames(version);
   const dir = path.join(scratch, 'download');
   fileSystem.mkdirSync(dir);
@@ -400,6 +424,21 @@ function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macO
     const actual = crypto.createHash('sha512').update(fileSystem.readFileSync(installer)).digest('base64');
     if (!feed.includes(`version: ${version}`) || !feed.includes(win.installer) || expected !== actual) throw new ReleaseError('latest.yml does not describe the Windows installer on the release.');
     checked.push(win.installer, win.feed);
+  }
+
+  // Each AppImage: an ELF type-2 AppImage for its CPU, and its feed names it with the downloaded file's sha512, which is
+  // what electron-updater will check before it replaces an installed AppImage.
+  if (linux) {
+    for (const arch of LINUX_ARCHS) {
+      const names = linuxNames(version, arch);
+      const appImage = need(names.appImage);
+      const problem = appImageProblem(readHeader(appImage, fileSystem), arch);
+      if (problem) throw new ReleaseError(`${names.appImage} on the release ${problem}.`);
+      const digest = crypto.createHash('sha512').update(fileSystem.readFileSync(appImage)).digest('base64');
+      const wrong = feedProblem(fileSystem.readFileSync(need(names.feed), 'utf8'), { version, name: names.appImage, digest });
+      if (wrong) throw new ReleaseError(`${names.feed} on the release ${wrong}.`);
+      checked.push(names.appImage, names.feed);
+    }
   }
   return { checked, app: nativeApp };
 }
@@ -475,7 +514,7 @@ function installApp({ sh, app, version, spawn, team, fileSystem = fs, log = cons
 
 async function main() {
   const flags = process.argv.slice(2);
-  const options = { macOnly: flags.includes('--mac-only'), noInstall: flags.includes('--no-install'), resume: flags.includes('--resume'), allowTeamChange: flags.includes('--allow-team-change'), skipWindows: flags.filter(flag => flag.startsWith('--skip-windows=')).flatMap(flag => flag.slice(15).split(',')).map(name => name.trim()) };
+  const options = { macOnly: flags.includes('--mac-only'), skipLinux: flags.includes('--skip-linux'), noInstall: flags.includes('--no-install'), resume: flags.includes('--resume'), allowTeamChange: flags.includes('--allow-team-change'), skipWindows: flags.filter(flag => flag.startsWith('--skip-windows=')).flatMap(flag => flag.slice(15).split(',')).map(name => name.trim()) };
   try {
     await release({ root: path.resolve(__dirname, '..'), options });
   } catch (error) {
@@ -486,4 +525,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { parseScan, scanProblems, findRelease, release, verifyAssets, verifyLatestFeed, installApp, heavyLockScript, releaseNotes, ReleaseError, winNames };
+module.exports = { parseScan, scanProblems, findRelease, release, verifyAssets, verifyLatestFeed, installApp, heavyLockScript, releaseNotes, ReleaseError, winNames, linuxFiles };
