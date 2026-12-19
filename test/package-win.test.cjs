@@ -86,3 +86,20 @@ test('the Windows workflow never replaces the files of a published release and l
   assert.match(upload, /\.draft' <<< "\$found"\)" = false/);
   assert.match(workflow, /for look in 1 2 3 4 5 6; do[\s\S]*sleep 10[\s\S]*Missing:/);
 });
+
+test('the Start menu shortcut goes in the MindSuite folder and an install removes the old top-level one', () => {
+  const {nsis} = pkg.build;
+  assert.equal(nsis.shortcutName, 'NoteMind');
+  assert.equal(nsis.menuCategory, 'MindSuite');
+  // A per-user install stays in %LOCALAPPDATA%\Programs\NoteMind: menuCategory moves the install folder only for per-machine installs.
+  assert.equal(nsis.perMachine, false);
+  assert.equal(nsis.include, 'installer-start-menu.nsh');
+  const script = fs.readFileSync(path.join(__dirname, '..', nsis.include), 'utf8');
+  const install = script.match(/^!macro customInstall\r?\n([\s\S]*?)^!macroend/m);
+  assert.ok(install, 'the include defines customInstall');
+  assert.deepEqual(install[1].split(/\r?\n/).map(line => line.trim()).filter(Boolean), ['Delete "$SMPROGRAMS\\NoteMind.lnk"']);
+  // Nothing deletes the shared folder or another app's shortcut.
+  assert.ok(!/RMDir|\$SMPROGRAMS\\MindSuite/i.test(script));
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'windows-release.yml'), 'utf8');
+  assert.match(workflow, /Start Menu\\Programs\\MindSuite\\NoteMind\.lnk/);
+});

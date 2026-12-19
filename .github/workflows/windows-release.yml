@@ -167,8 +167,16 @@ jobs:
           $feed = Get-Content dist\installer\latest.yml -Raw
           if ($feed -notmatch "version: $([regex]::Escape($env:VERSION))") { throw 'latest.yml names another version.' }
           if ($feed -notmatch 'sha512: ') { throw 'latest.yml has no sha512.' }
+          # Older versions put the shortcut at the top of the Start menu; the install moves it into the MindSuite folder.
+          $menu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          $oldLink = Join-Path $menu 'NoteMind.lnk'
+          $newLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\MindSuite\NoteMind.lnk'
+          New-Item -ItemType Directory -Force -Path $menu | Out-Null
+          Set-Content -Path $oldLink -Value 'old shortcut'
           $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "The installer exited with $($process.ExitCode)." }
+          if (-not (Test-Path $newLink)) { throw 'The Start menu has no MindSuite\NoteMind shortcut.' }
+          if (Test-Path $oldLink) { throw 'The old top-level Start menu shortcut is still there.' }
           $target = Join-Path $env:LOCALAPPDATA 'Programs\NoteMind'
           foreach ($file in 'NoteMind.exe', 'resources\app-update.yml', 'resources\app\package.json') {
             if (-not (Test-Path (Join-Path $target $file))) { throw "The installed app has no $file." }
@@ -178,6 +186,9 @@ jobs:
           $uninstaller = Join-Path $target 'Uninstall NoteMind.exe'
           $gone = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
           if ($gone.ExitCode -ne 0) { throw "The uninstaller exited with $($gone.ExitCode)." }
+          # The uninstaller runs its removal from a copy and returns first; give it a moment before checking the shortcut.
+          for ($i = 0; $i -lt 30 -and (Test-Path $newLink); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $newLink) { throw 'The uninstaller left the Start menu shortcut.' }
           Write-Host 'Installed, checked and uninstalled.'
 
       # The release lane creates the draft release for the tag a moment after the tag is pushed; wait for it.
