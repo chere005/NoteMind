@@ -71,6 +71,9 @@ app.on('browser-window-created', (_, w) => {
     const rowLock = file => run(`(()=>{const row=[...document.querySelectorAll('#sidebarTree .note-row')].find(r=>r.dataset.path===${JSON.stringify(file)});if(!row)return null;const all=row.querySelectorAll('.lock-badge'),lock=all[0];return [all.length,lock?.getAttribute('role')||'',lock?.getAttribute('aria-label')||'',lock?.title||'',!!lock?.closest('.note-title-line')]})()`);
     const tabLock = file => run(`(()=>{const i=tabs.findIndex(t=>t.doc.path===${JSON.stringify(file)});if(i<0)return null;const tab=document.querySelectorAll('#documentTabs .document-tab')[i],lock=tab?.querySelector('.lock-badge');return [tab?.querySelectorAll('.lock-badge').length??-1,lock?.getAttribute('aria-label')||'',tab?.querySelector('.name').textContent||'']})()`);
     const recentItem = (menu, file) => { const item = Menu.getApplicationMenu().items.find(i => i.label === menu).submenu.items.find(i => i.label === 'Open Recent').submenu.items.find(i => i.label === path.basename(file)); return item ? {icon: !!item.icon && !item.icon.isEmpty() && item.icon.toBitmap().some((v, i) => i % 4 === 3 && v > 0), width: item.icon && !item.icon.isEmpty() ? item.icon.getSize().width : 0, toolTip: item.toolTip || ''} : null; };
+    // Closes the open dialog and waits until it has left the page. Chromium fires a dialog's close event (which removes
+    // it) with the next rendered frame, and a hidden window renders one only when asked, so ask for frames meanwhile.
+    const closeDialog = async () => check(await run(`(()=>{const d=document.querySelector('dialog[open]');if(!d)return true;d.close();return new Promise(done=>{const end=Date.now()+5000,look=()=>d.isConnected&&Date.now()<end?requestAnimationFrame(look):done(!d.isConnected);requestAnimationFrame(look);})})()`), 'the dialog closes and leaves the page');
     const recentNames = menu => Menu.getApplicationMenu().items.find(i => i.label === menu).submenu.items.find(i => i.label === 'Open Recent').submenu.items.map(i => i.label);
     try {
       check(await until(() => run('!!window.NoteMindNotes?.ready')), 'the window is ready');
@@ -134,7 +137,7 @@ app.on('browser-window-created', (_, w) => {
       const listed = await run(`[...document.querySelectorAll('.notes-record-open')].map(b=>[b.querySelector('strong').textContent,b.querySelectorAll('strong .lock-badge[aria-label="Password protected"]').length])`);
       check(listed.filter(([name, locks]) => /^(Salaries|Diary)/.test(name) && locks === 1).length === 2 && listed.filter(([name, locks]) => /^Weekly plan/.test(name) && locks === 0).length === 1, 'the Notepads list shows the lock for the protected ones only: ' + JSON.stringify(listed));
       await shot(w, 'notepads-list');
-      await run(`document.querySelector('dialog[open]')?.close();true`);
+      await closeDialog();
 
       // The Welcome window lists the recent files.
       Menu.getApplicationMenu().items.find(i => i.label === 'Help').submenu.items.find(i => i.label === 'Welcome Screen').click();
@@ -159,7 +162,7 @@ app.on('browser-window-created', (_, w) => {
       const relisted = await run(`[...document.querySelectorAll('.notes-record-open')].map(b=>[b.querySelector('strong').textContent,b.querySelectorAll('strong .lock-badge').length])`);
       check(relisted.some(([name, locks]) => name === 'Reconciliation' && locks === 1) && !relisted.some(([name]) => /^Salaries/.test(name)), 'the Notepads list shows the new name with the lock: ' + JSON.stringify(relisted));
       await shot(w, 'renamed');
-      await run(`document.querySelector('dialog[open]')?.close();true`);
+      await closeDialog();
 
       // A protected project: the lock follows its name at the foot of the sidebar.
       const nmproject = require('../src/archive/nm-project.cjs'), {ProjectSessions} = require('../src/archive/nm-project-session.cjs');
