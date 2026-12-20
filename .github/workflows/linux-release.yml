@@ -242,6 +242,9 @@ jobs:
           windows=$(xdotool search --onlyvisible --name 'NoteMind' 2>/dev/null | wc -l)
           import -display :99 -window root shot.png || true
           colours=$(identify -format %k shot.png 2>/dev/null || echo 0)
+          # Judge only what NoteMind printed while it ran: killing the group makes the GPU and network
+          # children exit first, and Chromium then logs a FATAL on the way down.
+          cp app.log live.log
           [ "$alive" = 0 ] || { kill -TERM -- "-$pid" 2>/dev/null; sleep 3; kill -KILL -- "-$pid" 2>/dev/null || true; }
           code=0; wait "$pid" || code=$?
           echo "::group::app stdout/stderr"; cat app.log; echo "::endgroup::"
@@ -253,7 +256,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           fail=0
           [ "$alive" = 1 ] || { echo "::error::NoteMind exited (code $code) before 20 s"; fail=1; }
-          if grep -nE 'A JavaScript error occurred|Uncaught (Exception|Error)|Cannot find module|crashed with signal|Trace/breakpoint trap|Segmentation fault|FATAL:' app.log; then echo "::error::NoteMind printed a crash or an uncaught error"; fail=1; fi
+          if grep -nE 'A JavaScript error occurred|Uncaught (Exception|Error)|Cannot find module|crashed with signal|Trace/breakpoint trap|Segmentation fault|FATAL:' live.log; then echo "::error::NoteMind printed a crash or an uncaught error"; fail=1; fi
           [ "$windows" -ge 1 ] || { echo "::error::no visible NoteMind window"; fail=1; }
           [ "$colours" -ge 8 ] || { echo "::error::the screen is blank ($colours colours)"; fail=1; }
           exit $fail
