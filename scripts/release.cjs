@@ -12,6 +12,7 @@
 //   8. installs the verified app into /Applications.
 // `--mac-only` publishes without waiting for the Windows and Linux files (the release then has no Windows or Linux update feed).
 // `--skip-linux` publishes with the Windows files but without the Linux ones (when linux-release.yml failed; no Linux update feed).
+// Either flag removes any Linux file that did reach the draft (one CPU's pair) before publishing, since nothing verified it.
 // `--resume` continues a run that stopped after the tag was made, using the notarized files in dist: it pushes whatever is not on
 // origin, creates the draft or uploads the files it lacks, waits for Windows and Linux, verifies and publishes. A release that is already
 // published is verified and installed without being published again.
@@ -267,7 +268,11 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     const assetNames = () => (findRelease({ sh, root, repo: REPO, tag })?.assets || []);
     const latest = sh('gh', ['release', 'view', '--repo', REPO, '--json', 'tagName', '--jq', '.tagName'], { cwd: root, allowFail: true });
     const previous = latest.status === 0 && latest.stdout.trim() !== tag ? latest.stdout.trim() : '';
-    const withLinux = !options.macOnly && !options.skipLinux;
+    // A published release is verified as it stands: a platform it was published without (--mac-only, --skip-linux) is not
+    // looked for, so --resume finishes it without the flag that published it.
+    const present = found?.assets || [];
+    const withWindows = !options.macOnly && (!published || present.includes(win.installer));
+    const withLinux = !options.macOnly && !options.skipLinux && (!published || linuxFiles(version).some(name => present.includes(name)));
     if (!published && !options.macOnly) {
       // Each workflow uploads its own files; one that GitHub never started (a lost tag push) is dispatched once after 3 minutes.
       const workflows = [{ name: 'Windows', file: WINDOWS_WORKFLOW, needed: [win.installer, win.blockmap, win.feed] }, ...(withLinux ? [{ name: 'Linux', file: LINUX_WORKFLOW, needed: linuxFiles(version) }] : [])];
@@ -303,11 +308,24 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     step(published ? `Downloading the published files and verifying them (${tag} is already published)` : 'Downloading the draft\'s files and verifying them before publishing');
     const scratch = fileSystem.mkdtempSync(path.join(os.tmpdir(), 'notemind-verify-'));
     try {
-      const downloaded = verifyAssets({ sh, root, repo: REPO, tag, version, scratch, localHashes: made.hashes, macOnly: !!options.macOnly, linux: withLinux, spawn, fileSystem });
+      const downloaded = verifyAssets({ sh, root, repo: REPO, tag, version, scratch, localHashes: made.hashes, macOnly: !withWindows, linux: withLinux, draft: !published, spawn, fileSystem });
       log(`verified ${downloaded.checked.join(', ')}`);
 
-      const afterPublish = 'The release is published. Finish it (check the feed, install) with: npm run release -- --resume';
+      const skipFlag = options.macOnly ? ' --mac-only' : options.skipLinux ? ' --skip-linux' : '';
+      const afterPublish = `The release is published. Finish it (check the feed, install) with: npm run release -- --resume${skipFlag}`;
+      // Linux files that were not verified never go public: a CPU's pair that did arrive (the other CPU's build failed) is
+      // removed from the draft before it is published, and once more after, in case an upload raced the publish (the workflow
+      // uploads only into a draft, so nothing arrives later).
+      const dropUnverifiedLinux = () => {
+        if (withLinux) return;
+        const have = assetNames();
+        for (const name of linuxFiles(version).filter(item => have.includes(item))) {
+          gh('release', 'delete-asset', tag, name, '--repo', REPO, '-y');
+          log(`removed the unverified ${name} from ${tag}`);
+        }
+      };
       if (!published) {
+        dropUnverifiedLinux();
         step('Publishing');
         // A draft made before --mac-only or --skip-linux was chosen (a --resume) still lists the skipped platforms: rewrite its notes.
         const skipping = options.macOnly || options.skipLinux;
@@ -316,6 +334,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
         gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest', ...(notes ? ['--notes-file', notes] : []));
       }
       try {
+        if (!published) dropUnverifiedLinux();
         step('Checking GitHub\'s latest-release feed');
         await verifyLatestFeed({ sh, root, repo: REPO, tag, version, previous, sleep, attempts: options.feedAttempts ?? 8 });
         downloaded.checked.push('updater feed');
@@ -367,7 +386,7 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
  * Fetch every asset of the release (a draft's included: gh finds a draft by its tag) and check it the way a user, the updater
  * or Gatekeeper would. Nothing here depends on the release being public.
  */
-function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macOnly, linux = !macOnly, spawn, fileSystem = fs }) {
+function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macOnly, linux = !macOnly, draft = true, spawn, fileSystem = fs }) {
   const file = names(version), win = winNames(version);
   const dir = path.join(scratch, 'download');
   fileSystem.mkdirSync(dir);
@@ -431,12 +450,14 @@ function verifyAssets({ sh, root, repo, tag, version, scratch, localHashes, macO
   if (linux) {
     for (const arch of LINUX_ARCHS) {
       const names = linuxNames(version, arch);
+      // The workflow never replaces a pair that is on the draft, so a rejected pair has to be removed before it is built again.
+      const redo = draft ? ` Remove this CPU's pair from the draft with: gh release delete-asset ${tag} ${names.appImage} --repo ${repo} -y && gh release delete-asset ${tag} ${names.feed} --repo ${repo} -y; build it again with: gh workflow run ${LINUX_WORKFLOW} --repo ${repo} --ref ${tag} -f tag=${tag}; then run: npm run release -- --resume (or --resume --skip-linux to publish without Linux).` : '';
       const appImage = need(names.appImage);
       const problem = appImageProblem(readHeader(appImage, fileSystem), arch);
-      if (problem) throw new ReleaseError(`${names.appImage} on the release ${problem}.`);
+      if (problem) throw new ReleaseError(`${names.appImage} on the release ${problem}.${redo}`);
       const digest = crypto.createHash('sha512').update(fileSystem.readFileSync(appImage)).digest('base64');
       const wrong = feedProblem(fileSystem.readFileSync(need(names.feed), 'utf8'), { version, name: names.appImage, digest });
-      if (wrong) throw new ReleaseError(`${names.feed} on the release ${wrong}.`);
+      if (wrong) throw new ReleaseError(`${names.feed} on the release ${wrong}.${redo}`);
       checked.push(names.appImage, names.feed);
     }
   }

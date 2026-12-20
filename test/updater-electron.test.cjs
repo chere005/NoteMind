@@ -7,25 +7,27 @@ const path = require('node:path');
 const {createUpdater} = require('../src/main/updater.cjs');
 const {createWindowsUpdater, createLinuxUpdater} = require('../src/main/updater-electron.cjs');
 
-function harness({platform = 'win32', appImage = '/home/user/Applications/NoteMind-1.1.0-linux-x86_64.AppImage', version = '1.1.0', packaged = true, arch = 'x64', hasFeedFile = true, check = async () => ({updateInfo: {version: '1.2.0'}}), download = async () => {}, answers = [], clock = {time: 1000}} = {}) {
+const MOUNT = '/tmp/.mount_NoteMiAbCdEf';
+function harness({platform = 'win32', appImage = '/home/user/Applications/NoteMind-1.1.0-linux-x86_64.AppImage', appDir = MOUNT, execPath = MOUNT + '/NoteMind', appImageThere = true, version = '1.1.0', packaged = true, arch = 'x64', hasFeedFile = true, check = async () => ({updateInfo: {version: '1.2.0'}}), download = async () => {}, install = () => {}, answers = [], clock = {time: 1000}} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-win-updater-'));
-  const dialogs = [], timers = [], events = [];
+  const dialogs = [], timers = [], events = [], relaunches = [];
   const engine = Object.assign(new EventEmitter(), {
     installs: [], downloads: 0, checks: 0,
     checkForUpdates() { this.checks++; return check(this.checks); },
     downloadUpdate() { this.downloads++; return download(); },
-    quitAndInstall(...args) { this.installs.push(args); },
+    quitAndInstall(...args) { this.installs.push(args); install(this, ...args); },
   });
   let loaded = 0;
   const options = {
-    app: {getVersion: () => version, isPackaged: packaged, getPath: () => dir}, arch, resourcesPath: platform === 'linux' ? '/tmp/.mount_NoteMi/resources' : 'C:\\NoteMind\\resources', env: appImage ? {APPIMAGE: appImage} : {},
-    exists: file => hasFeedFile && file.endsWith('app-update.yml'),
+    app: {getVersion: () => version, isPackaged: packaged, getPath: () => dir, relaunch: options => relaunches.push(options)}, arch, resourcesPath: platform === 'linux' ? MOUNT + '/resources' : 'C:\\NoteMind\\resources',
+    env: appImage ? {APPIMAGE: appImage, ...(appDir ? {APPDIR: appDir} : {})} : {}, execPath, resolve: file => file,
+    exists: file => (hasFeedFile && file.endsWith('app-update.yml')) || (appImageThere && file === appImage),
     loadAutoUpdater: () => { loaded++; return engine; },
     dialog: {showMessageBox: async (...args) => { dialogs.push(args.at(-1)); return {response: answers.length ? answers.shift() : 0}; }},
     now: () => clock.time, setTimer: (fn, ms) => { const timer = {fn, ms, cleared: false, unref() {}}; timers.push(timer); return timer; },
     clearTimer: timer => { if (timer) timer.cleared = true; }, prefsFile: path.join(dir, 'updates.json'), log: message => events.push(message),
   };
-  return {updater: (platform === 'linux' ? createLinuxUpdater : createWindowsUpdater)(options), options, engine, dialogs, timers, events, clock, loaded: () => loaded};
+  return {updater: (platform === 'linux' ? createLinuxUpdater : createWindowsUpdater)(options), options, engine, dialogs, timers, events, clock, relaunches, loaded: () => loaded};
 }
 
 test('createUpdater picks the Windows updater on win32 and never loads electron-updater elsewhere', () => {
@@ -143,9 +145,10 @@ test('simultaneous checks share one answer', async () => {
 
 test('createUpdater picks the electron-updater path on Linux, and only an AppImage with its feed address checks', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-linux-pick-'));
-  const base = {app: {getVersion: () => '1.1.0', isPackaged: true, getPath: () => dir}, autoUpdater: new EventEmitter(), dialog: {}, prefsFile: path.join(dir, 'u.json'), platform: 'linux', resourcesPath: '/opt/NoteMind/resources', exists: () => true};
-  assert.equal(createUpdater({...base, arch: 'x64', env: {APPIMAGE: '/home/user/NoteMind.AppImage'}}).isSupported(), true);
-  assert.equal(createUpdater({...base, arch: 'arm64', env: {APPIMAGE: '/home/user/NoteMind.AppImage'}}).isSupported(), true);
+  const base = {app: {getVersion: () => '1.1.0', isPackaged: true, getPath: () => dir}, autoUpdater: new EventEmitter(), dialog: {}, prefsFile: path.join(dir, 'u.json'), platform: 'linux', resourcesPath: MOUNT + '/resources', exists: () => true, execPath: MOUNT + '/NoteMind', resolve: file => file};
+  const env = {APPIMAGE: '/home/user/NoteMind.AppImage', APPDIR: MOUNT};
+  assert.equal(createUpdater({...base, arch: 'x64', env}).isSupported(), true);
+  assert.equal(createUpdater({...base, arch: 'arm64', env}).isSupported(), true);
   assert.equal(createUpdater({...base, arch: 'x64', env: {}}).isSupported(), false, 'the portable folder is not an AppImage');
 });
 
@@ -156,9 +159,13 @@ test('on Linux the x86_64 and arm64 AppImages update; a portable folder, an unpa
     assert.deepEqual(await h.updater.check(), {status: 'ready', version: '1.2.0'});
     assert.equal(h.engine.allowDowngrade, false);
     assert.equal(h.engine.allowPrerelease, false);
-    assert.deepEqual(h.engine.installs, [[true, true]], 'Restart replaces the AppImage and starts the new one');
+    assert.deepEqual(h.engine.installs, [[true, false]], 'Restart replaces the AppImage without electron-updater starting it');
+    assert.deepEqual(h.relaunches, [{execPath: '/home/user/Applications/NoteMind-1.1.0-linux-x86_64.AppImage', args: []}], 'Electron starts it after this process exits');
   }
-  for (const options of [{appImage: null}, {appImage: 'NoteMind.AppImage'}, {packaged: false}, {hasFeedFile: false}, {arch: 'ia32'}, {arch: 'arm'}]) {
+  for (const options of [{appImage: null}, {appImage: 'NoteMind.AppImage'}, {packaged: false}, {hasFeedFile: false}, {arch: 'ia32'}, {arch: 'arm'},
+    {appDir: null}, {appImageThere: false},
+    {execPath: '/home/user/dist/NoteMind/NoteMind', appImage: '/home/user/Apps/Editor.AppImage', appDir: '/tmp/.mount_EditorXy'},
+    {appImage: MOUNT + '/AppRun', appDir: MOUNT}]) {
     const h = harness({platform: 'linux', ...options});
     assert.deepEqual(await h.updater.check(), {status: 'unsupported'}, JSON.stringify(options));
     assert.equal(h.loaded(), 0, 'electron-updater is not even loaded');
@@ -190,4 +197,25 @@ test('the Windows rule is unchanged: an AppImage variable does not make a Window
   assert.deepEqual(await h.updater.check(), {status: 'unsupported'});
   await h.updater.check({manual: true});
   assert.match(h.dialogs[0].message, /checked by the installed NoteMind app/);
+});
+
+test('on Linux Restart never lets electron-updater start the new AppImage, relaunches the renamed file, and a failed install relaunches nothing', async () => {
+  const renamed = '/home/user/Applications/NoteMind-1.2.0-linux-x86_64.AppImage';
+  const h = harness({platform: 'linux', answers: [0], install: engine => engine.emit('appimage-filename-updated', renamed)});
+  await h.updater.check();
+  assert.ok(h.engine.installs.every(([, forceRunAfter]) => forceRunAfter === false), 'isForceRunAfter is never true on Linux');
+  assert.deepEqual(h.relaunches, [{execPath: renamed, args: []}]);
+  assert.equal(h.engine.listenerCount('appimage-filename-updated'), 0);
+  assert.equal(h.engine.listenerCount('error'), 0);
+
+  const broken = harness({platform: 'linux', answers: [0], install: engine => engine.emit('error', Error('mv failed'))});
+  await broken.updater.check();
+  assert.deepEqual(broken.relaunches, []);
+  assert.match(broken.dialogs.at(-1).message, /could not install/);
+  assert.match(broken.events.join('\n'), /install failed: mv failed/);
+
+  const windows = harness({answers: [0]});
+  await windows.updater.check();
+  assert.deepEqual(windows.engine.installs, [[true, true]], 'Windows keeps the NSIS installer\'s own relaunch');
+  assert.deepEqual(windows.relaunches, []);
 });

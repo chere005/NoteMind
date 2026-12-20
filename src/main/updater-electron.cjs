@@ -12,6 +12,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseVersion, compareVersions } = require('./updater.cjs');
+const { ownAppImage } = require('./window-process.cjs');
 
 const FIRST_CHECK_MS = 30 * 1000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -28,11 +29,14 @@ const statusOf = error => Number(error?.statusCode ?? error?.status ?? 0);
 const isMissingFeed = error => error?.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' || statusOf(error) === 404;
 
 /** Whether this copy can update itself, and what Help > Check for Updates says when it cannot. */
-function updateSupport({ platform, arch, app, resourcesPath, exists, env }) {
+function updateSupport({ platform, arch, app, resourcesPath, exists, env, execPath = process.execPath, resolve }) {
   // Only an installed build has app-update.yml in its resources: the NSIS install on Windows, the AppImage on Linux.
   const feedFile = !!app.isPackaged && !!resourcesPath && exists(path.join(resourcesPath, 'app-update.yml'));
   if (platform === 'linux') {
-    const appImage = typeof env.APPIMAGE === 'string' && path.isAbsolute(env.APPIMAGE);
+    // electron-updater replaces the file APPIMAGE names, so it must be this copy's own AppImage (not one inherited from another
+    // AppImage program, not AppRun in an extracted folder) and still be there.
+    const own = ownAppImage({ env, execPath, resolve });
+    const appImage = !!own && exists(own);
     return { supported: (arch === 'x64' || arch === 'arm64') && appImage && feedFile, unsupported: 'NoteMind updates itself when it runs from its AppImage.' };
   }
   return { supported: arch === 'x64' && feedFile, unsupported: 'Updates are checked by the installed NoteMind app.' };
@@ -45,6 +49,8 @@ function createElectronUpdater({
   platform = process.platform,
   arch = process.arch,
   env = process.env,
+  execPath = process.execPath,
+  resolve,
   resourcesPath = process.resourcesPath,
   exists = fs.existsSync,
   loadAutoUpdater = () => require('electron-updater').autoUpdater,
@@ -54,7 +60,7 @@ function createElectronUpdater({
   prefsFile = path.join(app.getPath('userData'), 'updates.json'),
   log = () => {},
 }) {
-  const { supported, unsupported } = updateSupport({ platform, arch, app, resourcesPath, exists, env });
+  const { supported, unsupported } = updateSupport({ platform, arch, app, resourcesPath, exists, env, execPath, resolve });
   let automatic = readAutomatic(prefsFile);
   let autoUpdater = null;
   let running = null;
@@ -86,9 +92,31 @@ function createElectronUpdater({
     return autoUpdater;
   }
 
+  // Linux: electron-updater's own relaunch (isForceRunAfter) starts the new AppImage while this process still holds the
+  // single-instance lock and is still saving in will-quit, so the new copy finds the lock taken and quits. Instead install
+  // without running anything (AppRun exits at once under APPIMAGE_EXIT_AFTER_INSTALL) and let Electron's relauncher start the
+  // new AppImage after this process has exited. The update may arrive under a new file name (the name carries the version).
+  function installAppImage(updater) {
+    let target = ownAppImage({ env, execPath, resolve });
+    let failure = null;
+    const renamed = file => { target = file; };
+    const failed = error => { failure = error instanceof Error ? error : new Error(String(error)); };
+    updater.on('appimage-filename-updated', renamed);
+    updater.on('error', failed);
+    try {
+      updater.quitAndInstall(true, false);
+    } finally {
+      updater.removeListener('appimage-filename-updated', renamed);
+      updater.removeListener('error', failed);
+    }
+    if (failure) throw failure;
+    if (target) app.relaunch({ execPath: target, args: [] });
+  }
+
   function install() {
     try {
-      engine().quitAndInstall(true, true);
+      if (platform === 'linux') installAppImage(engine());
+      else engine().quitAndInstall(true, true);
       return true;
     } catch (error) {
       log(`install failed: ${error.message}`);

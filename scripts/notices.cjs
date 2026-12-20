@@ -71,11 +71,42 @@ function generateNotices() {
   ]) {
     parts.push(name, tidy(fs.readFileSync(path.join(koffi, file), 'utf8')));
   }
-  add('electron-updater', root, { note: 'Used for automatic updates on Windows.' });
+  add('electron-updater', root, { note: 'Used for automatic updates on Windows and Linux.' });
   parts.push(
     'NSIS (Windows installer)',
     'Source: https://nsis.sourceforge.io/License',
     read('scripts/licenses/nsis-3.0.4.1-COPYING.txt'),
+  );
+  // What electron-builder's appimage-12.0.1 toolset puts into the Linux AppImage besides NoteMind itself.
+  parts.push(
+    'AppImage runtime (Linux AppImage, MIT)',
+    'The AppImageKit type-2 runtime from electron-builder\'s appimage-12.0.1 toolset starts the AppImage. It includes squashfuse '
+      + '0.1.100 (BSD-2-Clause), zlib (zlib license) and liblzma from XZ Utils (public domain), and loads the system\'s libfuse 2 '
+      + 'at run time (libfuse is not included).',
+    'Source: https://github.com/AppImage/AppImageKit',
+    read('scripts/licenses/appimagekit-runtime-LICENSE.txt'),
+    'squashfuse (BSD-2-Clause)',
+    'Source: https://github.com/vasi/squashfuse',
+    read('scripts/licenses/squashfuse-LICENSE.txt'),
+    'zlib (zlib license)',
+    'Source: https://zlib.net/',
+    read('scripts/licenses/zlib-LICENSE.txt'),
+    'liblzma from XZ Utils (public domain)',
+    'Source: https://tukaani.org/xz/',
+    'Libraries in usr/lib of the x86_64 AppImage',
+    'electron-builder copies these unmodified shared libraries from its appimage-12.0.1 toolset into the x86_64 AppImage only. '
+      + 'NoteMind does not link against them; each is used only if a program in the AppImage loads it. Their source code is '
+      + 'available from the upstream projects and from the Ubuntu archive for the versions shipped there.\n'
+      + 'libXss.so.1 (libXScrnSaver, MIT/X11): https://gitlab.freedesktop.org/xorg/lib/libxscrnsaver\n'
+      + 'libXtst.so.6 (libXtst, MIT/X11): https://gitlab.freedesktop.org/xorg/lib/libxtst\n'
+      + 'libnotify.so.4 (libnotify, LGPL-2.1-or-later): https://gitlab.gnome.org/GNOME/libnotify\n'
+      + 'libgconf-2.so.4 (GConf, LGPL-2.0-or-later): https://gitlab.gnome.org/Archive/gconf\n'
+      + 'libappindicator.so.1 (libappindicator, LGPL-2.1 or LGPL-3.0): https://launchpad.net/libappindicator\n'
+      + 'libindicator.so.7 (libindicator, GPL-3.0): https://launchpad.net/libindicator',
+    'GNU Lesser General Public License, version 2.1',
+    read('scripts/licenses/LGPL-2.1.txt'),
+    'GNU General Public License, version 3',
+    read('scripts/licenses/GPL-3.0.txt'),
   );
 
   // The worker bundles onnxruntime-web and onnxruntime-common. macOS arm64 also

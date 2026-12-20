@@ -270,15 +270,24 @@ jobs:
           # shellcheck disable=SC2086
           ls -l $files
           for i in $(seq 1 60); do
-            found="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | {draft, assets: [.assets[].name]}")"
+            found="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | {draft, assets: [.assets[] | select(.state == \"uploaded\") | .name]}")"
             if [ -n "$found" ]; then break; fi
             echo "No release for ${RELEASE_TAG} yet (${i}/60)"
             sleep 30
           done
           [ -n "$found" ] || { echo "::error title=No release::${RELEASE_TAG} has no release to upload into."; exit 1; }
-          # Never replace this CPU's pair once both files are on the release, draft or published: a retry dispatched for the
-          # other CPU (or one that raced an earlier build) would swap the AppImage under installed updaters, or under the lane
-          # while it verifies the draft. A release missing either file gets both, so the AppImage and its feed always match.
+          # Only a draft takes Linux files. The lane verifies every file on the draft before it publishes, so a file arriving on a
+          # published release would go live to updaters unchecked; a published release without Linux files was published that
+          # way on purpose (npm run release -- --skip-linux or --mac-only).
+          if [ "$(jq -r '.draft' <<< "$found")" != true ]; then
+            echo "${RELEASE_TAG} is already published; Linux files are added only to a draft, so nothing is uploaded."
+            echo "### ${RELEASE_TAG} is already published; this build uploaded nothing" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Never replace this CPU's pair once both files are fully uploaded (an upload that died part-way leaves an asset whose
+          # state is not "uploaded"; it does not count): a retry dispatched for the other CPU would swap the AppImage under the
+          # lane while it verifies the draft. A pair the lane rejected is removed with gh release delete-asset (the lane names the
+          # commands) and then built again. A draft missing either file gets both, so the AppImage and its feed always match.
           complete=true
           for f in "$APPIMAGE_NAME" "$FEED_NAME"; do
             jq -e --arg f "$f" '.assets | index($f)' <<< "$found" > /dev/null || complete=false
@@ -314,7 +323,8 @@ jobs:
           # The release list can lag an upload by several seconds: look again before calling a file missing, because a
           # false "missing" starts another build.
           for look in 1 2 3 4 5 6; do
-            have="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | .assets[].name")"
+            release="$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | {draft, assets: [.assets[] | select(.state == \"uploaded\") | .name]}")"
+            have="$(jq -r '.assets[]?' <<< "${release:-null}")"
             printf '%s\n' "$have" | sed 's/^/  /'
             missing=""
             for f in "NoteMind-${version}-linux-x86_64.AppImage" "latest-linux.yml" "NoteMind-${version}-linux-arm64.AppImage" "latest-linux-arm64.yml"; do
@@ -328,6 +338,11 @@ jobs:
             exit 0
           fi
           echo "Missing:${missing}"
+          # A published release takes no Linux files (the upload step refuses it), so another build could not change anything.
+          if [ "$(jq -r '.draft' <<< "${release:-null}")" = false ]; then
+            echo "### ${TAG} was published without${missing}; no build is dispatched" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           wf="${GITHUB_WORKFLOW_REF%%@*}"; wf="${wf##*/}"
           if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
             next=$((ATTEMPT + 1))

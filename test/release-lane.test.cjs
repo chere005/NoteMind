@@ -38,7 +38,10 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
     const {appImage: name, feed: feedName} = linuxNamed[arch], data = linuxBytes[arch] ?? appImage(arch);
     return [[name, data], [feedName, Buffer.from(linuxFeeds[arch] ?? linuxFeed(version, name, appImage(arch)))]];
   }));
-  const state = {remoteTags: new Set(), feedCalls: 0, draft: null, assetsOnRelease: [], pushed: [], tags: new Set(tagExists ? [TAG] : []), clock: 0, windowsAt: windows === 'ready' ? 0 : windows === 'late' ? 90 * 1000 : Infinity, linuxAt: linux === 'ready' || linux === 'none' ? 0 : linux === 'late' ? 150 * 1000 : Infinity, running, installed: false};
+  // linux: 'ready', 'late', 'never', 'none' (listed but not downloadable) or 'x64' (only the x86_64 pair arrived).
+  const linuxShown = linux === 'x64' ? [linuxNamed.x64.appImage, linuxNamed.x64.feed] : Object.keys(linuxPublished);
+  const state = {remoteTags: new Set(), feedCalls: 0, draft: null, assetsOnRelease: [], pushed: [], tags: new Set(tagExists ? [TAG] : []), clock: 0, windowsAt: windows === 'ready' ? 0 : windows === 'late' ? 90 * 1000 : Infinity, linuxAt: linux === 'ready' || linux === 'none' || linux === 'x64' ? 0 : linux === 'late' ? 150 * 1000 : Infinity, running, installed: false, deleted: new Set()};
+  const kept = name => !state.deleted.has(name);
   const sh = (command, args, opts = {}) => {
     calls.push([path.basename(command), ...args]);
     const key = [path.basename(command), ...args].join(' ');
@@ -67,7 +70,7 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
     if (command === 'gh') {
       if (args[0] === 'auth') return ok();
       if (args[0] === 'api' && args[1].includes('/releases?per_page')) {
-        if (state.draft) return ok(JSON.stringify({draft: state.draft.draft, assets: [...state.draft.assets, ...(state.clock >= state.windowsAt ? [win.installer, win.blockmap, win.feed] : []), ...(state.clock >= state.linuxAt ? Object.keys(linuxPublished) : [])]}) + '\n');
+        if (state.draft) return ok(JSON.stringify({draft: state.draft.draft, assets: [...state.draft.assets, ...(state.clock >= state.windowsAt ? [win.installer, win.blockmap, win.feed] : []), ...(state.clock >= state.linuxAt ? linuxShown : [])].filter(kept)}) + '\n');
         return releaseExists ? ok(JSON.stringify({draft: false, assets: []}) + '\n') : ok('');
       }
       if (args[0] === 'release' && args[1] === 'view') return latestTag ? ok(latestTag + '\n') : fail();
@@ -75,10 +78,11 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
       if (args[0] === 'release' && args[1] === 'upload') { state.draft.assets.push(...args.filter(arg => /\.(zip|dmg|txt)$/.test(arg)).map(arg => path.basename(arg))); return ok(); }
       if (args[0] === 'release' && args[1] === 'create') { state.draft = {draft: true, assets: args.slice(args.indexOf('--notes-file') + 2).map(entry => path.basename(entry))}; return ok(); }
       if (args[0] === 'release' && args[1] === 'edit') { state.draft.draft = false; return ok(); }
+      if (args[0] === 'release' && args[1] === 'delete-asset') { state.deleted.add(args[3]); return ok(); }
       if (args[0] === 'release' && args[1] === 'download') {
         const dir = args[args.indexOf('--dir') + 1];
-        const files = {...published, [file.sums]: Buffer.from(sumsText), ...(windows !== 'none' && !options.macOnly ? {[win.installer]: bytes.installer, [win.blockmap]: bytes.blockmap, [win.feed]: Buffer.from(feedText)} : {}), ...(linux !== 'never' && linux !== 'none' && !options.macOnly ? linuxPublished : {})};
-        for (const [name, data] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), data);
+        const files = {...published, [file.sums]: Buffer.from(sumsText), ...(windows !== 'none' && !options.macOnly ? {[win.installer]: bytes.installer, [win.blockmap]: bytes.blockmap, [win.feed]: Buffer.from(feedText)} : {}), ...(linux !== 'never' && linux !== 'none' && !options.macOnly ? Object.fromEntries(linuxShown.map(name => [name, linuxPublished[name]])) : {})};
+        for (const [name, data] of Object.entries(files)) if (kept(name)) fs.writeFileSync(path.join(dir, name), data);
         return ok();
       }
       if (args[0] === 'api' && args[1].endsWith('/releases/latest')) {
@@ -529,4 +533,43 @@ test('--resume --skip-linux on a draft made with every platform rewrites its not
   const plain = lane();
   await plain.run();
   assert.ok(!plain.calls.find(call => call[0] === 'gh' && call[2] === 'edit').includes('--notes-file'), 'a full release keeps the draft\'s notes');
+});
+
+test('--skip-linux with one CPU\'s pair on the draft removes that unverified pair before publishing, and a full release removes nothing', async () => {
+  const h = lane({linux: 'x64', options: {skipLinux: true}});
+  const result = await h.run();
+  const removals = h.calls.filter(call => call[0] === 'gh' && call[1] === 'release' && call[2] === 'delete-asset');
+  assert.deepEqual(removals.map(call => call[4]), ['NoteMind-1.2.0-linux-x86_64.AppImage', 'latest-linux.yml']);
+  assert.ok(removals.every(call => call[3] === TAG));
+  const publish = h.calls.findIndex(call => call[0] === 'gh' && call[2] === 'edit');
+  assert.ok(h.calls.indexOf(removals[1]) < publish, 'removed while the release is still a draft');
+  assert.ok(!result.assets.some(name => /linux/.test(name)));
+  const macOnly = lane({linux: 'x64', options: {macOnly: true}});
+  await macOnly.run();
+  assert.equal(macOnly.calls.filter(call => call[2] === 'delete-asset').length, 2, '--mac-only removes them too');
+  const full = lane();
+  await full.run();
+  assert.ok(!full.calls.some(call => call[2] === 'delete-asset'));
+});
+
+test('a rejected AppImage on the draft says how to remove that CPU\'s pair and build it again', async () => {
+  const h = lane({linuxBytes: {arm64: Buffer.concat([Buffer.from('#!/bin/sh\n'), Buffer.alloc(64)])}});
+  await assert.rejects(h.run(), error => /gh release delete-asset v1\.2\.0 NoteMind-1\.2\.0-linux-arm64\.AppImage/.test(error.message)
+    && /gh release delete-asset v1\.2\.0 latest-linux-arm64\.yml/.test(error.message) && /gh workflow run linux-release\.yml/.test(error.message) && /--resume/.test(error.message));
+  assert.ok(!h.calls.some(call => call[2] === 'edit'), 'not published');
+});
+
+test('--resume on a release published with --skip-linux verifies it without Linux, and the published-then-failed message keeps the flag', async () => {
+  const done = lane({apiLatest: TAG, linux: 'never'});
+  done.state.tags.add(TAG); done.state.remoteTags.add(TAG);
+  done.state.draft = {draft: false, assets: [done.file.zip, done.file.dmg, done.file.sums, done.win.installer, done.win.blockmap, done.win.feed]};
+  leaveNotarizedFiles(done);
+  const result = await done.run({resume: true});
+  assert.ok(result.assets.includes(done.win.installer), 'Windows, which is on the release, is still verified');
+  assert.ok(!result.assets.some(name => /linux/.test(name)));
+
+  const failed = lane({linux: 'never', staleFeed: 100, options: {skipLinux: true, feedAttempts: 1}});
+  await assert.rejects(failed.run(), error => /npm run release -- --resume --skip-linux/.test(error.message));
+  const macOnly = lane({windows: 'never', linux: 'never', staleFeed: 100, options: {macOnly: true, feedAttempts: 1}});
+  await assert.rejects(macOnly.run(), error => /npm run release -- --resume --mac-only/.test(error.message));
 });

@@ -69,14 +69,47 @@ test('standalone Electron scripts never launch the test directory as an app', ()
 
 test('a new window process starts the AppImage on Linux (its mount and sandbox choice belong to it), the binary everywhere else', () => {
   const {selfExecutable} = require('../src/main/window-process.cjs');
-  const appImage = '/home/user/Applications/NoteMind-3.1.0-linux-x86_64.AppImage';
-  assert.equal(selfExecutable({platform: 'linux', env: {APPIMAGE: appImage}, execPath: '/tmp/.mount_NoteMi/NoteMind'}), appImage);
-  assert.equal(selfExecutable({platform: 'linux', env: {}, execPath: '/opt/NoteMind/NoteMind'}), '/opt/NoteMind/NoteMind');
-  assert.equal(selfExecutable({platform: 'linux', env: {APPIMAGE: 'relative.AppImage'}, execPath: '/opt/NoteMind/NoteMind'}), '/opt/NoteMind/NoteMind');
-  for (const platform of ['darwin', 'win32']) assert.equal(selfExecutable({platform, env: {APPIMAGE: appImage}, execPath: '/x/NoteMind'}), '/x/NoteMind');
+  const appImage = '/home/user/Applications/NoteMind-3.1.0-linux-x86_64.AppImage', mount = '/tmp/.mount_NoteMiAbCdEf';
+  const fake = {resolve: file => file, exists: file => file === appImage};
+  assert.equal(selfExecutable({platform: 'linux', env: {APPIMAGE: appImage, APPDIR: mount}, execPath: mount + '/NoteMind', ...fake}), appImage);
+  assert.equal(selfExecutable({platform: 'linux', env: {}, execPath: '/opt/NoteMind/NoteMind', ...fake}), '/opt/NoteMind/NoteMind');
+  assert.equal(selfExecutable({platform: 'linux', env: {APPIMAGE: 'relative.AppImage', APPDIR: mount}, execPath: mount + '/NoteMind', ...fake}), mount + '/NoteMind');
+  assert.equal(selfExecutable({platform: 'linux', env: {APPIMAGE: appImage}, execPath: mount + '/NoteMind', ...fake}), mount + '/NoteMind', 'no APPDIR: not started by an AppImage runtime');
+  for (const platform of ['darwin', 'win32']) assert.equal(selfExecutable({platform, env: {APPIMAGE: appImage, APPDIR: mount}, execPath: '/x/NoteMind', ...fake}), '/x/NoteMind');
   let call;
-  startWelcome({app: {isPackaged: true}, env: {APPIMAGE: appImage}, spawnProcess: (...args) => { call = args; return {}; }});
-  assert.equal(call[0], process.platform === 'linux' ? appImage : process.execPath);
+  startWelcome({app: {isPackaged: true}, env: {APPIMAGE: appImage, APPDIR: mount}, spawnProcess: (...args) => { call = args; return {}; }});
+  assert.equal(call[0], process.execPath, 'this test process is not inside that mount');
   const features = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'features.cjs'), 'utf8');
   assert.match(features, /const execPath=require\('\.\/window-process\.cjs'\)\.selfExecutable\(\);\s*const child = spawn\(execPath,args,/, 'project windows start the same way');
+});
+
+test('APPIMAGE inherited from another AppImage program, or AppRun in an extracted folder, is never started as NoteMind', () => {
+  const {selfExecutable, ownAppImage} = require('../src/main/window-process.cjs');
+  const resolve = file => file, exists = () => true;
+  const portable = '/home/user/dist/NoteMind/NoteMind';
+  const editor = {APPIMAGE: '/home/user/Apps/Editor.AppImage', APPDIR: '/tmp/.mount_EditorXy'};
+  assert.equal(ownAppImage({env: editor, execPath: portable, resolve}), null);
+  assert.equal(selfExecutable({platform: 'linux', env: editor, execPath: portable, resolve, exists}), portable);
+  const extracted = '/home/user/squashfs-root';
+  const appRun = {APPIMAGE: extracted + '/AppRun', APPDIR: extracted};
+  assert.equal(ownAppImage({env: appRun, execPath: extracted + '/NoteMind', resolve}), null);
+  assert.equal(selfExecutable({platform: 'linux', env: appRun, execPath: extracted + '/NoteMind', resolve, exists}), extracted + '/NoteMind');
+  const sneaky = {APPIMAGE: '/home/user/NoteMind.AppImage', APPDIR: '/tmp/.mount_NoteMi'};
+  assert.equal(ownAppImage({env: sneaky, execPath: '/tmp/.mount_NoteMiOther/NoteMind', resolve}), null, 'a sibling folder with the same prefix is not inside APPDIR');
+  const extractAndRun = {APPIMAGE: '/home/user/NoteMind-3.1.0-linux-arm64.AppImage', APPDIR: '/tmp/appimage_extracted_0123abcd'};
+  assert.equal(ownAppImage({env: extractAndRun, execPath: '/tmp/appimage_extracted_0123abcd/NoteMind', resolve}), extractAndRun.APPIMAGE, 'APPIMAGE_EXTRACT_AND_RUN still counts');
+});
+
+test('after an update deleted the running AppImage, a new window starts the newest release-named AppImage for the same CPU, else the binary', () => {
+  const {selfExecutable} = require('../src/main/window-process.cjs');
+  const folder = '/home/user/Applications', mount = '/tmp/.mount_NoteMiAbCdEf', execPath = mount + '/NoteMind';
+  const env = {APPIMAGE: folder + '/NoteMind-3.1.0-linux-x86_64.AppImage', APPDIR: mount};
+  const run = files => selfExecutable({platform: 'linux', env, execPath, resolve: file => file, exists: file => files.includes(path.basename(file)), readdir: () => files});
+  assert.equal(run(['NoteMind-3.2.0-linux-x86_64.AppImage', 'notes.txt']), folder + '/NoteMind-3.2.0-linux-x86_64.AppImage');
+  assert.equal(run(['NoteMind-3.2.0-linux-x86_64.AppImage', 'NoteMind-3.10.0-linux-x86_64.AppImage', 'NoteMind-4.0.0-linux-arm64.AppImage']), folder + '/NoteMind-3.10.0-linux-x86_64.AppImage', 'numeric order, same CPU only');
+  assert.equal(run(['NoteMind-3.0.0-linux-x86_64.AppImage']), execPath, 'an older copy is never started in its place');
+  assert.equal(run([]), execPath);
+  const renamedByUser = {APPIMAGE: folder + '/NoteMind.AppImage', APPDIR: mount};
+  assert.equal(selfExecutable({platform: 'linux', env: renamedByUser, execPath, resolve: file => file, exists: () => false, readdir: () => ['NoteMind-9.0.0-linux-x86_64.AppImage']}), execPath, 'a name without a version is updated in place, so a missing one has no successor');
+  assert.equal(selfExecutable({platform: 'linux', env, execPath, resolve: file => file, exists: () => false, readdir: () => { throw Error('EACCES'); }}), execPath);
 });
