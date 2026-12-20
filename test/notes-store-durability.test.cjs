@@ -16,3 +16,8 @@ test('failed directory sync reports publication without an ACK and a retry confi
  t.mock.method(fs,'open',async(name,...args)=>{const handle=await open(name,...args);return new Proxy(handle,{get(target,key){if(key==='sync'&&name===directory)return async()=>{if(fail)throw Error('Injected directory sync failure');return target.sync();};const value=target[key];return typeof value==='function'?value.bind(target):value;}});});
  await assert.rejects(atomic(file,'new'),error=>error.notemindFileCommitted===true&&/directory sync/.test(error.message));assert.equal(await fs.readFile(file,'utf8'),'new');fail=false;await atomic(file,'new');assert.deepEqual(await fs.readdir(directory),['index.json']);
 });
+test('library publication retries a transient Windows rename refusal instead of failing the save',{skip:process.platform!=='win32'},async t=>{
+ const directory=await fixture(t),file=path.join(directory,'index.json'),rename=fs.rename;await fs.writeFile(file,'previous');let refusals=2;
+ t.mock.method(fs,'rename',async(from,to)=>{if(to===file&&refusals-->0)throw Object.assign(Error('EPERM: operation not permitted, rename'),{code:'EPERM'});return rename(from,to);});
+ await atomic(file,'new');assert.equal(refusals,-1);assert.equal(await fs.readFile(file,'utf8'),'new');assert.deepEqual(await fs.readdir(directory),['index.json']);
+});
