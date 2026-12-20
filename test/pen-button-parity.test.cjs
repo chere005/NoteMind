@@ -7,14 +7,32 @@ test('positive-pressure pen contact starts a held action before the HID tip repo
  const base={present:true,range:true,tip:false,lower:false,upper:false};
  for(const [physical,action]of [['lower','erase'],['upper','select']]){
   pen.resetNativeButtons();pen.setNativeButtons({...base,[physical]:true});
-  for(const buttons of [1,2,3]){
-   const event={pointerType:'pen',pointerId:7,button:buttons===2?2:0,buttons,pressure:.7};
+  for(const [button,buttons] of [[0,1],[2,2],[0,3],[1,4]]){
+   const event={pointerType:'pen',pointerId:7,button,buttons,pressure:.7};
    assert.equal(pen.inContact(event),true);assert.equal(pen.resolvePress(event,{eraser:false}).kind,action);
    assert.equal(pen.resolvePress({...event,pressure:0},{eraser:false}).kind,'ignore');
   }
   const contact={pointerType:'pen',pointerId:7,button:0,buttons:1,pressure:.7};
   pen.setNativeButtons({...base,tip:true,[physical]:true});assert.equal(pen.resolvePress(contact,{eraser:false}).kind,action);
   const mouse={...contact,pointerType:'mouse'};assert.equal(pen.resolvePress(mouse,{eraser:false}).kind,'draw');assert.equal(pen.resolvePress({...mouse,button:2,buttons:2},{eraser:false}).kind,'select');
+ }
+ pen.resetNativeButtons();
+});
+
+test('a side click without a tip bit needs real pressure or a confirmed display tip',()=>{
+ for(const [physical,button,buttons,action] of [['lower',2,2,'erase'],['upper',1,4,'select']]){
+  const hover={present:true,range:true,tip:false,lower:false,upper:false,[physical]:true};
+  const event={pointerType:'pen',pointerId:7,button,buttons};
+  pen.resetNativeButtons();
+  // A driver click at the default pointer pressure can arrive while the pen hovers.
+  pen.setNativeButtons(hover);
+  assert.equal(pen.resolvePress({...event,pressure:.5},{eraser:false}).kind,'ignore');
+  pen.setNativeButtons({...hover,tip:true});
+  assert.equal(pen.resolvePress({...event,pressure:0},{eraser:false}).kind,action);
+  // With its own coordinates, only the display gets to place the action.
+  pen.setNativeButtons({...hover,contactPosition:true});
+  assert.equal(pen.displayPlacesHold(event),true);
+  assert.equal(pen.resolvePress({...event,pressure:.7},{eraser:false}).kind,'ignore');
  }
  pen.resetNativeButtons();
 });
