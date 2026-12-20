@@ -60,7 +60,7 @@ function editTagColor(index,{name,color}) {
 }
 async function atomic(file, data, {valid}={}) {
  const directory=path.dirname(file),created=await fs.mkdir(directory, {recursive:true}),temp=file+'.'+randomUUID()+'.tmp';let handle,published=false;
- try {if(valid&&!valid())return false;handle=await fs.open(temp,'wx');await handle.writeFile(data);await handle.sync();await handle.close();handle=null;if(valid&&!valid())return false;await fs.rename(temp,file);published=true;await require('./snapshot-store.cjs').syncHierarchy(created||directory,directory);}
+ try {if(valid&&!valid())return false;handle=await fs.open(temp,'wx');await handle.writeFile(data);await handle.sync();await handle.close();handle=null;if(valid&&!valid())return false;await require('../archive/nm-working.cjs').renameWithRetry(temp,file);published=true;await require('./snapshot-store.cjs').syncHierarchy(created||directory,directory);}
  catch(error){if(published)error.notemindFileCommitted=true;throw error;}
  finally {await handle?.close();await fs.unlink(temp).catch(() => {});}
 }
