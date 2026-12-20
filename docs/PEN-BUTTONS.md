@@ -30,6 +30,7 @@ Every `npm test`, and so every release, runs these:
 | --- | --- |
 | `test/pen-buttons-contract.test.cjs` | Every row above, as button and tip events through the real state machine and press rules. |
 | `test/pen-buttons-app.test.cjs` | The same gestures on a real drawing sheet in the app, hidden (`test/pen-buttons-app.cjs`). |
+| `test/pen-buttons-driver.test.cjs` | The display reports its switches and tip without coordinates. The driver supplies the position, with a side button in place of the tip bit. The hidden sheet checks both orders of arrival. |
 | `test/pen-buttons-native.test.cjs` | The same gestures as the Wacom One 12 delivers them, hidden (`test/pen-buttons-native.cjs`). This means the display's own button reports and contact points, with the driver's Right Click and Pan/Scroll events played beside them. |
 | `test/pen-contract-doc.test.cjs` | This page still states the contract, and the tests above still exist and check every step. |
 

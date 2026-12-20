@@ -61,6 +61,7 @@ test('the app checks still walk every gesture, with the display and the driver b
   // The wrappers refuse a run that stopped short.
   assert.match(read('test/pen-buttons-native.test.cjs'), /result\.checks\.length >= 25/);
   assert.match(read('test/pen-buttons-app.test.cjs'), /result\.checks\.length >= 21/);
+  assert.match(read('test/pen-buttons-driver.test.cjs'), /result\.checks\.length >= 22/);
   assert.match(JSON.parse(read('package.json')).scripts.test, /test\/\*\.test\.cjs/, 'npm test runs every test file');
 });
 
