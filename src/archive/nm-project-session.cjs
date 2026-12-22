@@ -310,6 +310,18 @@ class ProjectSession extends Session{
   const data=await this.withContainer(async container=>{const entry=container.archive.byName.get('files/'+ref);if(!entry)throw Error('That file is not in the project.');return zip.readEntry(container.archive,entry);});
   await imports.writeReplacing(target,data);return target;
  }
+ // The project file has a new name or place. The working folder stays as it is: programs that have files of the project open go on saving there.
+ movedTo(file){
+  return this.enqueue(async()=>{
+   file=path.resolve(file);const {manager}=this,key=keyOf(file);if(this.closed||file===this.file)return;
+   const other=manager.get(file);if(other&&other!==this)await other.close({interactive:false}).catch(()=>{});   // left from a file that was there before
+   manager.forget(this);Object.assign(this,{file,key});for(const note of this.notes.values())Object.assign(note,{file,key});
+   manager.sessions.set(key,this);manager.ids.set(this.manifest.id,{key,file});
+   const state=this.state,same=!state.packing&&await working.matchesStamp(file,state.source);
+   await working.writeState(this.folder,{...state,source:same?await working.takeStamp(file):{...state.source,path:file}});
+   this.noteRevision();
+  });
+ }
  // ----- closing -----
  close(options){
   for(const note of this.notes.values())note.closed=true;
@@ -332,7 +344,9 @@ class ProjectSessions extends NmSessions{
   // Section 2.3: a copy of a project made outside NoteMind keeps its id; the copy opened later gets a new one at its next pack.
   const first=this.ids.get(project.id);let renewed=false;
   if(first&&first.key!==key&&fs.existsSync(first.file)){project={...project,id:randomUUID()};renewed=true;}
-  const {folder,fresh:isFresh}=working.allocateFolder(this.workRoot,project.id,file);
+  // A folder left behind that another program still has a file of open can be neither deleted nor set aside: it waits for the next start.
+  const taken=new Set();let folder,isFresh;
+  while(({folder,fresh:isFresh}=working.allocateFolder(this.workRoot,project.id,file,{not:taken})),!isFresh&&!working.lockOwner(folder)?.live&&Object.keys(await working.openElsewhere(folder)).length)taken.add(folder);
   if(!isFresh)await this.settleLeftover(folder,file);
   if(newer){const session=new ProjectSession(this,{file,folder,lock:null,project,readOnly:true,newer:true});this.sessions.set(key,session);return session;}
   const lock=working.acquireLock(folder);
