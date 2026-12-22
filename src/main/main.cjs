@@ -264,6 +264,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   win = new BrowserWindow({ ...bounds, show:!showWelcomeAtStart, minWidth: 800, minHeight: 550, autoHideMenuBar: false, title: 'NoteMind', icon:path.join(__dirname,'..','assets','icon.png'), backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e20' : '#f4f3ef', webPreferences: { preload: path.join(__dirname, '..', 'preload', 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   hiddenWorkspaceIsDurable=showWelcomeAtStart;
+  // Windows says a minimized window is not maximized, so what it was before it was minimized is remembered for window.json.
+  let wasMaximized=false;win.on('maximize',()=>{wasMaximized=true;});for(const change of ['unmaximize','restore'])win.on(change,()=>{if(!win.isMinimized())wasMaximized=win.isMaximized();});
   // maximize() also shows the window: a window kept hidden (behind Welcome) takes its saved state at its first show. A window
   // process started hidden for a test never maximizes (the hidden test runners count maximize() instead of calling it).
   if(startMaximized&&!require('./window-process.cjs').windowProcessHidden()){if(win.isVisible())win.maximize();else win.once('show',()=>{if(!win.isDestroyed())win.maximize();});}
@@ -425,7 +427,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   win.on('close', event => {
 
-    if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify({...win.getNormalBounds(),maximized:win.isMaximized()}));}catch{}stopPython();
+    if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify({...win.getNormalBounds(),maximized:win.isMinimized()?wasMaximized||win.isMaximized():win.isMaximized()}));}catch{}stopPython();
       // Closing the last window goes back to the Welcome screen (to switch project); only Quit ends NoteMind.
       // Only the last window anywhere returns to Welcome. A project window (its own process, NOTEMIND_WORKSPACE_STARTED) or a main
       // window with other NoteMind windows still open simply closes; its process ends and endWindowProcess() hands Welcome on if needed.
