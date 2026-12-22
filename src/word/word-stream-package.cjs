@@ -2,7 +2,7 @@
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path"), { createHash } = require("node:crypto");
 const {md,resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
 const {wordLayout,listIndent}=require("./word-layout.cjs");
-const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, calloutTitle, missingPicture } = require("./word-markdown.cjs");
+const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, calloutTitle, missingPicture, UNMARKED } = require("./word-markdown.cjs");
 const CHUNK = 65536, MAX = 4294967295, identity = (s) => ["dev", "ino"].map((k) => String(s[k])).join(":"), stamp = (s) => ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((k) => String(s[k])).join(":");
 class XMLSpool {
   constructor(owner, name) {
@@ -458,6 +458,11 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
     let paragraphs = 0;
     streamMarkdown(doc.text, (token) => {
       const type = token.type, writer = table?.first || target();
+      // An item that is empty or starts with something other than text still shows its number or bullet, on a line of its own.
+      if (lists.at(-1)?.marked === false && UNMARKED.test(type)) {
+        paragraph2(writer);
+        writer.write("</w:p>");
+      }
       if (type === "heading_open") heading = Number(token.tag.slice(1));
       else if (type === "heading_close") heading = 0;
       else if (type === "blockquote_open") quotes.push("A0A0A0");
