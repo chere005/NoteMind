@@ -182,6 +182,28 @@ require('./helpers/editor-page.cjs')('editor-fixes-typing-app', async (page, tes
     }
   });
 
+  await test('a table inserted above text leaves no empty line, and one at the end still has a line below', async () => {
+    for (const first of ['# Head', 'Para']) {
+      await page.open(first + '\n\nBody\n'); await page.caret(first.replace('# ', '')); await page.js(`$('insertTable').click();void 0`); await page.pause(80);
+      page.equal(await page.js(`[...rich.children].map(n=>n.nodeName)`), [first === 'Para' ? 'P' : 'H1', 'DIV', 'P'], first);
+      await page.type('x');
+      await page.keeps(first + '\n\n| x |  |\n| --- | --- |\n|  |  |\n\nBody', first);
+    }
+    await page.open('Para\n'); await page.caret('Para'); await page.js(`$('insertTable').click();void 0`); await page.pause(80);
+    page.equal(await page.js(`[rich.lastElementChild.nodeName,rich.lastElementChild.textContent]`), ['P', ''], 'last line');
+  });
+
+  await test('Convert Table to Text keeps the columns apart after saving', async () => {
+    await page.open('| aa | bb |\n| --- | --- |\n| 1 | 2 |\n|  | 3 |\n\nEnd\n'); await page.caret('aa');
+    await page.js(`NoteMindTables.action('convert');void 0`); await page.pause(60);
+    const rows = await page.js(`[...rich.querySelectorAll('p')].map(p=>p.innerText)`);
+    await page.keeps();
+    page.equal(await page.js(`[...rich.querySelectorAll('p')].map(p=>p.innerText)`), rows, 'rows drawn again');
+    page.ok(/^aa[^\x21-\x7e]+bb$/.test(rows[0]) && !/^aa[ \u00a0]bb$/.test(rows[0]), 'gap: ' + JSON.stringify(rows[0]));
+    await page.js(`(()=>{const p=rich.querySelectorAll('p');getSelection().setBaseAndExtent(p[0],0,p[1],p[1].childNodes.length);})()`); await page.js(`$('insertTable').click();void 0`); await page.pause(80);
+    page.equal(await page.js(`[...rich.querySelectorAll('td,th')].map(n=>n.textContent)`), ['aa', 'bb', '1', '2'], 'back to a table');
+  });
+
   await test('Replace puts text in as it is written, for every match', async () => {
     for (const text of ['*x*', '`x`', '**x**', '==x==', '- [ ]']) {
       await page.open('one two one\n\none\n\n- one\n');
