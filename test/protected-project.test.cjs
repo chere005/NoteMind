@@ -3,7 +3,7 @@
 // removing its password and renaming it, with a refused write at each step.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const seal=require('../src/archive/nm-seal.cjs'),nmproject=require('../src/archive/nm-project.cjs'),{ProjectSession}=require('../src/archive/nm-project-session.cjs'),nmFiles=require('../src/archive/nm-open-files.cjs');
-const workspaces=require('../src/main/workspaces.cjs'),{createProtect}=require('../src/main/protect.cjs'),newProject=require('../src/main/new-project.cjs');
+const workspaces=require('../src/main/workspaces.cjs'),{createProtect}=require('../src/main/protect.cjs'),{NotesStore}=require('../src/main/notes-store.cjs'),newProject=require('../src/main/new-project.cjs');
 const MARK='Zyzzyva-marker',NEXT='Quokka-marker';
 const everyFile=dir=>fs.readdirSync(dir,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>path.join(e.parentPath,e.name));
 // Files and names under `dir` that hold `needle` as UTF-8 or UTF-16LE.
@@ -225,7 +225,9 @@ test('a registry that was busy is tried again in the same run',async t=>{
  const done=await h.protect.manage(file);
  assert.equal(journals(h).length,1);assert.equal((await stored(h))[0].file,file);
  await new Promise(resolve=>setTimeout(resolve,120));assert.equal(journals(h).length,1,'it stays while the registry is busy');free();
+ assert.deepEqual(await recent(h),[done.file]);
  for(let i=0;i<100&&journals(h).length;i++)await new Promise(resolve=>setTimeout(resolve,50));
+ assert.deepEqual(await recent(h),[done.file],'the second time finds it moved');
  assert.deepEqual((await stored(h)).map(item=>[item.id,item.file]),[[known.id,done.file]]);
  assert.deepEqual(journals(h),[]);assert.deepEqual(holds(h.dir,MARK),[]);
 });
@@ -251,6 +253,7 @@ test('a new project does not take the id of one renamed away from its path',asyn
 });
 
 const hiddenProject=h=>path.join(h.folder,'Protected Project.nmpr');
+const recent=async h=>(await h.service.recents.read()).projects.map(item=>item.path);
 const stored=async h=>(JSON.parse(await fsp.readFile(path.join(h.home,'workspaces','index.json'),'utf8')));
 
 const index=h=>path.join(h.home,'workspaces','index.json');
@@ -263,6 +266,32 @@ async function windowOf(h,id,file,folder=windowFolder(h,id)){
  await fsp.writeFile(path.join(folder,'note-recovery','session.json'),JSON.stringify({tabs:[{id:'t',path:path.join(file,'notes','00000000-0000-4000-8000-000000000000.nm')},{id:'o',path:path.join(h.dir,'other.nm')}],active:'t'}));
 }
 const json=async file=>JSON.parse(await fsp.readFile(file,'utf8'));
+// What the window keeps of a note it has opened: its text and where it is.
+const NOTE='00000000-0000-4000-8000-000000000000';
+const draftOf=(h,id,file,dirty=false)=>new NotesStore(path.join(h.dir,'library'),path.join(windowFolder(h,id),'note-recovery')).draft({id:NOTE,path:nmproject.notePath(file,NOTE),text:'body text',assets:{},meta:{},dirty});
+
+for(const how of ['moved','renamed'])for(const dirty of [false,true])test('a project '+how+' in Finder before its password was set leaves no name in the window folder it had'+(dirty?', nor loses the unsaved draft there':''),async t=>{
+ const h=await setup(t),first=await plain(h),old=await h.service.registry.byFile(first);
+ await windowOf(h,old.id,first);await draftOf(h,old.id,first,dirty);await fsp.writeFile(path.join(windowFolder(h,old.id),'startup.log'),"ENOENT: open '"+first+"'\n");
+ const file=how==='moved'?path.join(h.dir,'Elsewhere',path.basename(first)):path.join(h.folder,NEXT+'.nmpr');
+ await fsp.mkdir(path.dirname(file),{recursive:true});await fsp.rename(first,file);
+ const now=await h.service.open(file);assert.notEqual(now.id,old.id);
+ h.answers=[set];const done=await h.protect.manage(file);
+ assert.deepEqual(holds(h.home,MARK),[]);assert.deepEqual(holds(h.home,NEXT),[]);
+ const entries=Object.fromEntries((await stored(h)).map(item=>[item.id,item.file])),draft=path.join(windowFolder(h,old.id),'note-recovery',NOTE);
+ assert.equal(entries[now.id],done.file);assert.equal(!!entries[old.id],how==='moved'||dirty,'an entry whose name is taken stays only for unsaved work');
+ for(const ext of ['.json','.wm'])assert.equal(fs.existsSync(draft+ext),dirty);
+ if(dirty)assert.equal((await json(draft+'.json')).path,nmproject.notePath(entries[old.id],NOTE));
+});
+
+test('a project renamed before its password is set leaves neither name in its window folder',async t=>{
+ const h=await setup(t),first=await plain(h),project=await h.service.registry.byFile(first);
+ await windowOf(h,project.id,first);await draftOf(h,project.id,first);
+ const {file}=await h.service.rename(project,NEXT);
+ assert.equal((await json(path.join(windowFolder(h,project.id),'note-recovery',NOTE+'.json'))).path,nmproject.notePath(file,NOTE));
+ h.answers=[set];await h.protect.manage(file);
+ assert.deepEqual(holds(h.home,MARK),[]);assert.deepEqual(holds(h.home,NEXT),[]);
+});
 
 test('the entry left where the project was before it was moved in Finder follows its name',async t=>{
  const h=await setup(t),first=await plain(h),old=await h.service.registry.byFile(first);
@@ -319,6 +348,17 @@ test('of two copies on that drive neither loses unsaved work',async t=>{
  for(const copy of copies.reverse())assert.equal((await h.service.open(copy.file)).id,copy.id);
 });
 
+test('a renamed copy keeps its unsaved work when another project on that drive is protected before it is opened',async t=>{
+ const h=await setup(t),first=await plain(h),{copies:[copy],back}=await copyAway(h,first,[MARK+' B']);
+ // Rename Project gives the file a name its id does not come from.
+ const items=await stored(h),entry=items.find(item=>item.id===copy.id);entry.id='renamed';await list(h,items);await fsp.rename(windowFolder(h,copy.id),windowFolder(h,'renamed'));
+ h.answers=[set];await h.protect.manage(first);await back();
+ const other=await plain({...h,folder:path.dirname(copy.file)},NEXT);
+ h.answers=[set];const done=await h.protect.manage(other);assert.equal(path.basename(done.file),'Protected Project.nmpr');
+ assert.equal((await h.service.open(copy.file)).id,'renamed');
+ assert.ok((await json(path.join(windowFolder(h,'renamed'),'note-recovery','session.json'))).tabs[0].path.startsWith(copy.file+path.sep));
+});
+
 test('an entry that only has the same name is dropped only when nothing is lost with it',async t=>{
  const h=await setup(t),first=await plain(h),known=await h.service.registry.byFile(first);
  const away=name=>path.join(h.dir,name,MARK+'.nmpr');
@@ -360,8 +400,8 @@ test('the open tabs a window stored follow a password set, and its logs lose the
 const journals=h=>fs.readdirSync(path.join(h.home,'workspaces')).filter(name=>name.startsWith('moving-'));
 const deadPid=()=>require('node:child_process').spawnSync(process.execPath,['-e','']).pid;
 async function journal(h,from,to,{pid=deadPid(),age=0}={}){
- const made=await fsp.stat(to,{bigint:true}).catch(()=>({dev:0n,ino:0n})),file=path.join(h.home,'workspaces','moving-'+require('node:crypto').randomUUID()+'.json');
- await fsp.writeFile(file,JSON.stringify({from,to,dev:String(made.dev),ino:String(made.ino),pid}));
+ const file=path.join(h.home,'workspaces','moving-'+require('node:crypto').randomUUID()+'.json');
+ await fsp.writeFile(file,JSON.stringify({from,to,pid}));
  if(age){const when=new Date(Date.now()-age);await fsp.utimes(file,when,when);}
  return file;
 }
@@ -377,6 +417,18 @@ test('a rename is written down while it happens and not after',async t=>{
  assert.deepEqual(journals(h),[]);
 });
 
+test('a neutral name is taken only after the rename was written down, so a crash leaves no empty file',async t=>{
+ const h=await setup(t),file=await plain(h),open=fsp.open;let seen=null;
+ t.mock.method(fsp,'open',async(target,flags,...rest)=>{
+  const handle=await open(target,flags,...rest);
+  if(flags==='wx'&&target===hiddenProject(h))seen=await Promise.all(journals(h).map(name=>json(path.join(h.home,'workspaces',name))));
+  return handle;
+ });
+ h.answers=[set];await h.protect.manage(file);
+ assert.deepEqual(seen.map(({from,to})=>[from,to]),[[file,hiddenProject(h)]]);
+ // What the next start does with it is tested below.
+});
+
 test('start-up finishes a rename the app died in, keeping the id',async t=>{
  const h=await setup(t),first=await plain(h),known=await h.service.registry.byFile(first),to=hiddenProject(h);
  await seal.rewrite(first,await seal.create('pw'));await fsp.rename(first,to);
@@ -389,10 +441,10 @@ test('start-up finishes a rename the app died in, keeping the id',async t=>{
 
 test('start-up finishes what is left when the registry had followed already',async t=>{
  const h=await setup(t),first=await plain(h),known=await h.service.registry.byFile(first),to=hiddenProject(h);
- await seal.rewrite(first,await seal.create('pw'));await fsp.rename(first,to);await h.service.registry.move(first,to);
+ await seal.rewrite(first,await seal.create('pw'));await fsp.rename(first,to);await h.service.registry.move(first,to);await h.service.recents.moved(first,to);
  await windowOf(h,known.id,first);await fsp.writeFile(path.join(windowFolder(h,known.id),'startup.log'),"ENOENT: open '"+first+"'\n");await journal(h,first,to);
  await h.service.recover();
- assert.deepEqual(journals(h),[]);assert.deepEqual(holds(h.dir,MARK),[]);
+ assert.deepEqual(journals(h),[]);assert.deepEqual(holds(h.dir,MARK),[]);assert.deepEqual(await recent(h),[to]);
 });
 
 for(const both of [false,true])test('a rename finished late keeps the window the project got meanwhile'+(both?', and the first one when that has unsaved work too':''),async t=>{
@@ -503,7 +555,7 @@ test('when the eight hours end after a password was set here, the sidebar offers
 // The save path of main.cjs, with its real modules.
 function mainSave(h){
  const source=fs.readFileSync(require.resolve('../src/main/main.cjs'),'utf8'),cut=(start,end)=>{const at=source.indexOf(start);return source.slice(at,source.indexOf(end,at));};
- const {keyPath,physicalPath}=require('../src/main/path-key.cjs'),{NotesStore}=require('../src/main/notes-store.cjs');
+ const {keyPath,physicalPath}=require('../src/main/path-key.cjs');
  const load=require('node:module').createRequire(require.resolve('../src/main/main.cjs')),actual=load('./protect.cjs'),protect={...actual,changeOf:file=>h.protect.changeOf(file),where:file=>h.protect.where(file),idle:file=>h.protect.idle(file)};
  const context={fs:fsp,path,keyPath,physicalPath,nmFiles,notesStore:new NotesStore(path.join(h.dir,'library')),notesIPC:{send(){}},notice(){},win:null,projectService:h.service,require:name=>name==='./protect.cjs'?protect:load(name)};
  return require('node:vm').runInNewContext(cut('const documentWrites=new Map();',"ipcMain.handle('save',")+cut('async function openPath(',"ipcMain.handle('open'")+'\n({saveDocument,settleDocumentWrites,openPath,placed:typeof placed==="function"?placed:null})',context);
@@ -574,6 +626,42 @@ for(const action of Object.keys(answers))test(action+': a Notepad can still be s
  assert.deepEqual(h.errors,['EIO: refused']);assert.equal(done.action,null);
  await saveDocument({...kept,revision:done.revision,text:'typed meanwhile',meta:{},assets:{}},false,false);
  await nmFiles.sessions().closeAll();assert.match(await textIn(file),/typed meanwhile/);
+});
+
+// The library scan of notes-ipc.cjs over the folder of the test, reading files the way the app does.
+function scanner(h,openPath){
+ const file=require.resolve('../src/main/notes-ipc.cjs'),load=require('node:module').createRequire(file),handlers={},scope={module:{exports:{}},process,console,setTimeout,clearTimeout};
+ const electron={app:{getPath:()=>h.home,on(){}},ipcMain:{handle:(name,run)=>{handlers[name]=run;},on(){}},dialog:{},BrowserWindow:{getAllWindows:()=>[]}};
+ require('node:vm').runInNewContext(fs.readFileSync(file,'utf8'),{...scope,require:name=>name==='electron'?electron:load(name)});
+ scope.module.exports({store:new NotesStore(path.join(h.dir,'library')),getWin:()=>null,openPath,documentIO:{}});
+ return ()=>handlers['notes-scan'](null,[h.folder]);
+}
+const kept=(h,id)=>new NotesStore(path.join(h.dir,'library')).record(id);
+
+test('the library scan leaves the text autosaved in an open Notepad alone',async t=>{
+ const h=await setup(t),{saveDocument,openPath}=mainSave(h),scan=scanner(h,openPath),file=path.join(h.folder,'Single.nm');
+ const doc=await saveDocument({id:require('node:crypto').randomUUID(),path:file,text:'body',meta:{},assets:{}},false,false);
+ await saveDocument({...doc,text:'autosaved',meta:{},assets:{}},false,true);
+ await scan();await nmFiles.sessions().closeAll();
+ assert.match(await textIn(file),/autosaved/);
+});
+
+test('the library scan does not make a version from another machine the one an open Notepad was read from',async t=>{
+ const h=await setup(t),{file,doc,saveDocument,arrive}=await heldNotepad(h,'set'),scan=scanner(h,mainSave(h).openPath);
+ await arrive();await scan();
+ // The question the save then asks (Overwrite, Keep Both, ...) is not answered here.
+ await saveDocument({...doc,text:'typed meanwhile',meta:{},assets:{}},false,false).catch(()=>{});
+ await nmFiles.sessions().closeAll().catch(()=>{});assert.match(await textIn(file),/the other machine/);
+});
+
+test('a Notepad that was only scanned is read again when its file changes, and opened as it is now',async t=>{
+ const h=await setup(t),{file,arrive}=await heldNotepad(h,'set'),{openPath}=mainSave(h),scan=scanner(h,openPath);await nmFiles.sessions().closeAll();
+ const [id]=await scan();assert.equal((await kept(h,id)).text.trim(),'body');
+ await arrive();await scan();assert.equal((await kept(h,id)).text.trim(),'the other machine');
+ assert.equal((await openPath(file)).text.trim(),'the other machine');
+ // Moved by the app, which closes it and opens again only what was open: a file scanned but not shown stays one.
+ await nmFiles.sessions().closeAll();await fsp.utimes(file,new Date(),new Date(Date.now()+5000));await scan();
+ assert.deepEqual(await nmFiles.settleOpenCopies(file),[]);
 });
 
 test('the old path does not lead to another project that took the new name since',async t=>{

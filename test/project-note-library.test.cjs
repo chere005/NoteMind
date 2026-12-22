@@ -51,3 +51,14 @@ test('dropPaths removes a deleted project note record and its versions',async t=
  assert.deepEqual(await store.versions(doc.id),[]);
  assert.deepEqual(await store.dropPaths([virtual]),[]);
 });
+
+test('a window keeps to its own project when a copy of it was used last, and follows the record when that file is gone',async t=>{
+ const {root,project,virtual,store,doc}=await fixture(t);
+ await store.draft({...doc,path:virtual,text:'# Field note\n\nmine',dirty:false});await store.session({tabs:[{id:doc.id,path:virtual,visual:true}],active:doc.id});
+ // Save Project As or Finder: the notes in the copy have the same ids. Its window has a folder of its own beside the shared library.
+ const copy=path.join(root,'Field project backup.nmpr');await fs.copyFile(project,copy);
+ await new NotesStore(store.root,path.join(root,'recovery of the copy')).draft({...doc,path:nmproject.notePath(copy,ID),text:'# Field note\n\nthe copy',dirty:false});
+ assert.deepEqual([(await store.loadDraft(doc.id)).path,(await store.recover()).tabs[0].path],[virtual,virtual]);
+ await fs.rm(project);
+ assert.equal((await store.loadDraft(doc.id)).path,nmproject.notePath(copy,ID));
+});

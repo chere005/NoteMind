@@ -15,7 +15,7 @@ const releaseAfterSaveAs=async(oldPath,newPath)=>{if(typeof oldPath!=='string'||
 // Before a file or folder is renamed, moved, trashed or copied over: every live working copy at that path or under that folder gets its
 // final pack (no questions asked) and is closed, so the file on disk holds everything typed and no session stays keyed to a path that is
 // about to disappear. Nothing is closed unless every pack succeeded; a failure names the file and nothing moves.
-// `leaveMissing`: a working copy whose file is already gone is left alone (recovery offers it at the next start). Returns the files settled.
+// `leaveMissing`: a working copy whose file is already gone is left alone (recovery offers it at the next start). Returns the files settled that a window has open.
 const settleOpenCopies=async(source,{leaveMissing=false}={})=>{
  if(typeof source!=='string'||!source)return [];
  const base=keyOf(source),inside=file=>{const key=keyOf(file);return key===base||key.startsWith(base+path.sep);};
@@ -30,7 +30,7 @@ const settleOpenCopies=async(source,{leaveMissing=false}={})=>{
  for(const session of live){
   try{await session.close({interactive:false});}
   catch(error){throw Error('"'+path.basename(session.file)+'" could not be saved before this change: '+(error?.message||error)+'. Nothing was moved.');}
-  settled.push(session.file);
+  if(!session.listing)settled.push(session.file);
  }
  return settled;
 };

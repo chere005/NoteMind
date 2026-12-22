@@ -1,4 +1,4 @@
-const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{randomUUID}=require('node:crypto'),nmproject=require('../archive/nm-project.cjs');
+const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{randomUUID,randomInt}=require('node:crypto'),nmproject=require('../archive/nm-project.cjs');
 const seal=require('../archive/nm-seal.cjs'),hidden=require('./protected-project.cjs'),startupLog=require('./startup-log.cjs');
 const {keyPath}=require('./path-key.cjs');
 const DAYS_30=30*86400000,RETRY_MS=31000;   // a registry lock left by a crash counts for 30 seconds
@@ -36,7 +36,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
    project=await upgraded(file,await registry.open(file));
    // The entry had taken a neutral name while its file was away: what its window kept follows it back.
    const was=listed.find(item=>item.id===project.id)?.file;
-   if(was&&hidden.isNeutral(hidden.stemOf(was))&&!workspaces.sameFile(was,project.file))for(const folder of [home,path.join(root,project.id)])await followWindow(folder,was,project.file);
+   if(was&&hidden.isNeutral(hidden.stemOf(was))&&!workspaces.sameFile(was,project.file))await followWindows(project.id,was,project.file);
   }
   else{const converted=await workspaces.convertLegacy(file,await fs.readFile(file));project=await registry.open(converted.file,converted);}
   await recents.remember(project.file,'project');
@@ -64,41 +64,56 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
   if(!file)throw Error('This project has no saved file to reload.');
   return upgraded(file,await registry.open(file,known||workspace));
  }
- // Whether a window folder holds work that is not in its project: working copies, or drafts beside the session.
+ const namesIn=folder=>fs.readdir(folder).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
+ // What a window folder keeps of each note opened in it (notes-store.cjs draft): <id>.wm, and <id>.json with its path and whether it
+ // has unsaved text. `state` is null when that cannot be read.
+ async function drafts(folder){
+  const at=path.join(folder,'note-recovery'),ids=new Set((await namesIn(at)).filter(name=>name!=='session.json').map(name=>name.replace(/\.(wm|json)$/,'')));
+  return Promise.all([...ids].map(async id=>({file:path.join(at,id),state:await fs.readFile(path.join(at,id+'.json'),'utf8').then(JSON.parse).catch(()=>null)})));
+ }
+ // Whether a window folder holds work that is not in its project: working copies, or drafts with unsaved text.
  async function unsaved(folder){
-  for(const [name,ignored] of [['open',null],['note-recovery','session.json']]){
-   try{if((await fs.readdir(path.join(folder,name))).some(entry=>entry!==ignored))return true;}catch(error){if(error.code!=='ENOENT')return true;}
-  }
-  return false;
+  try{return !!(await namesIn(path.join(folder,'open'))).length||(await drafts(folder)).some(({state})=>state?.dirty!==false);}catch{return true;}
  }
  const rewrite=async(file,change)=>{
   const value=change(JSON.parse(await fs.readFile(file,'utf8')));if(!value)return;
   const temp=file+'.'+randomUUID()+'.tmp';
   try{await fs.writeFile(temp,JSON.stringify(value),{flag:'wx'});await fs.rename(temp,file);}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
  };
- // What a window folder keeps under a project's old path: the seed it starts from and the tabs it has open.
+ // What a window folder keeps under a project's old path: the seed it starts from, the tabs it has open and the drafts of its notes.
+ // A draft without unsaved text goes when the name is hidden: like the library, the app keeps no text of a protected note.
  async function followWindow(folder,from,to){
   const warnings=[],key=keyPath(from),under=file=>typeof file==='string'&&(keyPath(file)===key||keyPath(file).startsWith(key+path.sep));
   const seed=value=>{if(!value?.file||!workspaces.sameFile(value.file,from))return null;const {fileRevision,...kept}=value;return {...kept,file:to,name:hidden.stemOf(to)};};
   const tabs=value=>{if(!value?.tabs?.some(tab=>under(tab?.path)))return null;return {...value,tabs:value.tabs.map(tab=>under(tab?.path)?{...tab,path:to+tab.path.slice(from.length)}:tab)};};
   for(const [name,change] of [['workspace.json',seed],[path.join('note-recovery','session.json'),tabs]])
    try{await rewrite(path.join(folder,name),change);}catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))warnings.push('Project window: '+error.message);}
+  try{
+   for(const {file,state} of await drafts(folder))if(under(state?.path)){
+    if(state.dirty===false&&hidden.isNeutral(hidden.stemOf(to)))for(const extension of ['.wm','.json'])await fs.rm(file+extension,{force:true});
+    else await rewrite(file+'.json',value=>({...value,path:to+state.path.slice(from.length)}));
+   }
+  }catch(error){warnings.push('Project window: '+error.message);}
   return warnings;
  }
+ // The first window's folder and the project's own.
+ const foldersOf=id=>[home,...(id?[path.join(root,id)]:[])];
+ const followWindows=async(id,from,to)=>{const warnings=[];for(const folder of foldersOf(id))warnings.push(...await followWindow(folder,from,to));return warnings;};
  // A project that takes a neutral name leaves no entry under its old one, such as where it was before it was moved in Finder.
  // An entry of the same project whose file is missing follows the name in its own folder, so it links up again if the file returns
- // (workspaces.cjs open); when another entry has that name already it is forgotten, or numbered when it has unsaved work.
+ // (workspaces.cjs open); when another entry has that name already it is forgotten. One with unsaved work gets a number that no file
+ // is given (protected-project.cjs), so that no project takes its place either.
  // One that only has the same name is forgotten only when that loses nothing: unsaved work comes before hiding a name.
  function retire(from,to,known){
   const names=[hidden.stemOf(from),known?.name].filter(name=>name&&!hidden.isNeutral(name)),stem=hidden.stemOf(to);
   return registry.retire(async(item,items)=>{
    if(workspaces.sameFile(item.file,to))return;
    if(item.id===known?.id||known?.projectId&&item.projectId){
-    if(item.projectId!==known.projectId||!await missing(item.file))return;
-    const {fileRevision,...kept}=item,at=name=>path.join(path.dirname(item.file),name+'.nmpr'),taken=name=>items.some(x=>x!==item&&x.file&&workspaces.sameFile(x.file,at(name)));
-    let name=stem;
-    if(taken(name)){if(!await unsaved(path.join(root,item.id)))return null;for(let n=2;taken(name);n++)name=hidden.NEUTRAL+' '+n;}
-    return {...kept,file:at(name),name};
+    if(item.projectId!==known.projectId||hidden.isNeutral(hidden.stemOf(item.file))||!await missing(item.file))return;
+    const {fileRevision,...kept}=item,named=name=>({...kept,file:path.join(path.dirname(item.file),name+'.nmpr'),name}),next=named(stem);
+    const taken=items.some(x=>x.file&&workspaces.sameFile(x.file,next.file));
+    if((taken||item.id!==known.id)&&await unsaved(path.join(root,item.id)))return named(hidden.NEUTRAL+' '+randomInt(1e8,1e9));
+    return taken?null:next;
    }
    if(!names.some(name=>hidden.sameName(name,item.name)||hidden.sameName(name,hidden.stemOf(item.file))))return;
    const folder=path.dirname(item.file);
@@ -125,46 +140,46 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
   // After a crash the registry may have followed already.
   const known=await registry.byFile(from).catch(()=>null)||late&&await registry.byFile(to).catch(()=>null);
   try{if(!late||!await keepNewer(from,to))await registry.move(from,to);}catch(error){warnings.push('Project registry: '+error.message);}
-  try{await recents.forget(to);await recents.moved(from,to);}catch(error){warnings.push('Recent projects: '+error.message);}
-  const windows=[[home,from,to],...(known?[[path.join(root,known.id),from,to]]:[])],logs=windows.map(([folder])=>folder);
+  try{await recents.moved(from,to);}catch(error){warnings.push('Recent projects: '+error.message);}
+  const windows=[[known?.id,from,to]];
   if(neutral)try{
    for(const [item,next] of await retire(from,to,known)){
     await recents.forget(item.file);
-    const folder=path.join(root,item.id);
-    if(next){windows.push([home,item.file,next.file],[folder,item.file,next.file]);logs.push(folder);}
-    else await fs.rm(path.join(folder,'workspace.json'),{force:true}).catch(()=>{});
+    windows.push([item.id,item.file,next?.file||to]);
+    if(!next)for(const name of ['workspace.json',path.join('note-recovery','session.json')])await fs.rm(path.join(root,item.id,name),{force:true}).catch(()=>{});
    }
    await recents.pruneMissing();
   }catch(error){warnings.push('Project registry: '+error.message);}
-  for(const [folder,was,now] of windows)warnings.push(...await followWindow(folder,was,now));
+  for(const move of windows)warnings.push(...await followWindows(...move));
   // Earlier runs may have logged the old name.
-  if(neutral)for(const folder of logs)await startupLog.clean(folder).catch(error=>warnings.push('Log: '+error.message));
+  if(neutral)for(const folder of new Set(windows.flatMap(([id])=>foldersOf(id))))await startupLog.clean(folder).catch(error=>warnings.push('Log: '+error.message));
   for(const listener of listeners)try{await listener(from,to);}catch(error){warnings.push(error.message);}
   return warnings;
  }
  // ----- moving a project file -----
  // A crash between the rename and the registry would leave the old name there and the project cut off from its window folder:
  // the rename is written down first (moving-<id>.json) and finished at the next start.
- const stat=file=>fs.lstat(file,{bigint:true}).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+ const stat=file=>fs.lstat(file).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
  const isBusy=warnings=>(warnings||[]).some(warning=>warning.startsWith('Project registry'));
  // Finish or undo what `journal` says and delete it. It stays when that cannot be told now (a folder that is not there), unless it
  // is `old`, and when the registry was busy, which is tried again a little later in this run.
- async function settle(journal,{from,to,dev,ino},{late=true,old=false}={}){
+ async function settle(journal,value,{late=true,old=false}={}){
+  const {from,to}=value;
   let done=false,busy=false;
   try{
    const source=await stat(from),target=await stat(to);
-   if(source){if(target&&!target.size&&String(target.dev)===dev&&String(target.ino)===ino)await fs.rm(to,{force:true});done=true;}
+   if(source){if(target&&!target.size)await fs.rm(to,{force:true});done=true;}
    else if(target?.isFile()&&target.size){busy=isBusy(await moved(from,to,{late}));done=true;}
   }catch{}
-  if(busy)again(journal,{from,to,dev,ino});
+  if(busy)again(journal,value);
   else if(done||old)await fs.rm(journal,{force:true}).catch(()=>{});
  }
  const again=(journal,value)=>{setTimeout(()=>void settle(journal,value),retryMs).unref?.();};
  // Give the project file the first free of `stem`, run `follow(to)` (it resolves to the warnings of `moved`), and resolve to where it is.
  async function relocate(from,stem,follow){
   const journal=path.join(root,'moving-'+randomUUID()+'.json');let written=null;
-  const write=async(to,made)=>{
-   written={from,to,dev:String(made.dev),ino:String(made.ino),pid:process.pid};
+  const write=async to=>{
+   written={from,to,pid:process.pid};
    await fs.mkdir(root,{recursive:true});const temp=journal+'.tmp';
    try{await fs.writeFile(temp,JSON.stringify(written),{flag:'wx'});await fs.rename(temp,journal);}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
   };
@@ -185,7 +200,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
     age=Date.now()-(await fs.stat(file)).mtimeMs;
     if(found[2]){if(age>60000)await drop();continue;}
     value=JSON.parse(await fs.readFile(file,'utf8'));
-    if(!['from','to','dev','ino'].every(key=>typeof value?.[key]==='string')||!Number.isSafeInteger(value.pid)||value.pid<=0)throw Error('Unreadable.');
+    if(!['from','to'].every(key=>typeof value?.[key]==='string')||!Number.isSafeInteger(value.pid)||value.pid<=0)throw Error('Unreadable.');
    }catch(error){if(error.code!=='ENOENT')await drop();continue;}
    // The process that took it over counts, else the one that wrote it. Its number is another process's after a restart of the computer.
    const old=age>DAYS_30;if(!old&&age<os.uptime()*1000&&alive(Number(found[1])||value.pid))continue;
@@ -247,6 +262,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
    const next={...await workspaces.readProject(target,project),name},warnings=[];
    try{await registry.put(next,false,{owner});}catch(error){warnings.push('Project registry: '+error.message);}
    try{await recents.moved(project.file,target);}catch(error){warnings.push('Recent projects: '+error.message);}
+   warnings.push(...await followWindows(project.id,project.file,target));
    return {...next,renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})};
   }
   const source=await registry.prepareRename(project,{owner}),target=path.join(path.dirname(source.file),name+'.nmpr');let renamed=false;
@@ -267,6 +283,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
   const next={...project,...source.project,name,file:target,fileRevision:{path:require('./path-key.cjs').keyPath(target),hash:source.revision.hash}},warnings=[];
   try{await registry.put(next,false,{owner});}catch(error){if(!renamed)throw error;warnings.push('Project registry: '+error.message);}
   try{await recents.moved(project.file,target);}catch(error){if(!renamed)throw error;warnings.push('Recent projects: '+error.message);}
+  warnings.push(...await followWindows(project.id,project.file,target));
   return renamed?{...next,renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})}:next;
  }
  // Save Project As. A container project is one file, so the copy is that file once what is open from it has been packed;

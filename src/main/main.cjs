@@ -512,7 +512,7 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
  return {action:'keep',revision:missing?MISSING_FILE_REVISION:current.revision};
 }
 
-async function openPath(file, recover = true) {
+async function openPath(file, recover = true, listing = false) {
   let inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject){const at=await require('./protect.cjs').idle(inProject.file);if(at!==inProject.file)inProject={...inProject,file:at};}
   if(inProject)await require('./protect.cjs').open(inProject.file);if(inProject)return require('./project-note.cjs').openNote(inProject,{notesStore,nmFiles:require('../archive/nm-open-files.cjs')});   // a note of a container project (section 8.2)
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
@@ -546,7 +546,7 @@ async function openPath(file, recover = true) {
     await require('../archive/nm-open-files.cjs').recoverer().beforeOpen(file);
     const codec=require('../archive/archive-codec.cjs'),scoped=typeof codec.hasRawAssetScope==='function'&&codec.hasRawAssetScope();
     const adopt=scoped?async({bytes,describe})=>bytes>0?describe():'':null;   // listed, not read: bytes come from the file when something needs them (lazy-assets.cjs)
-    const {doc:parsed,revision}=await require('../archive/nm-open-files.cjs').sessions().openDocument(file,{fresh:!recover,adopt});
+    const {doc:parsed,revision}=await require('../archive/nm-open-files.cjs').sessions().openDocument(file,{fresh:!recover,listing,adopt});
     const fileStamp=await require('./file-stamp.cjs').readFileStamp(file);
     const opened=await notesStore.register({path:file,text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision});
     if(fileStamp)require('./file-revision-cache.cjs').shared.remember(file,revision,fileStamp);opened.externalRevisionChecked=revision;

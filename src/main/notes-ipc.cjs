@@ -77,8 +77,8 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
      if(includeAliases&&actual!==p)aliases.push([p,actual]);
      const existing=(await store.list({paths:[actual]})).find(record=>record.path&&keyPath(record.path)===key);
      if(existing?.fileMtime===stat.mtimeMs)continue;
-     // A password protected file is listed by name; scanning never asks for passwords or reads inside.
-     const doc=/\.(nm|wm)$/i.test(actual)&&await seal.sealedId(actual)?await store.register({path:actual,text:'',assets:{}}):await openPath(actual,false);
+     // A password protected file is listed by name; scanning never asks for passwords or reads inside. An open .nm is left to its window.
+     const doc=/\.(nm|wm)$/i.test(actual)&&await seal.sealedId(actual)?await store.register({path:actual,text:'',assets:{}}):await openPath(actual,false,true);
      if(doc.id){
       await store.transaction(index=>{index.records[doc.id].fileMtime=stat.mtimeMs;index.records[doc.id].modified=stat.mtime.toISOString();});
       result.push(doc.id);

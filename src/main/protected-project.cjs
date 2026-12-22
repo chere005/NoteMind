@@ -44,22 +44,24 @@ async function writeName(sessions,file,name){
  if(result?.kept||result?.discarded)throw Error('The project could not be written. Nothing was changed.');
 }
 const candidate=(folder,stem,n)=>path.join(folder,(n===1?stem:stem+' '+n)+'.nmpr');
+const isFree=file=>fs.lstat(file).then(()=>false,error=>{if(error.code==='ENOENT')return true;throw error;});
 // The first free file name `stem`, `stem 2`, ... in `folder`.
 async function freeFile(folder,stem=NEUTRAL){
- for(let n=1;;n++){const file=candidate(folder,stem,n);try{await fs.lstat(file);}catch(error){if(error.code==='ENOENT')return file;throw error;}}
+ for(let n=1;;n++){const file=candidate(folder,stem,n);if(await isFree(file))return file;}
 }
 // Move the project file to the first free of `stem`, `stem 2`, ... beside it and return where it is. An empty file created
 // exclusively takes the name, so nothing is ever replaced, and the rename over it is one step: there is one project file at any time.
-// `before(target,made)` runs when the name is taken and nothing is moved yet.
+// `before(target)` runs before each name is taken.
 // A rename can fail after it took effect (a network share that loses the reply): only the empty file made here is ever removed.
 async function moveFree(file,stem,before){
  for(let n=1;;n++){
   const target=candidate(path.dirname(file),stem,n);
   if(sameName(target,file))return file;
+  if(!await isFree(target))continue;
+  await before?.(target);
   let made;
   try{const handle=await fs.open(target,'wx');try{made=await handle.stat({bigint:true});}finally{await handle.close();}}
   catch(error){if(error.code==='EEXIST')continue;throw error;}
-  try{await before?.(target,made);}catch(error){await fs.rm(target,{force:true}).catch(()=>{});throw error;}
   try{await working.renameWithRetry(file,target);}
   catch(error){
    const at=path=>fs.lstat(path,{bigint:true}).catch(failed=>{if(failed.code==='ENOENT')return null;throw failed;});

@@ -96,7 +96,8 @@ function allocateFolder(root,id,sourcePath){
  for(let n=0;n<1000;n++){
   const folder=path.join(root,n?base+'-'+(n+1):base);
   const covered=seal.coverLike(folder,sourcePath);   // a protected file's working copy is encrypted with its key
-  if(!fs.existsSync(folder)){fs.mkdirSync(folder,{recursive:true});return {folder,fresh:true};}
+  // One for a file that is not protected keeps no key of an earlier working copy there.
+  if(!fs.existsSync(folder)){if(!covered)seal.uncover(folder);fs.mkdirSync(folder,{recursive:true});return {folder,fresh:true};}
   const state=readState(folder);
   if(state&&path.resolve(state.source.path).toLowerCase()===path.resolve(sourcePath).toLowerCase())return {folder,fresh:false};
   if(!state&&!fs.readdirSync(folder).length)return {folder,fresh:true};

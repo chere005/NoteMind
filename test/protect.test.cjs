@@ -82,6 +82,19 @@ test('changing and removing need the current password',async t=>{
  assert.equal(fs.readFileSync(file).subarray(0,2).toString(),'PK');assert.equal(seal.anyKeys(),false);
 });
 
+for(const how of ['renamed','copied'])test('after a protected Notepad was '+how+' its password can be removed and what is typed then is saved',async t=>{
+ const h=await setup(t),file=await note(h),next=path.join(path.dirname(file),'Second.nm');
+ h.answers=[{password:'one',confirm:'one'}];await h.protect.manage(file);
+ // Its working copy is closed and one is made for the other file, with the same id: Rename in the sidebar, or a copy made in Finder.
+ await h.sessions.open(file);await h.sessions.closeAll();await fsp[how==='renamed'?'rename':'copyFile'](file,next);
+ await seal.adopt(next);await h.sessions.open(next);
+ h.answers=[{action:'remove',current:'one'}];assert.equal((await h.protect.manage(next)).action,'remove');
+ await h.sessions.save({id:ID,text:'typed afterwards',meta:{},assets:{}},next,{pack:true});await h.sessions.closeAll();
+ assert.equal(await seal.sealedId(next),null);
+ assert.equal((await h.sessions.openDocument(next)).doc.text.trim(),'typed afterwards');
+ if(how==='copied')assert.match((await h.sessions.openDocument(file)).doc.text,new RegExp(SECRET),'the original keeps its key');
+});
+
 test('a project takes one password for everything in it',async t=>{
  const h=await setup(t);let file=path.join(await fsp.realpath(h.dir),'P.nmpr');
  await require('../src/archive/nm-project.cjs').writeNew(file);
