@@ -30,6 +30,7 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  }));
  app.whenReady().then(async()=>{await preferencesReady;await fs.mkdir(preferenceDir,{recursive:true});const watcher=require('node:fs').watch(preferenceDir,(_,file)=>{const key=String(file).replace(/\.json$/,'');if(!preferenceKeys.includes(key))return;readPreference(key).then(value=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('preference-changed',{key,value});}).catch(()=>{});});app.on('will-quit',()=>watcher.close());});
  ipcMain.handle('workspace-list',()=>outputWrite(()=>registry.migrate()));
+ ipcMain.handle('workspace-forgotten',()=>registry.forgotten());
  let folderTimer;const folderWatch=require('./folder-watch.cjs').createFolderWatch({watch:require('node:fs').watch,onChange:()=>{clearTimeout(folderTimer);folderTimer=setTimeout(()=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('folders-changed');},150);}});
  ipcMain.handle('watch-folders',(_,folders,shallow=[])=>{folderWatch.set(folders,shallow);});
  app.on('will-quit',()=>{folderWatch.close();clearTimeout(folderTimer);});

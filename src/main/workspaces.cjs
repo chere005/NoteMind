@@ -160,23 +160,22 @@ function store(root,defaultFile,migrationDir){
   await publish([...previous.filter(x=>x.id!==project.id&&!sameFile(x.file,from)&&!sameFile(x.file,to)),project]);
  });
 
- // Forget projects whose file is gone, with the window seed of each, and resolve to the entries dropped. Without `match` only a
- // `.nmpr` missing from a folder that is there counts (not one on an unmounted volume or waiting in the cloud).
- const missing=file=>fs.lstat(file).then(()=>false,error=>error.code==='ENOENT');
- const prune=match=>modify(async previous=>{
-  const gone=[];
+ // `change(item,items)` for every saved project, under the lock: null forgets the entry, a value replaces it, undefined leaves it.
+ // Resolves to [entry, replacement] of those that changed. The ids of forgotten ones are kept for the windows (shell.js).
+ const gone=path.join(root,'forgotten.json');
+ const forgotten=async()=>{try{const ids=JSON.parse(await fs.readFile(gone,'utf8'));return Array.isArray(ids)?ids:[];}catch{return [];}};
+ const retire=change=>modify(async previous=>{
+  const changed=[];let items=previous;
   for(const item of previous){
-   if(item.id==='default'||!item.file||!/\.nmpr$/i.test(item.file)||match&&!match(item)||!await missing(item.file))continue;
-   if(!match){
-    const folder=path.dirname(item.file);
-    if(!await fs.stat(folder).then(stat=>stat.isDirectory(),()=>false)||!await missing(path.join(folder,'.'+path.basename(item.file)+'.icloud')))continue;
-   }
-   gone.push(item);
+   if(item.id==='default'||!item.file||!/\.nmpr$/i.test(item.file))continue;
+   const next=await change(item,items);if(next===undefined)continue;
+   items=next?items.map(x=>x===item?next:x):items.filter(x=>x!==item);changed.push([item,next]);
   }
-  if(!gone.length)return gone;
-  await publish(previous.filter(item=>!gone.includes(item)));
-  for(const item of gone)await fs.rm(path.join(root,item.id,'workspace.json'),{force:true}).catch(()=>{});
-  return gone;
+  if(!changed.length)return changed;
+  const ids=changed.filter(([,next])=>!next).map(([item])=>item.id);
+  if(ids.length)await fs.writeFile(gone,JSON.stringify([...new Set([...await forgotten(),...ids])].slice(-500)));
+  await publish(items);
+  return changed;
  });
 
  // A new project's id: from its path, unless a project renamed away from that path still has it.
@@ -198,7 +197,7 @@ function store(root,defaultFile,migrationDir){
  });pending=task;return task;};
  const byFile=async file=>(await list()).find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
 
- return {list,put,open,byFile,move,prune,newId,migrate,prepareRename};
+ return {list,put,open,byFile,move,retire,forgotten,newId,migrate,prepareRename};
 
 }
 

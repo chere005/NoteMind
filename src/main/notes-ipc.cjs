@@ -7,7 +7,7 @@ const appState=require('./app-state.cjs');
 const seal=require('../archive/nm-seal.cjs');
 const {scanAssetPdf,legacyScanPdf}=require('../camera/scan-asset-pdf.cjs');
 const {ScanPdfRequests}=require('../camera/scan-pdf-requests.cjs');
-module.exports=function registerNotes({store,getWin,openPath,saveDocument,documentIO,pdfReferences,onLibraryChange,resolveProjectNote=null,isOpenFile=()=>false,onForgotten=null,clearDeleted=id=>store.clearDeleted(id)}) {
+module.exports=function registerNotes({store,getWin,openPath,saveDocument,documentIO,pdfReferences,onLibraryChange,resolveProjectNote=null,isOpenFile=()=>false,onForgotten=null,clearDeleted=id=>store.clearDeleted(id),place=doc=>doc}) {
  let closed=false,stopping=null,disposing=null;const pending=new Set(),cleanupChannels=new Set(['document-asset-upload-cancel','document-asset-ack','document-asset-release','document-asset-hold-release','document-asset-reference-finish','document-asset-reference-cancel','notes-attachment-release','notes-ocr-asset-cancel','overview-thumbnail-cancel','notes-index-cancel','notes-import-preflight-cancel','notes-scan-pdf-cancel']),track=run=>{const result=run();if(!result||typeof result.then!=='function')return result;const work=Promise.resolve(result);pending.add(work);void work.finally(()=>pending.delete(work)).catch(()=>{});return work},ipcMain={handle:(name,run)=>mainIPC.handle(name,(...args)=>closed&&!cleanupChannels.has(name)?Promise.reject(Error('The Notepad is closing.')):track(()=>run(...args))),on:(name,run)=>mainIPC.on?.(name,(...args)=>{if(!closed||cleanupChannels.has(name))run(...args)})};
  const settle=async runs=>{const results=await Promise.allSettled(runs.map(run=>Promise.resolve().then(run))),errors=results.filter(value=>value.status==='rejected').map(value=>value.reason);if(errors.length)throw new AggregateError(errors,'Notepad cleanup could not finish.');},drain=async()=>{while(pending.size)await Promise.allSettled([...pending]);};
  function stop(){closed=true;assets.stop?.();if(stopping)return stopping;return stopping=settle([()=>ocrAssetRequests.dispose(),()=>scanRequests.dispose(),()=>thumbnailRequests.dispose(),()=>importPreflights.dispose(),()=>indexRequests.dispose(),()=>indexDocument.dispose?.(),()=>attachments.dispose()]).then(drain).catch(error=>{stopping=null;throw error});}
@@ -17,8 +17,8 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  const ocrAssetRequests=new ScanPdfRequests({maxPerOwner:1,maxRequests:1}),scanRequests=new ScanPdfRequests(),thumbnailRequests=new ScanPdfRequests(),importPreflights=new ScanPdfRequests(),indexRequests=new ScanPdfRequests({maxPerOwner:16,maxRequests:16});
  require('../document/document-asset-ipc.cjs')(ipcMain,assets);
  const send=()=>{for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.webContents.send('library:changed');try{onLibraryChange?.();}catch{}};
- ipcMain.handle('notes-draft',async(_,doc)=>{const next=await store.draft(doc);send();return next;});
- ipcMain.handle('notes-session',(_,state)=>store.session(state));
+ ipcMain.handle('notes-draft',async(_,doc)=>{const next=await store.draft(await place(doc));send();return next;});
+ ipcMain.handle('notes-session',async(_,state)=>store.session(Array.isArray(state?.tabs)?{...state,tabs:await Promise.all(state.tabs.map(tab=>place(tab)))}:state));
  ipcMain.handle('notes-recover',async(event,options)=>{if(options?.compact){const value=await store.session();if(!value)return null;const index=await store.readIndex();return{...value,tabs:value.tabs.filter(tab=>!index.records[tab.id]?.deleted).map(tab=>({...tab,recoveryPending:true}))}}return store.recover()});
  ipcMain.handle('notes-draft-open',async(event,id)=>scope(event,()=>store.loadDraft(id)));
  ipcMain.handle('notes-autosave',(_,doc)=>saveDocument(doc,false,true));

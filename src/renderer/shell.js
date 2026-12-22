@@ -130,8 +130,9 @@
       byId('status').textContent=project.id===workspaceId?conflictStatus:`${project.name} changed on disk. Open that project to review the saved version.`;
     }else byId('status').textContent=message;
   }
-  // A project the registry no longer lists is not kept here either: the stored value holds its old name and path.
-  const forgetUnlisted=listed=>{workspaces=workspaces.filter(w=>!w.file||w.id===workspaceId||listed.some(x=>x.id===w.id));};
+  // What the registry forgot on purpose (a project that took a neutral name) is not kept here either: the stored value holds its
+  // old name and path. A project that is only unlisted stays, since the registry may be unreadable or new.
+  const forgetUnlisted=async listed=>{const gone=await window.notemind.workspaceForgotten?.()||[];workspaces=workspaces.filter(w=>!w.file||w.id===workspaceId||!gone.includes(w.id)||listed.some(x=>x.id===w.id));};
   const rememberWorkspaces=()=>localStorage.setItem('notemind.workspaces',JSON.stringify({active:workspaceId,items:workspaces}));
   function watchRoots(){
     // A marker arriving inside a section, or disappearing inside a project, changes the tree even while collapsed.
@@ -153,7 +154,7 @@
    for(const project of workspaces)if(project.file&&samePath(project.file,from)){project.file=to;project.name=basename(to).replace(/\.nmpr$/i,'');delete project.fileRevision;}
    window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from,to,tabsOnly:true}}));
    projectTitled();render();
-   void window.notemind.workspaceList().then(listed=>{forgetUnlisted(listed);rememberWorkspaces();}).catch(error=>{byId('status').textContent=error.message;});
+   void window.notemind.workspaceList().then(async listed=>{await forgetUnlisted(listed);rememberWorkspaces();}).catch(error=>{byId('status').textContent=error.message;});
   }
   window.addEventListener('notemind-project-moved',e=>projectMoved(e.detail.from,e.detail.to));
   // A protected project shows the lock after its name once its tree is listed (project-tree.js passes `sealed`).
@@ -285,7 +286,7 @@
   async function projectAddFiles(){for(const file of await window.notemind.chooseFiles())addWorkspaceFile(file);}
   async function workspaceMenu() {
 
-    try {const shared=await window.notemind.workspaceList(); for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else if(w.id!==workspaceId)workspaces[i]=w;}forgetUnlisted(shared);rememberWorkspaces();}catch(error){byId('status').textContent=error.message;}
+    try {const shared=await window.notemind.workspaceList(); for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else if(w.id!==workspaceId)workspaces[i]=w;}await forgetUnlisted(shared);rememberWorkspaces();}catch(error){byId('status').textContent=error.message;}
 
     const current=workspaces.find(w=>w.id===workspaceId), rect=byId('projectMenu').getBoundingClientRect();
 
@@ -850,7 +851,7 @@
   function keepLayout(){try{localStorage.setItem('notemind.layout',JSON.stringify({sidebar:sidebar.getBoundingClientRect().width||parseFloat(getComputedStyle(sidebar).width)||240,pane:pane.getBoundingClientRect().width||460}));}catch{}}
   window.addEventListener('pointerup',keepLayout);byId('sidebarResize').addEventListener('keyup',keepLayout);
 
-  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}forgetUnlisted(shared);if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;repairContainerLists();adoptContainerFolders().catch(error=>byId('status').textContent=error.message);if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent=window.NoteMindErrors.prefixed('Could not load workspaces',error);}})();
+  (async()=>{try{const shared=await window.notemind.workspaceList();for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else workspaces[i]=w;}const seed=await window.notemind.workspaceSeed();if(seed){const i=workspaces.findIndex(w=>w.id===seed.id);if(i<0)workspaces.push(seed);else workspaces[i]=seed;workspaceId=seed.id;}await forgetUnlisted(shared);if(!workspaces.some(w=>w.id===workspaceId))workspaceId='default';roots=currentProject().folders;expanded.clear();roots.forEach(p=>expanded.add(p));registryReady=true;repairContainerLists();adoptContainerFolders().catch(error=>byId('status').textContent=error.message);if(!seed?.file&&!shared.some(w=>w.id===workspaceId))saveWorkspaces();else showWorkspace();await refresh();}catch(error){byId('status').textContent=window.NoteMindErrors.prefixed('Could not load workspaces',error);}})();
 
   window.notemind.onFoldersChanged(async()=>{await refresh();if(search)byId('sidebarSearch').dispatchEvent(new Event('input'));});
   showWorkspace(); render(); void refresh();

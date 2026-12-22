@@ -50,14 +50,16 @@ async function freeFile(folder,stem=NEUTRAL){
 }
 // Move the project file to the first free of `stem`, `stem 2`, ... beside it and return where it is. An empty file created
 // exclusively takes the name, so nothing is ever replaced, and the rename over it is one step: there is one project file at any time.
+// `before(target,made)` runs when the name is taken and nothing is moved yet.
 // A rename can fail after it took effect (a network share that loses the reply): only the empty file made here is ever removed.
-async function moveFree(file,stem){
+async function moveFree(file,stem,before){
  for(let n=1;;n++){
   const target=candidate(path.dirname(file),stem,n);
   if(sameName(target,file))return file;
   let made;
   try{const handle=await fs.open(target,'wx');try{made=await handle.stat({bigint:true});}finally{await handle.close();}}
   catch(error){if(error.code==='EEXIST')continue;throw error;}
+  try{await before?.(target,made);}catch(error){await fs.rm(target,{force:true}).catch(()=>{});throw error;}
   try{await working.renameWithRetry(file,target);}
   catch(error){
    const at=path=>fs.lstat(path,{bigint:true}).catch(failed=>{if(failed.code==='ENOENT')return null;throw failed;});

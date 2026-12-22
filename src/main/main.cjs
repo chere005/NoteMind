@@ -1,7 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, screen, powerMonitor, session, shell, clipboard, ClipboardItem, nativeImage, Menu, globalShortcut, nativeTheme } = require('electron');
 
 const fs = require('node:fs/promises');
-const {appendFileSync}=require('node:fs');
 
 const path = require('node:path');
 const {keyPath,physicalPath}=require('./path-key.cjs');
@@ -10,6 +9,9 @@ const { runPython, stopPython } = require('./python.cjs');
 
 
 if (process.env.NOTEMIND_DATA) app.setPath('userData', path.resolve(process.env.NOTEMIND_DATA));
+const startupLog=require('./startup-log.cjs'),logLine=message=>{void startupLog.write(app.getPath('userData'),message);};
+// What a dialog about an open file is shown on: the password window when one is open, else it would wait behind it.
+const dialogParent=()=>require('./protect.cjs').dialogParent(win&&!win.isDestroyed()&&win.isVisible()?win:null);
 
 const {NotesStore,digest,resolveTitleOf}=require('./notes-store.cjs');
 const notesStore=new NotesStore(path.join(process.env.NOTEMIND_HOME||app.getPath('userData'),'notes-library'),path.join(app.getPath('userData'),'note-recovery'),()=>defaultProjectFolder());
@@ -27,14 +29,13 @@ const nmFiles=require('../archive/nm-open-files.cjs');
  const originalSettings=notesStore.settings.bind(notesStore);
  notesStore.settings=async patch=>{const value=await originalSettings(patch);if(value?.packMinutes)nmFiles.setPackMinutes(value.packMinutes);return value;};
  void notesStore.settings().catch(()=>{});
- const logLine=message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});};
  nmFiles.configure({
-  dialog,getWindow:()=>win&&!win.isDestroyed()&&win.isVisible()?win:null,log:logLine,
+  dialog,getWindow:()=>dialogParent(),log:logLine,
   sessions:{
    onReport:({kind,file,error})=>{logLine('NoteMind file '+kind+': '+(file||'')+' '+(error?.message||error));if(kind==='quit-kept')console.error(error?.message||error);},
    // A target that changed behind the working copy's back: overwrite, save the working copy as another file, or discard it.
    resolveConflict:async(session,error)=>{
-    const parent=win&&!win.isDestroyed()&&win.isVisible()?win:null,name=path.basename(session.file),missing=error.reason==='missing';
+    const parent=dialogParent(),name=path.basename(session.file),missing=error.reason==='missing';
     const options={type:'warning',title:'File Changed Outside NoteMind',message:'"'+name+'" '+(missing?'is no longer at this location.':'was changed outside NoteMind.'),detail:'Overwrite replaces the file with your version. Save As Another File keeps both. Discard Mine drops the unsaved changes.',buttons:['Overwrite','Save As Another File…','Discard Mine','Decide Later'],defaultId:1,cancelId:3,noLink:true};
     const choice=parent?await dialog.showMessageBox(parent,options):await dialog.showMessageBox(options);
     if(choice.response===0)return {action:'overwrite'};
@@ -76,8 +77,8 @@ const pdfReferences=require('../pdf/pdf-reference-service.cjs').register();
 const documentIO=require('../document/document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();}),{signal}));
 const notepadFormat=require('../archive/notepad-format.cjs');
 // Password protection: the password window, opening, setting and the eight-hour lock (protect.cjs).
-const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,moved:(from,to)=>projectService.moved(from,to),getWindow:()=>win,companion:(focused,window)=>window===win&&!!padController?.contents()&&focused.webContents===padController.contents(),settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});
-const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
+const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,moved:(from,to)=>projectService.moved(from,to),relocate:(...args)=>projectService.relocate(...args),getWindow:()=>win,companion:(focused,window)=>window===win&&!!padController?.contents()&&focused.webContents===padController.contents(),settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:logLine});
+const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),place:doc=>placed(doc),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
 // The library records of a project's notes follow its file (virtual paths under it).
 projectService.onMoved((from,to)=>notesStore.rename(from,to));
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
@@ -94,7 +95,7 @@ app.on('will-quit',()=>updater.dispose());
 const notesFolder=process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind');
 require('./app-state.cjs').configure({roots:[notesFolder,path.join(app.getPath('documents'),'NoteMind')]});
 
-const inputMonitoringCheck=require('./input-monitoring-check.cjs').createInputMonitoringCheck({inputMonitoring,dialog,shell,getWindow:()=>win,hasPenDisplay:()=>screen.getAllDisplays().some(display=>/wacom/i.test(display.label)),settingsUrl:require('./input-monitoring.cjs').SETTINGS,onGranted:()=>pen?.buttonsRestart?.(),env:process.env,log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});
+const inputMonitoringCheck=require('./input-monitoring-check.cjs').createInputMonitoringCheck({inputMonitoring,dialog,shell,getWindow:()=>win,hasPenDisplay:()=>screen.getAllDisplays().some(display=>/wacom/i.test(display.label)),settingsUrl:require('./input-monitoring.cjs').SETTINGS,onGranted:()=>pen?.buttonsRestart?.(),env:process.env,log:logLine});
 let sheetWrite = Promise.resolve();
 let sheetPersistenceService=null;const sheetPersistence=()=>sheetPersistenceService ||= new(require('../ink/sheet-persistence.cjs').SheetPersistence)(path.join(app.getPath('userData'),'sheets.json'));
 let cameraPersistenceService=null;const cameraPersistence=()=>cameraPersistenceService ||= new(require('../ink/sheet-persistence.cjs').SheetPersistence)(path.join(app.getPath('userData'),'camera-pages.json'),{legacyKind:'camera'});
@@ -130,7 +131,7 @@ let quitFailurePrompt=false;
 app.on('notemind-quit-failed',(label,error)=>{
  const detail=`${label}: ${String(error?.message||error).slice(0,2000)}`;
  // Written synchronously: the prompt below blocks the event loop, so an async write would never land.
- try{appendFileSync(path.join(app.getPath('userData'),'startup.log'),`${new Date().toISOString()} quit cleanup failed: ${detail}\n`);}catch{}
+ startupLog.writeSync(app.getPath('userData'),'quit cleanup failed: '+detail);
  if(quitFailurePrompt||BrowserWindow.getAllWindows().some(window=>!window.isDestroyed()&&window.isVisible()))return;
  quitFailurePrompt=true;
  setImmediate(()=>{
@@ -196,7 +197,7 @@ const revealWorkspace=()=>{
   win.show();win.focus();
 };
 // A background or non-actionable failure goes to the status line and startup.log; a dialog is for a decision or data at risk.
-const notice=message=>{try{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});if(win&&!win.isDestroyed())win.webContents.send('status:say',message);}catch{}};
+const notice=message=>{try{logLine(message);if(win&&!win.isDestroyed())win.webContents.send('status:say',message);}catch{}};
 const projectOpenError=error=>{if(error?.code==='ENOENT'||/ENOENT|no such file|no longer there/i.test(error?.message||''))notice('That file is no longer there.');else dialog.showErrorBox('Open Project',error.message);};
 async function openProjectRequest(file) {
   const opened=await features.openProjectWindow(file);
@@ -236,7 +237,9 @@ app.on('second-instance',(_,args,directory)=>{
 
 if (instance&&!closeOnly) app.whenReady().then(async () => {
   // App work and state live in userData; a copy an older version left in Documents/NoteMind moves there once.
-  await require('./app-state.cjs').migrate({documentsFolder:notesFolder,userData:app.getPath('userData'),log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'startup.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}}).catch(()=>{});
+  await require('./app-state.cjs').migrate({documentsFolder:notesFolder,userData:app.getPath('userData'),log:logLine}).catch(()=>{});
+  // A project rename that a crash cut short is finished before any window reads its old path.
+  await projectService.recover().catch(error=>logLine('project recovery failed: '+error.message));
   if(quitNotice)await quitNotice.start().catch(()=>console.error('Could not listen for project quit requests.'));
   if(quitting)return;
   // Finder may supply the project after argv. Keep receiving launch requests
@@ -394,20 +397,18 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   const refreshRecents=async()=>{const all=await projectService.recents.read(),{isSealed}=require('./sealed-files.cjs'),files=all.files.map(x=>x.path),projects=all.projects.map(x=>x.path),sealed=await Promise.all([...files,...projects].map(async file=>await isSealed(file)?file:null));recentFiles.splice(0,recentFiles.length,...files);recentProjects.splice(0,recentProjects.length,...projects);recentSealed.clear();for(const file of sealed)if(file)recentSealed.add(file);rebuildMenu();};
   projectService.recents.onChange(refreshRecents);protect.onChange?.(()=>void refreshRecents().catch(()=>{}));refreshRecents();
 
-  const log = message => { void fs.appendFile(path.join(app.getPath('userData'), 'startup.log'), `${new Date().toISOString()} ${message}\n`).catch(() => {}); };
   // Off the start-up path: forget library records and recent entries whose file is gone or lives in a copy or bundle.
   setTimeout(()=>{void (async()=>{
     const open=file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}};
     const removed=await notesStore.pruneStale({keep:open}),recent=await projectService.recents.pruneMissing();
-    await projectService.prune();
-    if(removed.length||recent)log('library: dropped '+removed.length+' stale records and '+recent+' recent entries');
+    if(removed.length||recent)logLine('library: dropped '+removed.length+' stale records and '+recent+' recent entries');
     if(removed.length)for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.webContents.send('library:changed');
-  })().catch(error=>log('library cleanup failed: '+error.message));},2500).unref?.();
+  })().catch(error=>logLine('library cleanup failed: '+error.message));},2500).unref?.();
 
-  win.webContents.on('console-message', (...args) => log(`renderer: ${JSON.stringify(args.slice(1))}`));
+  win.webContents.on('console-message', (...args) => logLine(`renderer: ${JSON.stringify(args.slice(1).map(value=>typeof value==='string'?startupLog.scrub(value):value))}`));
 
   win.webContents.on('render-process-gone', (_, details) => {
-    log(`renderer stopped: ${JSON.stringify(details)}`);
+    logLine(`renderer stopped: ${JSON.stringify(details)}`);
     if (closeFlush.pending || quitting) { closeFlush.cancel(); if (!win.isDestroyed()) { win.confirmedClose = true; win.close(); } return; }
     if (details?.reason === 'clean-exit' || win.isDestroyed()) return;
     const now = Date.now();
@@ -415,7 +416,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
     lastRendererReload = now; rendererRecovering = true; win.webContents.reload();
   });
 
-  win.webContents.on('did-fail-load', (_, code, description) => log(`load failed: ${code} ${description}`));
+  win.webContents.on('did-fail-load', (_, code, description) => logLine(`load failed: ${code} ${description}`));
 
   win.webContents.on('did-finish-load', () => { rendererRecovering = false; if (pendingDocument) { win.show();win.focus();welcome.dispose();win.webContents.send('file:open-request', path.resolve(pendingDocument)); pendingDocument = null; } else if(guidePending){guidePending=false;win.show();win.focus();win.webContents.send('menu:command','welcomeNote');} else if(showWelcomeAtStart)welcome.show(); });
 
@@ -512,10 +513,11 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
 }
 
 async function openPath(file, recover = true) {
-  const inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject)await require('./protect.cjs').open(inProject.file);if(inProject)return require('./project-note.cjs').openNote(inProject,{notesStore,nmFiles:require('../archive/nm-open-files.cjs')});   // a note of a container project (section 8.2)
+  let inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject){const at=await require('./protect.cjs').idle(inProject.file);if(at!==inProject.file)inProject={...inProject,file:at};}
+  if(inProject)await require('./protect.cjs').open(inProject.file);if(inProject)return require('./project-note.cjs').openNote(inProject,{notesStore,nmFiles:require('../archive/nm-open-files.cjs')});   // a note of a container project (section 8.2)
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
   const ext = path.extname(file).toLowerCase();
-  if(ext==='.nm'||ext==='.wm')await require('./protect.cjs').open(file);
+  if(ext==='.nm'||ext==='.wm'){await require('./protect.cjs').idle(file);await require('./protect.cjs').open(file);}
   let recoveryToReload=null;
   if(recover&&['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext)){
     const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));
@@ -864,9 +866,15 @@ ipcMain.handle('copy-png', (_, base64) => { const image = nativeImage.createFrom
 
 const documentWrites=new Map();
 async function settleDocumentWrites(source){const key=keyPath(source);await Promise.allSettled([...documentWrites.entries()].filter(([file])=>file===key||file.startsWith(key+path.sep)).map(([,pending])=>pending));}
+// A project note's document with its path where the project is now: a password change may move it, and is waited for.
+async function placed(doc){
+ const found=doc?.path?require('../archive/nm-project.cjs').parseNotePath(doc.path):null;if(!found)return doc;
+ const at=await require('./protect.cjs').idle(found.file);
+ return at===found.file?doc:{...doc,path:require('../archive/nm-project.cjs').notePath(at,found.id)};
+}
 // Saving a note of a container project: the document goes into the note's part of the project's working copy; an explicit save packs.
 async function saveProjectNote(doc,{file,id},automatic){
- const virtual=require('../archive/nm-project.cjs').notePath(file,id),key=keyPath(virtual),warnings=[];
+ const notePath=require('../archive/nm-project.cjs').notePath,warnings=[];let virtual=notePath(file,id),key=keyPath(virtual);
  const write=async()=>{
   const project=await nmFiles.projectSessions().open(file),note=await project.openNote(id);
   if(note.readOnly)throw Error('This project is read only: it is open in another window or was written by a newer NoteMind. Use Save As to keep your version.');
@@ -882,7 +890,9 @@ async function saveProjectNote(doc,{file,id},automatic){
   return {...doc,saveWarnings:warnings,recoverySaved};
  };
  // Before it counts as pending, since the password change waits for pending writes: its working copy would be thrown away.
- const change=require('./protect.cjs').changeOf(file);if(change)await change;
+ // Only when there is something to wait for or follow, so that saves keep their order.
+ const protection=require('./protect.cjs');
+ if(protection.changeOf(file)||protection.where(file)!==file){const at=await protection.idle(file);if(at!==file){file=at;virtual=notePath(file,id);key=keyPath(virtual);}}
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 // Where Save As starts. A note of a project has no file: it starts in the project file's folder, named after the note.
@@ -953,7 +963,8 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}
   try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved,fileMissing:!!automatic&&!require("node:fs").existsSync(file)};
  };
- const change=require('./protect.cjs').changeOf(file);if(change)await change;
+ const change=require('./protect.cjs').changeOf(file);
+ if(change){const {revision}=await change;if(revision&&!saveAs)doc={...doc,revision};}   // a file held open here is judged by its working copy
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
  try{return await next}
  catch(error){

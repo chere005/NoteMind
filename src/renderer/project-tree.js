@@ -27,6 +27,7 @@
   let data;
   try{data=query?await api().tree(file,query):await api().tree(file);}catch(error){if(mine===serial){tree.replaceChildren(el('div','empty-tree',error.message||'The project could not be read.'));}return;}
   if(mine!==serial||window.NoteMindSidebarPress?.defer('project',()=>render(ctx)))return;
+  if(data.moved)return;   // asked for a path the project has just left: what is shown stays until the new one is listed
   ctx.sealed?.(!!(data.locked||data.sealed));
   // A protected project's name is shown only while it is unlocked here.
   if(window.NoteMindNames?.setProject(file,data.locked?null:data.title))ctx.titled?.();

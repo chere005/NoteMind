@@ -1,11 +1,18 @@
 // Hidden app check of a protected project's name (docs/NM-FORMAT-v2.md sections 8.2 and 11). One phase per NoteMind process,
 // as the app has one per window: `create` makes a protected project in the New Project window; `window` is the process the app
-// started for it; `ordinary` sets and removes the password of a project with an open, edited note.
+// started for it; `ordinary` sets and removes the password of a project with an open, edited note, typing while each runs;
+// `quit` quits in the second in which the password is set and `again` is the start after that.
 // Run through project-name-app.test.cjs, which sets NOTEMIND_NAME_ROOT and NOTEMIND_NAME_PHASE.
 const childProcess = require('node:child_process'), {EventEmitter} = require('node:events');
 const fs = require('node:fs'), path = require('node:path');
 const root = process.env.NOTEMIND_NAME_ROOT, phase = process.env.NOTEMIND_NAME_PHASE, shots = process.env.NOTEMIND_SHOTS || '';
-const data = path.join(root, 'data'), documents = path.join(root, 'documents');
+const data = path.join(root, 'data'), documents = path.join(root, 'documents'), folder = process.env.NOTEMIND_NAME_FOLDER || documents;
+const {found} = require('./helpers/name-scan.cjs');
+// A password change that takes a moment, so that text arrives while it runs.
+if (phase === 'ordinary') {
+  const seal = require('../src/archive/nm-seal.cjs'), rewrite = seal.rewrite;
+  seal.rewrite = async (...args) => { await new Promise(resolve => setTimeout(resolve, 2000)); return rewrite(...args); };
+}
 const spawned = [];
 // Project windows and the Welcome screen are started as processes: recorded here, never run.
 childProcess.spawn = (command, args, options) => {
@@ -205,8 +212,26 @@ app.once('browser-window-created', (_, win) => {
         Date.now = () => real() + 16 * 3600 * 1000 + 2000;
         powerMonitor.emit('resume');
         await until('locked again', async () => await label() === 'Protected Project');
+      } else if (phase === 'again') {
+        const ask = await prompt();
+        check(await ask.title() === 'Password for “Protected Project”', 'the next start asks for the neutral name');
+        ask.press('cancel');
+        await pause(1500);
+        check(!(await stored()).includes('Ordinary plans'), 'no name in localStorage after one more start');
+        check(!named().includes('Ordinary plans'), 'nor in the menus');
+      } else if (phase === 'quit') {
+        await until('the project', () => js("!!document.querySelector('#sidebarTree .sidebar-empty')"));
+        await newNote('Saved words');
+        await js("$('save').click();true");
+        await pause(1500);
+        command('projectPassword');
+        const ask = await prompt();
+        await ask.fill({password: PASSWORD, confirm: PASSWORD});
+        ask.press('ok');
+        await pause(120);
       } else {
-        const file = path.join(documents, 'Ordinary plans.nmpr'), hidden = path.join(documents, 'Protected Project.nmpr');
+        const file = path.join(folder, 'Ordinary plans.nmpr'), hidden = path.join(folder, 'Protected Project.nmpr');
+        const during = async text => { await pause(700); await js(`rich.focus();document.execCommand('insertText',false,${JSON.stringify(text)});true`); };
         await until('the project', () => js("!!document.querySelector('#sidebarTree .sidebar-empty')"));
         await newNote('Saved words');
         await js("$('save').click();true");
@@ -220,23 +245,30 @@ app.once('browser-window-created', (_, win) => {
         ask.press('ok');
         await pause(60);
         ask.window.close();
+        await during(' typed meanwhile');
         await until('the password to be set', async () => /Password set/.test(await status()));
+        check(!/not saved/.test(await status()), 'what was typed meanwhile is saved: ' + await status());
         check(fs.existsSync(hidden) && !fs.existsSync(file), 'the file took the neutral name');
         check(await label() === 'Ordinary plans', 'the window that set it still names it');
-        await until('the note at its new place', () => js(`doc.path.startsWith(${JSON.stringify(hidden)})&&rich.innerText.includes('and unsaved ones')`));
+        await until('the note at its new place', () => js(`doc.path.startsWith(${JSON.stringify(hidden)})&&rich.innerText.includes('and unsaved ones')&&rich.innerText.includes('typed meanwhile')&&!dirty`));
         check(true, 'the open note follows with everything typed');
+        check(await js('tabs.length') === 1, 'in the same tab');
         await js("rich.focus();document.execCommand('insertText',false,' then more');true");
         await js("$('save').click();true");
         await pause(1500);
         check(!/missing|could not/i.test(await status()), 'and saves there: ' + await status());
+        // The browser's own storage keeps old bytes until it compacts (section 11.2); its values are checked at a later start.
+        const leaked = found(root, ['Ordinary plans'], ['Local Storage']).map(hit => path.relative(root, hit));
+        check(!leaked.length, 'the name is in no file while the project is protected: ' + leaked.join(', '));
         command('projectPassword');
         ask = await prompt();
         check(await ask.title() === 'Password for “Ordinary plans”', 'manage names it');
         await ask.fill({current: PASSWORD});
         ask.press('remove');
+        await during(' and while removing');
         await until('the password to go', async () => /Password removed/.test(await status()));
         check(fs.existsSync(file) && !fs.existsSync(hidden), 'the file has its name again');
-        await until('the note back', () => js(`doc.path.startsWith(${JSON.stringify(file)})&&rich.innerText.includes('then more')&&rich.innerText.includes('and unsaved ones')`));
+        await until('the note back', () => js(`doc.path.startsWith(${JSON.stringify(file)})&&rich.innerText.includes('then more')&&rich.innerText.includes('and unsaved ones')&&rich.innerText.includes('and while removing')&&!dirty`));
         check(await label() === 'Ordinary plans' && !await js('document.querySelector("#projectMenu .lock-mark")'), 'no lock is left');
 
         const index = path.join(process.env.NOTEMIND_WORKSPACES, 'index.json'), listed = JSON.parse(fs.readFileSync(index, 'utf8'));
@@ -247,7 +279,10 @@ app.once('browser-window-created', (_, win) => {
         check(await kept(), 'a listed project is stored by the window');
         fs.writeFileSync(index, JSON.stringify(listed));
         await menu();
-        check(!await kept(), 'and forgotten once it is no longer listed');
+        check(await kept(), 'one that is only unlisted stays');
+        fs.writeFileSync(path.join(path.dirname(index), 'forgotten.json'), JSON.stringify(['passing']));
+        await menu();
+        check(!await kept(), 'and one the registry forgot is forgotten');
 
         const working = require('../src/archive/nm-working.cjs'), rename = working.renameWithRetry;
         working.renameWithRetry = async (from, to) => { if (path.basename(to).startsWith('Protected Project')) throw Object.assign(Error('EBUSY'), {code: 'EBUSY'}); return rename(from, to); };

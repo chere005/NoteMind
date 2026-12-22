@@ -13,16 +13,26 @@ const lockedError=file=>new seal.SealError('"'+nameOf(file)+'" is locked.','SEAL
 // `shown(files)` tells the windows that the password of these files was given again after they locked in place.
 // `moved(from,to)` follows a project file that took another name (projects.cjs).
 // `dismiss(salt)` closes a password window that names a file of this key.
-function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,notesStore=null,userData,moved=async()=>[],settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now()}){
+// `relocate(file,stem,follow)` gives a project file another name and runs `follow(to)` (projects.cjs writes it down first).
+function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,notesStore=null,userData,moved=async()=>[],relocate=async(file,stem,follow)=>{const to=await hidden.moveFree(file,stem);if(to!==file)await follow(to);return to;},settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now()}){
  const waiting=new Map(),asked=new Set(),copies=new Map();   // copies: salt -> hashes of the PDFs inside, whose app copies go when it locks
  // Salts of protected files locked in place (renderer/protect.js): the key stays for the copies already open, but anything else
  // that opens the same content (the file again, a copy, a duplicate, another note of the project) asks for the password first.
  const away=new Set();
- const changing=new Map();   // lower-cased path of a file whose password is being set, changed or removed -> when that has ended
+ const changing=new Map();   // lower-cased path of a file whose password is being set, changed or removed -> {file,revision} at its end
+ const moves=new Map();      // lower-cased path a password change took a project from -> where it went
  const pathKey=file=>path.resolve(file).toLowerCase();
  // That end, or null when nothing is changing the file's password.
  const changeOf=file=>changing.get(pathKey(file))||null;
- const idle=async file=>{await changeOf(file);};
+ const absent=file=>{try{nodeFs.lstatSync(file);return false;}catch(error){return error.code==='ENOENT';}};
+ // Where to look for a file: where password changes moved it when nothing is at its own path, else that path.
+ function where(file){
+  if(!moves.has(pathKey(file))||!absent(file))return file;
+  const seen=new Set();
+  for(let at=file;moves.has(pathKey(at))&&!seen.has(pathKey(at));){seen.add(pathKey(at));at=moves.get(pathKey(at));if(!absent(at))return at;}
+  return file;
+ }
+ const idle=async file=>{await changeOf(file);return where(file);};
  const originals=()=>path.join(userData(),'PDF Markup','Originals');
  const pictures=()=>path.join(userData(),'Picture Cache');
 
@@ -125,13 +135,12 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   }
  }
  // The project file takes another name; the key and everything that held its path follow. Resolves to where the file is.
- async function move(file,stem){
-  const to=await hidden.moveFree(file,stem);
-  if(to===file)return file;
-  zip.dropCached(file);
-  seal.uncover(file);await seal.adopt(to,now());
-  for(const warning of await moved(file,to)||[])log('protect: '+warning);
-  return to;
+ function move(file,stem){
+  return relocate(file,stem,async to=>{
+   zip.dropCached(file);
+   seal.uncover(file);await seal.adopt(to,now());
+   for(const warning of await moved(file,to)||[])log('protect: '+warning);
+  });
  }
  // Set, change or remove the password of `target.file`, and give a project the file name that goes with it: neutral while it is
  // protected, its own again when it is not. The name is inside the file whenever the file does not show it, so each step leaves
@@ -184,10 +193,15 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   const project=/\.nmpr$/i.test(target.file),sessions=project?nmFiles.projectSessions():nmFiles.sessions(),old=await seal.sealedId(target.file);
   const started=target.file;
   const done=async(action,values)=>{
-   const job=run(()=>protection(target,sessions,values)),ended=job.then(()=>{},()=>{}),keys=[asked,started].map(pathKey);
+   // A Notepad held open here when the change begins may save over what the change wrote: its new revision is told.
+   const held=!project&&!!sessions.get(started),keys=[asked,started].map(pathKey);
+   const job=run(async()=>({warning:await protection(target,sessions,values),revision:held?(await require('../archive/nm-revision.cjs').fileRevision(target.file).catch(()=>null))?.sha256||null:null}));
+   const ended=job.then(({revision})=>({file:target.file,revision}),()=>({file:target.file,revision:null}));
    for(const key of keys)changing.set(key,ended);
-   let warning;try{warning=await job;}finally{for(const key of keys)changing.delete(key);}
-   return {value:{action,...(target.file!==started?{file:target.file}:{}),...(warning?{warning}:{})}};
+   let warning,revision;
+   try{({warning,revision}=await job);}
+   finally{for(const key of keys){changing.delete(key);if(target.file!==started)moves.set(key,target.file);}}
+   return {value:{action,...(target.file!==started?{file:target.file}:{}),...(warning?{warning}:{}),...(revision?{revision}:{})}};
   };
   const after=result=>result||(target.file!==started?{action:null,file:target.file}:null);
   if(!old){
@@ -243,7 +257,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // The password window for this file is open now.
  const isAsking=file=>waiting.has(seal.containerOf(file).toLowerCase());
 
- return {open,idle,changeOf,isLocked,verify,leave,isAway,wasAsked,isAsking,manage,newProject,sweep,start,stop,onChange:fn=>{changes.push(fn);}};
+ return {open,idle,where,changeOf,isLocked,verify,leave,isAway,wasAsked,isAsking,manage,newProject,sweep,start,stop,onChange:fn=>{changes.push(fn);}};
 }
 
 // ----- the app side: the password window and the windows' replies -----
@@ -252,6 +266,9 @@ let installed=null;
 const openFile=(file,options)=>installed?installed.open(file,options):Promise.resolve();
 const newProject=(info,create)=>installed.newProject(info,create);
 const changeOf=file=>installed?installed.changeOf(file):null;
+const where=file=>installed?installed.where(file):file;
+const idle=async file=>installed?installed.idle(file):file;
+const dialogParent=fallback=>installed?.dialogParent(fallback)??fallback;
 function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dialog=null,...options}){
  const prompts=new Map(),acks=new Map();let serial=0;
  const parentWindow=()=>{const focused=BrowserWindow.getFocusedWindow();if(focused&&!prompts.has(focused.webContents.id)&&focused.isVisible())return focused;return options.getWindow?.()?.isVisible()?options.getWindow():null;};
@@ -281,7 +298,8 @@ function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dial
  };
  const told=()=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.webContents.send('protect:locked');};
  const shown=files=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed()&&/index\.html/.test(window.webContents.getURL()))window.webContents.send('protect:shown',files);};
- const dismiss=salt=>{for(const job of [...prompts.values()])if(job.salt===salt&&!job.busy)job.finish(null);};
+ // A window at work is closed when its answer is refused; an answer that succeeds ends as usual.
+ const dismiss=salt=>{for(const job of [...prompts.values()])if(job.salt===salt){if(job.busy)job.dismissed=true;else job.finish(null);}};
  const protect=createProtect({...options,ask,dismiss,tell,told,shown,userData:()=>app.getPath('userData')});
  ipcMain.handle('password-info',event=>prompts.get(event.sender.id)?.info??null);
  // New Project's Choose button. The folder is held here; the window only shows it.
@@ -297,14 +315,15 @@ function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dial
  ipcMain.handle('password-submit',async(event,values)=>{
   const job=prompts.get(event.sender.id);if(!job||job.busy)return {};
   job.busy=true;
+  const refused=answer=>{if(!job.dismissed)return answer;job.finish(null);return {};};
   try{
    // A value that is too long is refused, never read as empty: an empty password would create an unprotected project.
-   if(Object.values(values||{}).some(value=>typeof value==='string'&&value.length>1024))return {error:'Use at most 1024 characters.'};
+   if(Object.values(values||{}).some(value=>typeof value==='string'&&value.length>1024))return refused({error:'Use at most 1024 characters.'});
    const text=key=>typeof values?.[key]==='string'?values[key]:'';
    const result=await job.submit({action:text('action'),current:text('current'),password:text('password'),confirm:text('confirm'),...(job.info.mode==='create'?{name:text('name'),folder:job.folder}:{})});
-   if(result.error)return {error:result.error,field:result.field};
+   if(result.error)return refused({error:result.error,field:result.field});
    job.finish(result.value);return {};
-  }catch(error){return {error:error.message};}
+  }catch(error){return refused({error:error.message});}
   finally{job.busy=false;}
  });
  ipcMain.handle('password-cancel',event=>{const job=prompts.get(event.sender.id);if(job&&!job.busy)job.finish(null);});
@@ -332,6 +351,9 @@ function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dial
  app.on('browser-window-blur',(_,window)=>blurred(window));
  app.whenReady().then(()=>{powerMonitor().on('resume',()=>void protect.sweep());protect.start();});
  app.on('will-quit',()=>protect.stop());
+ // The password window that is open, else `fallback`: a dialog on the window under it could not be reached.
+ protect.dismiss=dismiss;
+ protect.dialogParent=fallback=>[...prompts.values()].reverse().find(job=>!job.window.isDestroyed()&&job.window.isVisible())?.window||fallback;
  return installed=protect;
 }
-module.exports={createProtect,installProtect,open:openFile,newProject,changeOf};
+module.exports={createProtect,installProtect,open:openFile,newProject,changeOf,where,idle,dialogParent};

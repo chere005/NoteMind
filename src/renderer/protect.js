@@ -10,7 +10,8 @@
  // The names of locked projects leave the window at once; an unlocked one's comes back with its next listing.
  const retitle=()=>window.dispatchEvent(new Event('notemind-project-titles'));
 
- // Everything open from the file is written into it first; afterwards the open tabs are read again from the new file.
+ // Everything open from the file is written into it first; afterwards the open tabs are read again from the new file, and one
+ // that took text meanwhile is saved into it instead.
  async function manage(file){
   await notes().flush();
   const open=tabsOf([file]);
@@ -20,11 +21,19 @@
   if(!result)return;
   // A project whose password was set or removed may have another file name now.
   if(result.file)window.dispatchEvent(new CustomEvent('notemind-project-moved',{detail:{from:file,to:result.file}}));
-  for(const tab of open)if(tabs.includes(tab))await notes().reloadFromDisk(tab,tab.doc.path);
+  for(const tab of open)if(tabs.includes(tab)){
+   if(result.revision)tab.doc.revision=result.revision;
+   if(!tab.dirty){await notes().reloadFromDisk(tab,tab.doc.path);continue;}
+   if(result.action)tab.doc.sealed=result.action!=='remove';
+   await notes().saveTab(tab).catch(()=>{});   // the message below says it is not saved
+  }
+  await notes().session();
   refresh();
   // The library records now say whether the file is protected: the locks beside its name follow at once.
   await window.NoteMindLibrary?.refresh?.().catch(()=>{});
-  if(result.action)say({set:'Password set',change:'Password changed',remove:'Password removed'}[result.action]+(result.warning?'. '+result.warning:''));
+  if(!result.action)return;
+  const unsaved=open.some(tab=>tabs.includes(tab)&&tab.dirty);
+  say({set:'Password set',change:'Password changed',remove:'Password removed'}[result.action]+(result.warning?'. '+result.warning:'')+(unsaved?(result.warning?' ':'. ')+'The open changes are not saved yet.':''));
  }
  async function note(){
   const file=activeTab?.doc.path;

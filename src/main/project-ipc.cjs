@@ -11,7 +11,8 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
  const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};
  const host=()=>{const window=getWin?.();return window&&!window.isDestroyed?.()?window:null;};
  const ask=options=>{const window=host();return window?dialog.showMessageBox(window,options):dialog.showMessageBox(options);};
- const open=async file=>{checked(file);await protect?.idle?.(file);await protect?.open(file,{ask:false,held:true});return sessions().open(file);};
+ // A password change that is running is waited for, and the project opened where it is then.
+ const open=async file=>{checked(file);const at=await protect?.idle?.(file)??file;await protect?.open(at,{ask:false,held:true});return sessions().open(at);};
  const handle=(name,job)=>ipcMain.handle(name,(event,...args)=>run(()=>job(event,...args)));
 
  // A locked project asks for its password the first time it is listed; after that the sidebar offers Unlock.
@@ -19,11 +20,16 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
  // (The window is outside `run`, so an unanswered password never holds up Quit.)
  const unlock=async file=>{try{await protect.open(checked(file));return true;}catch(error){if(error.code==='SEAL_LOCKED')return false;throw error;}};
  ipcMain.handle('project-unlock',(_,file)=>unlock(file));
+ // A path a password change moved the project from lists nothing: the window lists the new one right after (project-tree.js).
  ipcMain.handle('project-tree',async(_,file,query)=>{
-  if(protect&&await protect.isLocked(checked(file))){
+  checked(file);
+  const movedAway=async()=>(await protect?.idle?.(file)??file)!==file,quiet={moved:true,readOnly:true,rows:[],orphans:[],hits:[]};
+  if(await movedAway())return quiet;
+  if(protect&&await protect.isLocked(file)){
    if(protect.wasAsked(file)&&!protect.isAsking?.(file)||!await unlock(file))return {locked:true,readOnly:true,rows:[],orphans:[]};
   }
   const listing=await run(async()=>(await open(file)).listing({query:typeof query==='string'?query:''}));
+  if(await movedAway())return quiet;
   // An open protected project is covered by its key (nm-seal.cjs): the sidebar shows its lock without reading the file again.
   return listing&&require('../archive/nm-seal.cjs').coverOf(file)?{...listing,sealed:true}:listing;
  });

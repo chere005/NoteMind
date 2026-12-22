@@ -2,24 +2,13 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {hiddenCheck} = require('./helpers/hidden-check.cjs');
+const {found: find} = require('./helpers/name-scan.cjs');
 
 const MARKS = ['Zyzzyva-marker', 'Quokka-marker'];
-// Every file under `dir` whose name or content has one of the names, as UTF-8 or UTF-16LE.
-function found(dir) {
-  const hits = [];
-  for (const entry of fs.readdirSync(dir, {recursive: true, withFileTypes: true})) {
-    const file = path.join(entry.parentPath, entry.name);
-    if (MARKS.some(mark => entry.name.includes(mark))) hits.push(file);
-    if (!entry.isFile()) continue;
-    const bytes = fs.readFileSync(file);
-    if (MARKS.some(mark => bytes.includes(mark) || bytes.includes(Buffer.from(mark, 'utf16le')))) hits.push(file);
-  }
-  return hits;
-}
-
+const found = dir => find(dir, MARKS);
 test('a protected project\'s name is in no file or file name, and shows only where it is unlocked', {
   skip: process.platform !== 'darwin' && 'the hidden app check needs the Mac app',
-  timeout: 300000,
+  timeout: 600000,
 }, async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nm-name-')));
   const kept = {...process.env};
@@ -42,12 +31,30 @@ test('a protected project\'s name is in no file or file name, and shows only whe
   // The search reads what the app keeps: the neutral name is there.
   assert.ok(fs.readFileSync(path.join(root, 'data', 'recent.json'), 'utf8').includes('Protected Project'));
 
-  // A second data folder: an ordinary project that gets a password and loses it again.
-  for (const folder of ['data', 'documents']) { fs.rmSync(path.join(root, folder), {recursive: true}); fs.mkdirSync(path.join(root, folder)); }
-  for (const key of ['NOTEMIND_ORIGIN', 'NOTEMIND_WORKSPACE_STARTED']) delete process.env[key];
-  const data = path.join(root, 'data'), file = path.join(root, 'documents', 'Ordinary plans.nmpr');
-  await require('../src/archive/nm-project.cjs').writeNew(file);
+  // A second data folder: an ordinary project that gets a password and loses it again, outside the watched documents folder and
+  // inside it; then one whose window quits while the password is being set.
+  const data = path.join(root, 'data');
   const workspaces = require('../src/main/workspaces.cjs');
-  fs.writeFileSync(path.join(data, 'workspace.json'), JSON.stringify(await workspaces.readProject(file, {id: workspaces.idFor(file)})));
-  phase('ordinary', {NOTEMIND_DATA: data, NOTEMIND_HOME: data, NOTEMIND_WORKSPACES: path.join(data, 'workspaces')});
+  const ordinary = async (folder, origin) => {
+    for (const name of ['data', 'documents', 'tmp']) { fs.rmSync(path.join(root, name), {recursive: true}); fs.mkdirSync(path.join(root, name)); }
+    for (const key of ['NOTEMIND_ORIGIN', 'NOTEMIND_WORKSPACE_STARTED']) delete process.env[key];
+    fs.mkdirSync(folder, {recursive: true});
+    const file = path.join(folder, 'Ordinary plans.nmpr');
+    await require('../src/archive/nm-project.cjs').writeNew(file);
+    fs.writeFileSync(path.join(data, 'workspace.json'), JSON.stringify(await workspaces.readProject(file, {id: workspaces.idFor(file)})));
+    Object.assign(process.env, {NOTEMIND_NAME_FOLDER: folder, NOTEMIND_DATA: data, NOTEMIND_HOME: data, NOTEMIND_WORKSPACES: path.join(data, 'workspaces')});
+    if (origin) process.env.NOTEMIND_ORIGIN = origin;
+  };
+  const clean = after => assert.deepEqual(find(root, ['Ordinary plans'], ['Local Storage']), [], after);
+  await ordinary(path.join(root, 'documents'));
+  phase('ordinary');
+  // The first process's environment says which documents folder a project window watches (project-folder.cjs).
+  await ordinary(path.join(data, 'NoteMind'), JSON.stringify({data}));
+  phase('ordinary');
+  await ordinary(path.join(data, 'NoteMind'), JSON.stringify({data}));
+  phase('quit');
+  assert.ok(fs.existsSync(path.join(data, 'NoteMind', 'Protected Project.nmpr')), 'the change finished before the app ended');
+  clean('after quitting while the password was set');
+  phase('again', {NOTEMIND_WORKSPACE_STARTED: String(process.hrtime.bigint())});
+  clean('after one more start');
 });
