@@ -649,25 +649,27 @@ ipcMain.handle('search-folder', async (_, folder, query, skip = []) => {
 
       if (!entry.isFile() || !/\.(nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name)) continue;
 
-      if (protect.isAway(file)) continue;   // a protected Notepad locked in place shows nothing of its text until its password is given again
-
       if (++seen > 5000) break;
 
-      try {
+      // A file is found by its name (its ending counts only when the query has one) as well as by its text.
+      let excerpt = (needle.includes('.') ? entry.name : path.basename(entry.name, path.extname(entry.name))).toLocaleLowerCase().includes(needle) ? '' : null;
 
-        const stat = await fs.stat(file); if (stat.size > 10 * 1024 * 1024) continue;
+      // The bytes of a PDF, Word file or picture are not words, and a protected Notepad locked in place shows nothing of its text until its password is given again.
+      if (!/\.(docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name) && !protect.isAway(file)) try {
 
-        const raw = /\.(nm|wm)$/i.test(file) ? await require('../archive/nm-document.cjs').documentText(file) : (await fs.readFile(file)).toString('utf8'); const text = raw != null && /\.(nm|wm)$/i.test(file) ? require('../archive/markdown-metadata.cjs').body(raw) : raw;
+        const stat = await fs.stat(file);
 
-        if (text == null) continue;
+        const raw = stat.size > 10 * 1024 * 1024 ? null : /\.(nm|wm)$/i.test(file) ? await require('../archive/nm-document.cjs').documentText(file) : (await fs.readFile(file)).toString('utf8'); const text = raw != null && /\.(nm|wm)$/i.test(file) ? require('../archive/markdown-metadata.cjs').body(raw) : raw;
 
-        const index = text.toLocaleLowerCase().indexOf(needle); if (index < 0) continue;
+        const index = text == null ? -1 : text.toLocaleLowerCase().indexOf(needle);
 
-        const excerpt = text.slice(Math.max(0, index - 70), Math.min(text.length, index + needle.length + 90)).replace(/\s+/g, ' ').trim();
-
-        results.push({ path: file, name: entry.name, excerpt }); if (results.length >= 100) break;
+        if (index >= 0) excerpt = text.slice(Math.max(0, index - 70), Math.min(text.length, index + needle.length + 90)).replace(/\s+/g, ' ').trim();
 
       } catch { /* A single unreadable or invalid file does not stop search. */ }
+
+      if (excerpt === null) continue;
+
+      results.push({ path: file, name: entry.name, excerpt }); if (results.length >= 100) break;
 
     }
 
