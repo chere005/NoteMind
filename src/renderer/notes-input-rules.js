@@ -94,7 +94,8 @@
   [/(?:^|[^*\\])\*([^*\s](?:[^*]*[^*\s])?)\*$/,'em',1],
   [/(?:^|[^\w_\\])_([^_\s](?:[^_]*[^_\s])?)_$/,'em',1],
   [/~~([^~\s](?:[^~]*[^~\s])?)~~$/,'del',2],
-  [/==([^=\s](?:[^=]*[^=\s])?)==$/,'mark',2]
+  // Not inside code written without spaces: the == of a==b or f(x)=="y" opens nothing.
+  [/(?:^|[^\w=\\)\]}"'])==([^=\s](?:[^=]*[^=\s])?)==$/,'mark',2]
  ];
  // The closing marker was just typed: wrap what it closes. `markdown` is Markdown mode, where only standard constructs apply.
  function inlineRule(rootEl,caret,{markdown=false}={}){
@@ -110,10 +111,13 @@
    element.appendChild(text);
    const head=node.data.slice(0,start),parent=node.parentNode;
    node.data=head;
-   const anchor=doc.createTextNode(ZWSP+rest);
-   parent.insertBefore(element,node.nextSibling);parent.insertBefore(anchor,element.nextSibling);
+   // The browser would go on typing inside the element, so the caret stands after a control that is never saved. notes-typing.js
+   // takes it away once the caret has moved on.
+   const hold=doc.createElement('span');hold.setAttribute('data-editor-control','caret');hold.setAttribute('contenteditable','false');hold.appendChild(doc.createTextNode(ZWSP));
+   parent.insertBefore(element,node.nextSibling);parent.insertBefore(hold,element.nextSibling);
    if(!head.length)parent.removeChild(node);
-   return {node:anchor,offset:1};
+   if(rest){const after=doc.createTextNode(rest);parent.insertBefore(after,hold.nextSibling);return {node:after,offset:0};}
+   return {node:parent,offset:Array.from(parent.childNodes).indexOf(hold)+1};
   }
   return null;
  }
@@ -163,6 +167,16 @@
    if(!quote.querySelector('p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote')){if(plain(textBefore(quote,caret)).trim())return null;const p=doc.createElement('p');moveContent(quote,p);fill(p);quote.parentNode.replaceChild(p,quote);return caretStart(p);}
   }
   return null;
+ }
+ // ---------- text that stands directly in the page ----------
+ // Pasted or dropped into a blank note, text has no paragraph around it; it gets one, so that every rule and command finds its line.
+ function looseLine(rootEl,caret){
+  let node=caret&&caret.node;if(!within(rootEl,node)||node===rootEl)return null;while(node.parentNode!==rootEl)node=node.parentNode;
+  const inline=n=>!!n&&(n.nodeType===3||n.nodeType===1&&/^(A|B|STRONG|I|EM|U|S|DEL|CODE|MARK|SPAN|SUP|SUB|BR)$/.test(n.nodeName)&&(isControl(n)||n.nodeName==='SUP'||n.getAttribute('contenteditable')!=='false'));
+  if(!inline(node)||node.nodeType===3&&!/[^ \t\r\n]/.test(node.data))return null;
+  while(inline(node.previousSibling))node=node.previousSibling;
+  const p=rootEl.ownerDocument.createElement('p');rootEl.insertBefore(p,node);while(inline(p.nextSibling))p.appendChild(p.nextSibling);
+  return caret;
  }
  // ---------- ways out of a code block ----------
  const codeOf=pre=>pre.querySelector('code')||pre;
@@ -222,5 +236,5 @@
   if(last.nodeName==='P')return {node:last,offset:last.childNodes.length&&last.lastChild.nodeName==='BR'?0:last.childNodes.length};
   const p=newParagraph(rootEl.ownerDocument);rootEl.appendChild(p);return startOf(p);
  }
- return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
+ return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
 });

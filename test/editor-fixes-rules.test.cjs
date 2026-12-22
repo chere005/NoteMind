@@ -1,0 +1,34 @@
+// The typing rules on lists and callouts drawn from saved text, without the app: test/editor-fixes-*-app.cjs drive the same in the real editor.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {createWindow} = require('@mixmark-io/domino');
+const D = require('../src/document/document-renderer.cjs');
+const rules = require('../src/renderer/notes-input-rules.js');
+
+function page(markdown) {
+  const document = createWindow('<div id="rich">' + D.render(markdown, {}, {}) + '</div>').document, root = document.getElementById('rich');
+  const find = (text, node = root) => { for (const n of Array.from(node.childNodes)) { if (n.nodeType === 3 && n.data.includes(text)) return n; const found = n.nodeType === 1 && find(text, n); if (found) return found; } return null; };
+  return {document, root, at: (text, end = false) => { const node = find(text); return {node, offset: node.data.indexOf(text) + (end ? text.length : 0)}; }, saved: () => D.toMarkdown(root.innerHTML).trim()};
+}
+const typed = text => { const document = createWindow('<div id="rich"><p></p></div>').document, root = document.getElementById('rich'), node = document.createTextNode(text); root.firstChild.appendChild(node); return {root, point: rules.inlineRule(root, {node, offset: text.length})}; };
+
+test('formatted text is followed by a control that is never saved, not by a hidden character', () => {
+  for (const [text, saved] of [['a `x`', 'a `x`'], ['a **x**', 'a **x**'], ['a ==x==', 'a ==x==']]) {
+    const {root, point} = typed(text);
+    assert.ok(point);
+    assert.equal(D.toMarkdown(root.innerHTML).trim(), saved);
+    assert.equal(point.node.childNodes[point.offset - 1].getAttribute('data-editor-control'), 'caret');
+  }
+});
+
+test('== in code written without spaces marks nothing', () => {
+  for (const text of ['a==b and c==', 'f(x)==1 or g(x)==', 'a[0]=="p" and b==', 'x ===y==']) assert.equal(typed(text).point, null, text);
+  for (const text of ['==x==', 'see ==x y==', '(==x==', '\u65e5\u672c==\u8a9e==']) assert.ok(typed(text).point, text);
+});
+
+test('text that stands directly in the page gets a paragraph, with the marks beside it', () => {
+  const document = createWindow('<div id="rich">one <b>two</b><p>next</p></div>').document, root = document.getElementById('rich');
+  assert.ok(rules.looseLine(root, {node: root.firstChild, offset: 1}));
+  assert.equal(root.innerHTML, '<p>one <b>two</b></p><p>next</p>');
+  assert.equal(rules.looseLine(root, {node: root.lastChild.firstChild, offset: 1}), null);
+});
