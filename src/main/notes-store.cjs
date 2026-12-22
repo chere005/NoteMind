@@ -151,12 +151,18 @@ class NotesStore {
   return note?await require('./file-presence.cjs').fileProbe({documents:this.documentsFolder?.()})(note.file)!=='gone':!!await fs.stat(file).catch(()=>null);
  }
  // Save Project As: each note of the copy at `to` starts with a record of its own and the history its note at `from` has now, whichever
- // project its id was first listed for. A note without a record here is listed when it is first opened (registerInIndex).
+ // project its id was first listed for. A note nobody opened here has no record in either project: the copy's gets an empty one, or whichever
+ // is opened first would be taken for the one the other was copied from.
  async copyProject(from,to) {
-  const moved=mover(from,to),live=Object.values((await this.readIndex()).records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[];
+  const moved=mover(from,to),{records}=await this.readIndex(),live=Object.values(records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[];
   for(const {recoveryRoot,...record} of live){
    const target=!record.sealed&&moved(record.path);
    if(target&&!taken.has(keyPath(target)))made.push({...record,id:randomUUID(),path:target,versions:await this.copyVersions(record.versions||[])});
+  }
+  const own=new Set([...taken,...made.map(r=>keyPath(r.path))]),notes=await seal.sealedId(to)?null:await this.knownProjects?.notes(to).catch(()=>null);
+  for(const id of notes?.keys()||[]){
+   const target=projects().notePath(to,id);
+   if(!records[id]&&!own.has(keyPath(target)))made.push({id:randomUUID(),path:target,title:'',text:'',meta:metadata({}),created:'',modified:'',attachments:[]});
   }
   if(!made.length)return;
   try{await this.transaction(index=>{for(const record of made)index.records[record.id]=record;});}
