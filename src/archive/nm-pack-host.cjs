@@ -23,7 +23,7 @@ function packInWorker(options){
     const info=message.error;let error;
     if(hookFailure&&info.message===hookFailure.message)error=hookFailure;
     else if(info.code==='TARGET_CHANGED')error=new pack.PackConflict(info.message,info.details||{});
-    else{error=Error(info.message);error.name=info.name||'Error';if(info.code)error.code=info.code;if(info.details?.reason)error.reason=info.details.reason;}
+    else{error=Error(info.message);error.name=info.name||'Error';if(info.code)error.code=info.code;if(info.details?.reason)error.reason=info.details.reason;if(info.details?.syscall)error.syscall=info.details.syscall;}
     end(reject,error);
    }
   });

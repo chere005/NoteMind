@@ -23,6 +23,10 @@ async function renameWithRetry(from,to,{attempts=10,io=fsp,platform=process.plat
 async function briefly(run,{attempts=10,platform=process.platform}={}){
  for(let attempt=0;;attempt++)try{return await run();}catch(error){if(platform!=='win32'||!TRANSIENT.has(error.code)||attempt>=attempts)throw error;await sleep(20*(attempt+1));}
 }
+// Whether this user may not change `file` (its read-only mark, its permissions, a read-only drive), as opposed to a file in use now.
+// Opening it for writing is the only sure test on Windows; nothing is written.
+async function readOnlyFile(file){try{await (await fsp.open(file,'r+')).close();return false;}catch(error){return ['EPERM','EACCES','EROFS'].includes(error.code);}}
+const readOnlyError=file=>Object.assign(Error('"'+path.basename(file)+'" is read only. Your changes are kept in NoteMind but are not in the file. Use Save As to save them as another file.'),{code:'FILE_READ_ONLY'});
 async function syncFile(file){const handle=await fsp.open(file,'r+');try{await handle.sync();}finally{await handle.close();}}
 // Write a small file by temp + fsync + rename inside its own folder.
 async function atomicWrite(file,data){
@@ -142,4 +146,4 @@ async function foldOpenFiles(folder){
  }
  return folded;
 }
-module.exports={readOpenFiles,writeOpenFiles,foldOpenFiles,setAside,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+module.exports={readOpenFiles,writeOpenFiles,foldOpenFiles,setAside,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};

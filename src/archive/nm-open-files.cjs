@@ -43,4 +43,6 @@ const reopenMoved=async(settled,source,target)=>{
   try{await seal.adopt(moved);await sessions().open(moved);}catch{}
  }
 };
-module.exports={settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};
+// Changes that could not go into their file when a tab closed or NoteMind quit are offered as a new document there and then.
+const offerKept=kept=>recoverer().kept(kept);
+module.exports={offerKept,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};

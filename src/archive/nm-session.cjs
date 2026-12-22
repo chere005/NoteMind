@@ -273,7 +273,7 @@ class Session{
   try{
    result=await this.manager.packImpl({folder:this.folder,target:this.file,...await this.packOptions(),overwrite,hooks:this.manager.hooks});
   }catch(error){
-   if(error.code!=='TARGET_CHANGED')throw error;
+   if(error.code!=='TARGET_CHANGED')throw this.lastError=await this.refused(error);
    this.blocked=true;this.lastError=error;
    if(!interactive||!this.manager.resolveConflict)throw error;
    const choice=await (this.asking||=Promise.resolve(this.manager.resolveConflict(this,error)).finally(()=>{this.asking=null;}));
@@ -282,10 +282,13 @@ class Session{
    if(choice?.action==='discard'){await this.discardNow();return {mode:'discarded',discarded:true};}
    error.decidedLater=true;throw error;   // 'wait': the folder stays and nothing is written; the user already answered the dialog
   }
-  this.blocked=false;await this.afterPacked();
+  this.blocked=false;this.lastError=null;await this.afterPacked();
   this.noteRevision();this.manager.packed(this,result);
   return result;
  }
+ // A .nm that may not be changed, or whose folder takes no new file, is said to be read only. The working copy goes on taking changes.
+ async refused(error){return this.exists&&['EPERM','EACCES','EROFS'].includes(error.code)&&(error.syscall==='open'||await working.readOnlyFile(this.file))?Object.assign(working.readOnlyError(this.file),{cause:error}):error;}
+ async fileReadOnly(){return this.exists&&(this.lastError?.code==='FILE_READ_ONLY'||await working.readOnlyFile(this.file));}
  // What a pack of this working folder is told: the entries removed and the ones known to have changed.
  async packOptions(){return {removedNames:this.removed,dirty:this.dirty};}
  async afterPacked(){
@@ -415,7 +418,7 @@ class NmSessions{
   if(!sessions.length)return report;
   let timer;const expired=new Promise(resolve=>{timer=this.setTimer(()=>resolve('deadline'),deadlineMs);timer?.unref?.();});
   const finished=new Set();
-  const jobs=sessions.map(session=>session.close({interactive:false}).then(result=>{finished.add(session);if(result?.kept)report.kept.push({file:session.file,folder:session.folder,error:result.reason});else report.closed.push(session.file);},error=>{finished.add(session);report.kept.push({file:session.file,folder:session.folder,error:error.message||String(error)});}));
+  const jobs=sessions.map(session=>session.close({interactive:false}).then(result=>{finished.add(session);if(result?.kept)report.kept.push({file:session.file,folder:session.folder,error:result.reason});else report.closed.push(session.file);},error=>{finished.add(session);report.kept.push({file:session.file,folder:session.folder,error:error.message||String(error),code:error.code,failed:true});}));
   const outcome=await Promise.race([Promise.all(jobs).then(()=>'done'),expired]);
   this.clearTimer(timer);
   if(outcome==='deadline')for(const session of sessions)if(!finished.has(session)){session.keepFolder=true;session.clearTimers();report.kept.push({file:session.file,folder:session.folder,error:'Saving did not finish in time; the working copy was kept.'});}

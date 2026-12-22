@@ -142,10 +142,11 @@ const closeFlush=new(require('./close-flush-watchdog.cjs').CloseFlushWatchdog)({
 app.on('will-quit',()=>closeFlush.dispose());
 // Quit packs every open .nm (docs/NM-FORMAT-v2.md section 7.3). closeAll has its own deadline and never rejects: a document whose final
 // pack cannot finish in time keeps its working folder (recovery picks it up at the next start) and is reported, so Quit cannot hang on it.
+// One whose file cannot be written (read only) is offered as a new document before NoteMind ends.
 let nmQuitReady=false,nmQuitWaiting=null;
 app.on('will-quit',event=>{
  if(nmQuitReady)return;event?.preventDefault?.();if(nmQuitWaiting)return;
- nmQuitWaiting=Promise.resolve().then(()=>Promise.all([nmFiles.sessions().closeAll(),nmFiles.projectSessions().closeAll()])).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
+ nmQuitWaiting=Promise.resolve().then(()=>Promise.all([nmFiles.sessions().closeAll(),nmFiles.projectSessions().closeAll()])).then(reports=>nmFiles.offerKept(reports.flatMap(report=>report.kept))).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
 });
 app.on('quit',()=>quitNotice?.stop());
 // Command-Q asks Electron to close every window, including document workers.
@@ -874,7 +875,7 @@ async function saveProjectNote(doc,{file,id},automatic){
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){warnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){warnings.push('Recovery: '+error.message);}
   try{notesIPC.send();}catch(error){warnings.push('Library: '+error.message);}
-  return {...doc,saveWarnings:warnings,recoverySaved};
+  return {...doc,saveWarnings:warnings,recoverySaved,fileReadOnly:automatic&&await project.fileReadOnly()};
  };
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
@@ -926,13 +927,14 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected.version===1?await wholeFile():expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(isMd){if(wasNote)doc={...doc,text:require('../archive/markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};doc=await require('../archive/markdown-files.cjs').prepareMode(doc,file);}
   if(['.nm','.wm'].includes(ext))doc=await require('../archive/markdown-files.cjs').canonicalAsync(doc);
-  let bytes,revision,prepared,committed=false,failure;const saveWarnings=[];try{
+  let bytes,revision,prepared,committed=false,failure,readOnly=false;const saveWarnings=[];try{
    const codec=require('../archive/archive-codec.cjs');if(archive){const nmdoc=require('../archive/nm-document.cjs'),stamps=require('../archive/nm-revision.cjs');let deferred=false;
     if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
     else{
      const raw=require('../archive/archive-codec.cjs'),saved=await require('../archive/nm-open-files.cjs').sessions().save(doc,file,{pack:!automatic,replaceAll:saveAs&&!!expected,readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)});
      if(saved.packed?.discarded)throw Error(saved.packed.file?'The file changed outside NoteMind, so your version was saved as "'+path.basename(saved.packed.file)+'" instead.':'The file changed outside NoteMind and your unsaved changes were discarded. Reload it to continue.');
      revision=saved.revision||(await stamps.fileRevision(file))?.sha256||doc.revision;deferred=!!automatic&&!saved.packed;   // autosave leaves the pack to the timers
+     readOnly=deferred&&!!await require('../archive/nm-open-files.cjs').sessions().get(file)?.fileReadOnly();
     }
     if(saveAs)await require('../archive/nm-open-files.cjs').releaseAfterSaveAs(previousPath,file);   // the document now belongs to the new file
     if(!deferred&&revision&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}}else if(archive&&typeof codec.encodeFile==='function'){prepared=await require('../archive/prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=isMd?require('../archive/markdown-files.cjs').modeBytes(doc):Buffer.from(doc.text);revision=digest(bytes);}
@@ -944,7 +946,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}
-  try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved,fileMissing:!!automatic&&!require("node:fs").existsSync(file)};
+  try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved,fileMissing:!!automatic&&!require("node:fs").existsSync(file),fileReadOnly:readOnly};
  };
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
  try{return await next}
@@ -952,13 +954,14 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   await require('../archive/nm-seal.cjs').adopt(file).catch(()=>{});   // a write that failed leaves no password cover on a plain file
   // "Decide Later" (or a cancelled Save panel) in the file-changed dialog: the user already answered, so no error follows it.
   if(error?.decidedLater&&!automatic){notice('Not saved. "'+path.basename(file)+'" changed on disk; your changes are kept. Use Save As to keep both.');return null;}
+  if(!saveAs&&['EPERM','EACCES','EROFS'].includes(error?.code)&&await require('../archive/nm-working.cjs').readOnlyFile(file))throw require('../archive/nm-working.cjs').readOnlyError(file);
   throw error;
  }
  finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 ipcMain.handle('save',(_,doc,saveAs)=>fileOperationRequests.run(()=>saveDocument(doc,saveAs)));
 // The renderer closed a document: its working copy gets its final pack and is deleted (kept, and the error raised, if that fails).
-ipcMain.handle('document-closed',(_,file)=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid file');require('../archive/lazy-assets.cjs').cancelFill(file);const inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject)return fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});const project=nmFiles.projectSessions().get(inProject.file),note=project?.notes?.get(inProject.id);if(note)await note.close();return !!note;});const session=nmFiles.sessions().get(file);return session?fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});await session.close();return true;}):false;});
+ipcMain.handle('document-closed',(_,file)=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid file');require('../archive/lazy-assets.cjs').cancelFill(file);const inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject)return fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});const project=nmFiles.projectSessions().get(inProject.file),note=project?.notes?.get(inProject.id);if(note)await note.close();return !!note;});const session=nmFiles.sessions().get(file);return session?fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});try{await session.close();}catch(error){if(error.code!=='FILE_READ_ONLY')throw error;await nmFiles.offerKept([{file,folder:session.folder,code:error.code,error:error.message,failed:true}]);}return true;}):false;});
 // A picture or attachment of an open .nm by byte range, read from the file itself (never unpacked): name is the document's own asset name.
 ipcMain.handle('nm-asset-read',async(_,file,name,offset=0,length=262144)=>{if(typeof file!=='string'||!path.isAbsolute(file)||typeof name!=='string'||!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(length)||length<0||length>1048576)throw Error('Invalid asset read.');const inProject=require('../archive/nm-project.cjs').parseNotePath(file),session=inProject?nmFiles.projectSessions().get(inProject.file)?.notes?.get(inProject.id):nmFiles.sessions().get(file);if(!session)return null;const bytes=await session.readAssetRange(name,offset,length);return bytes&&new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.byteLength);});
 ipcMain.handle('compact-file',async()=>{
