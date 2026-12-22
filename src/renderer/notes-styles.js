@@ -223,7 +223,7 @@
     for(const pre of frames){pre.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());if(!shows(pre)&&!pre.contains(getSelection().anchorNode)){pre.remove();continue;}const p=retag(pre,'p');if(!leaves(p).length)p.append(make('br'));}
     if(ends)select(ends);
   }
-  function tidy(over=false,all=false,left=null){clearLook();liftBlocks();plainCode();clearCode();if(over)clearEmpty();window.NoteMindWriting?.labels(all,left);}
+  function tidy(over=false,all=false,left=null){clearLook();liftBlocks();clearCode();plainCode();if(over)clearEmpty();window.NoteMindWriting?.labels(all,left);}
 
   // `chosen` is the selection a menu was opened on; without one the style goes to the live selection.
   function apply(style,chosen=null){return NoteMindHistory.transaction(()=>applyStyle(style,chosen));}

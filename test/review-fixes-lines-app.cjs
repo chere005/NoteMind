@@ -164,4 +164,24 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
       page.equal(fs.readFileSync(file, 'utf8'), (name === 'Return in the front matter' ? front.replace('My post', 'My post\r\ndate: 1') : front) + wanted, name);
     }
   });
+
+  // part: behind a selection
+  await test('a table over a selection from code into the text below leaves the rest of that text as it is', async () => {
+    const rest = '**beta** ![p](img/a.png) [Spec](assets/s.txt) tail', note = '```\ncode one\ncode two\n```\n\nAlpha ' + rest + '\n\nEnd\n';
+    const cells = '<table><tr><td>k1</td><td>k2</td></tr></table>', pasted = '| k1 | k2 |\n| --- | --- |', made = first => '| ' + first + ' |  |\n| --- | --- |\n| Alpha |  |';
+    const pastePage = (html, text) => page.js(`(()=>{const d=new DataTransfer();d.setData('text/html',${JSON.stringify(html)});d.setData('text/plain',${JSON.stringify(text)});rich.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));})()`).then(() => page.pause(80));
+    for (const [from, code] of [['two', '```\ncode one\ncode \n```\n\n'], ['code one', '']]) for (const [name, act, wanted] of [
+      ['Insert Table', table, code + made(from === 'two' ? 'two' : 'code one code two') + '\n\n ' + rest],
+      ['a pasted table', () => pastePage(cells, 'k1\tk2'), code + pasted + '\n\n ' + rest],
+      ['a pasted page', () => pastePage('<p>P1</p>' + cells + '<p>P2</p>', 'P1\nk1\tk2\nP2'), (code ? '```\ncode one\ncode P1\n```' : 'P1') + '\n\n' + pasted + '\n\nP2 ' + rest],
+    ]) {
+      await open(note); const before = await page.saved();
+      await select(from, 'start', 'Alpha', 'end'); await act(); page.equal([await count('img[data-asset]'), await count('.attachment-card')], [1, 1], 'picture and attachment, ' + name);
+      await undone(before, name); await select(from, 'start', 'Alpha', 'end'); await act();
+      page.equal((await page.keeps()).replace(/\u00a0/g, ' '), wanted + '\n\nEnd', name + ' from ' + from);
+      page.equal(await count('pre > code + [data-code-language]'), code ? 1 : 0, 'the language button of the code');
+    }
+    // Text still joins the code, and bold text that takes the place of the whole block stays bold.
+    await open(note); await select('code one', 'start', 'Alpha', 'end'); await page.type('Q'); page.equal((await page.keeps()).replace(/\u00a0/g, ' '), 'Q ' + rest + '\n\nEnd', 'typed over the whole block');
+  });
 });
