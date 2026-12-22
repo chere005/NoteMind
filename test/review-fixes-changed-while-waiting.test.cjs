@@ -65,6 +65,20 @@ test('a protected note, always written whole, does not replace a version that ca
  await sessions.save({...doc,text:doc.text+'\ntyped here\n'},file);await assert.rejects(session.pack({interactive:false}),conflict);
  assert.ok((await fs.readFile(file)).equals(theirs));assert.equal((await nmdoc.read(file)).text,THEIRS);
 });
+test('setting or removing a password does not replace a version that came meanwhile',async t=>{
+ t.after(()=>seal.forgetAll());
+ const root=await folder(t,'changed'),file=await note(path.join(root,'N.nm')),newer=await note(path.join(root,'newer.nm'),THEIRS,{pictures:false}),salt=await seal.create('pw',{kdf:{logN:10,r:8,p:1}});
+ for(const remove of [false,true]){
+  if(remove){await seal.rewrite(file,salt);await seal.rewrite(newer,salt);}
+  const own=await fs.readFile(file),theirs=await fs.readFile(newer),open=fs.open;let done=false;
+  // The other program is done once the new file has been written beside the note.
+  const mock=t.mock.method(fs,'open',async(name,flags,...rest)=>{const handle=await open(name,flags,...rest);if(flags==='wx'){const sync=handle.sync.bind(handle);handle.sync=async()=>{await sync();if(!done){done=true;await fs.writeFile(file,theirs);}};}return handle;});
+  await assert.rejects(seal.rewrite(file,remove?null:salt),/was changed by something else/);mock.mock.restore();assert.ok(done);
+  assert.ok((await fs.readFile(file)).equals(theirs));assert.equal(!!seal.coverOf(file),remove,'its cover is as it was');assert.deepEqual((await fs.readdir(root)).sort(),['N.nm','newer.nm']);
+  await fs.writeFile(file,own);
+ }
+ await seal.rewrite(file,null);assert.equal(await seal.sealedId(file),null);
+});
 test('a file that appears under the name of a first save is not replaced, and a chosen overwrite still is one',async t=>{
  const root=await folder(t,'changed'),file=path.join(root,'New.nm');let other=async()=>{await fs.writeFile(file,'theirs');};
  const sessions=new NmSessions({workRoot:path.join(root,'open'),packImpl:pack,setTimer:()=>null,clearTimer:()=>{},hooks:{after:step=>step==='compact-written'?other():null}});
