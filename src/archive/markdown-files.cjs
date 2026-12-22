@@ -197,11 +197,13 @@ function repointed(text,source,target,bytewise){
   let name=parts[at];if(at>=parts.length-1)continue;
   // Read a byte a character, a UTF-8 name in the link comes apart: it is put together again.
   if(bytewise&&!leads(name)&&!/[^\x00-\xff]/.test(name))name=Buffer.from(name,'latin1').toString('utf8');
-  if(!leads(name)||nfc(name)===nfc(next))continue;
+  // On a Mac the two Unicode forms are one name; elsewhere a link in the old form would lead nowhere.
+  if(!leads(name)||(name===own?own===next:nfc(name)===nfc(next)))continue;
   const through=parts.slice(0,at+1).join('/'),folder=encodeURI(name===own?next:nfc(next)).replace(/[#?()]|&(?=#?\w+;)/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
   mapping[url]=written=>{
-   for(let end=written.indexOf('/');end>=0;end=written.indexOf('/',end+1))if(decode(md.normalizeLink(md.utils.unescapeAll(written.slice(0,end))))===through)return written.slice(0,end).replace(/[^/]*$/,()=>folder)+written.slice(end);
-   return written;
+   for(const {index:end} of written.matchAll(/\/|%2f|\\\/|&(?:#0*47|#x0*2f|sol);/gi))if(decode(md.normalizeLink(md.utils.unescapeAll(written.slice(0,end))))===through)return written.slice(0,end).replace(/[^/]*$/,()=>folder)+written.slice(end);
+   // None of its slashes ends the folder as it is written: the link is written anew.
+   return [...parts.slice(0,at),folder,...parts.slice(at+1).map(part=>encodeURIComponent(part).replace(/[()]/g,c=>'%'+c.charCodeAt(0).toString(16)))].join('/');
   };
  }
  return mapping;

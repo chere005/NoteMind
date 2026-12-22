@@ -152,6 +152,26 @@ test('a repointed link keeps its escapes, query and fragment, and one that needs
  await copy(path.join(other,'Pics.md'),path.join(other,name+'.md'),{move:true});assert.equal(await fs.readFile(path.join(other,name+'.md'),'utf8'),text(as));
  await copy(path.join(other,name+'.md'),path.join(other,'Back.md'),{move:true});assert.equal(await fs.readFile(path.join(other,'Back.md'),'utf8'),text('Back'));
 });
+test('a link follows a rename whichever way its slash is written, and to the other Unicode form of the name',async t=>{
+ const root=await folder(t,'mac-drives'),file=name=>path.join(root,name+'.md'),slashes=['/','%2F','%2f','\\/','&#47;','&#x2F;','&sol;'];
+ const text=own=>slashes.map(slash=>'![a]('+own+'.assets'+slash+'one.png?v=1)').join('\n')+'\n';
+ await fs.writeFile(file('Pics'),text('Pics'));await fs.mkdir(path.join(root,'Pics.assets'));await fs.writeFile(path.join(root,'Pics.assets','one.png'),'p');
+ await copy(file('Pics'),file('New'),{move:true});assert.equal(await fs.readFile(file('New'),'utf8'),text('New'));
+ // The same folder under the other form of its name, as a drive that knows both as one gives it.
+ const nfc=composed('Café'),nfd=split('Café'),dirs=[path.join(root,'a'),path.join(root,'b')];for(const dir of dirs)await fs.mkdir(dir);
+ for(const [n,[from,to]] of [[nfc,nfd],[nfd,nfc]].entries()){
+  const at=path.join(dirs[n],from+'.md'),then=path.join(root,'to-'+n);await fs.mkdir(then);
+  await fs.writeFile(at,'![a]('+from+'.assets/one.png)');await fs.mkdir(path.join(dirs[n],from+'.assets'));await fs.writeFile(path.join(dirs[n],from+'.assets','one.png'),'p');
+  await copy(at,path.join(then,to+'.md'),{move:true});assert.equal(await fs.readFile(path.join(then,to+'.md'),'utf8'),'![a]('+encodeURI(to)+'.assets/one.png)');
+ }
+});
+test('a file that cannot be deleted ends a move at once, however deep it is',{skip:process.platform!=='darwin'&&'needs the lock of the Finder'},async t=>{
+ const {c,d}=await drives(t),deep=path.join(c,'Top','a','b'),file=path.join(deep,'locked.md');await fs.mkdir(deep,{recursive:true});await fs.writeFile(file,'keep');
+ execFileSync('/usr/bin/chflags',['uchg',file]);t.after(()=>{try{execFileSync('/usr/bin/chflags',['-R','nouchg',c]);}catch{}});const before=await tree(c),start=Date.now();
+ await assert.rejects(moveEntry(path.join(c,'Top'),path.join(d,'Top')));
+ execFileSync('/usr/bin/chflags',['-R','nouchg',c]);
+ assert.ok(Date.now()-start<5000,'took '+(Date.now()-start)+' ms');assert.deepEqual(await tree(c),before);assert.deepEqual(await fs.readdir(d),[]);
+});
 test('read-only folders move to another drive with their permissions, and a failed move leaves them',{skip:process.platform==='win32'&&'no folder permissions'},async t=>{
  const made=[];t.after(async()=>{for(const file of made)await fs.chmod(file,0o755).catch(()=>{});});   // before the folder is removed
  const {c,d}=await drives(t),top=path.join(c,'Top');for(const dir of [c,d])made.push(path.join(dir,'Top'),path.join(dir,'Top','ro'));

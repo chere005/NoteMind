@@ -69,7 +69,8 @@ async function remove(file){
  const changed=[];
  try{
   if(await prepare(file,changed).catch(()=>false))await empty(file);
-  await fs.rm(file,{recursive:true,force:true,maxRetries:5,retryDelay:50});
+  // The whole call is repeated for about a second: the retries of fs.rm itself (maxRetries) multiply with every folder level.
+  for(let attempt=0;;attempt++)try{await fs.rm(file,{recursive:true,force:true});break;}catch(error){if(process.platform!=='win32'||attempt>=10||!['EPERM','EBUSY','EACCES','ENOTEMPTY'].includes(error.code))throw error;await new Promise(resolve=>setTimeout(resolve,20*(attempt+1)));}
  }catch(error){for(const [folder,mode] of changed.reverse())await fs.chmod(folder,mode).catch(()=>{});throw error;}   // what stays allows what it did
 }
 // Copy to a hidden name that only this call knows, and compare. Nothing is left of a copy that fails.
