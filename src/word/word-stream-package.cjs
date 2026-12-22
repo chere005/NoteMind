@@ -448,7 +448,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
         const file = "notemind-" + (resources.size + 1) + "." + image3.type, rid = "rIdNmImage" + (resources.size + 1);
         item = { rid, file };
         resources.set(key, item);
-        mediaEntries.push({ name: "word/media/" + file, image: name, store: true });
+        mediaEntries.push({ name: "word/media/" + file, image: name });
         relationships.write('<Relationship Id="' + rid + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/' + file + '"/>');
       }
       media.set(name, { ...item, info: image3 });

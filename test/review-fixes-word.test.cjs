@@ -23,3 +23,16 @@ test('an item that is empty or starts with a code block, table, line or list sti
  const streamed=paragraphs((await exported(t,list)).files),buffered=paragraphs(zip.unpack(await exportWord({text:list,assets:{}})));
  for(const [name,rows]of [['streamed',streamed],['buffered',buffered]]){assert.deepEqual(marked(rows,'decimal'),['One','','','Four','','','','Eight'],name);assert.deepEqual(rows.filter(([words])=>words==='Inner').map(([,number])=>number),['bullet/1'],name);}
 });
+// A PNG with real picture data, to be damaged in different places.
+function png(size=60){
+ const chunk=(type,data)=>{const b=Buffer.alloc(12+data.length);b.writeUInt32BE(data.length,0);b.write(type,4,'latin1');data.copy(b,8);b.writeUInt32BE(zlib.crc32(b.subarray(4,8+data.length)),8+data.length);return b;},head=Buffer.alloc(13),raw=Buffer.alloc((size*3+1)*size);
+ head.writeUInt32BE(size,0);head.writeUInt32BE(size,4);head[8]=8;head[9]=2;for(let i=0;i<raw.length;i++)raw[i]=i%(size*3+1)?i*7919%251:0;
+ return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',head),chunk('IDAT',zlib.deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+}
+test('pictures are packed so that LibreOffice opens the document',async t=>{
+ const picture=png(),{bytes,files}=await exported(t,'![dot](img/a.png)',{'img/a.png':picture.toString('base64')}),name=Object.keys(files).find(name=>name.startsWith('word/media/'));
+ assert.ok(files[name].equals(picture),'the picture itself is unchanged');
+ // It refuses a stored entry (method 0) whose size only follows behind the data (flag bit 3).
+ let entries=0;for(let at=bytes.indexOf('PK\x01\x02','latin1');at>=0;at=bytes.indexOf('PK\x01\x02',at+4,'latin1')){entries++;assert.ok(bytes.readUInt16LE(at+10)!==0||!(bytes.readUInt16LE(at+8)&8),'entry '+bytes.toString('utf8',at+46,at+46+bytes.readUInt16LE(at+28)));}
+ assert.equal(entries,Object.keys(files).length);
+});
