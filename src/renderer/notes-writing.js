@@ -121,6 +121,20 @@
   else{const blocks=[...quote.childNodes].some(n=>n.nodeType===1&&/^(P|H[1-6]|UL|OL|PRE|BLOCKQUOTE|TABLE|DIV)$/.test(n.nodeName));if(blocks)quote.replaceWith(...quote.childNodes);else{const p=document.createElement('p');p.append(...quote.childNodes);if(!p.childNodes.length)p.append(document.createElement('br'));quote.replaceWith(p);}}
   if(keep&&rich.contains(keep[0])&&rich.contains(keep[2])){const r=document.createRange();try{r.setStart(keep[0],keep[1]);r.setEnd(keep[2],keep[3]);getSelection().removeAllRanges();getSelection().addRange(r);}catch{}}
   richChanged=true;markDirty();decorate();}
+ // Every item the selection touches moves one level, with its own sub-items; what is selected stays selected.
+ function indentItems(deeper){
+  const live=getSelection(),range=live.getRangeAt(0),all=new Set(range.collapsed?[selectionElement().closest('li')]:parts(tight(range)).map(p=>(p.n.nodeType===1?p.n:p.n.parentElement).closest('li'))),items=[...all].filter(li=>li&&rich.contains(li)&&![...all].some(other=>other&&other!==li&&other.contains(li)));
+  const keep=[live.anchorNode,live.anchorOffset,live.focusNode,live.focusOffset],stuck=new Set();let moved=false;
+  if(deeper)for(const li of items){
+   // The first item of a list has nothing to go under, and neither have the selected ones that follow it.
+   const above=li.previousElementSibling;if(!above||stuck.has(above)){stuck.add(li);continue;}
+   let list=above.querySelector(':scope > ul,:scope > ol');if(!list){list=document.createElement(li.parentElement.tagName);above.append(list);}list.append(li);moved=true;
+  }
+  // From the last one up, so that each lands above the one after it.
+  else for(const li of items.reverse())if(NoteMindInputRules.outdent(li))moved=true;
+  if(moved&&rich.contains(keep[0])&&rich.contains(keep[2]))live.setBaseAndExtent(...keep);
+  return moved;
+ }
  function place(root,from,to){const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),point=n=>{let left=n;for(let t=walk.currentNode=root,x=walk.nextNode();x;x=walk.nextNode()){if(left<=x.length)return[x,left];left-=x.length;}return[root,root.childNodes.length];};const r=document.createRange();r.setStart(...point(from));r.setEnd(...point(to));getSelection().removeAllRanges();getSelection().addRange(r);}
  function sourceLines(fn){const a=source.selectionStart,b=source.selectionEnd,v=source.value,start=v.lastIndexOf('\n',a-1)+1,endIndex=v.indexOf('\n',b),end=endIndex<0?v.length:endIndex;source.setRangeText(v.slice(start,end).split('\n').map(fn).join('\n'),start,end,'select');markDirty();}
  function format(command){
@@ -131,7 +145,7 @@
   if(command==='checklist'){let li=selectionElement()?.closest('li');if(!li){document.execCommand('insertUnorderedList');li=selectionElement()?.closest('li');}if(li){const old=li.querySelector(':scope > input[type=checkbox]');if(old){old.remove();li.classList.remove('task-item');}else{const input=document.createElement('input');input.type='checkbox';input.contentEditable='false';input.setAttribute('aria-label','Complete task');li.prepend(input,document.createTextNode(' '));li.classList.add('task-item');}}}
   else if(command==='numbered')document.execCommand('insertOrderedList');
   else if((command==='indent'||command==='outdent')&&!selectionElement()?.closest('li')){indentBlock(command==='indent');return;}
-  else if(command==='indent'||command==='outdent'){const li=selectionElement()?.closest('li');if(!li)return;if(command==='indent'){const previous=li.previousElementSibling;if(!previous)return;let list=previous.querySelector(':scope > ul,:scope > ol');if(!list){list=document.createElement(li.parentElement.tagName);previous.append(list);}list.append(li);}else{const list=li.parentElement,parent=list.parentElement.closest('li');if(!parent)return;parent.after(li);if(!list.children.length)list.remove();}const range=document.createRange();range.selectNodeContents(li);range.collapse(false);getSelection().removeAllRanges();getSelection().addRange(range);}
+  else if(command==='indent'||command==='outdent'){if(!indentItems(command==='indent'))return;}
   richChanged=true;markDirty();decorate();
  }
  function addTable(){window.NoteMindTables.add();}
@@ -165,7 +179,9 @@
    // Tables and code keep their own Tab. Elsewhere Tab stays in the note: a quote nests or lifts; Body text and headings have no Markdown indent, so nothing changes.
    else if(visual&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement===rich&&el&&rich.contains(el)&&!el.closest('td,th,pre')){e.preventDefault();if(el.closest('blockquote'))indentBlock(!e.shiftKey);}}
   if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&styledLineBreak()){e.preventDefault();return;}
-  if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li.task-item');if(li){e.preventDefault();if(!li.textContent.trim()){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());if(next.childNodes.length===2)next.append(document.createElement('br'));li.after(next);const r=document.createRange();r.setStart(next,2);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}richChanged=true;markDirty();}}
+  if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li');if(li?.matches('.task-item')){e.preventDefault();if(!li.textContent.trim()){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());
+   // The sub-items go along with the rest of the line. When nothing is left of the line itself, it still needs a place to type above them.
+   const own=next.childNodes[2];if(own?.nodeName==='P')own.replaceWith(...own.childNodes);const kids=[...next.childNodes].slice(2),sub=kids.findIndex(n=>/^(UL|OL)$/.test(n.nodeName)),line=sub<0?kids:kids.slice(0,sub);if(!line.some(n=>n.textContent.trim()||n.nodeType===1&&(n.matches(FIXED)||n.querySelector(FIXED)))){line.forEach(n=>n.remove());next.childNodes[1].after(placeholder());}li.after(next);const r=document.createRange();r.setStart(next,2);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}richChanged=true;markDirty();}}
  });
  source.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key!=='Tab'&&insideFence(source.value,source.selectionStart))return;if(e.key==='Tab'){e.preventDefault();format(e.shiftKey?'outdent':'indent');}if(e.key==='Enter'&&!e.shiftKey){const at=source.selectionStart;if(at!==source.selectionEnd)return;const from=source.value.lastIndexOf('\n',at-1)+1,line=source.value.slice(from,at),match=line.match(/^(\s*)([-*+] |\d+\. )(\[[ xX]\] )?(.*)$/);if(!match)return;e.preventDefault();if(!match[4].trim())source.setRangeText('',from,at,'end');else{const bullet=/\d/.test(match[2])?(parseInt(match[2])+1)+'. ':match[2];source.setRangeText('\n'+match[1]+bullet+(match[3]?'[ ] ':''),at,at,'end');}markDirty();}});
  window.addEventListener('notemind-command',e=>{if(e.detail==='writingTools')$('writingTools').click();});

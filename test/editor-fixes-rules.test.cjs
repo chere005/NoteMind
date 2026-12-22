@@ -12,6 +12,15 @@ function page(markdown) {
 }
 const typed = text => { const document = createWindow('<div id="rich"><p></p></div>').document, root = document.getElementById('rich'), node = document.createTextNode(text); root.firstChild.appendChild(node); return {root, point: rules.inlineRule(root, {node, offset: text.length})}; };
 
+test('an item that becomes a paragraph keeps its nested lists', () => {
+  for (const [markdown, words] of [['- alpha\n- beta\n    - one\n    - two\n- gamma\n', 'alpha beta one two gamma'], ['- [ ] alpha\n- [x] beta\n    - [ ] one\n        - two\n', 'alpha beta one two'], ['1. beta\n    1. one\n2. gamma\n', 'beta one gamma']]) {
+    const p = page(markdown);
+    assert.ok(rules.backspaceAtStart(p.root, p.at('beta')));
+    assert.equal(p.root.textContent.trim().split(/\s+/).join(' '), words);
+    assert.equal(p.saved().replace(/\[[ x]\]/g, '').match(/[a-z]+/g).join(' '), words);
+  }
+});
+
 test('Backspace at the start of a callout takes its first line out and leaves the label', () => {
   const p = page('> [!NOTE]\n> First\n>\n> Second\n');
   assert.ok(rules.backspaceAtStart(p.root, p.at('First')));
@@ -37,6 +46,15 @@ test('formatted text is followed by a control that is never saved, not by a hidd
 test('== in code written without spaces marks nothing', () => {
   for (const text of ['a==b and c==', 'f(x)==1 or g(x)==', 'a[0]=="p" and b==', 'x ===y==']) assert.equal(typed(text).point, null, text);
   for (const text of ['==x==', 'see ==x y==', '(==x==', '\u65e5\u672c==\u8a9e==']) assert.ok(typed(text).point, text);
+});
+
+test('Delete finds the checklist item below, and only that', () => {
+  const p = page('Top\n\n- [ ] one\n- [x] two\n    - [ ] sub\n\nEnd\n');
+  assert.equal(rules.itemBelow(p.root, p.at('Top', true)).li.textContent.trim(), 'one');
+  assert.ok(rules.itemBelow(p.root, p.at('one', true)).li.textContent.includes('two'));
+  assert.equal(rules.itemBelow(p.root, p.at('two', true)).li.textContent.trim(), 'sub');
+  assert.equal(rules.itemBelow(p.root, p.at('sub', true)), null);
+  assert.equal(rules.itemBelow(p.root, p.at('one')), null);
 });
 
 test('text that stands directly in the page gets a paragraph, with the marks beside it', () => {

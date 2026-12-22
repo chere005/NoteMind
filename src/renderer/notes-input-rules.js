@@ -38,7 +38,7 @@
  }
  function moveContent(from,to){while(from.firstChild){if(from.nodeName==='LI'&&/^(UL|OL)$/.test(from.firstChild.nodeName)&&from!==to)break;to.appendChild(from.firstChild);}}
  const fill=el=>{if(!Array.from(el.childNodes).some(n=>!isControl(n)&&!(n.nodeType===3&&!n.data)))el.appendChild(el.ownerDocument.createElement('br'));};
- const caretStart=el=>{const first=Array.from(el.childNodes).find(n=>!isControl(n)&&n.nodeName!=='INPUT'&&!(n.nodeType===3&&/^[  ]$/.test(n.data)&&el.classList&&el.classList.contains('task-item')));return first?(first.nodeType===3?{node:first,offset:0}:{node:el,offset:Array.from(el.childNodes).indexOf(first)}):{node:el,offset:el.childNodes.length};};
+ const caretStart=el=>{const first=Array.from(el.childNodes).find(n=>!isControl(n)&&n.nodeName!=='INPUT'&&!(n.nodeType===3&&/^[  ]$/.test(n.data)&&el.classList&&el.classList.contains('task-item')));return first?(first.nodeType===3?{node:first,offset:el.classList&&el.classList.contains('task-item')&&/^[ \u00a0]/.test(first.data)?1:0}:{node:el,offset:Array.from(el.childNodes).indexOf(first)}):{node:el,offset:el.childNodes.length};};
  function taskItem(doc,li,checked){
   const input=doc.createElement('input');input.setAttribute('type','checkbox');input.setAttribute('aria-label','Complete task');input.setAttribute('contenteditable','false');if(checked)input.setAttribute('checked','');
   li.insertBefore(doc.createTextNode(' '),li.firstChild);li.insertBefore(input,li.firstChild);li.classList.add('task-item');
@@ -140,7 +140,8 @@
   for(const input of Array.from(li.querySelectorAll(':scope > input[type=checkbox]')))input.parentNode.removeChild(input);
   li.classList.remove('task-item');
   const first=li.firstChild;if(first&&first.nodeType===3&&first.data.startsWith(' '))first.data=first.data.slice(1);
-  const nested=[];while(li.lastChild&&/^(UL|OL)$/.test(li.lastChild.nodeName))nested.unshift(li.removeChild(li.lastChild));
+  // Everything from the first nested list on: a list drawn from saved text has line breaks around it.
+  const kids=Array.from(li.childNodes),sub=kids.findIndex(n=>/^(UL|OL)$/.test(n.nodeName)),nested=sub<0?[]:kids.slice(sub).map(n=>li.removeChild(n));
   moveContent(li,p);fill(p);
   const after=[];for(let n=li.nextSibling;n;n=n.nextSibling)after.push(n);
   let tail=null;if(after.length||nested.length){tail=doc.createElement(list.nodeName.toLowerCase());for(const item of after)tail.appendChild(item);if(nested.length){const holder=doc.createElement('li');for(const n of nested)holder.appendChild(n);tail.insertBefore(holder,tail.firstChild);}}
@@ -181,6 +182,34 @@
   else if(next){const own=doc.createElement('p');own.appendChild(label);quote.insertBefore(own,quote.firstChild);}
   fill(line);quote.parentNode.insertBefore(line,quote);if(!next)quote.parentNode.removeChild(quote);
   return caretStart(line);
+ }
+ // ---------- Delete before a checklist item ----------
+ // The checklist item whose text Delete would pull up: the caret is at the end of its line and the item is what follows.
+ function itemBelow(rootEl,caret){
+  const node=caret&&caret.node,blank=text=>!/[^ \t\r\n]/.test(text);if(!within(rootEl,node)||closest(rootEl,node,'TD,TH'))return null;
+  if(node.nodeType===3&&!blank(node.data.slice(caret.offset)))return null;
+  const after=n=>{for(;n&&n!==rootEl;n=n.parentNode)if(n.nextSibling)return n.nextSibling;return null;};
+  let at=node.nodeType===1&&node.childNodes[caret.offset]||after(node),breaks=0;
+  while(at){
+   if(at.nodeType===3&&!blank(at.data))return null;
+   if(at.nodeType===1&&!isControl(at)){
+    if(at.nodeName==='INPUT'){const li=closest(rootEl,at,'LI');return li&&li.classList.contains('task-item')&&!li.contains(node)?{li,input:at}:null;}
+    if(at.nodeName==='BR'&&++breaks>1||/^(IMG|HR|TABLE)$/.test(at.nodeName)||at.getAttribute('contenteditable')==='false')return null;
+    if(at.firstChild){at=at.firstChild;continue;}
+   }
+   at=after(at);
+  }
+  return null;
+ }
+ // The browser joins the lines itself, but it would leave the checkbox in the middle of the text. So the box goes first; an empty line
+ // above the item goes instead of the box, and then the caret is returned.
+ function deleteForward(rootEl,caret){
+  const below=itemBelow(rootEl,caret);if(!below)return null;
+  const line=closest(rootEl,caret.node,'P,H1,H2,H3,H4,H5,H6');
+  if(line&&line.parentNode===rootEl&&itemEmpty(line)){rootEl.removeChild(line);return {caret:caretStart(below.li)};}
+  const space=below.input.nextSibling;below.input.parentNode.removeChild(below.input);below.li.classList.remove('task-item');
+  if(space&&space.nodeType===3&&/^[ \u00a0]/.test(space.data))space.data=space.data.slice(1);
+  return {caret:null};
  }
  // ---------- text that stands directly in the page ----------
  // Pasted or dropped into a blank note, text has no paragraph around it; it gets one, so that every rule and command finds its line.
@@ -250,5 +279,5 @@
   if(last.nodeName==='P')return {node:last,offset:last.childNodes.length&&last.lastChild.nodeName==='BR'?0:last.childNodes.length};
   const p=newParagraph(rootEl.ownerDocument);rootEl.appendChild(p);return startOf(p);
  }
- return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
+ return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,itemBelow,deleteForward,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
 });

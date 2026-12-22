@@ -16,6 +16,8 @@
  function ownLine(){const c=!composing&&caret();if(c&&rules.looseLine(rich,c))put(c);}
  rich.addEventListener('beforeinput',e=>{
   if(/^insert/.test(e.inputType))firstLine();
+  const c=/^delete\w*Forward$/.test(e.inputType)&&!e.isComposing&&e.cancelable&&caret(),below=c&&rules.deleteForward(rich,c);
+  if(below?.caret){e.preventDefault();apply(()=>below.caret);}
  },true);
  rich.addEventListener('compositionstart',()=>{composing=true;firstLine();},true);
  rich.addEventListener('compositionend',()=>{composing=false;ownLine();releaseCaret();});
