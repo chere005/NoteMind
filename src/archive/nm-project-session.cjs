@@ -346,8 +346,11 @@ class ProjectSessions extends NmSessions{
   if(first&&first.key!==key&&fs.existsSync(first.file)){project={...project,id:randomUUID()};renewed=true;}
   // A folder left behind that another program still has a file of open can be neither deleted nor set aside: it waits for the next start.
   const taken=new Set();let folder,isFresh;
-  while(({folder,fresh:isFresh}=working.allocateFolder(this.workRoot,project.id,file,{not:taken})),!isFresh&&!working.lockOwner(folder)?.live&&Object.keys(await working.openElsewhere(folder)).length)taken.add(folder);
-  if(!isFresh)await this.settleLeftover(folder,file);
+  for(;;){
+   ({folder,fresh:isFresh}=working.allocateFolder(this.workRoot,project.id,file,{not:taken}));if(isFresh)break;
+   if(working.lockOwner(folder)?.live||!Object.keys(await working.openElsewhere(folder)).length)try{await this.settleLeftover(folder,file);break;}catch(error){if(!working.TRANSIENT.has(error.code))throw error;}
+   taken.add(folder);
+  }
   if(newer){const session=new ProjectSession(this,{file,folder,lock:null,project,readOnly:true,newer:true});this.sessions.set(key,session);return session;}
   const lock=working.acquireLock(folder);
   if(!lock.acquired){const session=new ProjectSession(this,{file,folder,lock:null,project,readOnly:true});this.sessions.set(key,session);return session;}

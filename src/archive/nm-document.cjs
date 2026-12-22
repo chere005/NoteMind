@@ -171,6 +171,15 @@ async function compact(file,{workRoot=defaultWorkRoot()}={}){
  }finally{working.releaseLock(folder,lock.record);await working.removeFolder(folder);}
  return {before,after:fs.statSync(file).size};
 }
+// Of a project, nothing is in the folder but files another program had open when NoteMind closed (nm-working.cjs removeFolder), and the
+// project, changed since, still has those as they were: what that program saved goes into the project as it is now. Its stamp, or null.
+async function heldFilesOnly(folder,state,target){
+ if(state?.profile!=='project'||state.packing||!working.later(state.changed,state.packed))return null;
+ const held=new Set(Object.keys(working.readOpenFiles(folder)).map(ref=>'files/'+ref)),names=[...(await pack.scanFolder(folder,'project')).keys()],known=state.source.entries||{};
+ if(!names.length||!names.every(name=>held.has(name)&&known[name]))return null;
+ const stamp=await working.takeStamp(target).catch(()=>null);
+ return stamp&&names.every(name=>String(stamp.entries[name])===String(known[name]))?stamp:null;
+}
 // Section 7.4: every working folder left behind (a crash, or a close that could not finish), classified. Folders whose lock is held
 // by a live process are skipped. status: clean | newer (the file is as this copy last saw it; pack it) | both (the file changed
 // as well; the user chooses) | orphan (the file is gone) | unreadable.
@@ -184,16 +193,22 @@ async function scan(workRoot=defaultWorkRoot(),{alive}={}){
   if(state?.profile==='project'&&(await working.foldOpenFiles(item.folder)).length){state={...state,changed:new Date().toISOString()};try{await working.writeState(item.folder,state);}catch{}}
   const target=state?.source?.path,exists=!!target&&fs.existsSync(target);
   let matches=false;if(state&&exists&&state.source.size!==null)matches=await working.matchesStamp(target,state.source,{packing:state.packing});else if(state&&exists)matches=false;
-  found.push({folder:item.folder,state,target,status:working.classify({state,matches,exists})});
+  const stamp=exists?await heldFilesOnly(item.folder,state,target):null;
+  if(stamp){state={...state,source:stamp,removed:[]};matches=true;try{await working.writeState(item.folder,state);}catch{}}
+  found.push({folder:item.folder,state,target,status:working.classify({state,matches,exists}),held:!!stamp});
  }
- return found;
+ return found.sort((a,b)=>a.held-b.held);   // what else was not saved into that project goes first: it fits only the file as it was
 }
 // Settle one scanned folder: 'pack' writes the unsaved changes into the file (overwriting a changed file when status is both), 'discard' deletes the folder.
 async function settle(entry,action,{hooks={}}={}){
  if(action==='discard'||entry.status==='clean'){await working.removeFolder(entry.folder);return {action:'discard'};}
  if(action!=='pack'||entry.status==='unreadable')throw Error('Choose Pack or Discard.');
  const lock=working.acquireLock(entry.folder);if(!lock.acquired)throw Error('This document is open.');
- try{if(entry.state?.profile==='project')await working.foldOpenFiles(entry.folder);await pack.pack({folder:entry.folder,target:entry.target,removedNames:new Set(entry.state?.removed||[]),overwrite:entry.status!=='newer',hooks});}finally{working.releaseLock(entry.folder,lock.record);}
+ try{
+  if(entry.state?.profile==='project')await working.foldOpenFiles(entry.folder);
+  const stamp=entry.held?await heldFilesOnly(entry.folder,entry.state,entry.target):null;if(stamp)await working.writeState(entry.folder,{...entry.state,source:stamp,removed:[]});
+  await pack.pack({folder:entry.folder,target:entry.target,removedNames:new Set(entry.state?.removed||[]),overwrite:entry.status!=='newer',hooks});
+ }finally{working.releaseLock(entry.folder,lock.record);}
  await working.removeFolder(entry.folder);return {action:'pack'};
 }
 // <userData>/open (NOTEMIND_DATA overrides userData), or a temporary folder where Electron is not available.

@@ -64,6 +64,40 @@ test('closing NoteMind does not wait for a program that has a project\'s file op
  assert.deepEqual(await rows(t,h,file),['saved after NoteMind closed']);assert.equal(await h.noteIn(file),'typed before');
  assert.deepEqual(await h.nextStart('Recover'),[]);assert.deepEqual(await fs.readdir(projects.workRoot),[]);
 });
+// NoteMind closes with the database open in its program, starts again, and the program saves once more.
+async function savedAfterRestart(t){
+ const d=await field(t,'Data.db',database),db=tool(t,d.shown);await d.projects.closeAll();assert.deepEqual(await d.h.nextStart('Recover'),[]);return {...d,db};
+}
+for(const [answer,edited] of [['Discard Changes',false],['Use File As Saved',true],['Keep Both',true]])test('a project opens after "'+answer+'" while a program still has its file open, and what that program saves next is offered',windows,async t=>{
+ const {h,file,projects,doc,db}=await savedAfterRestart(t);
+ // Edited so that the file no longer holds the note's old text, and with its database replaced: neither side can simply go into the other.
+ if(edited){const session=await projects.open(file);await h.edit(await h.open(doc.path),'typed since');await session.edit(project=>{project.items=project.items.filter(item=>!item.file);});await session.pack();await projects.closeAll();}
+ db.exec('insert into t values (\'one\')');const started=Date.now();assert.equal((await h.nextStart(answer)).length,1);
+ const text=edited?'typed since':'typed before';assert.equal((await h.open(doc.path)).text.trim(),text);await h.edit(await h.open(doc.path),text+' and after');soon(Date.now()-started);
+ await projects.closeAll();assert.deepEqual(await h.nextStart('Recover'),[],'the discarded rows are not offered again');
+ db.exec('insert into t values (\'two\')');db.close();assert.equal((await h.nextStart('Later')).length,1);assert.equal(await h.noteIn(file),text+' and after');
+});
+test('what a program saves after a restart goes into the project although its notes were edited meanwhile',windows,async t=>{
+ const {h,file,projects,doc,db}=await savedAfterRestart(t);
+ await h.edit(await h.open(doc.path),'typed since');await projects.closeAll();db.exec('insert into t values (\'late\')');
+ assert.deepEqual(await h.nextStart('Recover'),['NoteMind found unsaved changes to "Field".']);assert.deepEqual(await rows(t,h,file),['late']);
+ await h.edit(await h.open(doc.path),'typed again');await projects.closeAll();db.exec('insert into t values (\'later\')');db.close();
+ assert.deepEqual(await h.nextStart('Recover'),['NoteMind found unsaved changes to "Field".']);assert.deepEqual(await rows(t,h,file),['late','later']);
+ assert.equal(await h.noteIn(file),'typed again');assert.deepEqual(await fs.readdir(projects.workRoot),[]);
+});
+test('text typed before a crash is recovered into the project, and so is what a program saved into its file since an earlier crash',windows,async t=>{
+ const {h,file,projects,doc,shown}=await field(t,'Data.db',database),db=tool(t,shown);
+ // A crash: the folders stay, their lock names a process that is gone, and nothing of this run is packed or closed any more.
+ const crash=async()=>{for(const session of projects.list()){session.clearTimers();await fs.writeFile(path.join(session.folder,'working.lock'),JSON.stringify({pid:999999,host:require('node:os').hostname(),token:'gone'}));session.closed=true;projects.forget(session);}};
+ await crash();assert.deepEqual(await h.nextStart('Recover'),[]);await h.edit(await h.open(doc.path),'typed since',{automatic:true});db.exec('insert into t values (\'since\')');await crash();
+ const asked='NoteMind found unsaved changes to "Field".';assert.deepEqual(await h.nextStart('Recover'),[asked,asked]);db.close();
+ assert.equal(await h.noteIn(file),'typed since');assert.deepEqual(await rows(t,h,file),['since']);assert.deepEqual(await h.nextStart('Recover'),[]);assert.deepEqual(await fs.readdir(projects.workRoot),[]);
+});
+test('a project opens while a program has a file of its own open in the folder left behind',windows,async t=>{
+ const {h,file,projects,shown,doc}=await field(t),other=path.join(path.dirname(shown),'Copy.db');database(other);const db=tool(t,other);   // saved there under another name
+ await projects.closeAll();const started=Date.now();assert.equal((await h.open(doc.path)).text.trim(),'typed before');soon(Date.now()-started);
+ await projects.closeAll();db.close();assert.deepEqual(await h.nextStart('Recover'),[]);assert.deepEqual(await fs.readdir(projects.workRoot),[]);
+});
 test('a working folder that cannot be deleted is given up on within seconds',windows,async t=>{
  const {h}=await field(t),folder=path.join(h.root,'held'),file=path.join(folder,'notes','a','strokes','b.db');await fs.mkdir(path.dirname(file),{recursive:true});database(file);
  const db=tool(t,file),started=Date.now();assert.equal(await working.removeFolder(folder),false);soon(Date.now()-started);

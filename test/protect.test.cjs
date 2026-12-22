@@ -73,6 +73,18 @@ test('changing and removing need the current password',async t=>{
  assert.equal(fs.readFileSync(file).subarray(0,2).toString(),'PK');assert.equal(seal.anyKeys(),false);
 });
 
+test('text typed after the password of a renamed note was removed is recovered after a crash',async t=>{
+ const h=await setup(t),file=await note(h),renamed=path.join(path.dirname(file),'Renamed.nm'),work=path.join(h.dir,'work');
+ h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);
+ await require('../src/archive/move-entry.cjs').moveEntry(file,renamed);await h.protect.open(renamed);
+ h.answers=[{action:'remove',current:'pw'}];assert.deepEqual(await h.protect.manage(renamed),{action:'remove'});
+ const session=await h.sessions.openDocument(renamed);await h.sessions.save({...session.doc,text:'typed since'},renamed,{pack:false});
+ // A crash: the lock names a process that is gone. The next start knows no key, and an unprotected file asks for no password.
+ const [name,...others]=await fsp.readdir(work);assert.deepEqual(others,[]);await fsp.writeFile(path.join(work,name,'working.lock'),JSON.stringify({pid:999999,host:os.hostname(),token:'gone'}));seal.forgetAll();
+ const [left]=await require('../src/archive/nm-document.cjs').scan(work);
+ assert.equal(left.status,'newer');assert.match(fs.readFileSync(path.join(left.folder,'document.md'),'utf8'),/typed since/);
+});
+
 test('a project takes one password for everything in it',async t=>{
  const h=await setup(t),file=path.join(await fsp.realpath(h.dir),'P.nmpr');
  await require('../src/archive/nm-project.cjs').writeNew(file);
