@@ -188,6 +188,7 @@ app.on('browser-window-created', (_, w) => {
       await click(from);
       await click(from, 2);
       await send('Input.dispatchMouseEvent', {type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1});
+      await pause(250); // macOS drags selected text only after the button is held a moment: 100 ms was too short, 200 ms enough
       for (let step = 1; step <= 6; step++) await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: from.x + step * 3, y: from.y + step, button: 'left', buttons: 1});
       await pause(120);
       check(dragged, 'the selected word can be dragged');
