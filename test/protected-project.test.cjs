@@ -306,6 +306,39 @@ test('the sidebar waits to list a project until its password is set',async t=>{
  await listing;assert.deepEqual((await state(h)).inner,MARK);
 });
 
+// The save path of main.cjs, with its real modules.
+function mainSave(h){
+ const source=fs.readFileSync(require.resolve('../src/main/main.cjs'),'utf8'),from=source.indexOf('const documentWrites=new Map();'),to=source.indexOf("ipcMain.handle('save',",from);
+ const {keyPath,physicalPath}=require('../src/main/path-key.cjs'),{NotesStore}=require('../src/main/notes-store.cjs');
+ const load=require('node:module').createRequire(require.resolve('../src/main/main.cjs')),protect={...load('./protect.cjs'),changeOf:file=>h.protect.changeOf(file)};
+ const context={fs:fsp,path,keyPath,physicalPath,nmFiles,notesStore:new NotesStore(path.join(h.dir,'library')),notesIPC:{send(){}},notice(){},win:null,require:name=>name==='./protect.cjs'?protect:load(name)};
+ return require('node:vm').runInNewContext(source.slice(from,to)+'\n({saveDocument,settleDocumentWrites})',context);
+}
+// The text of the one note in `file`, a project or a Notepad.
+async function textIn(file){
+ const zip=require('../src/archive/nm-zip.cjs'),archive=await zip.openArchiveCached(file);
+ try{return (await zip.readEntry(archive,archive.entries.find(entry=>/(^|\/)document\.md$/.test(entry.name)))).toString('utf8');}finally{await archive.close();}
+}
+for(const kind of ['project note','Notepad'])test('a save of a '+kind+' made while a password is set is never reported and then lost',async t=>{
+ const h=await setup(t),{saveDocument}=mainSave(h),create=seal.create;let file,note,saving;
+ if(kind==='project note'){
+  file=await plain(h);const {archive,catalog}=await nmproject.readContainer(file);await archive.close();
+  const id=[...catalog.notes.keys()][0];note={id,path:nmproject.notePath(file,id)};
+ }else{
+  file=path.join(h.folder,'Single.nm');const made=await saveDocument({id:require('node:crypto').randomUUID(),path:file,text:'body text',meta:{},assets:{}},false,false);await nmFiles.sessions().closeAll();
+  note={id:made.id,path:file,revision:made.revision};
+ }
+ t.mock.method(seal,'create',async(...args)=>{
+  saving=saveDocument({...note,text:'typed meanwhile',meta:{},assets:{}},false,true).then(()=>'saved',error=>error);
+  await new Promise(resolve=>setTimeout(resolve,300));return create(...args);
+ });
+ h.answers=[set];const done=await h.protect.manage(file);assert.equal(done.action,'set');assert.deepEqual(h.errors,[]);
+ const outcome=await saving,at=done.file||file;
+ if(outcome==='saved'){await nmFiles.projectSessions().closeAll();await nmFiles.sessions().closeAll();assert.match(await textIn(at),/typed meanwhile/,'an edit reported as saved is in the file');}
+ else assert.ok(outcome instanceof Error||outcome?.message,'the window hears that it was not saved');
+ assert.equal(h.protect.changeOf(file),null);
+});
+
 test('a copy without the name that arrives before encryption gets the name again',async t=>{
  const h=await setup(t),file=await plain(h),synced=await fsp.readFile(file),create=seal.create;
  t.mock.method(seal,'create',async(...args)=>{await fsp.writeFile(file,synced);return create(...args);});

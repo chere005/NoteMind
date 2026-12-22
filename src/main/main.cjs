@@ -881,6 +881,8 @@ async function saveProjectNote(doc,{file,id},automatic){
   try{notesIPC.send();}catch(error){warnings.push('Library: '+error.message);}
   return {...doc,saveWarnings:warnings,recoverySaved};
  };
+ // Before it counts as pending, since the password change waits for pending writes: its working copy would be thrown away.
+ const change=require('./protect.cjs').changeOf(file);if(change)await change;
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 // Where Save As starts. A note of a project has no file: it starts in the project file's folder, named after the note.
@@ -951,6 +953,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}
   try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved,fileMissing:!!automatic&&!require("node:fs").existsSync(file)};
  };
+ const change=require('./protect.cjs').changeOf(file);if(change)await change;
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
  try{return await next}
  catch(error){

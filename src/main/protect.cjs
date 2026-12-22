@@ -20,7 +20,9 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  const away=new Set();
  const changing=new Map();   // lower-cased path of a file whose password is being set, changed or removed -> when that has ended
  const pathKey=file=>path.resolve(file).toLowerCase();
- const idle=async file=>{await changing.get(pathKey(file));};
+ // That end, or null when nothing is changing the file's password.
+ const changeOf=file=>changing.get(pathKey(file))||null;
+ const idle=async file=>{await changeOf(file);};
  const originals=()=>path.join(userData(),'PDF Markup','Originals');
  const pictures=()=>path.join(userData(),'Picture Cache');
 
@@ -112,7 +114,8 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   await release(file,sessions);
   const salt=password===null?null:await seal.create(password,{now:now()});
   try{await seal.rewrite(file,salt);}catch(error){forgetUnused(salt);throw error;}
-  // A listing made meanwhile (the folder watcher) holds a working copy of the file as it was: it is not kept.
+  // A listing made meanwhile (the folder watcher) holds a working copy of the file as it was: it is not kept. It has no edits in it:
+  // the saves in main.cjs and the calls of project-ipc.cjs wait for `changeOf`.
   await sessions.get(file)?.close({discard:true}).catch(error=>log('protect: '+error.message));
   zip.dropCached(file);
   forgetUnused(old);
@@ -240,7 +243,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // The password window for this file is open now.
  const isAsking=file=>waiting.has(seal.containerOf(file).toLowerCase());
 
- return {open,idle,isLocked,verify,leave,isAway,wasAsked,isAsking,manage,newProject,sweep,start,stop,onChange:fn=>{changes.push(fn);}};
+ return {open,idle,changeOf,isLocked,verify,leave,isAway,wasAsked,isAsking,manage,newProject,sweep,start,stop,onChange:fn=>{changes.push(fn);}};
 }
 
 // ----- the app side: the password window and the windows' replies -----
@@ -248,6 +251,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
 let installed=null;
 const openFile=(file,options)=>installed?installed.open(file,options):Promise.resolve();
 const newProject=(info,create)=>installed.newProject(info,create);
+const changeOf=file=>installed?installed.changeOf(file):null;
 function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dialog=null,...options}){
  const prompts=new Map(),acks=new Map();let serial=0;
  const parentWindow=()=>{const focused=BrowserWindow.getFocusedWindow();if(focused&&!prompts.has(focused.webContents.id)&&focused.isVisible())return focused;return options.getWindow?.()?.isVisible()?options.getWindow():null;};
@@ -330,4 +334,4 @@ function installProtect({app,BrowserWindow,ipcMain,powerMonitor,nativeTheme,dial
  app.on('will-quit',()=>protect.stop());
  return installed=protect;
 }
-module.exports={createProtect,installProtect,open:openFile,newProject};
+module.exports={createProtect,installProtect,open:openFile,newProject,changeOf};
