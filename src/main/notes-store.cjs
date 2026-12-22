@@ -154,12 +154,13 @@ class NotesStore {
  // project its id was first listed for. A note nobody opened here has no record in either project: the copy's gets an empty one, or whichever
  // is opened first would be taken for the one the other was copied from.
  async copyProject(from,to) {
+  if(await seal.sealedId(to))return this.seal(to);   // the copy it replaces may have had no password: what was kept of that one goes
   const moved=mover(from,to),{records}=await this.readIndex(),live=Object.values(records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[];
   for(const {recoveryRoot,...record} of live){
    const target=!record.sealed&&moved(record.path);
    if(target&&!taken.has(keyPath(target)))made.push({...record,id:randomUUID(),path:target,versions:await this.copyVersions(record.versions||[])});
   }
-  const own=new Set([...taken,...made.map(r=>keyPath(r.path))]),notes=await seal.sealedId(to)?null:await this.knownProjects?.notes(to).catch(()=>null);
+  const own=new Set([...taken,...made.map(r=>keyPath(r.path))]),notes=await this.knownProjects?.notes(to).catch(()=>null);
   for(const id of notes?.keys()||[]){
    const target=projects().notePath(to,id);
    if(!records[id]&&!own.has(keyPath(target)))made.push({id:randomUUID(),path:target,title:'',text:'',meta:metadata({}),created:'',modified:'',attachments:[]});
