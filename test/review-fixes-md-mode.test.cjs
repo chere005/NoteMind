@@ -53,3 +53,12 @@ test('a line break typed in the front matter is a new line of the file',()=>both
  assert.equal(view.save(),text);front.textContent=first;front.appendChild(page.createElement('br'));front.appendChild(page.createTextNode('draft: true\ntags'+second));
  assert.equal(view.save(),eol('---\ntitle: A\ndraft: true\ntags: [x]\n---\n\n# Head\n'));assert.equal(front.querySelectorAll('br').length,1,'the page itself is not changed');
 }));
+// The caret can stand beside a table in the box the editor puts it in: arrow keys, Ctrl+End, Backspace at the start of the line below it.
+test('text beside a table is saved in a paragraph of its own, and the table keeps its bytes',()=>both(eol=>{
+ const table='| Left | Right |\n|:-----|------:|\n| a    | b     |\n',text=eol('Intro\n\n'+table+'\nBelow\n'),boxed=()=>{const view=show(text),el=view.root.querySelector('table'),box=page.createElement('div');box.className='notepad-table-scroll';el.parentNode.insertBefore(box,el);box.appendChild(el);return {...view,box,el};};
+ assert.equal(boxed().save(),text);
+ const after=boxed();after.box.appendChild(page.createTextNode('typed '));after.box.appendChild(page.createElement('strong')).textContent='behind';assert.equal(after.save(),eol('Intro\n\n'+table+'\ntyped **behind**\n\nBelow\n'));
+ const before=boxed();before.box.insertBefore(page.createTextNode('typed'),before.el);assert.equal(before.save(),eol('Intro\n\ntyped\n\n'+table+'\nBelow\n'));
+ const joined=boxed(),below=joined.root.lastElementChild;joined.box.appendChild(below.firstChild);joined.root.removeChild(below);assert.equal(joined.save(),eol('Intro\n\n'+table+'\nBelow\n'));
+ const empty=boxed();empty.box.appendChild(page.createElement('br'));assert.equal(empty.save(),text);
+}));

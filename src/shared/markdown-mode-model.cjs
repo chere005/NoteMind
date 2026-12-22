@@ -62,8 +62,12 @@ module.exports=({md,td,write})=>{
  // The blocks (each with the line it starts on) and definitions a piece of source holds: other than its parts hold when two of them run together.
  const holds=(source,line=0)=>{const env={markdownMode:true,notemindFootnotes:[]};return {blocks:md.parse(source,env).filter(t=>t.level===0&&t.nesting>=0&&!t.type.startsWith('footnote_')).map(t=>t.type+t.tag+(line+t.map[0])),names:[...Object.keys(env.references||{}),...Object.keys(env.footnotes?.refs||{})]};};
  const together=(...parts)=>{let line=0;const whole=holds(parts.join('')),each=parts.map(part=>{const held=holds(part,line);line+=norm(part).split('\n').length-1;return held;});return whole.blocks.join()!==each.flatMap(part=>part.blocks).join()||whole.names.length!==new Set(each.flatMap(part=>part.names)).size;};
- // The page's blocks; the editor puts a table into a box that scrolls.
- const blocksOf=root=>Array.from(root.children).map(el=>/\bnotepad-table-scroll\b/.test(el.className)&&el.querySelector('table[data-md-block]')||el);
+ // The page's blocks. The editor puts a table into a box that scrolls; what was typed or joined beside the table in that box is a block of its own.
+ const blocksOf=root=>Array.from(root.children).flatMap(el=>{
+  const nodes=/\bnotepad-table-scroll\b/.test(el.className)?Array.from(el.childNodes):[],at=nodes.findIndex(n=>n.nodeName==='TABLE'&&n.hasAttribute('data-md-block'));if(at<0)return [el];
+  const beside=part=>{if(!part.some(n=>n.nodeType===3?/[^\s\u200b]/.test(n.data):n.nodeType===1&&n.nodeName!=='BR'&&!n.hasAttribute('data-editor-control')))return [];const box=el.ownerDocument.createElement('div');for(const n of part)box.appendChild(n.cloneNode(true));return [box];};
+  return [...beside(nodes.slice(0,at)),nodes[at],...beside(nodes.slice(at+1))];
+ });
  // The Markdown text of the page: untouched blocks and gaps are the original bytes.
  function serialize(root,model){
   const {text,front,blocks}=model,eol=eolOf(text),bom=text.startsWith(BOM)?BOM:'';
