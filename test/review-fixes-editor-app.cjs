@@ -1,6 +1,9 @@
 // Found when the editor fixes were reviewed: a note that starts with a callout, callouts deleted whole, marks taken off again, pictures in a
 // line, and the time a long note takes. Run: electron test/hidden-runner.cjs review-fixes-editor-app
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
+// A hidden window draws about once a second, and after a note was emptied Chromium can hold the page until it does: in some starts every step
+// then took two seconds, in 3.3.0 too.
+require('electron').app.commandLine.appendSwitch('disable-frame-rate-limit');
 require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, test) => {
   const undo = async () => { await page.key('z', null, ['control']); await page.pause(80); };
   // From one place in the text to another, in either direction.
@@ -33,10 +36,10 @@ require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, tes
     }
   });
 
-  await test('typing and composing over Select All replaces a note that starts with a callout', async () => {
+  await test('typing, composing and pasting over Select All replaces a note that starts with a callout', async () => {
     for (const [name, act] of [['typed', () => page.type('xy')], ['composed', () => page.compose('xy')], ['inserted', async () => {
       page.contents.insertText('xy'); await page.pause(60);
-    }]]) for (const how of ['command', 'keys']) {
+    }], ['pasted', () => clipboard('paste', "(()=>{const d=new DataTransfer();d.setData('text/plain','xy');return d;})()")]]) for (const how of ['command', 'keys']) {
       await page.open(first); await all(how); await act();
       page.equal((await page.saved()).replace(/^> \[!NOTE\]\n> /, ''), 'xy', name + ', ' + how); await page.keeps();
     }
