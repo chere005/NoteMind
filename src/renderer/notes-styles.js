@@ -53,8 +53,9 @@
     if(node.nodeType===3)return {at:node,offset};
     const kids=[...node.childNodes],next=kids.slice(offset).find(n=>!control(n)),after=next&&(is(next,'table')?[next]:leaves(next))[0];
     const last=kids.slice(0,offset).flatMap(n=>is(n,'table')?[n]:leaves(n)).at(-1);
-    // Before a break is the end of the line it closes.
-    if(after&&!(after.nodeName==='BR'&&last&&last.nodeName!=='BR'))return after.nodeType===3?{at:after,offset:0}:{at:after,before:true};
+    // Before a break is the end of the line it closes, and right above the sub-items is the end of the item's own line.
+    const own=kids.slice(0,offset).filter(shows).at(-1);
+    if(after&&!(after.nodeName==='BR'&&last&&last.nodeName!=='BR')&&!(is(next,'ul,ol')&&own&&!is(own,BLOCK)))return after.nodeType===3?{at:after,offset:0}:{at:after,before:true};
     return !last?{at:node,offset:0}:last.nodeType===3?{at:last,offset:last.length}:{at:last,before:false};
   }
   const grips=()=>{const s=getSelection();return s.rangeCount&&rich.contains(s.anchorNode)&&rich.contains(s.focusNode)?[grip(s.anchorNode,s.anchorOffset),grip(s.focusNode,s.focusOffset)]:null;};
@@ -108,7 +109,7 @@
   }
   function plain(el){
     if(is(el,'pre'))return (el.querySelector(':scope > code')||el).textContent.replace(/\n$/,'');
-    el.querySelectorAll('input[type=checkbox]').forEach(n=>{if(n.nextSibling?.nodeType===3)n.nextSibling.nodeValue=n.nextSibling.nodeValue.trimStart();n.remove();});el.querySelectorAll('.notemind-callout-label').forEach(n=>n.remove());el.querySelectorAll('sup[data-notemind-footnote]').forEach(n=>n.replaceWith('^['+decodeURIComponent(n.dataset.notemindFootnote)+']'));
+    el.querySelectorAll('[data-editor-control=caret]').forEach(n=>n.remove());el.querySelectorAll('input[type=checkbox]').forEach(n=>{if(n.nextSibling?.nodeType===3)n.nextSibling.nodeValue=n.nextSibling.nodeValue.trimStart();n.remove();});el.querySelectorAll('.notemind-callout-label').forEach(n=>n.remove());el.querySelectorAll('sup[data-notemind-footnote]').forEach(n=>n.replaceWith('^['+decodeURIComponent(n.dataset.notemindFootnote)+']'));
     return el.innerText.replace(/\u00a0/g,' ').replace(/\n$/,'');
   }
   function codeBlock(text,name=''){const pre=make('pre'),code=make('code');if(name)code.className=name;code.textContent=text||'\n';pre.append(code);return pre;}
@@ -226,7 +227,9 @@
     if(inTable())return;
     const existing=element()?.closest('pre');if(style==='pre'&&existing?.contains(live.anchorNode)&&existing.contains(live.focusNode)){NoteMindCode.decorate();update();return;}
     rich.querySelectorAll('[data-editor-control=fold]').forEach(n=>n.remove());
-    const ends=setBlocks(style,grips());if(ends)select(ends);
+    // Behind text a typing shortcut just formatted, the caret stays there, so that what follows is typed without that format.
+    const at=live.anchorNode,behind=live.isCollapsed&&(at.nodeType===1?at.childNodes[live.anchorOffset-1]:!live.anchorOffset&&at.previousSibling),held=is(behind,'[data-editor-control=caret]')&&behind;
+    const ends=setBlocks(style,grips());if(held&&rich.contains(held))live.collapse(held.parentNode,[...held.parentNode.childNodes].indexOf(held)+1);else if(ends)select(ends);
     rich.querySelectorAll('ul,ol').forEach(list=>{if(!list.querySelector('li'))list.remove();});
     tidy();richChanged=true;markDirty();NoteMindWriting.decorate();update();
   }

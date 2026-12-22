@@ -61,7 +61,12 @@
   const c=caret();if(!c)return;
   const done=rules.blockRule(rich,c)||null;
   if(done){apply(()=>done);return;}
-  const inline=rules.inlineRule(rich,c,{markdown:markdown()});if(inline){hold=rich.querySelector('[data-editor-control=caret]');apply(()=>inline);}
+  const inline=rules.inlineRule(rich,c,{markdown:markdown()});if(inline){
+   hold=rich.querySelector('[data-editor-control=caret]');
+   // Right before the sub-items of an item or the fold arrow of a heading there is no place to type without a line end.
+   if(hold.nextSibling?.nodeType===1&&hold.nextSibling.matches('ul,ol,[data-editor-control]'))hold.after(document.createElement('br'));
+   apply(()=>inline);
+  }
  });
  rich.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||!visual)return;
@@ -78,6 +83,9 @@
    if(point){e.preventDefault();e.stopImmediatePropagation();apply(()=>point);}
    return;
   }
+   // Between that control and the line end above the sub-items of an item the browser would only break the line. Behind a character it starts a new
+   // item, and the character goes with the input that follows.
+   else if(hold&&before(c)===hold&&hold.nextSibling?.nodeName==='BR'&&hold.parentNode.matches('li:not(.task-item)')){const text=document.createTextNode('\u200b');hold.replaceWith(text);hold=text;put({node:text,offset:1});}
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
    if(e.shiftKey)return;
    const pre=c.node.nodeType===3?c.node.parentElement?.closest('pre'):c.node.closest?.('pre');

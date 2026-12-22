@@ -51,4 +51,24 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
     // A list that was there before stays apart from one made below the hidden line.
     await open('- one\n\n' + hidden + '\n\ntwo\n'); await select('two', 'end'); await style('ul'); await saves('- one\n\n' + hidden + '\n\n- two', 'a list above');
   });
+
+  // part: styles
+  await test('a style after a typing shortcut in an item with sub-items changes the line with the caret', async () => {
+    for (const box of ['', '[ ] ']) for (const [id, line] of [['h2', '## one *hi*'], ['blockquote', '> one *hi*'], ['p', 'one *hi*']]) {
+      await open(`- ${box}one\n    - child\n- two\n`); await select('one', 'end'); await page.type(' *hi*'); await style(id);
+      await saves(line + '\n\n- child\n- two', id + ' ' + box);
+    }
+    await open('- one\n    - child\n- two\n'); await select('one', 'end'); await page.type(' *hi*'); await style('ul'); await page.type('x');
+    await saves('- one *hi*x\n    - child\n- two', 'list');
+    // The next letter is not italic, and code gets no invisible character.
+    for (const [id, line] of [['h2', '## one *hi*x'], ['pre', '```\none hix\n```']]) { await open('one\n\nEnd\n'); await select('one', 'end'); await page.type(' *hi*'); await style(id); await page.type('x'); await saves(line + '\n\nEnd', 'typed on in ' + id); }
+  });
+
+  await test('words typed right behind text that a shortcut formatted stay on the line', async () => {
+    for (const [note, head, rest] of [['- one\n    - child\n- two', '- one', '\n    - child\n- two'], ['- [ ] one\n    - [ ] child', '- [ ] one', '\n    - [ ] child'], ['# one\n\nEnd', '# one', '\n\nEnd'], ['one\n\nEnd', 'one', '\n\nEnd']]) for (const [typed, sign] of [[' *hi*', ' *hi*'], [' `hi`', ' `hi`']]) {
+      await open(note + '\n'); await select('one', 'end'); await page.type(typed + ' xy'); await saves(head + sign + ' xy' + rest, JSON.stringify(note));
+      await open(note + '\n'); await select('one', 'end'); await page.type(typed); await saves(head + sign + rest, 'nothing more, ' + JSON.stringify(note));
+    }
+    await open('- one\n    - child\n'); await select('one', 'end'); await page.type(' *hi*'); await page.enter(); await page.type('x'); await saves('- one *hi*\n- x\n    - child', 'Return');
+  });
 });
