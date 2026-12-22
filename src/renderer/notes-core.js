@@ -1,6 +1,6 @@
 (() => {
  const api=window.NoteMindDocumentSync?.api(window.notemind.notes)||window.notemind.notes;
- let ready=false,timer=null,queue=Promise.resolve(),indexTimers=new Map(),indexStates=new WeakMap(),manualIndexes=new WeakMap(),closingDrafts=new Map(),closedDrafts=new WeakMap(),startupRun=null,importTargetDepth=0;
+ let ready=false,timer=null,queue=Promise.resolve(),indexTimers=new Map(),indexStates=new WeakMap(),manualIndexes=new WeakMap(),closingDrafts=new Map(),closedDrafts=new WeakMap(),startupRun=null,importTargetDepth=0,sessionHeld=false,recoverWait=500,unavailableTimer=null,unavailableNotice=null,unavailableShown=false;
  const {automaticTitleInfo,resolveAutomaticTitleInfo}=window.NoteMindNoteTitle;
  const automaticTitle=text=>automaticTitleInfo(text).title,titleJobs=new WeakMap();
  function cancelTitle(tab){titleJobs.get(tab)?.controller.abort();titleJobs.delete(tab);}
@@ -40,10 +40,11 @@
  const draftCurrent=tab=>withDurable(tab,captureDurable(tab),value=>api.draft(value));
  function captureInsertion(){ensureActiveTab();const tab=activeTab;rememberCurrent();window.NoteMindHistory?.initialize(tab);let range=null;if(visual)try{const selected=getSelection();range=selected?.rangeCount&&rich.contains(selected.anchorNode)?selected.getRangeAt(0).cloneRange():carets.get(tab.id)?.cloneRange();}catch{}return {tab,text:tab.doc.text,start:visual?null:sourceToBody(source.selectionStart),end:visual?null:sourceToBody(source.selectionEnd),range};}
  function createImportTarget(value){if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.then==='function'||value.__notemindAssetTokens?.transfer||value.preview||value.workspace||value.path!=null||value.id!=null||value.recoveryId!=null||value.revision!=null||typeof value.text!=='string'||!value.assets||typeof value.assets!=='object'||Array.isArray(value.assets))throw Error('PDF import requires a new in-memory Notepad.');importTargetDepth++;try{addTab(value);return captureInsertion();}finally{importTargetDepth--;}}
- function insertionTab(target){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');if(tab.doc.path&&!/\.(nm|wm|md|markdown)$/i.test(tab.doc.path))throw Error('Save the original Notepad as a .nm or .md file before inserting graphics or attachments.');return tab;}
+ const editable=tab=>{if(tab?.unavailable)throw Error('This Notepad could not be opened yet. '+tab.unavailable.message);return true;};
+ function insertionTab(target){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');editable(tab);if(tab.doc.path&&!/\.(nm|wm|md|markdown)$/i.test(tab.doc.path))throw Error('Save the original Notepad as a .nm or .md file before inserting graphics or attachments.');return tab;}
  function insertionState(target){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');return {tab,document:tab.doc,revision:tab.editVersion||0,text:tab===activeTab?currentText():tab.doc.text,assets:tab.doc.assets,meta:tab.doc.meta,visual:tab===activeTab?visual:tab.visual};}
  function restoreInsertion(target){const same=currentText()===target.text;if(visual){let range;if(same&&target.range&&rich.contains(target.range.startContainer))range=target.range.cloneRange();else{range=document.createRange();range.selectNodeContents(rich);range.collapse(false);}const reference=range.collapsed?(range.startContainer.nodeType===1?range.startContainer.closest?.('.notemind-footnote-ref'):range.startContainer.parentElement?.closest?.('.notemind-footnote-ref')):null;if(reference&&rich.contains(reference)){range.setStartAfter(reference);range.collapse(true);}carets.set(target.tab.id,range.cloneRange());return range;}const start=same&&target.start!==null?bodyToSource(target.start):source.value.length,end=same&&target.end!==null?bodyToSource(target.end):start;source.setSelectionRange(start,end);return null;}
- function insertTextFor(target,text,{focus=true}={}){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');if(tab===activeTab){const range=restoreInsertion(target),inserted=insertText(text,{focus,range});target.text=currentText();target.start=target.end=!visual?sourceToBody(source.selectionEnd):null;if(visual)target.range=inserted?.range?.cloneRange()||carets.get(tab.id)?.cloneRange()||null;else target.range=null;}
+ function insertTextFor(target,text,{focus=true}={}){const tab=target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');editable(tab);if(tab===activeTab){const range=restoreInsertion(target),inserted=insertText(text,{focus,range});target.text=currentText();target.start=target.end=!visual?sourceToBody(source.selectionEnd):null;if(visual)target.range=inserted?.range?.cloneRange()||carets.get(tab.id)?.cloneRange()||null;else target.range=null;}
   else{const same=tab.doc.text===target.text,start=same&&target.start!==null?target.start:tab.doc.text.length,end=same&&target.end!==null?target.end:start;tab.doc.text=tab.doc.text.slice(0,start)+text+tab.doc.text.slice(end);tab.dirty=true;changed(tab);updateTitle();target.text=tab.doc.text;target.start=target.end=start+text.length;target.range=null;}return true;
  }
 
@@ -60,7 +61,7 @@
   }});
  }
 
- function insertMarkdownFor(target,text,{assets={},attachment=null,graphic=null,graphics=[],inkOnly=false,docked=undefined,displayWidth=undefined,inline=false}={}){const tab=Object.keys(assets).length||attachment||graphic||graphics.length?insertionTab(target):target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');window.NoteMindAssetAdmission?.admit(tab.doc.assets,{add:assets,chunks:(owned,name)=>window.NoteMindDocumentSync?.assetChunks(owned,name)});window.NoteMindHistory?.initialize(tab);for(const[name,data]of Object.entries(assets))Object.defineProperty(tab.doc.assets,name,{value:data,enumerable:true,writable:true,configurable:true});window.NoteMindDocumentSync?.copyHints(assets,tab.doc.assets);tab.doc.meta ||= {};if(attachment){tab.doc.meta.attachments ||= {};Object.defineProperty(tab.doc.meta.attachments,attachment.name,{value:attachment.info,enumerable:true,writable:true,configurable:true});}if(graphic){tab.doc.meta.graphicsPanes ||= {};Object.defineProperty(tab.doc.meta.graphicsPanes,graphic,{value:{version:1,...(inkOnly?{inkOnly:true}:{}),...(typeof docked==='boolean'?{docked}:{})},enumerable:true,writable:true,configurable:true});}
+ function insertMarkdownFor(target,text,{assets={},attachment=null,graphic=null,graphics=[],inkOnly=false,docked=undefined,displayWidth=undefined,inline=false}={}){const tab=Object.keys(assets).length||attachment||graphic||graphics.length?insertionTab(target):target?.tab;if(!tab||!tabs.includes(tab))throw Error('The original Notepad is no longer open.');editable(tab);window.NoteMindAssetAdmission?.admit(tab.doc.assets,{add:assets,chunks:(owned,name)=>window.NoteMindDocumentSync?.assetChunks(owned,name)});window.NoteMindHistory?.initialize(tab);for(const[name,data]of Object.entries(assets))Object.defineProperty(tab.doc.assets,name,{value:data,enumerable:true,writable:true,configurable:true});window.NoteMindDocumentSync?.copyHints(assets,tab.doc.assets);tab.doc.meta ||= {};if(attachment){tab.doc.meta.attachments ||= {};Object.defineProperty(tab.doc.meta.attachments,attachment.name,{value:attachment.info,enumerable:true,writable:true,configurable:true});}if(graphic){tab.doc.meta.graphicsPanes ||= {};Object.defineProperty(tab.doc.meta.graphicsPanes,graphic,{value:{version:1,...(inkOnly?{inkOnly:true}:{}),...(typeof docked==='boolean'?{docked}:{})},enumerable:true,writable:true,configurable:true});}
   for(const item of graphics){if(item.pane){tab.doc.meta.graphicsPanes ||= {};Object.defineProperty(tab.doc.meta.graphicsPanes,item.name,{value:item.pane,enumerable:true,writable:true,configurable:true});}const width=item.width&&NoteMindDocument.imageWidth(item.width);if(width)tab.doc.meta.imageWidths={...tab.doc.meta.imageWidths,[item.name]:width};}
   if(graphic&&displayWidth!==undefined){const width=NoteMindDocument.imageWidth(displayWidth);if(width)tab.doc.meta.imageWidths={...tab.doc.meta.imageWidths,[graphic]:width};}
   if(tab===activeTab){const insertionRange=restoreInsertion(target);window.NoteMindWriting.insertMarkdown(text,visual?insertionRange:null,inline);target.text=currentText();target.start=target.end=!visual?sourceToBody(source.selectionEnd):null;try{target.range=getSelection()?.rangeCount?getSelection().getRangeAt(0).cloneRange():null;}catch{}}
@@ -68,10 +69,11 @@
   return true;
  }
  function insertAssetFor(target,name,data,sheet=null,sidecar=null,sidecarChunks=null,imageChunks=null,inkOnly=false,docked=undefined,displayWidth=undefined){const tab=insertionTab(target);if(tab===activeTab){restoreInsertion(target);const inserted=inkOnly||typeof docked==='boolean'||displayWidth!==undefined?insertAsset(name,data,sheet,sidecar,sidecarChunks,imageChunks,inkOnly,docked,displayWidth):imageChunks?insertAsset(name,data,sheet,sidecar,sidecarChunks,imageChunks):sidecarChunks?insertAsset(name,data,sheet,sidecar,sidecarChunks):insertAsset(name,data,sheet,sidecar);if(inserted){target.text=currentText();target.start=target.end=!visual?sourceToBody(source.selectionEnd):null;try{target.range=getSelection()?.rangeCount?getSelection().getRangeAt(0).cloneRange():null;}catch{}}return inserted;}const assets={[name]:data};if(imageChunks)window.NoteMindDocumentSync?.hint(assets,name,data,imageChunks);if(sidecar){assets[name+'.json']=sidecar;window.NoteMindDocumentSync?.hint(assets,name+'.json',sidecar,sidecarChunks)}else if(sheet)assets[name+'.json']=NoteMindGraphics.encodeBase64(sheet);return insertMarkdownFor(target,'\n\n!['+(sheet||sidecar?'Drawing':'Image')+']('+name+')\n\n',{assets,graphic:name,inkOnly,docked,displayWidth});}
- async function session(){const pending=[...closingDrafts.values()].filter(job=>!job.persisted).map(job=>job.tab),kept=[...new Set([...tabs,...pending])];await api.session({tabs:kept.filter(t=>!t.placeholder).map(t=>({id:t.doc.id,path:t.doc.path,visual:t.visual,scroll:t===activeTab?window.NoteMindScroll?.anchor():t.scroll})),active:activeTab?.doc.id});}
+ // The list of open tabs is not written while the saved one is being restored or could not be read: it would forget tabs in it.
+ async function session(){if(sessionHeld)return;const pending=[...closingDrafts.values()].filter(job=>!job.persisted).map(job=>job.tab),kept=[...new Set([...tabs,...pending])];await api.session({tabs:kept.filter(t=>!t.placeholder).map(t=>({id:t.doc.id,path:t.doc.path,visual:t.visual,scroll:t===activeTab?window.NoteMindScroll?.anchor():t.scroll})),active:activeTab?.doc.id});}
  const assertDraftDurable=value=>{if(value?.durabilityWarning||value?.durabilityConfirmed===false){window.NoteMindDocumentSync?.releaseDocument?.(value);throw Error(value.durabilityWarning||'The latest recovery draft disk durability could not be confirmed.');}return value;};
  async function persist(tab,saveFile=true,{requireDurable=false}={}){
-  if(tab.placeholder)return;
+  if(tab.placeholder||tab.unavailable)return;   // an unavailable tab holds no more than its recovery copy, perhaps less
   let retryRecovery=false;const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
   const stamp=JSON.stringify([edit,snap.path,snap.revision,snap.visual]);const kept=tab.draftStamp===stamp?snap:assertDraftDurable(await api.draft(snap));tab.draftStamp=stamp;
   adoptDraft(tab,kept,{release:kept!==snap});if(!tabs.includes(tab))return;
@@ -94,7 +96,7 @@
  function closeDraft(tab,captured,onFailure){
   cancelImageIndex(tab);cancelTitle(tab);
   closedDrafts.delete(tab);
-  if(tab.placeholder)return Promise.resolve(null);captureDurable(tab,captured);const kept=pinDurable({...captured,assets:window.NoteMindDocumentSync?.copyAssets(captured.assets)||{...captured.assets},meta:structuredClone(captured.meta||{})}),existing=closingDrafts.get(tab);window.NoteMindPDFReferences?.copyCapture(captured,kept);
+  if(tab.placeholder||tab.unavailable)return Promise.resolve(null);captureDurable(tab,captured);const kept=pinDurable({...captured,assets:window.NoteMindDocumentSync?.copyAssets(captured.assets)||{...captured.assets},meta:structuredClone(captured.meta||{})}),existing=closingDrafts.get(tab);window.NoteMindPDFReferences?.copyCapture(captured,kept);
   if(existing){const previous=existing.captured,previousSaved=existing.saved;Object.assign(existing,{captured:kept,editVersion:tab.editVersion||0,onFailure,reopened:false,saved:null,persisted:false,generation:existing.generation+1});window.NoteMindDocumentSync?.releaseDocument?.(previous);window.NoteMindDocumentSync?.releaseDocument?.(previousSaved);return existing.promise;}
   const job={tab,captured:kept,editVersion:tab.editVersion||0,onFailure,generation:0,persisted:false,promise:null};closingDrafts.set(tab,job);
   job.promise=serial(async()=>{try{
@@ -133,11 +135,14 @@
  function changed(tab,{history=true,titleOverride,scheduleSave=true,textOnly=false}={}){sourceCaret(tab);if(tab===activeTab)window.NoteMindFooter?.update();closedDrafts.delete(tab);textOnly=!!textOnly&&!!window.NoteMindHistory?.isTextInput?.(tab);if(!textOnly)tab.hadImageAssets ||= Object.keys(tab.doc.assets||{}).some(n=>NoteMindDocument.mime(n)||/\.pdf$/i.test(n));tab.placeholder=false;let capturedText;if(history)window.NoteMindHistory?.record(tab,false,{onCapture:text=>{capturedText=text;}});tab.saveError=null;tab.editVersion=(tab.editVersion||0)+1;if(history)window.NoteMindHistory?.confirmRevision?.(tab);updateAutomaticTitle(tab,titleOverride,capturedText);if(scheduleSave)schedule();scheduleImageIndex(tab,{inputsUnchanged:textOnly});}
  async function saveActive(saveAs=false){if(startupRun&&!ready)await startupRun;ensureActiveTab();return saveTab(activeTab,saveAs);}
  function resolveReplacedTabs(tab,file){const others=tabs.filter(t=>t!==tab&&t.doc.path&&notePathKey(t.doc.path)===notePathKey(file));if(!others.length)return;const closing=[];for(const other of others){if(!other.dirty||confirm('Another tab has unsaved edits to “'+NoteMindNames.pathName(file)+'”, which you just replaced. Discard those edits and close that tab? Cancel keeps them as a separate unsaved Notepad.'))closing.push(other);else{other.doc.path=null;other.doc.revision=undefined;other.dirty=true;}}if(closing.length)removeTrashedTabs(closing);}
- async function saveTab(tab,saveAs=false,into=null){if(!tabs.includes(tab))return false;clearTimeout(timer);try{return await serial(async()=>{
+ async function saveTab(tab,saveAs=false,into=null){if(!tabs.includes(tab))return false;
+  if(tab.unavailable&&!await reopenUnavailable(tab)){if(!tabs.includes(tab))return false;if(!saveAs||tab.unavailable?.unread)editable(tab);}   // Save As keeps the text that is shown
+  clearTimeout(timer);try{return await serial(async()=>{
   await persist(tab,false);const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
   let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,...(into?{saveInto:into}:{}),otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){adoptCommitted(tab,error);throw error}if(!saved)return false;try{
   for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
   if(edit===(tab.editVersion||0)){Object.assign(tab.doc,saved);tab.dirty=false;const closing=closingDrafts.get(tab);if(closing&&closing.editVersion===edit)setClosingSaved(closing,saved);if(tab===activeTab){dirty=false;doc=tab.doc;refreshEditor();decorate();}}
+  if(tab.unavailable){tab.unavailable=null;if(!saved.unloadedAssets)delete tab.doc.unloadedAssets;showUnavailable();}
   if(saveAs)resolveReplacedTabs(tab,saved.path);
   tab.placeholder=false;if(edit!==(tab.editVersion||0)||!saved.recoverySaved)adoptDraft(tab,await draftCurrent(tab));else tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);await session();updateTitle();window.dispatchEvent(new CustomEvent('notemind-keep-file',{detail:saved.path}));tab.saveError=saved.saveWarnings?.join('; ')||null;$('status').textContent=tab.saveError?'Saved · '+tab.saveError:'Saved';return true;
   }finally{window.NoteMindDocumentSync?.releaseDocument?.(saved);}
@@ -156,21 +161,80 @@
  function changedView(){window.NoteMindFooter?.update();decorate();window.NoteMindHistory?.initialize(activeTab);if(!importTargetDepth)schedule(400);}
  function ensureActiveTab(){if(activeTab&&tabs.includes(activeTab))return;const chosen=tabs.find(tab=>tab?.doc&&typeof tab.doc.text==='string');if(chosen){activeTab=null;activateTab(chosen);}else{tabs=[];activeTab=null;addTab({path:null,text:'',assets:{}});}}
  function startup(old){if(startupRun)return startupRun;startupRun=restore(old);return startupRun;}
+ // ----- a Notepad whose file or recovery copy cannot be read right now -----
+ const passing=error=>/in use by another app|not allowed to change|(?:is|are) busy|changed while|could not be read or written|\b(?:EBUSY|EPERM|EACCES)\b/i.test(error?.message||'');
+ const asksPassword=error=>/password protected| is locked\.$/.test(error?.message||'');
+ const reason=({id,path},error)=>String(error.message).replace('"'+id+'.wm"',path?'The recovery copy of "'+NoteMindNames.pathName(path)+'"':'The recovery copy of an unsaved Notepad');
+ // A recovery copy of a clean Notepad has no pictures and may be older than its file, so it never stands in for the file as an ordinary
+ // tab: the tab stays, read only, and opens by itself when the file can be read. Unsaved changes are whole in their copy and stay editable.
+ function withoutFile(entry,draft,error){
+  const next=draft||{id:entry.id,path:entry.path||null,text:'',assets:{}};
+  if(draft?.dirty&&!draft.unloadedAssets?.length)draft.externalCheckHandled=true;else next.unavailable={message:reason(entry,error),unread:!draft,sealed:!!entry.sealed||asksPassword(error)};
+  return next;
+ }
+ function showUnavailable(){
+  const held=activeTab?.unavailable,on=!!held;if(!on&&!unavailableShown)return;
+  if(!unavailableNotice){
+   const box=unavailableNotice=document.createElement('div'),text=document.createElement('span'),buttons=[['Try Again','Try to open the file again',async tab=>{if(!await reopenUnavailable(tab)&&tab.unavailable)$('status').textContent=tab.unavailable.message;}],['Save As…','Save the text shown here as a new file',tab=>saveTab(tab,true)]].map(([label,title,run])=>{const button=document.createElement('button');button.type='button';button.textContent=label;button.title=title;button.onclick=()=>action(()=>run(activeTab),{asked:true});return button;});
+   box.id='unavailableNotice';box.setAttribute('role','status');Object.assign(box.style,{display:'flex',alignItems:'center',gap:'8px',padding:'8px 12px',background:'var(--wm-chrome)',color:'var(--wm-text)',borderBottom:'1px solid var(--wm-rule)',font:'13px/1.4 system-ui,-apple-system,sans-serif'});text.style.flex='1';
+   box.append(text,...buttons);rich.parentElement.before(box);
+  }
+  if(on){unavailableNotice.firstChild.textContent=held.sealed?held.message:'This Notepad could not be opened. '+held.message+(held.unread?'':' Its last text is shown here, read only.')+' It opens by itself when it can be read.';unavailableNotice.children[1].textContent=held.sealed?'Open…':'Try Again';unavailableNotice.lastChild.hidden=held.unread;}
+  if(on===unavailableShown)return;unavailableShown=on;unavailableNotice.style.display=on?'flex':'none';
+  for(const element of [rich,source,$('toolbar')])element.inert=on;
+  source.readOnly=on;rich.contentEditable=on?'false':'true';
+ }
+ // Called by activateTab after every switch.
+ function tabShown(){showUnavailable();if(ready&&activeTab.unavailable)void reopenUnavailable(activeTab);}
+ // Opens the file of an unavailable tab in place. True when the tab is an ordinary one again.
+ function reopenUnavailable(tab){
+  const held=tab.unavailable;if(!held||!tabs.includes(tab))return Promise.resolve(!held);
+  return held.trying ||= (async()=>{const sync=window.NoteMindDocumentSync;let next;try{
+   next=tab.doc.path?await window.notemind.openPath(tab.doc.path):await api.openDraft(tab.doc.id);
+   if(next?.__notemindAssetTokens?.transfer||next?.__notemindAssetTokens?.lazy)next=await sync.hydrate(next);
+   if(!next||next.preview||next.workspace||typeof next.text!=='string'||!next.assets)throw Error('It could not be read.');
+   if(tab.unavailable!==held||!tabs.includes(tab))return false;
+   if(tab.dirty)await api.snapshot(snapshot(tab),'Before opening the file again');
+   const fresh=sync?.seed(next)||next,kept=fresh.externalRevisionKept||null;for(const key of ['externalRevisionKept','externalRevisionChecked','externalRevisionReloaded','externalCheckHandled'])delete fresh[key];
+   tab.doc={...fresh,id:fresh.id||tab.doc.id};tab.unavailable=null;tab.dirty=!!fresh.dirty;tab.editVersion=(tab.editVersion||0)+1;tab.saveError=null;tab.draftStamp=null;tab.ignoredExternalRevision=kept;
+   tab.hadImageAssets=Object.keys(tab.doc.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name));
+   window.NoteMindHistory?.reset?.(tab);
+   if(tab===activeTab){doc=tab.doc;dirty=tab.dirty;showUnavailable();refreshEditor();decorate();window.NoteMindHistory?.initialize(tab);window.NoteMindScroll?.apply(tab);$('status').textContent='Opened '+NoteMindNames.name(tab.doc);}
+   updateTitle();schedule();return true;
+  }catch(error){if(tab.unavailable===held){held.message=reason(tab.doc,error);held.sealed||=asksPassword(error);if(tab===activeTab)showUnavailable();}return false;}
+  finally{held.trying=null;sync?.releaseDocument?.(next);}})();
+ }
+ // A protected file is only tried when the person shows its tab or asks: that may ask for its password.
+ function watchUnavailable(wait=2000){clearTimeout(unavailableTimer);const waiting=()=>tabs.filter(tab=>tab.unavailable&&!tab.unavailable.sealed);if(!waiting().length)return;unavailableTimer=setTimeout(async()=>{for(const tab of waiting())await reopenUnavailable(tab);watchUnavailable(Math.min(60000,wait*2));},wait);}
+ window.addEventListener('focus',()=>{if(ready&&activeTab?.unavailable&&!activeTab.unavailable.sealed)void reopenUnavailable(activeTab);});
+ window.addEventListener('notemind-command',event=>{if(!activeTab?.unavailable||event.detail==='saveAs'||window.NoteMindProtect?.allowed(event.detail))return;event.preventDefault();event.stopImmediatePropagation();$('status').textContent='This Notepad could not be opened yet. '+activeTab.unavailable.message;},true);
+
  async function restore(old){
-  const initial=[...tabs],errors=[];
+  const initial=[...tabs],errors=[],unopened=[],until=Date.now()+5000,working=ready&&activeTab&&!activeTab.placeholder?activeTab:null;let unread=false;sessionHeld=true;
+  // What failed for a moment (a busy library, a virus scan, a backup) is asked again for a few seconds in all.
+  const patiently=async run=>{for(let wait=250;;wait*=2)try{return await run();}catch(error){if(!passing(error)||Date.now()+wait>until)throw error;await new Promise(resolve=>setTimeout(resolve,wait));}};
   try{const recovered=await api.recover();if(recovered?.tabs?.length){for(const entry of recovered.tabs){
-    let next=entry;try{if(!entry||typeof entry!=='object')throw Error('Invalid recovered Notepad.');if(entry.recoveryError)throw Error(entry.recoveryError);try{if(entry.path)next=await window.notemind.openPath(entry.path);}catch(error){if(entry.sealed)throw error;}
+    let next=entry,draft=entry;try{if(!entry||typeof entry!=='object')throw Error('Invalid recovered Notepad.');
+     if(entry.sealed)next=withoutFile(entry,draft=null,Error('This Notepad is password protected.'));   // its password is asked when the person shows it, not by starting the app
+     else{
+      if(entry.recoveryError)try{draft=null;draft=next=await patiently(()=>api.openDraft(entry.id));}catch(error){if(!entry.path){if(!passing(error))throw error;unopened.push(reason(entry,error));next=withoutFile(entry,null,error);}}
+      if(entry.path)try{next=await patiently(()=>window.notemind.openPath(entry.path));}catch(error){unopened.push(reason(entry,error));next=withoutFile(entry,draft,error);}
+     }
      if(!next||typeof next!=='object'||!next.preview&&!next.workspace&&(typeof next.text!=='string'||!next.assets||typeof next.assets!=='object'))throw Error('Invalid recovered Notepad.');
      const previous=[...tabs],selected=activeTab;try{await addTab(next);}catch(error){tabs=previous;activeTab=null;if(selected)activateTab(selected);throw error;}
      if(next.preview||next.workspace)continue;
-     if(activeTab){activeTab.visual=entry.visual!==false;activeTab.scroll=entry.scroll;activeTab.dirty=!!next.dirty;activeTab.editVersion=0;}
-    }catch(error){errors.push(error.message);}finally{if(next!==entry)window.NoteMindDocumentSync?.releaseDocument?.(next);window.NoteMindDocumentSync?.releaseDocument?.(entry);}
+     const tab=tabs.find(tab=>!previous.includes(tab));   // the active one may be another: its own could not be shown yet
+     if(tab){tab.visual=entry.visual!==false;tab.scroll=entry.scroll;tab.dirty=!!next.dirty;tab.editVersion=0;}
+    }catch(error){errors.push(error.message);}finally{for(const owned of new Set([next,draft,entry]))if(owned)window.NoteMindDocumentSync?.releaseDocument?.(owned);}
    }
     rememberCurrent();if(tabs.length>1)tabs=tabs.filter(tab=>!initial.includes(tab)||tab.dirty||tab.doc.path||tab.doc.text.trim()||Object.keys(tab.doc.assets||{}).length);
-    ensureActiveTab();const chosen=tabs.find(t=>t.doc.id===recovered.active)||activeTab;activeTab=null;activateTab(chosen);$('status').textContent=errors.length?'Some Notepads could not be restored: '+errors.join('; '):'Restored '+tabs.length+' Notepad'+(tabs.length===1?'':'s');
+    ensureActiveTab();const chosen=working||tabs.find(t=>t.doc.id===recovered.active)||activeTab;activeTab=null;activateTab(chosen);$('status').textContent=errors.length||unopened.length?[errors.length&&'Some Notepads could not be restored: '+errors.join('; '),unopened.length&&'Some Notepads could not be opened: '+unopened.join('; ')].filter(Boolean).join(' · '):'Restored '+tabs.length+' Notepad'+(tabs.length===1?'':'s');
    }else if(old?.paths?.length){for(const file of old.paths)try{await addTab(await window.notemind.openPath(file));}catch(error){errors.push(error.message);}const chosen=tabs.find(t=>t.doc.path===old.active);if(chosen)activateTab(chosen);}
-  }catch(error){$('status').textContent='Draft recovery failed: '+error.message;}
-  ensureActiveTab();ready=true;decorate();window.NoteMindHistory?.initialize(activeTab);schedule();window.dispatchEvent(new Event('notes-ready'));
+  }catch(error){$('status').textContent='Draft recovery failed: '+error.message;unread=passing(error);}
+  // The saved list of tabs is there but cannot be read right now: it stays as it is and is read again, never in the middle of writing.
+  if(unread){const again=()=>setTimeout(()=>{if(activeTab&&!activeTab.placeholder&&document.hasFocus())return again();void restore(old);},recoverWait);recoverWait=Math.min(30000,recoverWait*2);again();}
+  sessionHeld=unread;
+  ensureActiveTab();ready=true;if(tabs.some(tab=>tab?.unavailable)){watchUnavailable();if(activeTab.unavailable&&!activeTab.unavailable.sealed)void reopenUnavailable(activeTab);}decorate();window.NoteMindHistory?.initialize(activeTab);schedule();window.dispatchEvent(new Event('notes-ready'));
  }
  function dialog(title,body,buttons=[]){const d=document.createElement('dialog');d.className='shell-dialog notes-dialog';const h=document.createElement('h2');h.textContent=title;d.append(h);if(typeof body==='string'){const div=document.createElement('div');div.className='notes-body';div.innerHTML=body;d.append(div)}else d.append(body);const status=document.createElement('p');status.className='notes-message';status.setAttribute('role','status');d.append(status);const actions=document.createElement('div');actions.className='dialog-actions';for(const item of [...buttons,{label:'Close',run:()=>d.close()}]){const b=document.createElement('button');b.textContent=item.label;b.title=item.title||(item.label==='Close'?'Close '+title:item.label);b.type='button';b.onclick=async()=>{b.disabled=true;try{await item.run(d);}catch(error){status.textContent=error.message;}finally{b.disabled=false;}};actions.append(b);}d.append(actions);d.addEventListener('close',()=>d.remove());document.body.append(d);d.showModal();return d;}
  function command(id){return document.dispatchEvent(new CustomEvent('notemind-command',{detail:id,bubbles:true,cancelable:true}));}
@@ -244,12 +308,12 @@
    await session();return true;
   });}finally{schedule();}
  }
- async function renameDraft(record){await flush();const tab=tabs.find(t=>t.doc.id===record.id),draft=tab?snapshot(tab):await api.openDraft(record.id);try{const name=await window.notemindPrompt('Notepad name',draft.title||'Untitled');if(!name?.trim())return;draft.title=name.trim();draft.manualTitle=true;if(tab){Object.assign(tab.doc,draft);changed(tab);updateTitle();await flush();}else{const saved=await api.draft(draft);window.NoteMindDocumentSync?.releaseDocument?.(saved);}await window.NoteMindLibrary.refresh();}finally{window.NoteMindDocumentSync?.releaseDocument?.(draft);}}
- async function duplicateDraft(record){await flush();const tab=tabs.find(t=>t.doc.id===record.id),draft=tab?snapshot(tab):await api.openDraft(record.id);try{addTab({...draft,id:crypto.randomUUID(),path:null,revision:undefined,created:undefined,title:(draft.title||'Untitled')+' copy',manualTitle:true,dirty:true});await flush();}finally{window.NoteMindDocumentSync?.releaseDocument?.(draft);}}
+ async function renameDraft(record){await flush();const tab=tabs.find(t=>t.doc.id===record.id&&!t.unavailable),draft=tab?snapshot(tab):await api.openDraft(record.id);try{const name=await window.notemindPrompt('Notepad name',draft.title||'Untitled');if(!name?.trim())return;draft.title=name.trim();draft.manualTitle=true;if(tab){Object.assign(tab.doc,draft);changed(tab);updateTitle();await flush();}else{const saved=await api.draft(draft);window.NoteMindDocumentSync?.releaseDocument?.(saved);}await window.NoteMindLibrary.refresh();}finally{window.NoteMindDocumentSync?.releaseDocument?.(draft);}}
+ async function duplicateDraft(record){await flush();const tab=tabs.find(t=>t.doc.id===record.id&&!t.unavailable),draft=tab?snapshot(tab):await api.openDraft(record.id);try{addTab({...draft,id:crypto.randomUUID(),path:null,revision:undefined,created:undefined,title:(draft.title||'Untitled')+' copy',manualTitle:true,dirty:true});await flush();}finally{window.NoteMindDocumentSync?.releaseDocument?.(draft);}}
  async function saveDraft(record,folder=null){await openRecord(record);if(!folder)return saveActive(true);const tab=activeTab;return await saveTab(tab,true,folder)?tab.doc.path:null;}
  async function indexCurrent(){ensureActiveTab();const tab=activeTab;cancelImageIndex(tab);const controller=new AbortController(),state={controller,inputs:null,id:tab.doc.id,running:true};manualIndexes.set(tab,state);const cancelled=()=>({count:0,errors:[],cancelled:true});try{await flush();if(!tabs.includes(tab)||controller.signal.aborted)return cancelled();state.id=tab.doc.id;state.inputs=indexInputs(tab);if(tab===activeTab)$('status').textContent='Reading images for search…';const result=await api.indexImages(tab.doc,{signal:controller.signal});if(controller.signal.aborted||manualIndexes.get(tab)!==state)return cancelled();indexStates.set(tab,{...state,running:false,success:!result.errors.length});if(tab===activeTab)$('status').textContent=result.errors.length?'Indexed '+result.count+' images · '+result.errors.join('; '):'Image and handwriting search is up to date';return result;}catch(error){if(controller.signal.aborted&&error.name==='AbortError')return cancelled();throw error;}finally{if(manualIndexes.get(tab)===state)manualIndexes.delete(tab);}}
  window.addEventListener('camera-flush',e=>e.detail.promises.push(flush({requireDurable:e.detail.requireDurable===true})));
  window.addEventListener('notemind-command',e=>{if(e.detail==='quickNote'){$('new').click();rich.focus();}if(e.detail==='indexImages')action(indexCurrent);if(e.detail==='deleteNote'){const focused=window.NoteMindSidebar?.focusedDelete();if(focused)action(focused,{asked:true});else if(!activeTab.placeholder)action(()=>NoteMindNames.isProjectNote(doc.path)?deleteProjectNote(activeTab):trash({path:doc.path,id:doc.id,title:doc.title}),{asked:true});}});
  api.onIndexProgress(value=>{const tab=activeTab;if(!tab||value.id!==tab.doc.id)return;const pending=[manualIndexes.get(tab),indexStates.get(tab)].filter(state=>state?.running&&state.inputs&&!state.controller.signal.aborted&&state.id===tab.doc.id);if(pending.length){const inputs=indexInputs(tab);if(pending.some(state=>sameIndexInputs(state.inputs,inputs)))$('status').textContent='Indexing image text…';}});
- window.NoteMindNotes={serializeProjectConversion:serial,detachDeletedTab,closeProjectItems,reconcileTrashed,session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
+ window.NoteMindNotes={tabShown,serializeProjectConversion:serial,detachDeletedTab,closeProjectItems,reconcileTrashed,session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
 })();

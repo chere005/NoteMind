@@ -16,8 +16,8 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const lazyAssets=require('./lazy-assets.cjs');
 const isRaw=value=>!!value&&typeof value==='object'&&typeof value.rawAssetToken==='string'&&!ArrayBuffer.isView(value);
 // What identifies a value in the document model without reading it: a raw descriptor by its token, a string by its digest.
-const fingerprint=value=>isRaw(value)?'raw:'+value.rawAssetToken:lazyAssets.isLazy(value)?'lazy:'+value.key:typeof value==='string'?'b64:'+sha(value):ArrayBuffer.isView(value)?'bin:'+sha(Buffer.from(value.buffer,value.byteOffset,value.byteLength)):'none:'+randomUUID();
-const later=working.later;
+const fingerprint=value=>value?.unloaded?value.unloaded:isRaw(value)?'raw:'+value.rawAssetToken:lazyAssets.isLazy(value)?'lazy:'+value.key:typeof value==='string'?'b64:'+sha(value):ArrayBuffer.isView(value)?'bin:'+sha(Buffer.from(value.buffer,value.byteOffset,value.byteLength)):'none:'+randomUUID();
+const later=working.later,BACKDROP=/^img\/backdrop-[0-9a-f]{16}\./;
 const unlinkQuiet=file=>fsp.rm(file,{force:true}).catch(()=>{});
 const defaultReadRaw=(descriptor,{offset,length})=>require('./archive-codec.cjs').readRawAsset(descriptor,{offset,length});
 const copyOwned=async(source,target)=>{await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.copyFile(source,target);};
@@ -149,6 +149,15 @@ class Session{
   for(const [key,pane] of Object.entries(panes))if(pane&&typeof pane==='object'&&!inkIds.validInkId(pane.ink)&&this.inks.has(key)){meta ||= structuredClone(doc.meta);meta.graphicsPanes[key].ink=this.inks.get(key);}
   return meta?{...doc,meta}:doc;
  }
+ // What the file holds and the window never loaded is not a removal (its note came from a recovery copy while the file could not be
+ // opened): the entries it names in `unloadedAssets`, and any its text still shows, are put back as they are in the file.
+ withUnloaded(doc){
+  const assets=doc.assets||{},missing=[...this.known.keys()].filter(name=>!Object.hasOwn(assets,name));if(!missing.length)return doc;
+  const named=new Set(doc.unloadedAssets||[]),{md}=require('../document/document-renderer.cjs'),unused=new Set(require('../shared/prune-replaced-assets.js')(md,{...doc,assets:Object.fromEntries(missing.map(name=>[name,'']))},missing).removed);
+  const kept=missing.filter(name=>named.has(name)||!unused.has(name));if(!kept.length)return doc;
+  for(const name of kept)if(!this.served.has(name))this.served.set(name,'entry:'+this.known.get(name));
+  return {...doc,assets:{...assets,...Object.fromEntries(kept.map(name=>[name,{unloaded:this.served.get(name)}]))}};
+ }
  // ----- writing into the working folder -----
  async bytesOf(value,{readRaw=defaultReadRaw}={}){
   if(typeof value==='string')return Buffer.from(value,'base64');
@@ -176,7 +185,7 @@ class Session{
  async applyNow(doc,{readRaw=defaultReadRaw,replaceAll=false}={}){
   if(this.closed)throw Error('This document is closed.');
   if(this.readOnly)throw Error('This document is open in another NoteMind window.');
-  await this.ensureKnown();doc=this.withInks(doc);
+  await this.ensureKnown();doc=this.withInks(replaceAll&&!doc.unloadedAssets?doc:this.withUnloaded(doc));   // a Save As over another file replaces all of it
   const assets=doc.assets||{},folder=this.folder;
   // Ink sidecars that changed are read whole (they are the drawing); the rest never leave the model.
   const unchanged=name=>this.served.has(name)&&assets[name]!==undefined&&this.served.get(name)===fingerprint(assets[name]);
@@ -202,7 +211,7 @@ class Session{
   const nextKnown=new Map(),removed=new Set(this.removed);
   for(const [name,target] of plan.names){
    const value=assets[name],print=fingerprint(value),previous=this.known.get(name),was=this.served.get(name);
-   if(was===print&&previous===target){nextKnown.set(name,target);continue;}
+   if(was===print&&(previous===target||BACKDROP.test(previous)&&!plan.text.includes(target))){nextKnown.set(name,previous);continue;}   // a drawing names its backdrop as it is
    if(was===print&&previous){   // the same bytes under another name (a picture became a link or the reverse)
     const from=path.join(folder,...previous.split('/')),to=path.join(folder,...target.split('/'));
     if(fs.existsSync(from))await copyOwned(from,to);else if(this.exists){await fsp.mkdir(path.dirname(to),{recursive:true});await fsp.writeFile(to,await nmdoc.readAsset(this.file,previous,{prefix:this.prefix}));}
@@ -227,7 +236,9 @@ class Session{
   for(const [name,target] of this.known)if(!nextKnown.has(name)&&!targets.has(target)){removed.add(target);changed=true;}
   if(replaceAll&&this.exists){
    const archive=await this.openArchive();   // a project's note sees only its own entries
-   try{const keep=new Set([...targets,...plan.backdrops.keys(),...[...plan.databases.keys()].map(compat.strokeEntryName),'manifest.json','document.md']);for(const entry of archive.entries)if(!keep.has(entry.name)){removed.add(entry.name);changed=true;}}finally{await archive.close();}
+   // A drawing the plan leaves as it is (unchanged, or changed stroke by stroke) keeps its database: Save As over the note's own file.
+   const inks=[...Object.values(plan.meta.graphicsPanes||{}).map(pane=>pane?.ink),...Object.values(plan.meta.attachments||{}).map(info=>info?.inkId||info?.reference?.id)].filter(inkIds.validInkId);
+   try{const keep=new Set([...targets,...plan.backdrops.keys(),...[...plan.databases.keys(),...inks].map(compat.strokeEntryName),'manifest.json','document.md']);for(const entry of archive.entries)if(!keep.has(entry.name)){removed.add(entry.name);changed=true;}}finally{await archive.close();}
   }
   for(const name of targets)removed.delete(name);
   for(const name of removed)if(!this.removed.has(name)){const local=path.join(folder,...name.split('/'));if(fs.existsSync(local)&&!this.exists)await unlinkQuiet(local);}

@@ -93,7 +93,7 @@
  // While the shown Notepad is locked only commands that do not touch its text run.
  const ALLOWED=new Set(['new','open','save','closeTab','moveTabLeft','moveTabRight','chooseFolder','importDocument','importMarkdown','projectAddFiles','projectDefault','projectNew','projectOpen','projectPassword','projectRename','projectSaveAs','pythonSetup','quickNote','quickReference','shortcuts','sidebarToggle','welcome','welcomeNote','workspaceWindow','searchNotepads','zoomIn','zoomOut','zoomReset','notePassword','paneToggle']);
  window.addEventListener('notemind-command',event=>{if(isLocked(activeTab)&&!ALLOWED.has(String(event.detail))){event.preventDefault();event.stopImmediatePropagation();say('Unlock this Notepad first.');}},true);
- window.NoteMindProtect={project:current=>project(current).catch(error=>say(error.message)),activated,isLocked,unlock:()=>ask(activeTab)};
+ window.NoteMindProtect={project:current=>project(current).catch(error=>say(error.message)),activated,isLocked,unlock:()=>ask(activeTab),allowed:id=>ALLOWED.has(String(id))};
  window.addEventListener('notemind-command',event=>{if(event.detail==='notePassword')void note().catch(error=>say(error.message));});
 
  window.notemind.protection?.onLock(async({id,files})=>{

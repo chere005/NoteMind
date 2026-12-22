@@ -265,6 +265,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   win = new BrowserWindow({ ...bounds, show:!showWelcomeAtStart, minWidth: 800, minHeight: 550, autoHideMenuBar: false, title: 'NoteMind', icon:path.join(__dirname,'..','assets','icon.png'), backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e20' : '#f4f3ef', webPreferences: { preload: path.join(__dirname, '..', 'preload', 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   hiddenWorkspaceIsDurable=showWelcomeAtStart;
+  // Windows says a minimized window is not maximized, so what it was before it was minimized is remembered for window.json.
+  let wasMaximized=false;win.on('maximize',()=>{wasMaximized=true;});for(const change of ['unmaximize','restore'])win.on(change,()=>{if(!win.isMinimized())wasMaximized=win.isMaximized();});
   // maximize() also shows the window: a window kept hidden (behind Welcome) takes its saved state at its first show. A window
   // process started hidden for a test never maximizes (the hidden test runners count maximize() instead of calling it).
   if(startMaximized&&!require('./window-process.cjs').windowProcessHidden()){if(win.isVisible())win.maximize();else win.once('show',()=>{if(!win.isDestroyed())win.maximize();});}
@@ -426,7 +428,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   win.on('close', event => {
 
-    if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify({...win.getNormalBounds(),maximized:win.isMaximized()}));}catch{}stopPython();
+    if (win.confirmedClose) {try{require('node:fs').writeFileSync(path.join(app.getPath('userData'),'window.json'),JSON.stringify({...win.getNormalBounds(),maximized:win.isMinimized()?wasMaximized||win.isMaximized():win.isMaximized()}));}catch{}stopPython();
       // Closing the last window goes back to the Welcome screen (to switch project); only Quit ends NoteMind.
       // Only the last window anywhere returns to Welcome. A project window (its own process, NOTEMIND_WORKSPACE_STARTED) or a main
       // window with other NoteMind windows still open simply closes; its process ends and endWindowProcess() hands Welcome on if needed.
@@ -514,7 +516,8 @@ async function openPath(file, recover = true) {
   if(recover&&['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext)){
     const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));
     if(known){
-      let kept;try{kept=await notesStore.loadDraft(known.id);}catch{}
+      // A recovery copy that is there but cannot be read right now may hold unsaved text, which opening the file would write over.
+      let kept;for(let attempt=0;;attempt++)try{kept=await notesStore.loadDraft(known.id);break;}catch(error){if(!/^(EBUSY|EPERM|EACCES|EMFILE|ENFILE)$/.test(error?.code||''))break;if(attempt>1)throw error;await new Promise(resolve=>setTimeout(resolve,200));}
       if(kept?.dirty&&kept.path&&keyPath(kept.path)===keyPath(file)){
         const decision=await checkExternalFile(file,kept.revision,null,win);
         if(decision.action!=='reload'){
@@ -649,25 +652,27 @@ ipcMain.handle('search-folder', async (_, folder, query, skip = []) => {
 
       if (!entry.isFile() || !/\.(nm|wm|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name)) continue;
 
-      if (protect.isAway(file)) continue;   // a protected Notepad locked in place shows nothing of its text until its password is given again
-
       if (++seen > 5000) break;
 
-      try {
+      // A file is found by its name (its ending counts only when the query has one) as well as by its text.
+      let excerpt = (needle.includes('.') ? entry.name : path.basename(entry.name, path.extname(entry.name))).toLocaleLowerCase().includes(needle) ? '' : null;
 
-        const stat = await fs.stat(file); if (stat.size > 10 * 1024 * 1024) continue;
+      // The bytes of a PDF, Word file or picture are not words, and a protected Notepad locked in place shows nothing of its text until its password is given again.
+      if (!/\.(docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(entry.name) && !protect.isAway(file)) try {
 
-        const raw = /\.(nm|wm)$/i.test(file) ? await require('../archive/nm-document.cjs').documentText(file) : (await fs.readFile(file)).toString('utf8'); const text = raw != null && /\.(nm|wm)$/i.test(file) ? require('../archive/markdown-metadata.cjs').body(raw) : raw;
+        const stat = await fs.stat(file);
 
-        if (text == null) continue;
+        const raw = stat.size > 10 * 1024 * 1024 ? null : /\.(nm|wm)$/i.test(file) ? await require('../archive/nm-document.cjs').documentText(file) : (await fs.readFile(file)).toString('utf8'); const text = raw != null && /\.(nm|wm)$/i.test(file) ? require('../archive/markdown-metadata.cjs').body(raw) : raw;
 
-        const index = text.toLocaleLowerCase().indexOf(needle); if (index < 0) continue;
+        const index = text == null ? -1 : text.toLocaleLowerCase().indexOf(needle);
 
-        const excerpt = text.slice(Math.max(0, index - 70), Math.min(text.length, index + needle.length + 90)).replace(/\s+/g, ' ').trim();
-
-        results.push({ path: file, name: entry.name, excerpt }); if (results.length >= 100) break;
+        if (index >= 0) excerpt = text.slice(Math.max(0, index - 70), Math.min(text.length, index + needle.length + 90)).replace(/\s+/g, ' ').trim();
 
       } catch { /* A single unreadable or invalid file does not stop search. */ }
+
+      if (excerpt === null) continue;
+
+      results.push({ path: file, name: entry.name, excerpt }); if (results.length >= 100) break;
 
     }
 
@@ -927,7 +932,12 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected.version===1?await wholeFile():expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(isMd){if(wasNote)doc={...doc,text:require('../archive/markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};doc=await require('../archive/markdown-files.cjs').prepareMode(doc,file);}
   if(['.nm','.wm'].includes(ext))doc=await require('../archive/markdown-files.cjs').canonicalAsync(doc);
-  let bytes,revision,prepared,committed=false,failure,readOnly=false;const saveWarnings=[];try{
+  let bytes,revision,prepared,committed=false,failure,readOnly=false;const saveWarnings=[];
+  // Pictures and attachments this window never got from the note's file (NotesStore.draft): only a version 2 file keeps them by itself.
+  const unloaded=(doc.unloadedAssets||[]).filter(name=>!Object.hasOwn(doc.assets||{},name));
+  if(unloaded.length&&expected&&previousPath&&keyPath(previousPath)===key){if(archive&&!expected.nm)throw Error('The pictures and attachments of this Notepad are not loaded, so it cannot be saved over its file. Close it and open it again.');}
+  else{delete doc.unloadedAssets;if(unloaded.length)saveWarnings.push(unloaded.length+(unloaded.length===1?' picture or attachment is':' pictures and attachments are')+' only in "'+path.basename(previousPath||'the original file')+'", which could not be read');}
+  try{
    const codec=require('../archive/archive-codec.cjs');if(archive){const nmdoc=require('../archive/nm-document.cjs'),stamps=require('../archive/nm-revision.cjs');let deferred=false;
     if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
     else{

@@ -54,7 +54,7 @@ function revealActiveTab(){const container=$('documentTabs'),selected=container.
 
 function rememberCurrent() { if (!activeTab) return; doc.text = currentText(); sourceCaret(); if(!visual)rememberSourceCaret(); activeTab.doc = doc; activeTab.dirty = dirty; activeTab.visual = visual; }
 
-function activateTab(tab) { if (activeTab === tab) return; rememberCurrent(); activeTab = tab; doc = tab.doc; dirty = tab.dirty; visual = tab.visual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; $('status').textContent = 'Ready'; if (visual) visualAccess();(visual?rich:source).focus({preventScroll:true});updateTitle(); window.NoteMindNotes?.changedView(); window.NoteMindProtect?.activated?.(); }
+function activateTab(tab) { if (activeTab === tab) return; rememberCurrent(); activeTab = tab; doc = tab.doc; dirty = tab.dirty; visual = tab.visual; refreshEditor(); $('toolbar').hidden = false; $('visual').classList.toggle('selected', visual); $('markdown').classList.toggle('selected', !visual); $('modeLabel').textContent = visual ? 'Visual editor' : 'Markdown editor'; $('status').textContent = 'Ready'; if (visual) visualAccess();(visual?rich:source).focus({preventScroll:true});updateTitle(); window.NoteMindNotes?.changedView(); window.NoteMindNotes?.tabShown?.(); window.NoteMindProtect?.activated?.(); }
 
 function addTab(next,options) { if(next?.__notemindAssetTokens?.transfer||next?.__notemindAssetTokens?.lazy)return window.NoteMindDocumentSync.hydrate(next).then(loaded=>addTab(loaded,options));try{return addTabOwned(next,options);}finally{window.NoteMindDocumentSync?.releaseDocument?.(next);}}
 function addTabOwned(next,{placeholder=false,historyView}={}) {
@@ -63,6 +63,8 @@ function addTabOwned(next,{placeholder=false,historyView}={}) {
  const externalRevisionChecked=next?.externalRevisionChecked,externalRevisionReloaded=next?.externalRevisionReloaded;
  const externalCheckHandled=next?.externalCheckHandled;
  const ignoredExternalRevision=externalRevisionKept||null;
+ const unavailable=next?.unavailable;   // its file could not be opened (notes-core.js, restore)
+ if(unavailable)delete next.unavailable;
  if(next&&Object.hasOwn(next,'externalRevisionKept'))delete next.externalRevisionKept;
  if(next&&Object.hasOwn(next,'externalRevisionChecked'))delete next.externalRevisionChecked;
  if(next&&Object.hasOwn(next,'externalRevisionReloaded'))delete next.externalRevisionReloaded;
@@ -94,13 +96,14 @@ function addTabOwned(next,{placeholder=false,historyView}={}) {
     rememberCurrent();if(found.dirty)found.doc.path=next.path;else Object.assign(found.doc,next);
     if(found===activeTab){doc=found.doc;refreshEditor();}updateTitle();window.NoteMindNotes?.schedule();
    }
+   if(found===activeTab)window.NoteMindNotes?.tabShown?.();   // opened again while it could not be read
    return show(found);
   }
  }
  if(next.path&&tabs.length===1&&activeTab&&!activeTab.dirty&&!doc.path&&!currentText().trim()&&!Object.keys(doc.assets||{}).length){tabs=[];activeTab=null;}
  const tab={id:++nextTabId,doc:next,placeholder,dirty:!!next.imported||!!next.dirty,
   hadImageAssets:Object.keys(next.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name)),
-  visual:historyView?.visual??next.visual??!/\.(py|c|h|cc|cpp|cxx|hpp|hh|rs)$/i.test(next.path||''),ignoredExternalRevision,externalRevisionChecked,externalCheckHandled};
+  visual:historyView?.visual??next.visual??!/\.(py|c|h|cc|cpp|cxx|hpp|hh|rs)$/i.test(next.path||''),ignoredExternalRevision,externalRevisionChecked,externalCheckHandled,...(unavailable?{unavailable}:{})};
  if(historyView?.scroll)tab.scroll=historyView.scroll;
  tabs.push(tab);return show(tab);
 }
@@ -155,7 +158,7 @@ window.addEventListener('notemind-command',e=>{const id=String(e.detail);if(mark
 function applyMode(){const on=!!globalThis.NoteMindMode?.markdown?.();if(on===applyMode.applied)return;applyMode.applied=on;document.body?.classList?.toggle('markdown-mode',on);window.notemind.documentMode?.(on);}
 function render(text,options={}) { NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));return NoteMindDocument.render(text,doc.assets,doc.meta,NoteMindImagePreviews.url,NoteMindImagePreviews.size,globalThis.NoteMindMode?.markdown?.()?{...options,markdownMode:true}:options); }
 function renderRich(){if(!globalThis.NoteMindMode?.markdown?.()){rich.__mdModel=null;return render(doc.text);}NoteMindImagePreviews.retainMany(tabs.map(tab => tab.doc.assets));const result=NoteMindDocument.markdownMode.render(doc.text,{assets:doc.assets,imageUrl:NoteMindImagePreviews.url,imageSize:NoteMindImagePreviews.size});rich.__mdModel=result.model;return result.html;}
-function visualAccess(){rich.contentEditable='true';$('toolbar').querySelectorAll('button').forEach(b=>b.disabled=false);return true;}
+function visualAccess(){rich.contentEditable=activeTab?.unavailable?'false':'true';$('toolbar').querySelectorAll('button').forEach(b=>b.disabled=false);return true;}
 function currentText(){return !visual?sourceBody():richChanged?(globalThis.NoteMindMode?.markdown?.()&&rich.__mdModel?NoteMindDocument.markdownMode.serialize(rich,rich.__mdModel):NoteMindDocument.toMarkdown(rich.innerHTML)):doc.text;}
 // The Markdown source view shows the whole file text, front matter and {…} attributes included (docs/NM-FORMAT-v2.md §4). doc.text stays the
 // body and doc.meta every value: reading the view parses it back, the Markdown winning, and the meta changes with the text.

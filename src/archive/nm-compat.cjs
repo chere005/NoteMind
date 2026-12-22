@@ -122,7 +122,8 @@ function readV2({text,entryNames,getDatabase,readEntry,legacy,directory}){
    const drawing=source.handle.readDrawing();
    if(!drawing||drawing.unreadable||drawing.kind!=='pane'){if(drawing?.unreadable)problems.push({id:pane.ink,reason:drawing.unreadable});continue;}
    if(drawing.unknownFormat){problems.push({id:pane.ink,reason:'This drawing has strokes this version cannot edit.'});continue;}
-   const sheet=ink.paneToSheet(drawing,{backdropBytes:name=>{const bytes=present.has(name)?readEntry(name):null;if(bytes)consumedEntries.add(name);return bytes;}});
+   // NoteMind up to 3.3.0 could move a backdrop to assets/ when the text was saved; its name holds its digest, so it is the same picture.
+   const sheet=ink.paneToSheet(drawing,{backdropBytes:name=>{const held=present.has(name)?name:name.replace(/^img\//,'assets/'),bytes=present.has(held)?readEntry(held):null;if(bytes)consumedEntries.add(held);return bytes;}});
    if(sheet)sidecars.set(key+'.json',ink.sidecarBytes(sheet));
   }finally{source.close();}
  }

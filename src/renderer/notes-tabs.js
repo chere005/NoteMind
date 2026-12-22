@@ -69,7 +69,7 @@
  };
  window.activateTab=function(tab,{navigation}={}){
   const intent=++activationIntent;
-  const checked=tab?.externalCheckHandled===true||tab?.externalRevisionChecked===tab?.doc?.revision;
+  const checked=!!tab?.unavailable||tab?.externalCheckHandled===true||tab?.externalRevisionChecked===tab?.doc?.revision;
   if(checked){delete tab.externalCheckHandled;delete tab.externalRevisionChecked;}
   if(!checked&&tab!==activeTab&&tab?.doc?.path&&typeof window.notemind?.checkOpenFile==='function'){
    return Promise.resolve().then(()=>window.notemind.checkOpenFile(tab.doc.path,tab.doc.revision,tab.ignoredExternalRevision)).then(async result=>{
@@ -94,8 +94,10 @@
     if(intent!==activationIntent||!tabs.includes(tab))return false;
     return commit(tab,navigation);
    }).catch(error=>{
-    if(intent===activationIntent)$('status').textContent='Could not check this file before switching: '+error.message;
-    return false;
+    if(intent!==activationIntent)return false;
+    const shown=!!tab.dirty&&tabs.includes(tab)&&commit(tab,navigation);   // unsaved text is never out of reach; saving checks the file again
+    $('status').textContent='Could not check this file before switching: '+error.message;
+    return shown;
    });
   }
   return commit(tab,navigation);
