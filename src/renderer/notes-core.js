@@ -69,8 +69,15 @@
   return true;
  }
  function insertAssetFor(target,name,data,sheet=null,sidecar=null,sidecarChunks=null,imageChunks=null,inkOnly=false,docked=undefined,displayWidth=undefined){const tab=insertionTab(target);if(tab===activeTab){restoreInsertion(target);const inserted=inkOnly||typeof docked==='boolean'||displayWidth!==undefined?insertAsset(name,data,sheet,sidecar,sidecarChunks,imageChunks,inkOnly,docked,displayWidth):imageChunks?insertAsset(name,data,sheet,sidecar,sidecarChunks,imageChunks):sidecarChunks?insertAsset(name,data,sheet,sidecar,sidecarChunks):insertAsset(name,data,sheet,sidecar);if(inserted){target.text=currentText();target.start=target.end=!visual?sourceToBody(source.selectionEnd):null;try{target.range=getSelection()?.rangeCount?getSelection().getRangeAt(0).cloneRange():null;}catch{}}return inserted;}const assets={[name]:data};if(imageChunks)window.NoteMindDocumentSync?.hint(assets,name,data,imageChunks);if(sidecar){assets[name+'.json']=sidecar;window.NoteMindDocumentSync?.hint(assets,name+'.json',sidecar,sidecarChunks)}else if(sheet)assets[name+'.json']=NoteMindGraphics.encodeBase64(sheet);return insertMarkdownFor(target,'\n\n!['+(sheet||sidecar?'Drawing':'Image')+']('+name+')\n\n',{assets,graphic:name,inkOnly,docked,displayWidth});}
- // The list of open tabs is not written while the saved one is being restored or could not be read: it would forget tabs in it.
- async function session(){if(sessionHeld)return;const pending=[...closingDrafts.values()].filter(job=>!job.persisted).map(job=>job.tab),kept=[...new Set([...tabs,...pending])];await api.session({tabs:kept.filter(t=>!t.placeholder).map(t=>({id:t.doc.id,path:t.doc.path,visual:t.visual,scroll:t===activeTab?window.NoteMindScroll?.anchor():t.scroll})),active:activeTab?.doc.id});}
+ // The list of open tabs is not written while the saved one is being restored or could not be read: it would forget tabs in it. A list
+ // that could not be read is asked for again here, and its tabs stay in front of the ones open now until they are restored.
+ async function session(){
+  const held=sessionHeld;if(held===true)return;
+  if(held&&!held.tabs)try{held.tabs=(await window.notemind.notes.recover({compact:true}))?.tabs||[];}catch{return;}
+  if(held!==sessionHeld)return;
+  const pending=[...closingDrafts.values()].filter(job=>!job.persisted).map(job=>job.tab),kept=[...new Set([...tabs,...pending])],waiting=held?held.tabs.filter(entry=>!kept.some(t=>t.doc.id===entry.id)).map(({recoveryPending,...entry})=>entry):[];
+  await api.session({tabs:[...waiting,...kept.filter(t=>!t.placeholder).map(t=>({id:t.doc.id,path:t.doc.path,visual:t.visual,scroll:t===activeTab?window.NoteMindScroll?.anchor():t.scroll}))],active:activeTab?.doc.id});
+ }
  const assertDraftDurable=value=>{if(value?.durabilityWarning||value?.durabilityConfirmed===false){window.NoteMindDocumentSync?.releaseDocument?.(value);throw Error(value.durabilityWarning||'The latest recovery draft disk durability could not be confirmed.');}return value;};
  async function persist(tab,saveFile=true,{requireDurable=false}={}){
   if(tab.placeholder||tab.unavailable)return;   // an unavailable tab holds no more than its recovery copy, perhaps less
@@ -142,9 +149,11 @@
   let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,...(into?{saveInto:into}:{}),otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){adoptCommitted(tab,error);throw error}if(!saved)return false;try{
   for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
   if(edit===(tab.editVersion||0)){Object.assign(tab.doc,saved);tab.dirty=false;const closing=closingDrafts.get(tab);if(closing&&closing.editVersion===edit)setClosingSaved(closing,saved);if(tab===activeTab){dirty=false;doc=tab.doc;refreshEditor();decorate();}}
-  if(tab.unavailable){tab.unavailable=null;if(!saved.unloadedAssets)delete tab.doc.unloadedAssets;showUnavailable();}
+  if(tab.unavailable&&!saved.unloadedAssets){tab.unavailable=null;delete tab.doc.unloadedAssets;showUnavailable();}
   if(saveAs)resolveReplacedTabs(tab,saved.path);
-  tab.placeholder=false;if(edit!==(tab.editVersion||0)||!saved.recoverySaved)adoptDraft(tab,await draftCurrent(tab));else tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);await session();updateTitle();window.dispatchEvent(new CustomEvent('notemind-keep-file',{detail:saved.path}));tab.saveError=saved.saveWarnings?.join('; ')||null;$('status').textContent=tab.saveError?'Saved · '+tab.saveError:'Saved';return true;
+  tab.placeholder=false;if(edit!==(tab.editVersion||0)||!saved.recoverySaved)adoptDraft(tab,await draftCurrent(tab));else tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);await session();
+  if(tab.unavailable)await reopenUnavailable(tab);   // saved over its own file, where its pictures still are: they are shown again
+  updateTitle();window.dispatchEvent(new CustomEvent('notemind-keep-file',{detail:saved.path}));tab.saveError=saved.saveWarnings?.join('; ')||null;$('status').textContent=tab.saveError?'Saved · '+tab.saveError:'Saved';return true;
   }finally{window.NoteMindDocumentSync?.releaseDocument?.(saved);}
   });
  });}catch(error){
@@ -215,6 +224,7 @@
   const patiently=async run=>{for(let wait=250;;wait*=2)try{return await run();}catch(error){if(!passing(error)||Date.now()+wait>until)throw error;await new Promise(resolve=>setTimeout(resolve,wait));}};
   try{const recovered=await api.recover();if(recovered?.tabs?.length){for(const entry of recovered.tabs){
     let next=entry,draft=entry;try{if(!entry||typeof entry!=='object')throw Error('Invalid recovered Notepad.');
+     if(tabs.some(tab=>!tab.placeholder&&tab.doc.id===entry.id))continue;   // open already: the list was read late
      if(entry.sealed)next=withoutFile(entry,draft=null,Error('This Notepad is password protected.'));   // its password is asked when the person shows it, not by starting the app
      else{
       if(entry.recoveryError)try{draft=null;draft=next=await patiently(()=>api.openDraft(entry.id));}catch(error){if(!entry.path){if(!passing(error))throw error;unopened.push(reason(entry,error));next=withoutFile(entry,null,error);}}
@@ -233,7 +243,7 @@
   }catch(error){$('status').textContent='Draft recovery failed: '+error.message;unread=passing(error);}
   // The saved list of tabs is there but cannot be read right now: it stays as it is and is read again, never in the middle of writing.
   if(unread){const again=()=>setTimeout(()=>{if(activeTab&&!activeTab.placeholder&&document.hasFocus())return again();void restore(old);},recoverWait);recoverWait=Math.min(30000,recoverWait*2);again();}
-  sessionHeld=unread;
+  sessionHeld=unread?{}:false;
   ensureActiveTab();ready=true;if(tabs.some(tab=>tab?.unavailable)){watchUnavailable();if(activeTab.unavailable&&!activeTab.unavailable.sealed)void reopenUnavailable(activeTab);}decorate();window.NoteMindHistory?.initialize(activeTab);schedule();window.dispatchEvent(new Event('notes-ready'));
  }
  function dialog(title,body,buttons=[]){const d=document.createElement('dialog');d.className='shell-dialog notes-dialog';const h=document.createElement('h2');h.textContent=title;d.append(h);if(typeof body==='string'){const div=document.createElement('div');div.className='notes-body';div.innerHTML=body;d.append(div)}else d.append(body);const status=document.createElement('p');status.className='notes-message';status.setAttribute('role','status');d.append(status);const actions=document.createElement('div');actions.className='dialog-actions';for(const item of [...buttons,{label:'Close',run:()=>d.close()}]){const b=document.createElement('button');b.textContent=item.label;b.title=item.title||(item.label==='Close'?'Close '+title:item.label);b.type='button';b.onclick=async()=>{b.disabled=true;try{await item.run(d);}catch(error){status.textContent=error.message;}finally{b.disabled=false;}};actions.append(b);}d.append(actions);d.addEventListener('close',()=>d.remove());document.body.append(d);d.showModal();return d;}

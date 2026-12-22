@@ -68,6 +68,12 @@
   event.preventDefault();
   return true;
  }
+ // A picture that was cut leaves its note's file when that note is saved: the clip takes its own copy, for a paste after the note is closed.
+ async function ownCut(clip){
+  const sync=window.NoteMindDocumentSync;
+  for(const [name,data] of Object.entries(clip.assets))if(sync?.isRef?.(data))
+   clip.assets[name]=await sync.withAssetBytes(clip.assets,name,{},bytes=>NoteMindGraphics.bytesBase64(bytes));
+ }
  function insertClip(clip,target=window.NoteMindNotes.captureInsertion()){
   const sync=window.NoteMindDocumentSync,assets={},graphics=[];let markdown=clip.markdown;
   for(const name of clip.names){
@@ -84,7 +90,7 @@
   return window.NoteMindNotes.insertMarkdownFor(target,alone?'\n\n'+markdown+'\n\n':markdown,{assets,graphics,inline:!alone&&!/\n/.test(markdown)});
  }
  rich.addEventListener('copy',event=>{copyPictures(event);});
- rich.addEventListener('cut',event=>{if(copyPictures(event))window.NoteMindImageGaps?.removeSelection?.();});
+ rich.addEventListener('cut',event=>{if(!copyPictures(event))return;void ownCut([...clips.values()].at(-1)).catch(()=>{});window.NoteMindImageGaps?.removeSelection?.();});
  const insertHtml=html=>{const markdown=markdownFromHtml(html);if(markdown)window.NoteMindWriting.insertMarkdown(markdown);return !!markdown;};
  // True when the clipboard was handled here; plain text and tables stay with the editor's own paste.
  function paste(event){
@@ -235,5 +241,5 @@
  }
  rich.addEventListener('contextmenu',editorMenu);
  source.addEventListener('contextmenu',editorMenu);
- window.NoteMindClipboard={paste,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
+ window.NoteMindClipboard={held:()=>[...clips.values()].map(clip=>clip.assets),paste,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
 })();

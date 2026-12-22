@@ -508,7 +508,7 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
  return {action:'keep',revision:missing?MISSING_FILE_REVISION:current.revision};
 }
 
-async function openPath(file, recover = true) {
+async function openPath(file, recover = true, library = false) {
   const inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject)await require('./protect.cjs').open(inProject.file);if(inProject)return require('./project-note.cjs').openNote(inProject,{notesStore,nmFiles:require('../archive/nm-open-files.cjs')});   // a note of a container project (section 8.2)
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
   const ext = path.extname(file).toLowerCase();
@@ -537,6 +537,12 @@ async function openPath(file, recover = true) {
   if (!['.nm', '.wm', '.md', '.markdown', '.txt', '.py', '.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.hh', '.rs'].includes(ext)) throw Error('Unsupported file type.');
 
   if(['.nm','.wm'].includes(ext)&&await require('../archive/nm-document.cjs').kind(file)==='v2'){
+    // The library only reads a file. It takes no working copy, and never ends the one an open tab has: the newest words may be there alone.
+    if(library){
+      if(require('../archive/nm-open-files.cjs').sessions().get(file)?.hasUnpacked)throw Error('This Notepad has changes that are not in its file yet.');
+      const {id,created,text,meta,assets}=await require('../archive/nm-document.cjs').read(file,{assets:'inline'});
+      return notesStore.register({path:file,id,created,text,meta,assets});
+    }
     // Section 7.4: whatever an earlier run left behind for this file is settled first. Section 7.1: only manifest.json and
     // document.md are unpacked; pictures and attachments are read from the .nm and handed over as raw descriptors.
     await require('../archive/nm-open-files.cjs').recoverer().beforeOpen(file);

@@ -43,7 +43,7 @@ function fillSizes({file,prefix='',entries,sizes,text=null}){
 }
 const isLazy=value=>!!value&&typeof value==='object'&&value.lazyAsset===1&&typeof value.entry==='string'&&Number.isSafeInteger(value.bytes)&&value.bytes>=0&&typeof value.key==='string';
 const key=(file,prefix,entry,crc,bytes)=>file+'|'+prefix+entry+'|'+crc+'|'+bytes;
-const changed=()=>Object.assign(Error('The file changed since this asset was listed.'),{code:'LAZY_ASSET_CHANGED'});
+const changed=asset=>Object.assign(Error('"'+String(asset.name||asset.entry).split('/').pop()+'" could not be read from "'+require('node:path').basename(asset.file)+'": the file changed since this asset was listed.'),{code:'LAZY_ASSET_CHANGED'});
 // The first bytes of an entry (inflated when the entry is deflated), enough for an image header.
 async function head(archive,entry,limit=HEAD_BYTES){
  const size=Math.min(limit,entry.size);if(!size)return Buffer.alloc(0);
@@ -102,17 +102,26 @@ async function fromOriginal(asset){
  }
  return null;
 }
+// What a save took out of a note that is still open, which Undo or a paste can bring back: copies kept by nm-session.cjs.
+const removed=new Map();   // CRC-32 and size -> the copies
+function rememberRemoved({crc,size},copy){const at=crc+'|'+size;removed.set(at,(removed.get(at)||new Set()).add(copy));}
+async function fromRemoved(asset){
+ const copies=removed.get(asset.crc+'|'+asset.bytes);
+ for(const copy of copies||[])try{const bytes=await require('./nm-seal.cjs').fsp.readFile(copy);if(bytes.length===asset.bytes&&zip.crc32(bytes)===asset.crc)return bytes;}catch(error){if(error.code==='ENOENT')copies.delete(copy);}
+ return null;
+}
 async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
  if(!isLazy(asset))throw Error('Not a lazy asset.');
  let archive=await zip.openArchiveCached(asset.file,{legacy:false});
  try{
   let entry=located(archive,asset);
-  if(!entry){const original=await fromOriginal(asset);if(!original)throw changed();await archive.close();({archive,entry}=original);}
   const end=offset+length;let at=0;
+  if(!entry){const bytes=await fromRemoved(asset);if(bytes){for(at=offset;at<end;at+=CHUNK){signal?.throwIfAborted();yield Uint8Array.from(bytes.subarray(at,Math.min(end,at+CHUNK)));}return;}}
+  if(!entry){const original=await fromOriginal(asset);if(!original)throw changed(asset);await archive.close();({archive,entry}=original);}
   // A whole stored entry is checked against its CRC-32 before its last piece is given out (a deflated one is checked by inflating).
   // The bytes are read in as few reads as possible (reads of up to WHOLE_READ; the local header comes with the first) and
   // given out in pieces of CHUNK: on a network drive each read costs a round trip.
-  if(entry.method===0){const whole=offset===0&&end===entry.size&&typeof zlib.crc32==='function';let crc=0;const first=offset===0?(await zip.locate(archive,entry,{prefetch:Math.min(WHOLE_READ,end)})).head:(await zip.locate(archive,entry),null);let block=first,blockAt=0;for(let position=offset;position<end;){signal?.throwIfAborted();if(!block||position>=blockAt+block.length){block=await archive.source.read(entry.dataStart+position,Math.min(WHOLE_READ,end-position));blockAt=position;}const piece=block.subarray(position-blockAt,Math.min(block.length,position-blockAt+CHUNK,end-blockAt));if(!piece.length)throw changed();position+=piece.length;if(whole){crc=zlib.crc32(piece,crc);if(position>=end&&(crc>>>0)!==entry.crc)throw changed();}yield new Uint8Array(piece.buffer.slice(piece.byteOffset,piece.byteOffset+piece.length));}return;}
+  if(entry.method===0){const whole=offset===0&&end===entry.size&&typeof zlib.crc32==='function';let crc=0;const first=offset===0?(await zip.locate(archive,entry,{prefetch:Math.min(WHOLE_READ,end)})).head:(await zip.locate(archive,entry),null);let block=first,blockAt=0;for(let position=offset;position<end;){signal?.throwIfAborted();if(!block||position>=blockAt+block.length){block=await archive.source.read(entry.dataStart+position,Math.min(WHOLE_READ,end-position));blockAt=position;}const piece=block.subarray(position-blockAt,Math.min(block.length,position-blockAt+CHUNK,end-blockAt));if(!piece.length)throw changed(asset);position+=piece.length;if(whole){crc=zlib.crc32(piece,crc);if(position>=end&&(crc>>>0)!==entry.crc)throw changed(asset);}yield new Uint8Array(piece.buffer.slice(piece.byteOffset,piece.byteOffset+piece.length));}return;}
   for await(const piece of zip.streamEntry(archive,entry,{chunk:CHUNK})){
    signal?.throwIfAborted();const from=Math.max(0,offset-at),to=Math.min(piece.length,end-at);
    if(to>from){const part=piece.subarray(from,to);for(let i=0;i<part.length;i+=CHUNK)yield Uint8Array.from(part.subarray(i,Math.min(part.length,i+CHUNK)));}
@@ -122,5 +131,11 @@ async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
   }
  }finally{await archive.close();}
 }
+// The ones among `assets` whose bytes cannot be had: taken out of their file, damaged, or in a file that cannot be opened (which is tried once).
+async function unreadable(assets){
+ const found=new Set(),away=new Set();
+ for(const asset of assets)if(away.has(asset.file))found.add(asset);else try{for await(const piece of stream(asset))void piece;}catch(error){found.add(asset);if(error.syscall)away.add(asset.file);}
+ return found;
+}
 async function readAll(asset){const parts=[];for await(const piece of stream(asset))parts.push(Buffer.from(piece));return Buffer.concat(parts);}
-module.exports={isLazy,describe,textOrder,probeNow,fillSizes,cancelFill,FILL_AT_ONCE,onLearnedSizes,referenceHash,copyDigest,SIZED_FIRST,stream,readAll,head,picture,key,located,rememberOriginal,HEAD_BYTES,CHUNK};
+module.exports={isLazy,describe,textOrder,probeNow,fillSizes,cancelFill,FILL_AT_ONCE,onLearnedSizes,referenceHash,copyDigest,SIZED_FIRST,stream,unreadable,readAll,head,picture,key,located,rememberOriginal,rememberRemoved,HEAD_BYTES,CHUNK};

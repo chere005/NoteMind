@@ -40,6 +40,7 @@ class DocumentAssetReferences{
  hold(owner,ids){const state=this.state(owner);return this.serial(state,()=>{this.check(state);const entries=[...new Set(ids)].map(id=>{const entry=state.entries.get(id);if(!entry)throw Error('This immutable document source is unavailable.');return entry;});if(!entries.length)return null;const hold=this.uuid();for(const entry of entries)entry.holds++;state.holds.set(hold,entries);return hold;});}
  releaseHold(owner,id){if(!token(id))return Promise.reject(Error('Invalid document source hold.'));const state=this.state(owner);return this.serial(state,async()=>{const held=state.holds.get(id);if(!held)return false;state.holds.delete(id);for(const entry of held)entry.holds--;await this.removeUnused(state);return true;});}
  has(owner,id){return !!this.owners.get(owner)?.entries.has(id);}
+ lazyAsset(owner,id){return this.owners.get(owner)?.entries.get(id)?.lazy||null;}
  async withSources(owner,ids,run){const state=this.state(owner),entries=await this.serial(state,()=>{this.check(state);const entries=[...new Set(ids)].map(id=>{const entry=state.entries.get(id);if(!entry)throw Error('This immutable document source is unavailable.');return entry;});for(const entry of entries)entry.pins++;return entries;});try{return await run(entries);}finally{await this.serial(state,async()=>{for(const entry of entries)entry.pins--;await this.removeUnused(state);});}}
  async rollbackRestore(rawOwner){
   const record=this.restoreRollbacks.get(rawOwner);if(!record)return;const errors=[];
