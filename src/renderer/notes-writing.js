@@ -87,7 +87,11 @@
   if(!empty&&!blankLine){
    // Behind a drawing, or a picture and the button after it, the browser would break the line of the next block instead.
    const box=range.startContainer;let to=box.nodeType===1?range.startOffset:0;while(controlNode(box.childNodes[to-1]))to--;const drawn=box.childNodes[to-1];
-   if(atEnd&&holds(drawn)){const next=document.createElement('br');drawn.after(document.createElement('br'),next);selection.collapse(box,to+1);richChanged=true;markDirty();return true;}
+   if(atEnd&&holds(drawn)){
+    // A break already behind it holds the new line open; one more would show as another empty line.
+    if(![...box.childNodes].slice(to).some(n=>n.nodeName==='BR'))drawn.after(document.createElement('br'));
+    drawn.after(document.createElement('br'));selection.collapse(box,to+1);richChanged=true;markDirty();return true;
+   }
    document.execCommand('insertLineBreak');richChanged=true;markDirty();return true;
   }
   const p=document.createElement('p');p.append(document.createElement('br'));
