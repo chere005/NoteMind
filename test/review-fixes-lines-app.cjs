@@ -175,7 +175,9 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
       ['the arrow out of the last cell', table + '\nEnd\n', async () => { await select('b', 'end'); await page.key('Right'); await typed(); }, table + '\nnew\n\nEnd\n'],
       ['Delete Table with text beside it', table + '\nEnd\n', async () => { await select('b', 'end'); await page.key('Right'); await typed(); await page.js(`NoteMindTables.action('deleteTable',rich.querySelector('td,th'))`); }, 'new\n\nEnd\n'],
       ['Convert to Text with text beside it', table + '\nEnd\n', async () => { await select('b', 'end'); await page.key('Right'); await typed(); await page.js(`NoteMindTables.action('convert',rich.querySelector('td,th'))`); }, 'Left Right\n\na b\n\nnew\n\nEnd\n'],
-      ['Backspace at the start of the line below', table + '\nAlpha **beta**\n\nEnd\n', async () => { await select('Alpha', 'start'); await page.key('Backspace'); await page.type('x'); }, table + '\nxAlpha **beta**\n\nEnd\n'],
+      ['Backspace at the start of the line below', table + '\nAlpha **beta**\n\nEnd\n', async () => { await select('Alpha', 'start'); await page.key('Backspace'); await page.type('x'); },
+        // On a Mac, Backspace below a table moves the line into the last cell, as in every Mac text view.
+        process.platform === 'darwin' ? '| Left | Right |\n| :--- | ---: |\n| a | bxAlpha **beta** |\n\nEnd\n' : table + '\nxAlpha **beta**\n\nEnd\n'],
     ]) {
       const file = path.join(page.report.root, 'table' + ++n + '.md').replace(/\\/g, '/'); fs.writeFileSync(file, text);
       await page.js(`(async()=>{await addTab(await window.notemind.openPath(${JSON.stringify(file)}));switchMode(true);rich.focus();})()`); await page.pause(200);

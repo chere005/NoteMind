@@ -1,6 +1,6 @@
 'use strict';
 // What a project's file taking another name with its password leaves behind elsewhere: pictures other notes show from it, its library
-// records when the move is finished late, a draft that still has the old path, and text from a crash in another window's folder.
+// records when the move is finished late or the library is held, a draft that still has the old path, and text from a crash in any window's folder.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const seal=require('../src/archive/nm-seal.cjs'),nmproject=require('../src/archive/nm-project.cjs'),nmdoc=require('../src/archive/nm-document.cjs'),nmFiles=require('../src/archive/nm-open-files.cjs'),working=require('../src/archive/nm-working.cjs'),lazyAssets=require('../src/archive/lazy-assets.cjs');
 const {createProtect}=require('../src/main/protect.cjs'),{NotesStore}=require('../src/main/notes-store.cjs');
@@ -14,15 +14,17 @@ const journals=h=>fs.readdirSync(path.join(h.home,'workspaces')).filter(name=>na
 async function setup(t,options){
  const dir=await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(),'nm-moves-'))),folder=path.join(dir,'Documents'),home=path.join(dir,'data');await fsp.mkdir(folder);await fsp.mkdir(home);
  const timers={setTimer:()=>null,clearTimer:()=>{},tempDirectory:dir};
- nmFiles.configure({sessions:{workRoot:path.join(home,'open'),...timers}});
+ const asked=[];   // what the recovery dialogs said; `h.choice` is the button that is pressed
+ nmFiles.configure({sessions:{workRoot:path.join(home,'open'),...timers},dialog:{showMessageBox:async(...args)=>{const box=args.at(-1);asked.push(box.message);const response=box.buttons.indexOf(h.choice);assert.ok(response>=0,box.buttons.join());await h.meanwhile?.();return {response};}}});
  const service=require('../src/main/projects.cjs')(home,path.join(home,'workspaces'),undefined,options),store=new NotesStore(path.join(home,'notes-library'),path.join(home,'note-recovery'));
- const h={dir,folder,home,service,store,timers,answers:[],errors:[]};
+ const h={dir,folder,home,service,store,timers,answers:[],errors:[],asked,choice:'Later'};
  h.protect=createProtect({
   ask:async(info,submit)=>{for(;;){const values=h.answers.shift();if(!values)return null;try{const result=await submit(values);if(!result.error)return result.value;h.errors.push(result.error);}catch(error){h.errors.push(error.message);}}},
-  nmFiles:{sessions:nmFiles.sessions,projectSessions:nmFiles.projectSessions,recoverer:()=>({beforeOpen:async()=>{}})},notesStore:store,
+  nmFiles:{sessions:nmFiles.sessions,projectSessions:nmFiles.projectSessions,recoverer:nmFiles.recoverer},notesStore:store,retryMs:200,
   moved:(from,to)=>service.moved(from,to),relocate:(...args)=>service.relocate(...args),workFolders:()=>service.workFolders(),userData:()=>home,
  });
  service.onMoved((from,to,{late}={})=>store.rename(from,to,{late}));
+ store.leaving=()=>service.leaving();store.recoveryFolders=()=>service.recoveryFolders();
  store.placed=doc=>{const at=doc.path&&nmproject.parseNotePath(doc.path);return at?{...doc,path:nmproject.notePath(h.protect.where(at.file),at.id)}:doc;};
  h.answer=async(file,answer)=>{h.answers=[answer];const done=await h.protect.manage(file);assert.deepEqual(h.errors,[]);return done?.file||file;};
  t.after(async()=>{t.mock.restoreAll();await nmFiles.projectSessions().closeAll().catch(()=>{});await nmFiles.sessions().closeAll().catch(()=>{});seal.forgetAll();await fsp.rm(dir,{recursive:true,force:true});});
@@ -131,9 +133,10 @@ async function crash(session,sessions){
  session.clearTimers?.();session.closed=true;sessions.forget?.(session);
  await fsp.writeFile(path.join(session.folder,'working.lock'),JSON.stringify({pid:999999,host:os.hostname(),token:'gone'}));
 }
-for(const [action,answer] of Object.entries({set,change,remove}))for(const kind of ['Notepad','project'])test(action+' of a '+kind+': refused while text from a crash waits in another window\'s folder',async t=>{
- const h=await setup(t);await h.service.create(path.join(h.folder,'Elsewhere'));const known=await h.service.registry.byFile(path.join(h.folder,'Elsewhere.nmpr'));
- const work=path.join(h.home,'workspaces',known.id,'open'),id=randomUUID();let file,note,sessions,session;
+// Text typed in the window of the project Elsewhere, for a Notepad or a project called Single, when that window's process died.
+async function crashed(h,kind,action){
+ await h.service.create(path.join(h.folder,'Elsewhere'));const elsewhere=await h.service.registry.byFile(path.join(h.folder,'Elsewhere.nmpr'));
+ const work=path.join(h.home,'workspaces',elsewhere.id,'open'),id=randomUUID();let file,note,sessions,session;
  if(kind==='Notepad'){file=path.join(h.folder,'Single.nm');await nmdoc.write({id,text:'body',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});}
  else ({file,id:note}=await project(h,'Single'));
  if(action!=='set')file=await h.answer(file,set);
@@ -144,10 +147,181 @@ for(const [action,answer] of Object.entries({set,change,remove}))for(const kind 
   await (await session.openNote(note)).applyDocument({id:note,text:'typed before the crash',meta:{},assets:{}});
  }
  const folder=session.folder;await crash(session,sessions);seal.uncover(folder);
- const salt=await seal.sealedId(file),before=fs.readFileSync(file);
+ const text=async at=>{if(kind==='Notepad')return (await nmdoc.read(at)).text;const open=await nmFiles.projectSessions().open(at),text=await (await open.openNote(note)).readText();await nmFiles.projectSessions().closeAll();return text;};
+ return {file,folder,elsewhere,text};
+}
+for(const [action,answer] of Object.entries({set,change,remove}))for(const kind of ['Notepad','project'])test(action+' of a '+kind+': text from a crash in another window\'s folder is offered first',async t=>{
+ const h=await setup(t),{file,folder,text}=await crashed(h,kind,action),salt=await seal.sealedId(file),before=fs.readFileSync(file);
+ // That window can never be opened again.
+ await fsp.rename(path.join(h.folder,'Elsewhere.nmpr'),path.join(h.folder,'Renamed.nmpr'));
  h.answers=[answer];const done=await h.protect.manage(file);
- assert.equal(done?.action??null,null);assert.match(h.errors.join(),/has unsaved changes in another NoteMind window that did not close normally\. .*Nothing was changed\./);
- assert.equal(await seal.sealedId(file),salt);assert.ok(before.equals(fs.readFileSync(file)));assert.equal(seal.coverOf(folder),null,'the key was only borrowed');
- // Once that is settled, the password can change.
- await fsp.rm(folder,{recursive:true});h.errors=[];await h.answer(file,answer);
+ assert.equal(done?.action??null,null);assert.match(h.errors.join(),/has unsaved changes from before NoteMind last closed\. Recover or discard them first\. Nothing was changed\./);
+ assert.equal(h.asked.length,1);assert.match(h.asked[0],/unsaved changes to ".*"/);
+ assert.equal(await seal.sealedId(file),salt);assert.ok(before.equals(fs.readFileSync(file)));assert.equal(seal.coverOf(folder),null,'the key was only borrowed');assert.ok(fs.existsSync(folder));
+ h.errors=[];h.choice='Recover';const at=await h.answer(file,answer);
+ assert.equal(fs.existsSync(folder),false);assert.equal(await text(at),'typed before the crash');
+});
+test('text from a crash is found without the project list: its project was taken off it, or the list is damaged',async t=>{
+ const h=await setup(t),{file,folder,elsewhere,text}=await crashed(h,'Notepad','change');
+ await h.service.registry.put(elsewhere,true);assert.ok(!await h.service.registry.byFile(elsewhere.file));
+ h.choice='Discard Changes';h.answers=[change];await h.protect.manage(file);assert.deepEqual(h.errors,[]);assert.equal(h.asked.length,1);assert.equal(fs.existsSync(folder),false);assert.equal(await text(file),'body');
+ await fsp.writeFile(path.join(h.home,'workspaces','index.json'),'');
+ await h.answer(file,{action:'remove',current:'next'});assert.equal(await seal.sealedId(file),null);
+});
+test('text of a Notepad that is open in another window is left to that window',async t=>{
+ const h=await setup(t),{file,folder}=await crashed(h,'Notepad','change'),lock=path.join(folder,'working.lock');
+ const other=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});t.after(()=>other.kill());
+ const alive=()=>fsp.writeFile(lock,JSON.stringify({pid:other.pid,host:os.hostname(),token:'other',started:new Date().toISOString()})),dead=()=>fsp.writeFile(lock,JSON.stringify({pid:999999,host:os.hostname(),token:'gone'}));
+ await alive();h.answers=[change];await h.protect.manage(file);
+ assert.match(h.errors.join(),/"Single" has unsaved changes in another NoteMind window\. Save it there first\. Nothing was changed\./);assert.deepEqual(h.asked,[]);
+ // The other window opened it again while this one asked: its text is not deleted.
+ await dead();h.errors=[];h.choice='Discard Changes';h.meanwhile=alive;h.answers=[change];await h.protect.manage(file);
+ assert.equal(h.asked.length,1);assert.match(h.errors.join(),/This document is open/);assert.ok(fs.existsSync(path.join(folder,'document.md')));
+});
+for(const [action,answer] of Object.entries({change,remove}))test(action+': text from a crash of a protected Notepad that was moved since goes into it',async t=>{
+ const h=await setup(t),{file,folder,text}=await crashed(h,'Notepad',action),copy=path.join(h.folder,'Copy.nm'),to=path.join(h.folder,'Sub','Moved.nm');
+ // While the Notepad is where it was, a copy of it (with the same password) has nothing to do with that text.
+ await fsp.copyFile(file,copy);await h.answer(copy,answer);assert.deepEqual(h.asked,[]);assert.ok(fs.existsSync(folder));
+ await fsp.mkdir(path.dirname(to));await fsp.rename(file,to);h.choice='Recover';
+ await h.answer(to,answer);assert.equal(h.asked.length,1);assert.equal(await text(to),'typed before the crash');assert.equal(fs.existsSync(folder),false);
+});
+test('text from a crash stays with its own Notepad when another one has the same password',async t=>{
+ const h=await setup(t),{file,folder,text}=await crashed(h,'Notepad','change'),diary=path.join(h.folder,'Diary.nm'),away=path.join(h.folder,'Away.nm');
+ // As Duplicate and Save As make it: the same password, an id of its own.
+ const bytes=await nmdoc.duplicateBytes(file);seal.coverLike(diary,file);await seal.fsp.writeFile(diary,bytes);assert.equal(await seal.sealedId(diary),await seal.sealedId(file));
+ await fsp.rename(file,away);h.choice='Discard Changes';await h.answer(diary,change);assert.deepEqual(h.asked,[]);assert.equal(await text(diary),'body');assert.ok(fs.existsSync(folder));
+ h.choice='Recover';await h.answer(away,change);assert.equal(h.asked.length,1);assert.equal(await text(away),'typed before the crash');
+});
+test('text from a crash follows its file also when another one with the same password took the old name',async t=>{
+ const h=await setup(t),{file,text}=await crashed(h,'Notepad','change'),to=path.join(h.folder,'Moved.nm');h.choice='Recover';
+ await fsp.rename(file,to);await nmdoc.write({id:randomUUID(),text:'other',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});
+ assert.equal(await seal.sealedId(file),await seal.sealedId(to));
+ await h.answer(to,change);assert.equal(h.asked.length,1);assert.equal(await text(to),'typed before the crash');assert.equal(await text(file),'other');
+});
+test('text from a crash of a Notepad that was moved is offered before it gets a password',async t=>{
+ const h=await setup(t),{file,folder,text}=await crashed(h,'Notepad','set'),to=path.join(h.folder,'Moved.nm');h.choice='Recover';
+ await fsp.rename(file,to);await h.answer(to,set);assert.equal(h.asked.length,1);assert.equal(await text(to),'typed before the crash');assert.equal(fs.existsSync(folder),false);
+});
+// The file changed since that crash: both texts are there.
+async function changedSince(h,file){await nmFiles.sessions().save({id:randomUUID(),text:'saved since',meta:{},assets:{}},file,{pack:true});await nmFiles.sessions().closeAll();}
+test('a password forgotten while the question waits costs no text',async t=>{
+ const h=await setup(t),{file,folder}=await crashed(h,'Notepad','change');await changedSince(h,file);
+ h.choice='Keep Both';h.meanwhile=()=>seal.forgetAll();h.answers=[change];await h.protect.manage(file);
+ assert.match(h.errors.join(),/password of "Single\.nm" is needed again/);assert.ok(fs.existsSync(path.join(folder,'document.md')));assert.deepEqual(fs.readdirSync(h.folder).filter(name=>/recovered/.test(name)),[]);
+});
+test('a file made by Keep Both while a password is set is named, because it has none',async t=>{
+ const h=await setup(t),{file}=await crashed(h,'Notepad','set');await changedSince(h,file);h.choice='Keep Both';
+ h.answers=[set];const done=await h.protect.manage(file);assert.deepEqual(h.errors,[]);assert.match(done.warning,/"Single \(recovered\)" has no password\./);
+ assert.equal((await nmdoc.read(path.join(h.folder,'Single (recovered).nm'))).text,'typed before the crash');
+});
+test('a window is told to read its tabs again when text went into the file and the change then failed',async t=>{
+ const h=await setup(t),{file,text}=await crashed(h,'Notepad','set');h.choice='Recover';
+ t.mock.method(seal,'rewrite',async()=>{throw Object.assign(Error('EBUSY: resource busy or locked'),{code:'EBUSY'});});
+ h.answers=[set];const done=await h.protect.manage(file);assert.match(h.errors.join(),/EBUSY/);assert.equal(done.action,null);assert.equal(done.recovered,true);assert.equal(await text(file),'typed before the crash');
+ t.mock.restoreAll();h.errors=[];h.answers=[set];const again=await h.protect.manage(file);assert.equal(again.action,'set');assert.equal(again.recovered,undefined);
+ assert.match(fs.readFileSync(require.resolve('../src/renderer/protect.js'),'utf8'),/if\(!tab\.dirty&&\(result\.action\|\|result\.file\|\|result\.recovered\)\)await notes\(\)\.reloadFromDisk/);
+});
+test('a password set in one window leaves no text in the recovery folder of another, but never takes unsaved text from it',async t=>{
+ const h=await setup(t),{elsewhere}=await crashed(h,'Notepad','set'),other=new NotesStore(path.join(h.home,'notes-library'),path.join(h.home,'workspaces',elsewhere.id,'note-recovery'));
+ const files=[];for(const [name,dirty] of [['Clean',false],['Typed',true]]){
+  const file=path.join(h.folder,name+'.nm'),id=randomUUID();await nmdoc.write({id,text:'quetzal',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});
+  await other.draft({id,path:file,text:'quetzal',meta:{},assets:{},dirty});files.push(id);await h.answer(file,set);
+ }
+ assert.deepEqual(fs.readdirSync(other.recoveryRoot).sort(),[files[1]+'.json',files[1]+'.wm']);
+});
+
+test('typing in a file that got its password elsewhere is never called recovered while it is kept nowhere',async t=>{
+ const h=await setup(t),file=path.join(h.folder,'Shared.nm'),id=randomUUID(),doc={id,path:file,text:'typed after',meta:{},assets:{},dirty:true};
+ await nmdoc.write({id,text:'body',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});await h.store.draft({...doc,text:'body',dirty:false});
+ // The other computer: the same file with a password this one never heard.
+ const salt=await seal.create('elsewhere');await seal.rewrite(file,salt);seal.forgetAll();assert.ok(await seal.sealedId(file));
+ await assert.rejects(h.store.draft(doc),/"Shared" has a password now, set outside this window\. Save to enter it, or use Save As/);
+ await h.store.draft({...doc,text:'body',dirty:false});
+ // Once the password is entered its encrypted working copy holds what is typed.
+ assert.ok(await seal.unlock(file,'elsewhere'));await seal.adopt(file);const kept=await h.store.draft(doc);assert.equal(kept.sealed,true);
+});
+// The library is held by another window for `times` transactions from the moment `when()` says so.
+function busyLibrary(t,store,when,times=1){
+ const original=store.transaction;let left=times;
+ t.mock.method(store,'transaction',(...args)=>left>0&&when()&&left--?Promise.reject(Error('This file is being saved in another window. Your draft is safe.')):original.apply(store,args));
+}
+const until=async done=>{for(let n=0;n<100&&!await done();n++)await new Promise(resolve=>setTimeout(resolve,50));};
+for(const later of ['a moment later','when the app starts again'])test('a password set while the library is held: what it kept of the text goes '+later,async t=>{
+ const h=await setup(t),file=path.join(h.folder,'Single.nm'),id=randomUUID(),doc={id,path:file,text:'quetzal one',meta:{pinned:true},assets:{}},again=later!=='a moment later';
+ await nmdoc.write({id,text:'quetzal one',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});const {id:record}=await h.store.register(doc,{meta:doc.meta});
+ for(const text of ['quetzal two','quetzal three'])await h.store.version({...doc,id:record,text},'Saved');await h.store.draft({...doc,id:record,dirty:false});
+ let armed=false;const rewrite=seal.rewrite;t.mock.method(seal,'rewrite',async(...args)=>{const result=await rewrite(...args);armed=true;return result;});
+ busyLibrary(t,h.store,()=>armed,again?Infinity:1);
+ h.answers=[set];const done=await h.protect.manage(file);assert.deepEqual(h.errors,[]);assert.equal(done.action,'set');assert.match(done.warning,/library was busy/);assert.ok(await seal.sealedId(file));
+ const library=path.join(h.home,'notes-library'),kept=()=>[...holds(library,'quetzal'),...holds(path.join(h.home,'note-recovery'),'quetzal')];
+ if(again){
+  assert.ok(kept().length);t.mock.restoreAll();await h.protect.stop();
+  const store=new NotesStore(library,path.join(h.home,'note-recovery'));await store.register({path:file,text:'',meta:{},assets:{}});
+ }else await until(()=>!kept().length);
+ assert.deepEqual(kept(),[]);assert.deepEqual(everyFile(path.join(library,'versions')),[]);
+ const found=(await h.store.readIndex()).records[record];assert.equal(found.sealed,true);assert.equal(found.meta.pinned,true);assert.equal(found.versions,undefined);
+});
+test('a project\'s records follow it when the library was held during the move, also when the library is cleaned up before that',async t=>{
+ const h=await setup(t,{retryMs:400}),{file,id}=await project(h,'Zyzzyva-marker'),record=await used(h,file,id);
+ const move=h.service.registry.move;let armed=false;t.mock.method(h.service.registry,'move',async(...args)=>{const result=await move.apply(h.service.registry,args);armed=true;return result;});
+ busyLibrary(t,h.store,()=>armed);
+ const at=await h.answer(file,set);assert.equal(path.basename(at),'Protected Project.nmpr');assert.equal(journals(h).length,1,'to be finished later');
+ assert.deepEqual(await h.store.pruneStale(),[]);assert.ok((await h.store.readIndex()).records[record]);
+ await until(()=>!journals(h).length);const found=(await h.store.readIndex()).records[record];
+ assert.equal(nmproject.parseNotePath(found.path).file,at);assert.equal(found.meta.pinned,true);assert.equal(found.title,'Protected Project');assert.deepEqual(holds(path.join(h.home,'notes-library'),'Zyzzyva'),[]);
+});
+test('a record whose text was still kept when its project moved is sealed there',async t=>{
+ const h=await setup(t),{file,id}=await project(h,'Foo'),record=await used(h,file,id),hiddenAt=await h.answer(file,set);
+ // As it is when sealing it and moving it both failed: the text and versions are still at the old path.
+ await h.store.transaction(index=>{index.records[record]={id:record,path:nmproject.notePath(file,id),title:'one',text:'quetzal',meta:{tags:[],pinned:true},created:'2020-01-01T00:00:00.000Z',modified:'2020-01-01T00:00:00.000Z',attachments:[]};});
+ await h.store.rename(file,hiddenAt,{late:true});const found=(await h.store.readIndex()).records[record];
+ assert.equal(found.sealed,true);assert.equal(found.text,'');assert.equal(found.meta.pinned,true);assert.equal(nmproject.parseNotePath(found.path).file,hiddenAt);
+});
+for(const [action,answer] of Object.entries({set,remove}))test(action+': a draft that reaches the library before the records follow keeps the note\'s entry',async t=>{
+ const h=await setup(t),{file:first,id}=await project(h,'Foo'),file=action==='set'?first:await h.answer(first,set),doc={id,path:nmproject.notePath(file,id),text:'words',meta:{pinned:true},assets:{},dirty:true};
+ const {id:record}=await h.store.register(doc,{meta:doc.meta});await h.store.patch(record,{pinned:true});const {created}=(await h.store.readIndex()).records[record];
+ const move=h.service.registry.move;t.mock.method(h.service.registry,'move',async(...args)=>{await h.store.draft(doc);return move.apply(h.service.registry,args);});
+ const at=await h.answer(file,answer);assert.notEqual(at,file);const found=(await h.store.readIndex()).records[record];
+ assert.ok(found);assert.equal(nmproject.parseNotePath(found.path).file,at);assert.equal(found.meta.pinned,true);assert.equal(found.created,created);
+});
+test('a picture that could not be read for a moment is in the draft after all',async t=>{
+ const h=await setup(t),{listed:picture}=await project(h,'Foo'),id=randomUUID();
+ await h.store.draft({id,path:null,text:'![p](assets/p.png)',meta:{},assets:{'assets/p.png':picture},dirty:true});
+ const kept=await h.store.loadDraft(id);assert.deepEqual(Object.keys(kept.assets),['assets/p.png']);assert.equal(kept.unloadedAssets,undefined);
+ // The same a step earlier, where the window's draft gets its pictures: the first look fails, by the second they can be read again.
+ const {DocumentAssetSessions}=require('../src/document/document-asset-sessions.cjs');let tries=0;
+ const restored=await DocumentAssetSessions.prototype.restoreReadable.call({references:{lazyAsset:()=>picture,restore:async(owner,ids)=>{if(!tries++)throw Object.assign(Error('gone'),{code:'ENOENT',syscall:'open'});return new Map(ids.map(id=>[id,'bytes']));}}},1,['a'],{},true);
+ assert.deepEqual([...restored],[['a','bytes']]);
+});
+test('a draft keeps its pictures beside a drawing that is too large for a saved note',async t=>{
+ const h=await setup(t),{file,listed:picture}=await project(h,'Foo');
+ const doc={id:randomUUID(),path:null,text:'one\n\n![p](assets/p.png)',meta:{},assets:{'assets/p.png':picture},dirty:true};await h.store.draft(await sent(doc));
+ // Such a copy, as the archive writer makes it: a drawing between the two limits.
+ const zip=require('../src/archive/nm-zip.cjs'),name='assets/d.svg.json',own=path.join(h.home,'note-recovery',doc.id+'.wm');
+ const open=zip.openArchive;t.mock.method(zip,'openArchive',async(input,options)=>{const archive=await open(input,options);if(input===own)zip.enforceLimits([...archive.entries,{name,size:60*1024*1024,csize:60*1024*1024,method:0}]);return archive;});
+ await fsp.rm(file);await h.store.draft(await sent({...doc,text:'two\n\n![p](assets/p.png)'}));t.mock.restoreAll();
+ const kept=await h.store.loadDraft(doc.id);assert.match(kept.text,/^two/);assert.deepEqual(Object.keys(kept.assets),['assets/p.png']);
+ for(const entry of [{name,size:151*1024*1024},{name:'assets/p.png',size:60*1024*1024}])assert.throws(()=>zip.enforceLimits([{...entry,csize:1,method:0}]),/too large/);
+});
+test('when the project file is gone before its records could follow, what the library kept of it goes',async t=>{
+ const h=await setup(t,{retryMs:60000}),{file,id}=await project(h,'Zyzzyva-marker');await used(h,file,id);
+ const library=path.join(h.home,'notes-library'),rewrite=seal.rewrite;let armed=false;t.mock.method(seal,'rewrite',async(...args)=>{const result=await rewrite(...args);armed=true;return result;});
+ busyLibrary(t,h.store,()=>armed,Infinity);const at=await h.answer(file,set);assert.equal(journals(h).length,1);t.mock.restoreAll();
+ await fsp.rename(at,path.join(h.dir,'elsewhere.nmpr'));assert.equal((await h.store.pruneStale()).length,1);assert.deepEqual(holds(library,'Zyzzyva'),[]);assert.deepEqual(everyFile(path.join(library,'versions')),[]);
+});
+test('the text of a project goes as soon as the library is free, before its records follow the new name',async t=>{
+ const h=await setup(t,{retryMs:60000}),{file,id}=await project(h,'Foo'),record=await used(h,file,id);
+ const library=path.join(h.home,'notes-library'),rewrite=seal.rewrite;let armed=false;t.mock.method(seal,'rewrite',async(...args)=>{const result=await rewrite(...args);armed=true;return result;});
+ busyLibrary(t,h.store,()=>armed,3);await h.answer(file,set);
+ await until(()=>!everyFile(path.join(library,'versions')).length);const found=(await h.store.readIndex()).records[record];assert.equal(found.text,'');assert.equal(found.sealed,true);assert.equal(found.meta.pinned,true);
+});
+test('a version file another program holds while a password is set is deleted afterwards',async t=>{
+ const h=await setup(t),file=path.join(h.folder,'Single.nm'),id=randomUUID(),doc={id,path:file,text:'quetzal one',meta:{},assets:{}};
+ await nmdoc.write({id,text:'quetzal one',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});const {id:record}=await h.store.register(doc);
+ for(const text of ['quetzal two','quetzal three','quetzal four'])await h.store.version({...doc,id:record,text},'Saved');
+ const library=path.join(h.home,'notes-library'),versions=path.join(library,'versions'),held=everyFile(versions)[0],rm=fsp.rm;assert.equal(everyFile(versions).length,3);let busy=true;
+ t.mock.method(fsp,'rm',async(target,...rest)=>{if(busy&&target===held)throw Object.assign(Error('EBUSY: resource busy or locked'),{code:'EBUSY'});return rm(target,...rest);});
+ h.answers=[set];const done=await h.protect.manage(file);assert.equal(done.action,'set');assert.match(done.warning,/library was busy/);
+ assert.deepEqual(everyFile(versions),[held]);assert.equal((await h.store.readIndex()).records[record].versions.length,1);
+ busy=false;await until(()=>!everyFile(versions).length);assert.deepEqual(holds(library,'quetzal'),[]);await until(async()=>!(await h.store.readIndex()).records[record].versions);assert.equal((await h.store.readIndex()).records[record].versions,undefined);
 });

@@ -128,7 +128,7 @@ class DocumentAssetSessions{
   catch(error){
    if(!partial)throw error;
    const listed=new Map(ids.map(id=>[id,this.references.lazyAsset(owner,id)]).filter(([,asset])=>asset)),gone=await lazyAssets.unreadable(listed.values());
-   if(!gone.size)throw error;
+   if(!gone.size)return await this.references.restore(owner,ids,state.rawOwner);   // only for a moment: their project was just taking another name
    const kept=ids.filter(id=>!gone.has(listed.get(id)));
    return new Map([...(kept.length?await this.references.restore(owner,kept,state.rawOwner):[]),...[...listed].filter(([,asset])=>gone.has(asset))]);
   }

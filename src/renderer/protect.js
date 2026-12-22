@@ -24,7 +24,7 @@
   for(const tab of open)if(tabs.includes(tab)){
    if(result.revision)tab.doc.revision=result.revision;
    if(result.action)tab.doc.sealed=result.action!=='remove';
-   if(!tab.dirty&&(result.action||result.file))await notes().reloadFromDisk(tab,tab.doc.path);
+   if(!tab.dirty&&(result.action||result.file||result.recovered))await notes().reloadFromDisk(tab,tab.doc.path);
   }
   // Also what came while they were read again. The message below says when it is not saved.
   for(const tab of open)if(tab.dirty&&tabs.includes(tab))await notes().saveTab(tab).catch(()=>{});

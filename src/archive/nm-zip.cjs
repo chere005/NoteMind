@@ -33,7 +33,7 @@ function nameAllowed(name,{legacy=false,project=false}={}){
 // The part of a project entry's name that a .nm would have: notes/<id>/document.md -> document.md.
 const innerName=name=>{const match=NOTE_PREFIX.exec(name);return match?match[2]:name;};
 const noteOf=name=>{const match=NOTE_PREFIX.exec(name);return match?match[1]:null;};
-const limitFor=name=>{name=innerName(name);return name==='project.json'?PROJECT_LIMITS.project:name==='document.md'?LIMITS.document:name==='manifest.json'?LIMITS.manifest:name.startsWith('strokes/')?LIMITS.strokes:LIMITS.asset;};
+const limitFor=name=>{name=innerName(name);return name==='project.json'?PROJECT_LIMITS.project:name==='document.md'?LIMITS.document:name==='manifest.json'?LIMITS.manifest:name.startsWith('strokes/')||/^assets\/.*\.json$/i.test(name)?LIMITS.strokes:LIMITS.asset;};   // a drawing in a version 1 archive or a recovery copy is assets/<name>.json (archive-limits.cjs)
 // ---------- reading ----------
 class FileSource{
  constructor(handle,size){this.handle=handle;this.size=size;}

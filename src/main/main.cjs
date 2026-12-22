@@ -82,6 +82,8 @@ const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openP
 // The library records of a project's notes follow its file (virtual paths under it).
 projectService.onMoved((from,to,{late}={})=>notesStore.rename(from,to,{late}));
 notesStore.placed=doc=>placedNow(doc);
+notesStore.leaving=()=>projectService.leaving();
+notesStore.recoveryFolders=()=>projectService.recoveryFolders();
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 // Container projects (docs/NM-FORMAT-v2.md section 8.2): tree, edits, import and export, and the first-save conversion.
@@ -508,10 +510,12 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
   if(picked.response===0){await notesStore.restoreDeleted(deletedItem.id);try{notesIPC?.send();}catch{}return {action:'restored',revision:null};}
   return {action:picked.response===2?'close':'detach',revision:null};
  }
+ // No earlier versions are kept of a file with a password (NotesStore.version), so nothing would hold the changes made here.
+ const versionless=!missing&&require('../archive/nm-seal.cjs').isProtected(file);
  const options={type:'warning',title:'File Changed Outside NoteMind',
   message:missing?'This file is no longer available at this location.':'This file changed outside NoteMind.',
-  detail:missing?'Your draft is safe. Use Save As to give it a new home, or keep it as an unsaved draft. Saving to the old location stays blocked until you choose Save As.':'Reload the newer file? Reloading saves a snapshot of your current draft first. If you keep editing this version, saving over the newer file is blocked; use Save As to keep both.',
-  buttons:[missing?'Save As…':'Reload from Disk',missing?'Keep This Draft':'Keep This Version'],defaultId:0,cancelId:1,noLink:true};
+  detail:missing?'Your draft is safe. Use Save As to give it a new home, or keep it as an unsaved draft. Saving to the old location stays blocked until you choose Save As.':'Reload the newer file? '+(versionless?'Changes made here that are not in it are lost, because NoteMind keeps no earlier versions of a file with a password.':'Reloading saves a snapshot of your current draft first.')+' If you keep editing this version, saving over the newer file is blocked; use Save As to keep both.',
+  buttons:[missing?'Save As…':'Reload from Disk',missing?'Keep This Draft':'Keep This Version'],defaultId:versionless?1:0,cancelId:1,noLink:true};
  const window=parent&&!parent.isDestroyed?.()?parent:null;
  const choice=window?await dialog.showMessageBox(window,options):await dialog.showMessageBox(options);
  if(choice.response===0)return {action:missing?'saveas':'reload',revision:missing?MISSING_FILE_REVISION:current.revision};

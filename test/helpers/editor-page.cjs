@@ -2,6 +2,20 @@
 // Every case runs, also after one failed, so a run on older source shows each fault by name. Loaded through test/hidden-runner.cjs.
 const {app} = require('electron'), fs = require('node:fs'), path = require('node:path');
 
+// The Mac's own keys for what Ctrl+A, Home, End, Ctrl+Home and Ctrl+End do elsewhere. AppKit turns such a key into an editing command,
+// which a key sent to a hidden window does not get, so the command goes along; the page can still prevent it, as with a real key.
+const MAC_KEYS = {
+  'a+control': ['a', 'KeyA', 65, 'selectAll'],
+  'Home': ['ArrowLeft', 'ArrowLeft', 37, 'moveToLeftEndOfLine'], 'End': ['ArrowRight', 'ArrowRight', 39, 'moveToRightEndOfLine'],
+  'Home+control': ['ArrowUp', 'ArrowUp', 38, 'moveToBeginningOfDocument'], 'End+control': ['ArrowDown', 'ArrowDown', 40, 'moveToEndOfDocument'],
+};
+const macKey = (keyCode, modifiers) => {
+  const shift = modifiers.includes('shift'), found = MAC_KEYS[[keyCode, ...modifiers.filter(name => name !== 'shift')].join('+')];
+  if (!found) return null;
+  const [key, code, windowsVirtualKeyCode, command] = found;
+  return {key, code, windowsVirtualKeyCode, modifiers: 4 | (shift ? 8 : 0), commands: [command + (shift && command !== 'selectAll' ? 'AndModifySelection' : '')]};
+};
+
 module.exports = function editorPage(name, run, limit = 240000) {
   const root = path.resolve('test-results/' + name + '-' + Date.now());
   fs.mkdirSync(root, {recursive: true});
@@ -63,6 +77,15 @@ module.exports = function editorPage(name, run, limit = 240000) {
           await pause(70);
         },
         async key(keyCode, char, modifiers = []) {
+          const mac = process.platform === 'darwin' && macKey(keyCode, modifiers);
+          if (mac) {
+            const attached = contents.debugger.isAttached(); if (!attached) contents.debugger.attach('1.3');
+            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {type: 'rawKeyDown', ...mac});
+            await contents.debugger.sendCommand('Input.dispatchKeyEvent', {type: 'keyUp', ...mac, commands: []});
+            if (!attached) contents.debugger.detach();
+            await pause(35);
+            return;
+          }
           contents.sendInputEvent({type: 'keyDown', keyCode, modifiers});
           if (char) contents.sendInputEvent({type: 'char', keyCode: char, modifiers});
           contents.sendInputEvent({type: 'keyUp', keyCode, modifiers});

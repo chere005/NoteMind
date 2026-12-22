@@ -15,3 +15,7 @@ The 100-photo rate uses the change in sampled aggregate memory from the first to
 - 16 MiB finishes and gives the memory back in part. Working set drops 645.5 MiB from peak and still holds 1,491.0 MiB at 60 seconds.
 - 10 photos finishes and gives the memory back in part. Working set drops 438.8 MiB from peak.
 - 1 MiB finishes and gives the memory back in part. Working set drops 10.3 MiB from peak.
+
+## Moving files
+
+- On a Mac, a move to another drive does not keep Finder tags, comments or the `._` files that hold them.

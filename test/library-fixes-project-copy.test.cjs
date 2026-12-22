@@ -69,3 +69,22 @@ test('a record is kept while the other project cannot be read, and never goes to
   assert.equal((await h.store.readIndex()).records[p.doc.id]?.path,kept?p.first:undefined,code);assert.equal((await h.history(p.doc.id)).length>0,kept,code);
  }
 });
+
+test('a protected project saved over its earlier copy without a password leaves nothing of that copy readable',async t=>{
+ const seal=require('../src/archive/nm-seal.cjs'),h=await library(t),p=await pair(h),word='Blorptitle';t.after(()=>seal.forgetAll());
+ const inCopy=await h.open(p.second);await h.edit(inCopy,word+' in the copy');await h.close(p.second);
+ const holding=async()=>{
+  const found=[];
+  for(const entry of await fs.readdir(path.join(h.root,'data'),{recursive:true,withFileTypes:true}))if(entry.isFile()){
+   const file=path.join(entry.parentPath,entry.name);if((await fs.readFile(file)).includes(word))found.push(path.relative(h.root,file));
+  }
+  return found;
+ };
+ assert.notDeepEqual(await holding(),[],'the copy without a password is in the library');
+ await h.nmFiles.projectSessions().get(p.original)?.close();
+ await seal.rewrite(p.original,await seal.create('password',{kdf:{logN:10,r:8,p:1}}));await h.store.seal(p.original);
+ const project=await h.projectService.open(p.original);await h.projectService.saveAs({...project,file:p.original},p.copy);
+ assert.ok(await seal.sealedId(p.copy),'the copy is protected now');
+ const record=(await h.store.readIndex()).records[inCopy.id];
+ assert.deepEqual([record.sealed,record.text,record.versions],[true,'',undefined]);assert.deepEqual(await holding(),[]);
+});
