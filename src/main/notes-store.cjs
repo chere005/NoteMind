@@ -136,7 +136,7 @@ class NotesStore {
     return {...doc,id,sealed:true,title:doc.title||(doc.text?await resolveTitleOf(doc.text):entry.title),meta:require('../archive/markdown-metadata.cjs').withDefaults({...(options.meta??doc.meta??{})}),created:doc.created||entry.created};
    }
    const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(/\.(md|markdown)$/i.test(doc.path||'')?doc.text.slice(require('../shared/markdown-mode-model.cjs').layout(doc.text).bodyStart):doc.text);
-   const {sealed:_sealed,stub:_stub,...kept}=previous;
+   const {sealed:_sealed,stub:_stub,savedOver:_savedOver,...kept}=previous;
    const entry={...kept, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
    // A copy of a project (Save Project As) holds the same note ids. The copy's note starts with the history so far, but in files of its own: what is done to one side never reaches the other.
    if(origin?.path&&projects().parseNotePath(origin.path)&&options.history!==false)entry.versions=await this.copyVersions(origin.versions||[]);
@@ -256,7 +256,9 @@ class NotesStore {
   if(query) list=list.flatMap(r=>{const {text,at}=findText(r.text || '',query,{whole:body=>[r.title,body,(r.meta?.tags || []).join(' '),r.imageText || ''].join('\n')});return at<0 ? [] : [{...r,excerpt:text.slice(Math.max(0,at-55),at+query.length+100).replace(/\s+/g,' ')}];});
   const sort=filter.sort || index.sort;
   list.sort((a,b)=>Number(!!b.meta?.pinned)-Number(!!a.meta?.pinned) || (sort==='title'?a.title.localeCompare(b.title):sort==='created'?b.created.localeCompare(a.created):b.modified.localeCompare(a.modified)));
-  return list.map(({text,imageText,...r})=>r);
+  // `blank`: a draft nobody wrote in, named, tagged or put a picture in. Once its tab is closed the sidebar has no row for it.
+  const blank=r=>!r.path&&!String(r.text||'').trim()&&!r.attachments?.length&&(!r.title||r.title==='Untitled')&&!r.meta?.tags?.length&&!r.meta?.pinned;
+  return list.map(({text,imageText,...r})=>blank({...r,text})?{...r,blank:true}:r);
  }
  async settings(patch) {
   if(!patch)return librarySettings(await this.readIndex());
@@ -333,6 +335,12 @@ class NotesStore {
  async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');value={...value,tabs:value.tabs.map(tab=>seal.isProtected(tab?.path)?{id:tab.id,path:tab.path,visual:tab.visual,sealed:true}:tab)};await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
  async recover() { const session=await this.session();if(!session)return null; const index=await this.readIndex(),tabs=[];for(const t of session.tabs){if(index.records[t.id]?.deleted)continue;if(index.records[t.id]?.sealed){tabs.push({id:t.id,path:index.records[t.id].path,visual:t.visual,sealed:true});continue;}try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
  async deleteDraft(id) {return this.transaction(async index=>{const record=index.records[id];if(!record||record.deleted)throw Error('This draft is no longer available.');if(record.path)throw Error('Use Move to Trash for a saved Notepad.');const item={id:randomUUID(),kind:'draft',noteId:id,path:null,name:record.title,deletedAt:new Date().toISOString(),recoveryRoot:record.recoveryRoot||this.recoveryRoot};item.saved=path.join(this.root,'deleted',item.id);await fs.mkdir(item.saved,{recursive:true});for(const ext of ['.wm','.json'])await fs.copyFile(path.join(item.recoveryRoot,id+ext),path.join(item.saved,id+ext));index.deleted.push(item);record.deleted=item.id;return item.id;});}
+ // A draft saved over a file the library already lists: the file's own record goes on and the draft's stays behind. Search and All Notepads
+ // still find it, but the sidebar does not list it beside the file it became, until it is opened again.
+ async draftSaved(id) {
+  if(!validId(id))return false;
+  return this.transaction(index=>{const record=index.records[id];if(!record||record.path||record.deleted)return false;record.savedOver=true;return true;});
+ }
  async purgeDraft(id) {
   if(!validId(id))throw Error('Invalid Notepad identity.');
   // Commit a content-free tombstone before removing files so a late autosave cannot resurrect the draft.

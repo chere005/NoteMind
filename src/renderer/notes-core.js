@@ -151,6 +151,7 @@
   // The page stays as it is, with the caret in it, unless saving changed the text or the kind of file.
   if(edit===(tab.editVersion||0)){const changed=saved.text!==snap.text||saved.path!==snap.path||!!tab.unavailable;Object.assign(tab.doc,saved);tab.dirty=false;const closing=closingDrafts.get(tab);if(closing&&closing.editVersion===edit)setClosingSaved(closing,saved);if(tab===activeTab){dirty=false;doc=tab.doc;if(changed)redraw();else refreshEditor({contentChanged:false});}}
   if(tab.unavailable&&!saved.unloadedAssets){tab.unavailable=null;delete tab.doc.unloadedAssets;showUnavailable();}
+  if(!snap.path)window.NoteMindLibrary?.forgetDraft?.(snap.id);
   if(saveAs)resolveReplacedTabs(tab,saved.path);
   tab.placeholder=false;if(edit!==(tab.editVersion||0)||!saved.recoverySaved)adoptDraft(tab,await draftCurrent(tab));else tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);await session();
   if(tab.unavailable)await reopenUnavailable(tab);   // saved over its own file, where its pictures still are: they are shown again
@@ -277,7 +278,7 @@
   try{return await serial(async()=>{
    const affected=tabs.filter(t=>target.path?t.doc.path&&belongsTo(t.doc.path,target.path):t.doc.id===target.id);
    for(const tab of affected)await persist(tab,false);
-   let already=false;if(target.path)already=(await window.notemind.trashEntry(target.path))?.missing===true;else await api.deleteDraft(target.id);
+   let already=false;if(target.path)already=(await window.notemind.trashEntry(target.path))?.missing===true;else{await api.deleteDraft(target.id);window.NoteMindLibrary?.forgetDraft?.(target.id);}
    removeTrashedTabs(affected);await session();
    window.dispatchEvent(new Event('notes-files-changed'));await window.NoteMindLibrary?.refresh();
    $('status').textContent=already?'':target.path?'Moved to Trash':'Draft moved to Recently Deleted';if(already)window.dispatchEvent(new CustomEvent('notemind-file-missing',{detail:target.path}));return true;
@@ -313,7 +314,7 @@
    if(tab.doc.path)throw Error('This Notepad has been saved and cannot be deleted as a draft.');
    const id=tab.doc.id,affected=tabs.filter(other=>!other.doc.path&&other.doc.id===id);
    for(const owner of affected){cancelImageIndex(owner);cancelTitle(owner);closedDrafts.delete(owner);}
-   await api.purgeDraft(id);
+   await api.purgeDraft(id);window.NoteMindLibrary?.forgetDraft?.(id);
    removeTrashedTabs(affected);
    window.dispatchEvent(new Event('notes-files-changed'));
    $('status').textContent='Draft permanently deleted';

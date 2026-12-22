@@ -23,15 +23,21 @@
   let roots = [], activePath = null, search = '', generation = 0, searchResults = [], menu = null, dragging = null, renderAfterDrag = false;
   const notepadDragType='application/x-notemind-notepad';
 
-  let deletedPaths=[],hiddenFiles=new Set();let searchIndex=-1;let drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
-  let registryReady=false,draftsKnown=false,projectFolder=null;
+  let deletedPaths=[],hiddenFiles=new Set();let searchIndex=-1;let openDrafts=[],drafts=[],activeId=null,activeNoteId=null;let editing=false;window.addEventListener('sidebar-edit',e=>{editing=e.detail;render()});
+  let registryReady=false,draftsKnown=false,libraryKnown=false,projectFolder=null;
   let documentProjects=[],projectBoundaries=[],unavailableRoots=[],sectionCounts=new Map();
   let libraryRecords=[],librarySettings={sort:'manual',smartFolders:[]},libraryFilter=null,libraryHits=[],scanTimer,libraryFilterRun=0;
   let noteAliases=new Map(),scanRun=0;
   const recordsById=new Map(),recordsByPath=new Map();
   const physicalNotePath=file=>noteAliases.get(file)||file;
+  // The unsaved Notepads of the sidebar: the open ones, then those whose tab was closed with Keep Draft, the last edited first. The library can
+  // be a moment behind a tab (a draft just saved as a file), so an open Notepad is never taken from it.
+  function listDrafts(){
+    const open=new Set([...openDrafts.map(draft=>draft.noteId),...(typeof tabs==='undefined'?[]:tabs.map(tab=>tab.doc?.id))]);
+    drafts=[...openDrafts,...libraryRecords.filter(record=>!record.path&&!record.blank&&!record.savedOver&&!open.has(record.id)).map(record=>({noteId:record.id,title:record.title||'Untitled'}))];
+  }
   window.addEventListener('notes-library',e=>{
-    libraryRecords=e.detail.records;
+    libraryRecords=e.detail.records;libraryKnown=true;
     librarySettings=e.detail.settings;
     recordsById.clear();
     recordsByPath.clear();
@@ -39,6 +45,7 @@
       if(record.path)recordsByPath.set(notePathKey(record.path),record);
       else recordsById.set(record.id,record);
     }
+    listDrafts();
     if(search)byId('sidebarSearch').dispatchEvent(new Event('input'));
     else if(libraryFilter)void applyLibraryFilter(libraryFilter);
     else render();
@@ -203,7 +210,7 @@
     el.addEventListener('drop',event=>{const operation=topIntent(event,el,token),moving=dragging;if(!operation||!moving)return;event.preventDefault();event.stopPropagation();endDrag();reorderTop(dragToken(moving),token,operation==='after');});
   }
   function saveWorkspaces(){const project=currentProject();project.folders=roots;
-    if(project.topOrder&&!project.container){const live=topNatural();if(!draftsKnown)live.push(...project.topOrder.filter(window.sidebarOrder.isDraft));project.topOrder=window.sidebarOrder.prune(project.topOrder,live);}
+    if(project.topOrder&&!project.container){const live=topNatural();if(!draftsKnown||!libraryKnown)live.push(...project.topOrder.filter(window.sidebarOrder.isDraft));project.topOrder=window.sidebarOrder.prune(project.topOrder,live);}
     showWorkspace();return persistProject(project);}
 
   function dismissMenu() { if (menu) menu.remove(); menu = null; }
@@ -803,7 +810,7 @@
   window.addEventListener('resize',applySidebar);applySidebar();
 
   setTimeout(()=>window.dispatchEvent(new Event('notemind-document-request')),0);
-  window.addEventListener('notemind-document', event => { drafts=event.detail?.drafts||[];draftsKnown=true;activeId=event.detail?.activeId;activeNoteId=event.detail?.noteId;const path = event.detail?.path || null; const changed = !samePath(activePath, path) && path !== activePath; activePath = path; render(); if (changed && path) void refresh(); });
+  window.addEventListener('notemind-document', event => { openDrafts=event.detail?.drafts||[];listDrafts();draftsKnown=true;activeId=event.detail?.activeId;activeNoteId=event.detail?.noteId;const path = event.detail?.path || null; const changed = !samePath(activePath, path) && path !== activePath; activePath = path; render(); if (changed && path) void refresh(); });
 
   window.addEventListener('tablet-visibility', event => { byId('paneResize').hidden = !event.detail; });
 

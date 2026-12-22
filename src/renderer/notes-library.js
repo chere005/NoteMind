@@ -2,6 +2,8 @@
  const N=window.NoteMindNotes,api=N.api;let records=[],settings={smartFolders:[],sort:'manual',tagCatalog:['Priority'],tagColors:{}},refreshTimer;
  const escape=s=>escapeHtml(String(s));
  function publishLibrary(){window.dispatchEvent(new CustomEvent('notes-library',{detail:{records,settings}}));}
+ // A draft that was just deleted or saved as a file leaves the list at once: the sidebar would show it as a closed draft until the next refresh.
+ function forgetDraft(id){const left=records.filter(record=>record.path||record.id!==id);if(left.length===records.length)return;records=left;publishLibrary();}
  async function refresh(){records=await api.list({});settings=await api.settings();publishLibrary();return records;}
  const showError=error=>{$('status').textContent=error.message;};
  api.onChanged(()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refresh().catch(showError),300);});window.addEventListener('notes-ready',()=>void refresh());
@@ -262,5 +264,5 @@
  rich.addEventListener('click',e=>{const a=e.target.closest('a[href^="notemind:"]');if(!a)return;e.preventDefault();action(()=>N.openRecord({id:a.getAttribute('href').slice(9)}));});
  window.addEventListener('notemind-command',e=>{const tasks={noteInfo:info,library,smartFolders,versions,recentlyDeleted:deleted,insertNoteLink:()=>library({link:true})};if(tasks[e.detail])action(tasks[e.detail]);});
  window.addEventListener('notes-details',e=>action(()=>info(e.detail)));
- window.NoteMindLibrary={refresh,info,tagItems,tagColorItem,library,smartFolder,smartFolders,saveInterval,versions,deleted,get records(){return records;},get settings(){return settings;}};
+ window.NoteMindLibrary={refresh,forgetDraft,info,tagItems,tagColorItem,library,smartFolder,smartFolders,saveInterval,versions,deleted,get records(){return records;},get settings(){return settings;}};
 })();
