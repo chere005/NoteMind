@@ -87,6 +87,7 @@ async function atomicArchive(file,doc,options){
 // Records hold real paths, so the text tells which one stands for a file. Only when none does is each looked up on disk (another spelling of
 // the path): that asks the system once for every note in the library.
 const recordAt=(records,key)=>records.find(r=>pathText(r.path)===key)||records.find(r=>keyPath(r.path)===key);
+const sorter=sort=>(a,b)=>Number(!!b.meta?.pinned)-Number(!!a.meta?.pinned) || (sort==='title'?a.title.localeCompare(b.title):sort==='created'?b.created.localeCompare(a.created):b.modified.localeCompare(a.modified));
 class NotesStore {
  constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); this.restoredKeys = new Set(); }
  async readIndexState() {
@@ -240,7 +241,12 @@ class NotesStore {
   return opened;
  }
  // The library's entry for one file, or nothing.
- async at(file) { return recordAt(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted),keyPath(file)); }
+ async at(file) {
+  const index=await this.readIndex(),key=keyPath(file),live=Object.values(index.records).filter(r=>r.path&&!r.deleted),found=recordAt(live,key);
+  if(!found)return found;
+  const same=live.filter(r=>r.path===found.path||pathText(r.path)===key);   // two at one path: the first as `list` sorts them
+  return same.length>1?same.sort(sorter(index.sort))[0]:found;
+ }
  async list(filter={}) {
   const index=await this.readIndex(); let list=Object.values(index.records).filter(r=>!r.deleted);
   // Records of project notes are private to their project: only an explicit request (or their exact path) lists them.
@@ -256,7 +262,7 @@ class NotesStore {
   const query=String(filter.query || rule.query || '').trim().toLowerCase();
   if(query) list=list.flatMap(r=>{const {text,at}=findText(r.text || '',query,{whole:body=>[r.title,body,(r.meta?.tags || []).join(' '),r.imageText || ''].join('\n')});return at<0 ? [] : [{...r,excerpt:text.slice(Math.max(0,at-55),at+query.length+100).replace(/\s+/g,' ')}];});
   const sort=filter.sort || index.sort;
-  list.sort((a,b)=>Number(!!b.meta?.pinned)-Number(!!a.meta?.pinned) || (sort==='title'?a.title.localeCompare(b.title):sort==='created'?b.created.localeCompare(a.created):b.modified.localeCompare(a.modified)));
+  list.sort(sorter(sort));
   // `blank`: a draft nobody wrote in, named, tagged or put a picture in. Once its tab is closed the sidebar has no row for it.
   const blank=r=>!r.path&&!String(r.text||'').trim()&&!r.attachments?.length&&(!r.title||r.title==='Untitled')&&!r.meta?.tags?.length&&!r.meta?.pinned;
   const elsewhere=await this.openElsewhere(list);

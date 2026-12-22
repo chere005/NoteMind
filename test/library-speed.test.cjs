@@ -46,6 +46,22 @@ test('a record in Recently Deleted gives way to the live one of the same path',a
  assert.equal((await store.register({path:file,text:'typed',meta:{},assets:{}})).id,'id-1');
 });
 
+test('of two live records at one path, the one the library lists first is meant',async t=>{
+ const {store,notes}=await library(t,5),file=path.join(notes,'Note 1.md');
+ await store.transaction(index=>{Object.assign(index.records['id-0'],{path:file,modified:'2020-01-01T00:00:00.000Z'});});
+ assert.equal((await store.at(file)).id,'id-1');
+ await store.transaction(index=>{index.records['id-0'].modified='2099-01-01T00:00:00.000Z';index.records['id-1'].meta.pinned=true;});
+ assert.equal((await store.at(file)).id,'id-1');await store.patch('id-1',{pinned:false});assert.equal((await store.at(file)).id,'id-0');
+ assert.equal((await store.at(file)).id,(await store.list({paths:[file]}))[0].id);
+});
+
+test('a scan that cannot read the library at its start still lists what is new',async t=>{
+ const {store,notes}=await library(t,20);await fsp.writeFile(path.join(notes,'New.md'),'new');
+ const scan=scanner(store,async file=>store.register({path:file,text:await fsp.readFile(file,'utf8'),meta:{},assets:{}})),list=store.list;let failed=0;
+ t.mock.method(store,'list',(...args)=>failed++?list.apply(store,args):Promise.reject(Object.assign(Error('resource busy or locked'),{code:'EBUSY'})));
+ assert.equal((await scan([notes])).length,1);assert.equal(failed,1);assert.ok(await store.at(path.join(notes,'New.md')));
+});
+
 test('a scan reads the library once and opens only what is new or changed',async t=>{
  const {store,notes}=await library(t,30),opened=[];
  const scan=scanner(store,async file=>{opened.push(path.basename(file));return store.register({path:file,text:await fsp.readFile(file,'utf8'),meta:{},assets:{}});});
@@ -73,6 +89,7 @@ test('the sidebar sorts by date as it did, with one pass over the library',()=>{
  for(const sort of ['modified','created','title','manual']){
   reads=0;const order=vm.runInNewContext('('+line+')',{librarySettings:{sort},libraryRecords});
   const names=[...order(items)].map(item=>item.name);assert.ok(reads<=1200,sort+': '+reads);
+  reads=0;for(const few of [[],items.slice(0,1),items])order(few);assert.equal(reads,0,sort+': the library is read again');
   if(sort==='manual'){assert.deepEqual(names,items.map(item=>item.name));continue;}
   const value=item=>sort==='title'?item.name:libraryRecords.find(r=>r.path.toLowerCase()===item.path.toLowerCase())?.[sort]||'';
   const expected=[...items].sort((a,b)=>a.type!==b.type?a.type==='directory'?-1:1:sort==='title'?a.name.localeCompare(b.name):value(b).localeCompare(value(a))).map(item=>item.name);

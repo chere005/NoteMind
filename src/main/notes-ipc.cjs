@@ -68,7 +68,8 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
   scanning=(async()=>{
    await store.pruneStale({keep:file=>closed||isOpenFile(file)}).catch(()=>{});
    // What the library knows of each file, read once: a file that has not changed since costs no more than a look at its date.
-   const listed=new Map();for(const record of await store.list({projectNotes:true}))if(record.path&&!listed.has(pathText(record.path)))listed.set(pathText(record.path),record.fileMtime);
+   // Without it, each file is looked up by itself.
+   const listed=new Map();for(const record of await require('../archive/busy-retry.cjs').retryBusy(()=>store.list({projectNotes:true}),{timeoutMs:2000}).catch(()=>[]))if(record.path&&!listed.has(pathText(record.path)))listed.set(pathText(record.path),record.fileMtime);
    let seen=0;
    const pending=[...new Set(roots)],excluded=new Set(skip),result=[],aliases=[];
    while(pending.length&&seen<5000&&!closed){   // quitting waits for the file being read, not for the rest
