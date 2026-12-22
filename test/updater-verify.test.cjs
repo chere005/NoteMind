@@ -293,10 +293,18 @@ test('after a 403 or 429 NoteMind stops asking until the wait is over, and says 
 test('the next automatic check waits out a rate limit longer than six hours', async () => {
   const h = harness({fetchJson: () => { throw Object.assign(Error('limited'), {status: 429, retryAfterMs: 10 * 3600 * 1000}); }, prepared: () => assert.fail('no download')});
   h.updater.start();
+  h.clock.time += 30 * 1000;
   h.timers[0].fn();
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(h.timers[1].ms, 10 * 3600 * 1000);
+  h.clock.time += 10 * 3600 * 1000 - 1;
+  h.timers[1].fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.fetches(), 1, 'still waiting');
+  h.clock.time += 1;
+  h.timers[2].fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.fetches(), 2);
 });
 
 test('a failed check that is not a rate limit is still just an error', async () => {
