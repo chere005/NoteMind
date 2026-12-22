@@ -121,7 +121,7 @@ module.exports=({md,td,colourName})=>{
   }
   for(const br of Array.from(root.querySelectorAll('br')).reverse())if(!br.hasAttribute('data-nm-line')&&!br.closest('pre')&&!beside(br,'nextSibling')){const before=beside(br,'previousSibling');remove(br);if(before)trimEnd(before);}
  }
- const holds=n=>/[^\s\u200b]/.test(n.textContent)||/^(?:HR|PRE|TABLE|[UO]L)$/.test(n.nodeName)||!!n.querySelector('img,input,hr,pre,li');
+ const holds=n=>/[^\s\u200b]/.test(n.textContent)||/^(?:HR|PRE|TABLE|[UO]L|IMG)$/.test(n.nodeName)||!!n.querySelector('img,input,hr,pre,li');
  const lineBreak=doc=>{const br=doc.createElement('br');br.setAttribute('data-nm-line','');return br;};
  function lists(root){
   const all=Array.from(root.querySelectorAll('ul,ol')).filter(list=>!list.closest('section'));
