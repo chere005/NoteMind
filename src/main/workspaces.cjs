@@ -51,10 +51,10 @@ function store(root,defaultFile,migrationDir){
 
  const registry=path.join(root,'index.json');
 
- const lock=async()=>{for(let i=0;i<100;i++){try{return await fs.open(registry+'.lock','wx');}catch(e){if(e.code!=='EEXIST')throw e;try{const stat=await fs.stat(registry+'.lock');if(Date.now()-stat.mtimeMs>30000)await fs.unlink(registry+'.lock');}catch{}await new Promise(r=>setTimeout(r,30));}}throw Error('Workspace is busy; try again.');};
+ const lock=async()=>{let refused;for(let i=0;i<100;i++){try{return await fs.open(registry+'.lock','wx');}catch(e){refused=e.code==='EEXIST'?null:e;if(refused&&!['EBUSY','EPERM','EACCES'].includes(e.code))throw e;if(!refused)try{const stat=await fs.stat(registry+'.lock');if(Date.now()-stat.mtimeMs>30000)await fs.unlink(registry+'.lock');}catch{}await new Promise(r=>setTimeout(r,30));}}throw refused||Error('Workspace is busy; try again.');};
 
  const list=async()=>{try{return JSON.parse(await fs.readFile(registry,'utf8')).filter(valid);}catch(e){if(e.code==='ENOENT')return [];throw e;}};
- const publish=async items=>{const temp=registry+'.'+crypto.randomUUID()+'.tmp';try{await fs.writeFile(temp,JSON.stringify(items),{flag:'wx'});await fs.rename(temp,registry);}finally{await fs.unlink(temp).catch(()=>{});}};
+ const publish=async items=>{const temp=registry+'.'+crypto.randomUUID()+'.tmp';try{await fs.writeFile(temp,JSON.stringify(items),{flag:'wx'});await require('../archive/nm-working.cjs').renameWithRetry(temp,registry,{io:fs});}finally{await fs.unlink(temp).catch(()=>{});}};
  const modify=run=>{const task=pending.catch(()=>{}).then(async()=>{
   await fs.mkdir(root,{recursive:true});const guard=await lock();
   try{return await run(await list());}finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}

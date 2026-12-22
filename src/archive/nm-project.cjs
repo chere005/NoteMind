@@ -243,8 +243,8 @@ async function writeNew(file,project=newProject()){
   catch(error){
    if(error.code==='EEXIST')throw exists();
    // A volume without hard links (exFAT, some network shares; Windows cloud drives report EISDIR): create the file exclusively and write it in place.
-   if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
-   let handle;try{handle=await fsp.open(file,'wx');}catch(open){throw open.code==='EEXIST'?exists():open;}
+   if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EBUSY','EACCES'].includes(error.code))throw error;
+   let handle;try{handle=await require('./nm-working.cjs').briefly(()=>fsp.open(file,'wx'));}catch(open){throw open.code==='EEXIST'?exists():open;}
    try{await handle.writeFile(bytes);await handle.sync();}catch(write){await handle.close().catch(()=>{});handle=null;await fsp.rm(file,{force:true}).catch(()=>{});throw write;}finally{await handle?.close().catch(()=>{});}
   }
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
