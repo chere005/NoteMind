@@ -1,16 +1,16 @@
 (() => {
- const N=window.NoteMindNotes,api=N.api;let records=[],settings={smartFolders:[],sort:'manual',tagCatalog:['Priority'],tagColors:{}},refreshTimer;
+ const N=window.NoteMindNotes,api=N.api;let records=[],settings={smartFolders:[],sort:'manual',tagCatalog:['Priority'],tagColors:{}},refreshTimer,loaded=false;
  const escape=s=>escapeHtml(String(s));
  function publishLibrary(){window.dispatchEvent(new CustomEvent('notes-library',{detail:{records,settings}}));}
  // A draft that was just deleted or saved as a file leaves the list at once: the sidebar would show it as a closed draft until the next refresh.
  function forgetDraft(id){const left=records.filter(record=>record.path||record.id!==id);if(left.length===records.length)return;records=left;publishLibrary();}
- async function refresh(){records=await api.list({});settings=await api.settings();publishLibrary();return records;}
+ async function refresh(){records=await api.list({});settings=await api.settings();loaded=true;publishLibrary();return records;}
  const showError=error=>{$('status').textContent=error.message;};
  api.onChanged(()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refresh().catch(showError),300);});window.addEventListener('notes-ready',()=>void refresh());
  window.addEventListener('focus',()=>{void api.settings().then(latest=>{
   const colorsChanged=JSON.stringify(settings.tagColors||{})!==JSON.stringify(latest.tagColors||{});
   settings=latest;
-  if(colorsChanged)publishLibrary();
+  if(colorsChanged&&loaded)publishLibrary();   // before the first list there is nothing to show, and an empty one would be taken for the library
  }).catch(showError);});
  const matchesNote=(note,target)=>target.path?note.path&&notePathKey(note.path)===notePathKey(target.path):note.id===target.id;
  const liveTab=target=>tabs.find(tab=>!tab.placeholder&&!tab.unavailable&&matchesNote(tab.doc,target));   // an unavailable tab holds less than its file

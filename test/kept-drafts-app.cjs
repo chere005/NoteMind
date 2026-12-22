@@ -84,6 +84,38 @@ require('./helpers/editor-page.cjs')('kept-drafts-app', async (page, test) => {
     await js(`NoteMindNotes.api.meta(NoteMindLibrary.records.find(r=>r.title==='Beta').id,{pinned:true}).then(()=>NoteMindLibrary.refresh()).then(()=>0)`); page.equal(await rows(), ['Beta', 'Gamma'], 'pinned, once and first');
     page.equal(await js(`document.querySelector('#sidebarTree .library-section')?.textContent`), 'Pinned');
   });
+  await each('looking at closed drafts one after another uses one tab, as it does for files', async () => {
+    for (const name of ['Alpha', 'Beta', 'Gamma']) await close(await write(name + '\n\nbody'), KEEP);
+    for (const name of ['Alpha', 'Beta', 'Gamma']) { await clickRow(name); await page.pause(500); }
+    page.equal(await titles(), ['Gamma']); page.equal((await rows()).sort(), ['Alpha', 'Beta', 'Gamma']);
+    await js('switchMode(true);rich.focus();void 0'); await page.caret('body'); await page.type('x'); await clickRow('Beta'); await page.pause(500); page.equal((await titles()).sort(), ['Beta', 'Gamma'], 'an edited one stays open');
+    await clickRow('Gamma'); page.ok((await page.saved()).includes('bodyx'), 'the edit is gone');
+  });
+  await each('a pinned draft saved over a listed file has no row beside it either', async () => {
+    saveTo = path.join(dir, 'Pinned.nm'); await close(await write('First words'), SAVE); await until('the file', async () => (await files()).includes('Pinned.nm'));
+    const id = await write('Second words'); await js(`NoteMindNotes.api.meta(${JSON.stringify(id)},{pinned:true}).then(()=>{doc.meta={...doc.meta,pinned:true};return NoteMindNotes.flush();})`); await close(id, SAVE);
+    await js('NoteMindLibrary.refresh().then(()=>0)'); await page.pause(300); page.equal(await rows(), []); page.equal(await shown(id), false, 'the saved draft was shown');
+    await js(`Promise.all(NoteMindLibrary.records.filter(r=>r.meta?.pinned).map(r=>NoteMindNotes.api.meta(r.id,{pinned:false}))).then(()=>0)`);
+  });
+  await each('a Markdown file taken in as a Notepad is a note of its own, also while the file is open', async () => {
+    const file = path.join(dir, 'Notes.md'); fs.writeFileSync(file, 'Body of the file\n'); await js(`window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:${JSON.stringify(file)}}));void 0`); await until('the file', () => js(`activeTab?.doc?.path?.endsWith('Notes.md')??false`));
+    const fileId = await js('doc.id'); dialog.showOpenDialog = async () => ({canceled: false, filePaths: [file]}); await page.command('importMarkdown'); await until('the copy', () => js(`!doc.path&&!activeTab.placeholder&&currentText().includes('Body of the file')`));
+    const id = await js('doc.id'); page.ok(id && id !== fileId, 'the copy has the id of the file'); await js('switchMode(true);rich.focus();void 0'); await page.caret('Body'); await page.type('x'); await close(id, KEEP); page.equal((await rows()).length, 1, 'its row');
+    await js(`activateTab(tabs.find(tab=>tab.doc.path?.endsWith('Notes.md')));switchMode(true);rich.focus();void 0`); await page.caret('file'); await page.type('y'); await page.pause(1500);
+    await clickRow((await rows())[0]); page.equal(await page.saved(), 'Bodyx of the file'); page.equal(fs.readFileSync(file, 'utf8').trim(), 'Body of the filey');
+  });
+  await each('edits kept as a separate Notepad when their file is replaced stay separate', async () => {
+    const file = path.join(dir, 'Plan.md'); fs.writeFileSync(file, 'Plan\n'); await js(`window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:${JSON.stringify(file)}}));void 0`); await until('the file', () => js(`activeTab?.doc?.path?.endsWith('Plan.md')??false`));
+    saveTo = file; await write('New plan'); const message = await js(`(async()=>{const old=tabs.find(tab=>tab.doc.path?.endsWith('Plan.md')),mine=activeTab;let asked='';window.confirm=text=>{if(/separate unsaved/.test(text)){asked=text;return false;}return true;};old.doc.text='Old plan with edits';old.dirty=true;old.editVersion=(old.editVersion||0)+1;
+      await NoteMindNotes.saveTab(mine,true);window.confirm=()=>true;window.__old=old;return asked;})()`); page.ok(/separate unsaved/.test(message), 'the question was not asked');
+    page.ok(await js(`window.__old.doc.id!==activeTab.doc.id&&!window.__old.doc.path`), 'both have one id'); await close(await js('window.__old.doc.id'), KEEP); page.equal(await rows(), ['Old plan with edits']);
+    await js('switchMode(true);rich.focus();void 0'); await page.caret('New'); await page.type('x'); await page.pause(1500); await clickRow('Old plan with edits'); page.equal(await page.saved(), 'Old plan with edits'); page.equal(fs.readFileSync(file, 'utf8').trim(), 'Newx plan');
+  });
+  await each('an unsaved Notepad with an attached file is not saved as Markdown, which would lose the attachment', async () => {
+    const id = await write('See [Report](assets/Report.pdf)', {'assets/Report.pdf': Buffer.from('%PDF-1.4\n%%EOF').toString('base64')}); saveTo = path.join(dir, 'Lost.md');
+    const error = await js(`NoteMindNotes.saveTab(activeTab,true).then(()=>'',error=>error.message)`); page.ok(/Save as \.nm to keep attachments/.test(error), 'it was saved: ' + error); page.ok(!fs.existsSync(saveTo), 'the file was written');
+    await close(id, KEEP); await clickRow((await rows())[0]); page.ok(await js(`Object.keys(doc.assets).some(name=>name.endsWith('.pdf'))`), 'the attachment is gone');
+  });
   await each('closed drafts and their order are still there after a restart', async () => {
     for (const name of ['One', 'Two', 'Three']) await close(await write(name + '\n\nbody'), KEEP);
     page.equal(await rows(), ['Three', 'Two', 'One']);

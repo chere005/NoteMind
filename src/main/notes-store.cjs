@@ -258,7 +258,8 @@ class NotesStore {
   list.sort((a,b)=>Number(!!b.meta?.pinned)-Number(!!a.meta?.pinned) || (sort==='title'?a.title.localeCompare(b.title):sort==='created'?b.created.localeCompare(a.created):b.modified.localeCompare(a.modified)));
   // `blank`: a draft nobody wrote in, named, tagged or put a picture in. Once its tab is closed the sidebar has no row for it.
   const blank=r=>!r.path&&!String(r.text||'').trim()&&!r.attachments?.length&&(!r.title||r.title==='Untitled')&&!r.meta?.tags?.length&&!r.meta?.pinned;
-  return list.map(({text,imageText,...r})=>blank({...r,text})?{...r,blank:true}:r);
+  const elsewhere=await this.openElsewhere(list);
+  return list.map(({text,imageText,...r})=>({...r,...(blank({...r,text})?{blank:true}:{}),...(!r.path&&elsewhere.has(r.id)?{openElsewhere:true}:{})}));
  }
  async settings(patch) {
   if(!patch)return librarySettings(await this.readIndex());
@@ -276,7 +277,7 @@ class NotesStore {
   return this.dropRecords(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&!r.replaced&&(at(r)===base||at(r).startsWith(base+path.sep))&&!own(r)).map(r=>({id:r.id,path:r.path})));
  }
  // A note in Recently Deleted keeps the path it is restored to. `move` renames the file itself while the library is held, so a clean-up never finds the old path gone with the records still on it.
- async rename(from,to,{move}={}) { const moved=mover(from,to);await this.takeName(to,record=>!!moved(record.path));return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
+ async rename(from,to,{move}={}) { const moved=mover(from,to);await this.takeName(to,record=>!!moved(record.path));return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){if(!r.path&&r.savedOver)r.savedOver=moved(r.savedOver)||r.savedOver;const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
   const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta,history:false});check();
@@ -309,10 +310,22 @@ class NotesStore {
    const pendingCommit={path:file,revision};await atomic(stateFile,JSON.stringify({...state,pendingCommit}));return {...pendingCommit,recoveryId:expectedRecoveryId};
   });
  }
+ // Where the recovery copy of a note is. Every window has a recovery folder of its own but they share the library: a draft is where it was written
+ // last, which its record says; this window may still hold the copy from before another one went on with it.
+ async recoveryFolder(id,record) {
+  const last=record?.recoveryRoot,own=this.recoveryRoot;
+  for(const folder of last&&!record.path?[last,own]:[own])try{await fs.access(path.join(folder,id+'.wm'));return folder;}catch{}
+  return last||own;
+ }
+ // The drafts in the tabs of other windows, by the session each keeps in its recovery folder.
+ async openElsewhere(records) {
+  const own=keyPath(this.recoveryRoot),roots=new Map(records.filter(r=>!r.path&&r.recoveryRoot&&keyPath(r.recoveryRoot)!==own).map(r=>[keyPath(r.recoveryRoot),r.recoveryRoot])),open=new Set();
+  for(const root of roots.values())try{for(const tab of JSON.parse(await fs.readFile(path.join(root,'session.json'),'utf8')).tabs)if(tab?.id)open.add(tab.id);}catch{}
+  return open;
+ }
  async recoveryState(id) {
   if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.sealed)return {id,path:record.path,dirty:false};if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));
-  let folder=this.recoveryRoot;try{await fs.access(path.join(folder,id+'.wm'));}catch{folder=record?.recoveryRoot||folder;}
-  const file=path.join(folder,id+'.wm');
+  const folder=await this.recoveryFolder(id,record),file=path.join(folder,id+'.wm');
   for(let attempt=0;attempt<3;attempt++)try{
    const probe=await archiveCodec.readRecoveryState(file);let state=probe.state||{};if(probe.state&&(!state||typeof state!=='object'||Array.isArray(state)||typeof state.recoveryId!=='string'))throw Error('Invalid recovery metadata.');
    try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!probe.state||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{}
@@ -325,7 +338,7 @@ class NotesStore {
   }catch(error){if(error.code==='ENOENT')return null;return {id,path:record?.path,dirty:true,unknown:true};}
   return {id,path:record?.path,dirty:true,unknown:true};
  }
- async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed)throw Error('"'+record.title+'" is password protected. Open its file.');let folder=this.recoveryRoot;try{await fs.access(path.join(folder,id+'.wm'));}catch{folder=record?.recoveryRoot||folder;}let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:record.path}:{} )},receipt=state.pendingCommit;
+ async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed)throw Error('"'+record.title+'" is password protected. Open its file.');const folder=await this.recoveryFolder(id,record);let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:record.path}:{} )},receipt=state.pendingCommit;
   // A clean draft written before it said what it leaves out: the library still lists the note's pictures and attachments. (The copy of a Markdown file holds its pictures, under other names.)
   if(!recovered.dirty&&/\.(nm|wm)$/i.test(recovered.path||'')&&!recovered.unloadedAssets){const unloaded=(record?.attachments||[]).filter(name=>!Object.hasOwn(recovered.assets||{},name));if(unloaded.length)recovered.unloadedAssets=unloaded;}
   if(receipt?.path&&recovered.path&&keyPath(receipt.path)===keyPath(recovered.path)&&/^[a-f0-9]{64}$/.test(receipt.revision)){
@@ -336,10 +349,10 @@ class NotesStore {
  async recover() { const session=await this.session();if(!session)return null; const index=await this.readIndex(),tabs=[];for(const t of session.tabs){if(index.records[t.id]?.deleted)continue;if(index.records[t.id]?.sealed){tabs.push({id:t.id,path:index.records[t.id].path,visual:t.visual,sealed:true});continue;}try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
  async deleteDraft(id) {return this.transaction(async index=>{const record=index.records[id];if(!record||record.deleted)throw Error('This draft is no longer available.');if(record.path)throw Error('Use Move to Trash for a saved Notepad.');const item={id:randomUUID(),kind:'draft',noteId:id,path:null,name:record.title,deletedAt:new Date().toISOString(),recoveryRoot:record.recoveryRoot||this.recoveryRoot};item.saved=path.join(this.root,'deleted',item.id);await fs.mkdir(item.saved,{recursive:true});for(const ext of ['.wm','.json'])await fs.copyFile(path.join(item.recoveryRoot,id+ext),path.join(item.saved,id+ext));index.deleted.push(item);record.deleted=item.id;return item.id;});}
  // A draft saved over a file the library already lists: the file's own record goes on and the draft's stays behind. Search and All Notepads
- // still find it, but the sidebar does not list it beside the file it became, until it is opened again.
- async draftSaved(id) {
-  if(!validId(id))return false;
-  return this.transaction(index=>{const record=index.records[id];if(!record||record.path||record.deleted)return false;record.savedOver=true;return true;});
+ // still find it, but the sidebar does not list it beside the file it became (`savedOver`), until it is opened again.
+ async draftSaved(id,file) {
+  if(!validId(id)||typeof file!=='string'||!file)return false;
+  return this.transaction(index=>{const record=index.records[id];if(!record||record.path||record.deleted)return false;record.savedOver=file;return true;});
  }
  async purgeDraft(id) {
   if(!validId(id))throw Error('Invalid Notepad identity.');
@@ -409,14 +422,16 @@ class NotesStore {
  // and the pictures only that history held). `file` is the .nm or .nmpr.
  async seal(file) {
   const key=keyPath(file),inside=record=>record.path&&!record.deleted&&!record.replaced&&keyPath(seal.containerOf(record.path))===key;
-  const gone=await this.transaction(index=>{
-   const found=[];
-   for(const record of Object.values(index.records))if(inside(record)){
+  const copies=[],gone=await this.transaction(index=>{
+   const found=[];copies.length=0;
+   for(const record of Object.values(index.records))if(!record.path&&!record.deleted&&record.savedOver&&keyPath(record.savedOver)===key)copies.push(record.id);
+   else if(inside(record)){
     found.push({id:record.id,versions:record.versions||[]});
     index.records[record.id]={id:record.id,path:record.path,title:path.basename(file,path.extname(file)),text:'',meta:metadata({pinned:record.meta?.pinned}),created:record.created,modified:record.modified,attachments:[],sealed:true};
    }
    return found;
   });
+  for(const id of copies)await this.purgeDraft(id);   // the draft that was saved over the file holds the same words
   const snapshots=require('./snapshot-store.cjs'),dropped=new Set();
   for(const item of gone){
    await this.removeRecovery(item.id);

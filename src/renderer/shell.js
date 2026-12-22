@@ -31,10 +31,10 @@
   const recordsById=new Map(),recordsByPath=new Map();
   const physicalNotePath=file=>noteAliases.get(file)||file;
   // The unsaved Notepads of the sidebar: the open ones, then those whose tab was closed with Keep Draft, the last edited first. The library can
-  // be a moment behind a tab (a draft just saved as a file), so an open Notepad is never taken from it.
+  // be a moment behind a tab (a draft just saved as a file), so an open Notepad is never taken from it. A draft open in another window is not closed.
   function listDrafts(){
     const open=new Set([...openDrafts.map(draft=>draft.noteId),...(typeof tabs==='undefined'?[]:tabs.map(tab=>tab.doc?.id))]);
-    drafts=[...openDrafts,...libraryRecords.filter(record=>!record.path&&!record.blank&&!record.savedOver&&!open.has(record.id)).map(record=>({noteId:record.id,title:record.title||'Untitled'}))];
+    drafts=[...openDrafts,...libraryRecords.filter(record=>!record.path&&!record.blank&&!record.savedOver&&!record.openElsewhere&&!open.has(record.id)).map(record=>({noteId:record.id,title:record.title||'Untitled'}))];
   }
   window.addEventListener('notes-library',e=>{
     libraryRecords=e.detail.records;libraryKnown=true;
@@ -189,7 +189,8 @@
   // The top section (unsaved drafts, then attached files) is one list. project.topOrder holds its order as tokens: 'draft:<noteId>' or an
   // attached file's path (compared case-insensitively); project.files is kept in the same relative order for anything that reads it alone.
   const attachedFiles=()=>(currentProject().files||[]).filter(file=>!hiddenFiles.has(file)&&!deletedPaths.some(path=>descendant(file,path))&&!roots.some(folder=>descendant(file,folder)));
-  const topNatural=()=>{const pinned=new Set(libraryRecords.filter(r=>r.meta?.pinned).map(r=>r.id));return [...drafts.filter(d=>!pinned.has(d.noteId)).map(d=>'draft:'+d.noteId),...attachedFiles()];};
+  const pinnedRecords=()=>libraryRecords.filter(r=>r.meta?.pinned&&!r.savedOver);
+  const topNatural=()=>{const pinned=new Set(pinnedRecords().map(r=>r.id));return [...drafts.filter(d=>!pinned.has(d.noteId)).map(d=>'draft:'+d.noteId),...attachedFiles()];};
   const topTokens=()=>window.sidebarOrder.arrange(topNatural(),currentProject().topOrder||[]);
   const dragToken=d=>d.kind==='draft'?'draft:'+d.id:d.path;
   // Over a draft or attached-file row: where a dragged draft or attached file would land (manual sort only, not while searching or filtering).
@@ -694,7 +695,7 @@
     if (search) { if (!searchResults.length) { const empty = document.createElement('div'); empty.className = 'empty-tree'; empty.textContent = 'No matching Notepads.'; tree.append(empty); } else for (const item of searchResults) item.path?row(item,0):libraryRow(item); return; }
 
     if(libraryFilter){const back=document.createElement('button');back.className='library-filter-back';back.title='Show all Notepads in this workspace';back.textContent='‹ All workspace Notepads';back.onclick=()=>{libraryFilterRun++;libraryFilter=null;render();};tree.append(back);for(const record of libraryHits)libraryRow(record);if(!libraryHits.length){const empty=document.createElement('div');empty.className='empty-tree';empty.textContent='No matching Notepads.';tree.append(empty);}return;}
-    const pinned=libraryRecords.filter(r=>r.meta?.pinned);
+    const pinned=pinnedRecords();
     if(pinned.length){const title=document.createElement('div');title.className='library-section';title.textContent='Pinned';tree.append(title);for(const record of pinned)libraryRow(record);}
     for(const folder of librarySettings.smartFolders){const item=document.createElement('div');item.className='tree-row section-row smart-folder-row';item.innerHTML=iconMarkup('folder',15,'row-icon')+'<span class="name"></span>';item.querySelector('.name').textContent=folder.name;item.tabIndex=0;item.setAttribute('role','treeitem');item.onclick=()=>applyLibraryFilter({smartId:folder.id});item.onkeydown=e=>{if(e.key==='Enter')item.click();};item.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showMenu([{label:'Edit Smart Folder…',run:()=>window.NoteMindLibrary.smartFolder(folder)},{label:'Remove Smart Folder',run:()=>window.notemind.notes.settings({remove:folder.id})}],e.clientX,e.clientY);};tree.append(item);}
 

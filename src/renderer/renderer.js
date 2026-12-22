@@ -339,7 +339,7 @@ window.addEventListener('notemind-open-preview', e => action(async () => {
  const opened = tabs.find(tab => !before.has(tab) && same(tab));
  if (!opened) return;
  opened.preview = true; tabSignature = ''; drawTabs();
- if (old && old !== opened && tabs.includes(old) && old.preview && !old.dirty) await closeTab(old, {confirmed: true});
+ if (old && old !== opened && tabs.includes(old) && old.preview && (!old.dirty || !old.doc.path)) await closeTab(old, {confirmed: true});
 }));
 
 const startupOpenRequests=[];
@@ -371,7 +371,7 @@ window.addEventListener('DOMContentLoaded',()=>window.NoteMindNotes.startup(star
 
 
 
-window.addEventListener('notemind-command',e=>{const id=e.detail;if(id==='closeTab')requestCloseTab(activeTab);if(id==='importMarkdown')action(async()=>{const next=await window.notemind.open();if(next){if(next.path&&NoteMindDocument.markdownMode.isMarkdownPath(next.path)){const parsed=NoteMindDocument.metadata.parse(next.text,{assetNames:Object.keys(next.assets||{})});next.text=parsed.text;next.meta={...next.meta,...parsed.meta};}next.path=null;await addTab(next);markDirty();}});if(id==='pythonSetup')window.NoteMindCodeEnvironments?.open();});
+window.addEventListener('notemind-command',e=>{const id=e.detail;if(id==='closeTab')requestCloseTab(activeTab);if(id==='importMarkdown')action(async()=>{const next=await window.notemind.open();if(next){if(next.path&&NoteMindDocument.markdownMode.isMarkdownPath(next.path)){const parsed=NoteMindDocument.metadata.parse(next.text,{assetNames:Object.keys(next.assets||{})});next.text=parsed.text;next.meta={...next.meta,...parsed.meta};}Object.assign(next,{id:crypto.randomUUID(),path:null,revision:undefined,created:undefined});delete next.recoveryId;await addTab(next);markDirty();}});if(id==='pythonSetup')window.NoteMindCodeEnvironments?.open();});
 
 document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229||!(e.ctrlKey||e.metaKey))return;if(e.key==='Tab'){e.preventDefault();activateTab(tabs[(tabs.indexOf(activeTab)+(e.shiftKey?tabs.length-1:1))%tabs.length]);}if(e.shiftKey&&e.key.toLowerCase()==='t'&&closedTabs.length){e.preventDefault();window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:closedTabs.pop()}));}});
 

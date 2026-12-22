@@ -926,6 +926,8 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(['.nm','.wm'].includes(ext))await require('./protect.cjs').open(file,{ask:!automatic,held:true});const isMd=ext==='.md'||ext==='.markdown',wasNote=!!doc.path&&!/\.(md|markdown)$/i.test(doc.path)||!doc.path;
   if(!saveAs&&(doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
   if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
+  // A Markdown file holds pictures only. An unsaved Notepad has no other file, so what is attached to it would be gone.
+  if(isMd&&!previousPath&&Object.keys(doc.assets||{}).some(name=>!name.endsWith('.json')&&!require('../archive/markdown-files.cjs').imageName(name)))throw Error('Save as .nm to keep attachments.');
   const seal=require('../archive/nm-seal.cjs'),sourceKey=saveAs&&previousPath?seal.coverOf(seal.containerOf(previousPath)):null;
   if(sourceKey){
    if(['.nm','.wm'].includes(ext))seal.cover(file,sourceKey);   // the copy keeps the password
@@ -968,7 +970,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
   if(saveAs&&previousPath&&keyPath(previousPath)!==keyPath(file))await closeProjectNote(previousPath,file);
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
-  if(originalId&&doc.id!==originalId)try{await notesStore.draftSaved(originalId);}catch{}   // at worst the draft it was stays listed
+  if(originalId&&doc.id!==originalId)try{await notesStore.draftSaved(originalId,file);}catch{}   // at worst the draft it was stays listed
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}
   try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved,fileMissing:!!automatic&&!require("node:fs").existsSync(file),fileReadOnly:readOnly};
