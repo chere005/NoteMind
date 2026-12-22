@@ -120,3 +120,14 @@ test('a drawing whose picture an earlier version moved to assets/ shows it again
   assert.deepEqual(read.problems, []);
   assert.equal(graphics.decode(Buffer.from(read.assets['assets/d.svg.json'], 'base64')).backdrop, 'data:image/png;base64,' + picture(9));
 });
+
+test('the recovery copy of a Markdown file holds its pictures, so nothing is said to be missing from it', async t => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'notemind-unloaded-md-')), file = path.join(dir, 'M.md'), text = '# M\n\nWords.\n\n![A](a.png)\n\n![B](b.png)\n';
+  t.after(() => fsp.rm(dir, {recursive: true, force: true}));
+  await fsp.writeFile(path.join(dir, 'a.png'), Buffer.from(picture(3), 'base64')); await fsp.writeFile(path.join(dir, 'b.png'), Buffer.from(picture(4), 'base64')); await fsp.writeFile(file, text);
+  const store = new NotesStore(path.join(dir, 'library'), path.join(dir, 'recovery')), opened = await store.register(await require('../src/archive/markdown-files.cjs').readMode(file, text));
+  await store.draft({...opened, dirty: false, visual: true});
+  const kept = await store.loadDraft(opened.id);
+  assert.deepEqual(Object.values(kept.assets).sort(), [picture(3), picture(4)].sort());
+  assert.equal(kept.unloadedAssets, undefined);
+});
