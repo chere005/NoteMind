@@ -86,7 +86,7 @@ module.exports=({md,td})=>{
    out+=current===model.base[region.key]?text.slice(block.start,block.end):toEol(current,eol);
   }
   flushAbsent(regions.length);
-  if(separate&&tail){out+=tail.replace(LEADING_BLANK,'');if(!/\n$/.test(out))out+=eol;}else out+=tail;
+  if(separate&&tail){const rest=tail.replace(LEADING_BLANK,'');if(rest)blank();out+=rest;if(!/\n$/.test(out))out+=eol;}else out+=tail;
   return out;
  }
  // The editor decorates the page after it is drawn (code language buttons, fold buttons). Taking each block's baseline from the
