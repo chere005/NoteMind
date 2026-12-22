@@ -56,3 +56,10 @@ for(const flag of[undefined,'1'])test('a project window process starts '+(flag?'
  assert.equal(opts.detached,true);assert.equal(opts.stdio,'ignore');
  assert.equal(opts.env.NOTEMIND_TEST_HIDE_WINDOWS,flag,'the flag reaches the window process only when a test set it');
 });
+
+test('a project window that loaded but is not visible is logged',()=>{
+ const source=raw.readFileSync(require.resolve('../src/main/main.cjs'),'utf8'),line=source.split('\n').find(text=>text.includes('project window loaded but is not visible')),logged=[];let loaded;
+ vm.runInNewContext(line,{process:{env:{NOTEMIND_WORKSPACE_STARTED:'1'}},require:()=>({windowProcessHidden:()=>false}),logLine:message=>logged.push(message),
+  win:{isDestroyed:()=>false,isVisible:()=>false,isMinimized:()=>false,webContents:{once:(name,run)=>{assert.equal(name,'did-finish-load');loaded=run;}}}});
+ loaded();assert.deepEqual(logged,['[window] project window loaded but is not visible']);
+});

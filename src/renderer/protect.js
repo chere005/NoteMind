@@ -23,10 +23,11 @@
   if(result.file)window.dispatchEvent(new CustomEvent('notemind-project-moved',{detail:{from:file,to:result.file}}));
   for(const tab of open)if(tabs.includes(tab)){
    if(result.revision)tab.doc.revision=result.revision;
-   if(!tab.dirty){await notes().reloadFromDisk(tab,tab.doc.path);continue;}
    if(result.action)tab.doc.sealed=result.action!=='remove';
-   await notes().saveTab(tab).catch(()=>{});   // the message below says it is not saved
+   if(!tab.dirty&&(result.action||result.file))await notes().reloadFromDisk(tab,tab.doc.path);
   }
+  // Also what came while they were read again. The message below says when it is not saved.
+  for(const tab of open)if(tab.dirty&&tabs.includes(tab))await notes().saveTab(tab).catch(()=>{});
   await notes().session();
   refresh();
   // The library records now say whether the file is protected: the locks beside its name follow at once.

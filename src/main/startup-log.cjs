@@ -6,9 +6,11 @@ const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node
 const EXTENSION=/(?<!<file>)\.(?:nmpr|wmpr|nm|wm)(?![A-Za-z0-9_])/gi;
 // Where a name may start: an opening quote (not the apostrophe in a word), or a POSIX, drive letter or UNC path.
 const START=/(?<![\p{L}\p{N}])["'‘“`]|(?<![\p{L}\p{N}_.<>-])\/(?!\s)|(?<![\p{L}\p{N}])[A-Za-z]:[\\/]|(?<![\p{L}\p{N}_\\])\\\\(?=[\p{L}\p{N}?.])/u;
+// The messages that give a name without its extension. A quote in a name does not end it: the first one after a colon starts it.
+const QUOTED=/(?:(?<=^|: |\\)".*"|"[^"]*")(?= is (?:locked|password protected))/g,EXISTS=/A project named (?!<file>).*(?= already exists)/g;
 function scrubLine(text){
- // Electron quotes the channel, which stays; the one message that quotes a name without its extension loses it.
- text=text.replace(/(remote method )'([\w:.-]+)'/g,'$1$2').replace(/"[^"]*"(?= is locked)/g,'"<file>"');
+ // Electron quotes the channel, which stays.
+ text=text.replace(/(remote method )'([\w:.-]+)'/g,'$1$2').replace(QUOTED,'"<file>"').replace(EXISTS,named=>'A project named <file>'+(/\.nmpr$/i.exec(named)?.[0]||''));
  const found=[...text.matchAll(EXTENSION)];if(!found.length)return text;
  const first=found[0].index,last=found.at(-1);let start=text.search(START);
  // A bare name ("protect: Foo.nm kept"): from the last colon before it.

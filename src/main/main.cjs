@@ -423,7 +423,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   win.on('closed',()=>{padController?.dispose();padController=null;void Promise.resolve(documentIO.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('Document cleanup failed during close:',error);});void Promise.resolve(pdfReferences.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('PDF cleanup failed during close:',error);});welcome.dispose();endWindowProcess();});
   // Section 7.4: working copies left by a crash (or a quit that could not finish) are offered once the window is up.
   // A project window starts visible; still hidden once loaded means its process was started hidden (window-process.cjs).
-  if(process.env.NOTEMIND_WORKSPACE_STARTED&&!require('./window-process.cjs').windowProcessHidden())win.webContents.once('did-finish-load',()=>{if(!win.isDestroyed()&&!win.isVisible()&&!win.isMinimized())log('[window] project window loaded but is not visible');});
+  if(process.env.NOTEMIND_WORKSPACE_STARTED&&!require('./window-process.cjs').windowProcessHidden())win.webContents.once('did-finish-load',()=>{if(!win.isDestroyed()&&!win.isVisible()&&!win.isMinimized())logLine('[window] project window loaded but is not visible');});
   win.webContents.once('did-finish-load',()=>{void nmFiles.recoverer().startup().catch(error=>console.error('Recovery:',error.message));});
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 

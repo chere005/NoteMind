@@ -51,6 +51,8 @@ test('a protected project\'s name is in no file or file name, and shows only whe
   // The first process's environment says which documents folder a project window watches (project-folder.cjs).
   await ordinary(path.join(data, 'NoteMind'), JSON.stringify({data}));
   phase('ordinary');
+  await ordinary(path.join(root, 'documents'));
+  phase('lock');
   await ordinary(path.join(data, 'NoteMind'), JSON.stringify({data}));
   phase('quit');
   assert.ok(fs.existsSync(path.join(data, 'NoteMind', 'Protected Project.nmpr')), 'the change finished before the app ended');

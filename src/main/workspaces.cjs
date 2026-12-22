@@ -1,6 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const projects=require('./projectfile.cjs'),nmproject=require('../archive/nm-project.cjs'),seal=require('../archive/nm-seal.cjs');
-const {keyPath,physicalPath:physicalSpelling}=require('./path-key.cjs');
+const {keyPath,physicalPath:physicalSpelling}=require('./path-key.cjs'),{isNeutral,stemOf}=require('./protected-project.cjs');
 const revisionOf=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const freshProjects=new WeakSet();
 const conflict=()=>Error('The project changed outside this window. Reopen it before saving your project changes.');
@@ -121,8 +121,17 @@ function store(root,defaultFile,migrationDir){
   if(adopted.moved)await publish(items);
   const known=items.find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
   const project=await readProject(file,known||fallback);
+  // The entry of this project that took a neutral name here while its file was away (projects.cjs retire), now that the file is back:
+  // the one with the id of this path, else one whose own file is missing.
+  let own=null;
+  if(!known&&!fallback&&project.projectId){
+   const away=items.filter(item=>item.projectId===project.projectId&&item.file&&isNeutral(stemOf(item.file))&&sameFile(path.dirname(item.file),path.dirname(project.file)));
+   own=away.find(item=>item.id===project.id);
+   for(const item of away)if(!own&&await fs.lstat(item.file).then(()=>false,error=>error.code==='ENOENT'))own=item;
+  }
+  if(own)for(const key of ['id','order','topOrder'])if(own[key])project[key]=own[key];
   // The id from this path may be that of a project that was here before and has been renamed.
-  if(!known&&items.some(x=>x.id===project.id&&x.file&&!sameFile(x.file,file)))project.id=crypto.randomBytes(16).toString('hex');
+  if(!known&&!own&&items.some(x=>x.id===project.id&&x.file&&!sameFile(x.file,file)))project.id=crypto.randomBytes(16).toString('hex');
   if(known?.migratedRegistry)project.migratedRegistry=true;
   if(JSON.stringify(project)!==JSON.stringify(known))await publish([...items.filter(item=>item.id!==project.id),project]);
   return project;

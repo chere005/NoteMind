@@ -1,6 +1,7 @@
 // Hidden app check of a protected project's name (docs/NM-FORMAT-v2.md sections 8.2 and 11). One phase per NoteMind process,
 // as the app has one per window: `create` makes a protected project in the New Project window; `window` is the process the app
 // started for it; `ordinary` sets and removes the password of a project with an open, edited note, typing while each runs;
+// `lock` ends the eight hours after a password was set in its window, then types while a note is read again after Remove;
 // `quit` quits in the second in which the password is set and `again` is the start after that.
 // Run through project-name-app.test.cjs, which sets NOTEMIND_NAME_ROOT and NOTEMIND_NAME_PHASE.
 const childProcess = require('node:child_process'), {EventEmitter} = require('node:events');
@@ -21,7 +22,13 @@ childProcess.spawn = (command, args, options) => {
   setImmediate(() => child.emit('spawn'));
   return child;
 };
-const {app, BrowserWindow, dialog, nativeTheme, powerMonitor, Menu, session} = require('electron');
+const {app, BrowserWindow, dialog, ipcMain, nativeTheme, powerMonitor, Menu, session} = require('electron');
+// Text that arrives while the window waits for a file it reads again.
+let reading = null;
+if (phase === 'lock') {
+  const handle = ipcMain.handle;
+  ipcMain.handle = function (name, job) { return handle.call(this, name, name !== 'open-path-fresh' ? job : async (...args) => { const value = await job(...args); await reading?.(); return value; }); };
+}
 process.env.NOTEMIND_TEST_NO_PAD = '1';
 process.env.NOTEMIND_NO_WELCOME_HANDOFF = '1';
 process.env.NOTEMIND_LAUNCH_ARGS = '["."]';   // a test script has none of its own; nothing is started anyway
@@ -219,6 +226,42 @@ app.once('browser-window-created', (_, win) => {
         await pause(1500);
         check(!(await stored()).includes('Ordinary plans'), 'no name in localStorage after one more start');
         check(!named().includes('Ordinary plans'), 'nor in the menus');
+      } else if (phase === 'lock') {
+        const words = "document.body.innerText.includes('Saved words')", setPassword = async values => { command('projectPassword'); const ask = await prompt(); await ask.fill(values); return ask; };
+        await until('the project', () => js("!!document.querySelector('#sidebarTree .sidebar-empty')"));
+        await newNote('Saved words');
+        await js("$('save').click();true");
+        await until('the note in the sidebar', () => js("$('sidebarTree').innerText.includes('Saved words')"));
+        await pause(1200);
+        (await setPassword({password: PASSWORD, confirm: PASSWORD})).press('ok');
+        await until('the password to be set', async () => /Password set/.test(await status()));
+        await pause(1500);
+        const real = Date.now;
+        Date.now = () => real() + 8 * 3600 * 1000 + 1000;
+        powerMonitor.emit('resume');
+        await until('Unlock in the sidebar', () => js("/Password protected/.test($('sidebarTree').innerText)"), 8000);
+        await pause(1500);
+        check(!await js(words) && await label() === 'Protected Project', 'eight hours after it was set no note is named: ' + await js("$('sidebarTree').innerText"));
+        check(!passwordWindows().length, 'and no password is asked for');
+        await shot(win, 'locked-after-set');
+        await js("[...$('sidebarTree').querySelectorAll('button')].find(b=>b.textContent==='Unlock').click();true");
+        let ask = await prompt();
+        await ask.fill({password: PASSWORD});
+        ask.press('ok');
+        await until('the note', () => js("$('sidebarTree').innerText.includes('Saved words')"));
+        await js("[...$('sidebarTree').querySelectorAll('*')].filter(e=>!e.children.length&&e.textContent.includes('Saved words'))[0].click();true");
+        await until('the note to open', () => js("rich.innerText.includes('Saved words')&&!dirty"));
+        await pause(1500);
+        ask = await setPassword({current: PASSWORD});
+        reading = async () => { reading = null; await js("rich.focus();document.execCommand('insertText',false,'Typed while reading ');true"); report.read = true; };
+        ask.press('remove');
+        await until('the password to go', async () => /Password removed/.test(await status()));
+        check(report.read && !/not saved/.test(await status()), 'what was typed while the note was read again is saved: ' + await status());
+        check(await js("rich.innerText.includes('Typed while reading')&&!dirty&&!doc.sealed"), 'and stays in the note, which is not protected any more');
+        await js("rich.focus();document.execCommand('insertText',false,'then more ');$('save').click();true");
+        await pause(1500);
+        check(await js('!dirty') && !/no longer|not saved|could not/i.test(await status()), 'and it saves on: ' + await status());
+        Date.now = real;
       } else if (phase === 'quit') {
         await until('the project', () => js("!!document.querySelector('#sidebarTree .sidebar-empty')"));
         await newNote('Saved words');

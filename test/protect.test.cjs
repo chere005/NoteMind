@@ -63,6 +63,15 @@ test('a password is asked for once, then again eight hours later',async t=>{
  assert.match((await h.sessions.openDocument(file)).doc.text,/typed/);
 });
 
+test('opening a protected file leaves the key of a working folder that is being made for another one',async t=>{
+ const h=await setup(t),files=['A.nm','B.nm'].map(name=>path.join(h.dir,name)),work=path.join(h.dir,'work');
+ for(const file of files){await h.sessions.save({id:require('node:crypto').randomUUID(),text:'x',meta:{},assets:{}},file,{pack:true});await h.sessions.closeAll();await seal.rewrite(file,await seal.create('pw'));}
+ const folder=path.join(work,'made'),left=path.join(work,'left');for(const at of [folder,left])await fsp.mkdir(at,{recursive:true});
+ seal.coverLike(folder,files[0]);
+ await createRecovery({workRoot:work,dialog:{showMessageBox:async()=>({response:0})}}).beforeOpen(files[1]);
+ assert.equal(seal.coverOf(folder),await seal.sealedId(files[0]));assert.equal(seal.coverOf(left),null);
+});
+
 test('changing and removing need the current password',async t=>{
  const h=await setup(t),file=await note(h);
  h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);

@@ -3,6 +3,7 @@
 // removing its password, asking again for a Notepad that lost focus, and locking it eight hours after the password was given.
 const path=require('node:path'),nodeFs=require('node:fs'),nodeFsp=require('node:fs/promises'),{createHash}=require('node:crypto');
 const seal=require('../archive/nm-seal.cjs'),zip=require('../archive/nm-zip.cjs'),hidden=require('./protected-project.cjs');
+const {takeStamp}=require('../archive/nm-working.cjs'),{revisionOfStamp}=require('../archive/nm-revision.cjs');
 
 const SWEEP_MS=15000,ACK_MS=20000,BLUR_MS=150;
 const nameOf=file=>path.basename(file,path.extname(file));
@@ -13,24 +14,23 @@ const lockedError=file=>new seal.SealError('"'+nameOf(file)+'" is locked.','SEAL
 // `shown(files)` tells the windows that the password of these files was given again after they locked in place.
 // `moved(from,to)` follows a project file that took another name (projects.cjs).
 // `dismiss(salt)` closes a password window that names a file of this key.
-// `relocate(file,stem,follow)` gives a project file another name and runs `follow(to)` (projects.cjs writes it down first).
+// `relocate(file,stem,follow)` gives a project file another name and runs `follow(to)` (projects.cjs writes it down first), which
+// resolves to the warnings of `moved`.
 function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,notesStore=null,userData,moved=async()=>[],relocate=async(file,stem,follow)=>{const to=await hidden.moveFree(file,stem);if(to!==file)await follow(to);return to;},settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now()}){
  const waiting=new Map(),asked=new Set(),copies=new Map();   // copies: salt -> hashes of the PDFs inside, whose app copies go when it locks
  // Salts of protected files locked in place (renderer/protect.js): the key stays for the copies already open, but anything else
  // that opens the same content (the file again, a copy, a duplicate, another note of the project) asks for the password first.
  const away=new Set();
  const changing=new Map();   // lower-cased path of a file whose password is being set, changed or removed -> {file,revision} at its end
- const moves=new Map();      // lower-cased path a password change took a project from -> where it went
+ const moves=new Map();      // lower-cased path a password change took a project from -> {file,id}: where it is now and what tells it from another there
  const pathKey=file=>path.resolve(file).toLowerCase();
  // That end, or null when nothing is changing the file's password.
  const changeOf=file=>changing.get(pathKey(file))||null;
  const absent=file=>{try{nodeFs.lstatSync(file);return false;}catch(error){return error.code==='ENOENT';}};
- // Where to look for a file: where password changes moved it when nothing is at its own path, else that path.
+ // Where to look for a file: where password changes moved it when nothing is at its own path and it is still there, else that path.
  function where(file){
-  if(!moves.has(pathKey(file))||!absent(file))return file;
-  const seen=new Set();
-  for(let at=file;moves.has(pathKey(at))&&!seen.has(pathKey(at));){seen.add(pathKey(at));at=moves.get(pathKey(at));if(!absent(at))return at;}
-  return file;
+  const move=moves.get(pathKey(file));
+  return move?.id&&absent(file)&&seal.identity(move.file)===move.id?move.file:file;
  }
  const idle=async file=>{await changeOf(file);return where(file);};
  const originals=()=>path.join(userData(),'PDF Markup','Originals');
@@ -120,9 +120,10 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // Told after a password was set, changed or removed (the Open Recent menus show which files are protected).
  const changes=[];
  const forgetUnused=salt=>{if(salt&&!seal.pathsOf(salt).some(file=>/\.(nm|wm|nmpr)$/i.test(file))){seal.forget(salt);copies.delete(salt);away.delete(salt);}};
- async function apply(file,sessions,{password,old}){
+ async function apply(file,sessions,{password,old,before}){
   await release(file,sessions);
   const salt=password===null?null:await seal.create(password,{now:now()});
+  await before?.(file);
   try{await seal.rewrite(file,salt);}catch(error){forgetUnused(salt);throw error;}
   // A listing made meanwhile (the folder watcher) holds a working copy of the file as it was: it is not kept. It has no edits in it:
   // the saves in main.cjs and the calls of project-ipc.cjs wait for `changeOf`.
@@ -139,13 +140,15 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   return relocate(file,stem,async to=>{
    zip.dropCached(file);
    seal.uncover(file);await seal.adopt(to,now());
-   for(const warning of await moved(file,to)||[])log('protect: '+warning);
+   const warnings=await moved(file,to)||[];
+   for(const warning of warnings)log('protect: '+warning);
+   return warnings;
   });
  }
  // Set, change or remove the password of `target.file`, and give a project the file name that goes with it: neutral while it is
  // protected, its own again when it is not. The name is inside the file whenever the file does not show it, so each step leaves
  // one complete file that has its name. `target.file` follows the file, also when a later step fails.
- async function protection(target,sessions,{password,old}){
+ async function protection(target,sessions,{password,old,before}){
   const project=/\.nmpr$/i.test(target.file)&&await require('../archive/nm-project.cjs').sniff(target.file)!=='json';
   let warning=null,hide=false,done=false,name=null;
   if(project){
@@ -165,7 +168,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
     await hidden.writeName(sessions,target.file,null).catch(error=>log('protect: the name inside stays: '+error.code));
    }
   }
-  if(!done)await apply(target.file,sessions,{password,old});
+  if(!done)await apply(target.file,sessions,{password,old,before});
   // A sync client can put another copy, without the name, in the file's place before it is encrypted.
   if(name){
    try{if(!await hidden.innerName(target.file))await hidden.writeName(sessions,target.file,name);}
@@ -186,24 +189,43 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   return nameOf(file);
  }
  // The password window for one file. Resolves to {action:'set'|'change'|'remove'}, with `file` when the project file took another
- // name and `warning` when it could not; null when nothing was changed, or {action:null,file} when only the name did.
+ // name, `warning` when it could not and `revision` as told below; null when nothing was changed, or {action:null,file,revision}
+ // when only the name or the revision did.
  async function manage(file){
   if(typeof file!=='string'||!path.isAbsolute(file)||!/\.(nm|wm|nmpr)$/i.test(file))throw Error('Save this as a .nm file or a project first.');
   const asked=file,target={file:await nodeFsp.realpath(file)};
   const project=/\.nmpr$/i.test(target.file),sessions=project?nmFiles.projectSessions():nmFiles.sessions(),old=await seal.sealedId(target.file);
   const started=target.file;
+  // A Notepad held open here when the change begins may save over what the change wrote, but not over a version it never saw. The
+  // file's revision is told only when its working copy read or wrote that version, or it has the content (size and directory) such
+  // a version had just before it was rewritten. Also after a change that failed: the unsaved text went into the file first.
+  let held=null,seen=null;
+  const known=async file=>{
+   const at=held&&await takeStamp(file).catch(()=>null);
+   return at&&(held.owns(revisionOfStamp(at))||seen&&at.size===seen.size&&at.directory===seen.directory)?at:null;
+  };
+  const before=async file=>{seen=await known(file);};
+  const told=async()=>{const at=await known(target.file);return at&&revisionOfStamp(at);};
   const done=async(action,values)=>{
-   // A Notepad held open here when the change begins may save over what the change wrote: its new revision is told.
-   const held=!project&&!!sessions.get(started),keys=[asked,started].map(pathKey);
-   const job=run(async()=>({warning:await protection(target,sessions,values),revision:held?(await require('../archive/nm-revision.cjs').fileRevision(target.file).catch(()=>null))?.sha256||null:null}));
-   const ended=job.then(({revision})=>({file:target.file,revision}),()=>({file:target.file,revision:null}));
+   if(!project)held=sessions.get(started)||held;
+   const keys=[asked,started].map(pathKey),from=target.file,id=project?seal.identity(from):null;let revision=null;
+   const job=run(async()=>{try{return await protection(target,sessions,{...values,before});}finally{revision=await told();}});
+   const ended=job.then(()=>{},()=>{}).then(()=>({file:target.file,revision}));
    for(const key of keys)changing.set(key,ended);
-   let warning,revision;
-   try{({warning,revision}=await job);}
-   finally{for(const key of keys){changing.delete(key);if(target.file!==started)moves.set(key,target.file);}}
+   let warning;
+   try{warning=await job;}
+   finally{
+    const now=project?seal.identity(target.file):null;
+    for(const move of moves.values())if(id&&move.id===id&&pathKey(move.file)===pathKey(from))Object.assign(move,{file:target.file,id:now});
+    for(const key of keys){changing.delete(key);if(target.file!==started)moves.set(key,{file:target.file,id:now});}
+   }
    return {value:{action,...(target.file!==started?{file:target.file}:{}),...(warning?{warning}:{}),...(revision?{revision}:{})}};
   };
-  const after=result=>result||(target.file!==started?{action:null,file:target.file}:null);
+  const after=async result=>{
+   if(result)return result;
+   const revision=await told();
+   return target.file!==started||revision?{action:null,...(target.file!==started?{file:target.file}:{}),...(revision?{revision}:{})}:null;
+  };
   if(!old){
    const ready=project?await require('../archive/nm-project.cjs').sniff(target.file)==='container':await require('../archive/nm-document.cjs').kind(target.file)==='v2';
    if(!ready)throw Error('Save this '+(project?'project':'Notepad')+' once before setting a password.');
@@ -231,6 +253,8 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  let locking=null;
  async function lock(salt){
   const covered=seal.pathsOf(salt).filter(file=>/\.(nm|wm|nmpr)$/i.test(file));
+  // What the windows list again meanwhile shows Unlock instead of asking, also when the password was never asked for here (just set).
+  for(const file of covered)asked.add(file.toLowerCase());
   await tell(covered);
   if(!seal.expired(now()).includes(salt))return;   // the password was given again while the windows were saving
   for(const sessions of [nmFiles.sessions(),nmFiles.projectSessions()])for(const session of sessions.list()){

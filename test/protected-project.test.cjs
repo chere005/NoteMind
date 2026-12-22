@@ -9,16 +9,17 @@ const everyFile=dir=>fs.readdirSync(dir,{recursive:true,withFileTypes:true}).fil
 // Files and names under `dir` that hold `needle` as UTF-8 or UTF-16LE.
 const holds=(dir,needle)=>everyFile(dir).filter(file=>[Buffer.from(needle),Buffer.from(needle,'utf16le')].some(bytes=>fs.readFileSync(file).includes(bytes))||file.includes(needle));
 
-async function setup(t){
+async function setup(t,options){
  const dir=await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(),'nm-hidden-')));
  const folder=path.join(dir,'Documents'),home=path.join(dir,'data');await fsp.mkdir(folder);await fsp.mkdir(home);
  nmFiles.configure({sessions:{workRoot:path.join(dir,'work'),setTimer:()=>null,clearTimer:()=>{},tempDirectory:dir}});
- const service=require('../src/main/projects.cjs')(home,path.join(home,'workspaces'));
+ const service=require('../src/main/projects.cjs')(home,path.join(home,'workspaces'),undefined,options);
  const h={dir,folder,home,service,answers:[],asked:[],errors:[],logged:[]};
  h.protect=createProtect({
   ask:async(info,submit)=>{h.asked.push(info);for(;;){const values=h.answers.shift();if(!values)return null;try{const result=await submit(values);if(!result.error)return result.value;h.errors.push(result.error);}catch(error){h.errors.push(error.message);}}},
   nmFiles:{sessions:nmFiles.sessions,projectSessions:nmFiles.projectSessions,recoverer:()=>({beforeOpen:async()=>{}})},
   moved:(from,to)=>service.moved(from,to),relocate:(...args)=>service.relocate(...args),userData:()=>home,log:message=>h.logged.push(message),
+  tell:async files=>{await h.tell?.(files);},now:()=>Date.now()+(h.later||0),
  });
  t.after(async()=>{t.mock.restoreAll();await nmFiles.projectSessions().closeAll().catch(()=>{});seal.forgetAll();await fsp.rm(dir,{recursive:true,force:true});});
  return h;
@@ -201,12 +202,32 @@ for(const label of ['writing the name inside','taking the new file name','moving
  else{assert.equal(now.inner,NEXT);assert.match(result.renameWarnings[0],/keeps its name/);}
 });
 
-test('a registry that cannot follow is reported and the file stays whole',async t=>{
- const h=await setup(t),file=await plain(h);
- h.answers=[set];once(t,h.service.registry,'move');
- const done=await h.protect.manage(file);
+// Another process holds the registry: nothing in it changes until the function returned is called.
+function busyRegistry(t,registry){
+ let busy=true;for(const method of ['move','retire']){const original=registry[method];t.mock.method(registry,method,(...args)=>busy?Promise.reject(Error('The project registry is busy. Try again.')):original.apply(registry,args));}
+ return ()=>{busy=false;};
+}
+test('a registry that cannot follow is reported, the file stays whole and the next start finishes it',async t=>{
+ const h=await setup(t),file=await plain(h),known=await h.service.registry.byFile(file);
+ h.answers=[set];const free=busyRegistry(t,h.service.registry);
+ const done=await h.protect.manage(file);free();
  assert.equal(done.action,'set');assert.equal((await state(h)).shown,MARK);
  assert.ok(h.logged.some(line=>line.includes('Project registry')));
+ const [kept]=journals(h),at=path.join(h.home,'workspaces',kept);
+ await fsp.writeFile(at,JSON.stringify({...await json(at),pid:deadPid()}));await h.service.recover();
+ assert.deepEqual((await stored(h)).map(item=>[item.id,item.file]),[[known.id,done.file]]);
+ assert.deepEqual(journals(h),[]);assert.deepEqual(holds(h.dir,MARK),[]);
+});
+
+test('a registry that was busy is tried again in the same run',async t=>{
+ const h=await setup(t,{retryMs:50}),file=await plain(h),known=await h.service.registry.byFile(file);
+ h.answers=[set];const free=busyRegistry(t,h.service.registry);
+ const done=await h.protect.manage(file);
+ assert.equal(journals(h).length,1);assert.equal((await stored(h))[0].file,file);
+ await new Promise(resolve=>setTimeout(resolve,120));assert.equal(journals(h).length,1,'it stays while the registry is busy');free();
+ for(let i=0;i<100&&journals(h).length;i++)await new Promise(resolve=>setTimeout(resolve,50));
+ assert.deepEqual((await stored(h)).map(item=>[item.id,item.file]),[[known.id,done.file]]);
+ assert.deepEqual(journals(h),[]);assert.deepEqual(holds(h.dir,MARK),[]);
 });
 
 test('the name member is kept by an ordinary save and ignored while the project is not protected',async t=>{
@@ -263,6 +284,39 @@ test('an entry whose new path is taken is dropped, and the window is told its id
  h.answers=[set];await h.protect.manage(first);
  assert.deepEqual((await stored(h)).map(item=>item.id).sort(),[known.id,'taken'].sort());
  assert.deepEqual(await h.service.registry.forgotten(),['old']);
+});
+
+// A copy of the project in another folder that is not there while the password is set, with work its window never packed.
+async function copyAway(h,first,names){
+ const drive=path.join(h.dir,'Drive'),copies=[];await fsp.mkdir(drive);
+ for(const name of names){
+  const file=path.join(drive,name+'.nmpr');await fsp.copyFile(first,file);const {id}=await h.service.open(file);
+  await windowOf(h,id,file);await fsp.mkdir(path.join(windowFolder(h,id),'open','x'),{recursive:true});await fsp.writeFile(path.join(windowFolder(h,id),'open','x','document.md'),'unsaved');
+  copies.push({id,file});
+ }
+ await fsp.rename(drive,drive+' away');
+ return {copies,back:()=>fsp.rename(drive+' away',drive)};
+}
+for(const name of [MARK,MARK+' backup'])test('a copy on a drive that was away while the password was set opens in its own window: '+name,async t=>{
+ const h=await setup(t),first=await plain(h),{copies:[copy],back}=await copyAway(h,first,[name]);
+ h.answers=[set];await h.protect.manage(first);
+ assert.ok(!JSON.stringify(await stored(h)).includes(MARK),'its name is not kept meanwhile');
+ await back();
+ // Another copy beside it is another project window.
+ const other=path.join(path.dirname(copy.file),'Other.nmpr');await fsp.rename(copy.file,other);await fsp.copyFile(other,copy.file);
+ const project=await h.service.open(copy.file);
+ assert.deepEqual([project.id,project.file],[copy.id,copy.file],'the window folder with the unsaved work is its own again');
+ assert.notEqual((await h.service.open(other)).id,copy.id);
+ assert.deepEqual((await stored(h)).filter(item=>item.id===copy.id).map(item=>item.file),[copy.file]);
+ assert.equal((await json(path.join(windowFolder(h,copy.id),'workspace.json'))).file,copy.file);
+ assert.ok((await json(path.join(windowFolder(h,copy.id),'note-recovery','session.json'))).tabs[0].path.startsWith(copy.file+path.sep));
+});
+
+test('of two copies on that drive neither loses unsaved work',async t=>{
+ const h=await setup(t),first=await plain(h),{copies,back}=await copyAway(h,first,['One','Two']);
+ h.answers=[set];await h.protect.manage(first);
+ assert.ok(!JSON.stringify(await stored(h)).includes('Two'),'nor keeps its name');await back();
+ for(const copy of copies.reverse())assert.equal((await h.service.open(copy.file)).id,copy.id);
 });
 
 test('an entry that only has the same name is dropped only when nothing is lost with it',async t=>{
@@ -331,6 +385,35 @@ test('start-up finishes a rename the app died in, keeping the id',async t=>{
  assert.deepEqual((await stored(h)).map(item=>[item.id,item.file,item.name]),[[known.id,to,'Protected Project']]);
  assert.deepEqual((await h.service.recents.read()).projects.map(x=>x.path),[to]);
  assert.deepEqual(journals(h),[]);assert.deepEqual(holds(h.dir,MARK),[]);
+});
+
+test('start-up finishes what is left when the registry had followed already',async t=>{
+ const h=await setup(t),first=await plain(h),known=await h.service.registry.byFile(first),to=hiddenProject(h);
+ await seal.rewrite(first,await seal.create('pw'));await fsp.rename(first,to);await h.service.registry.move(first,to);
+ await windowOf(h,known.id,first);await fsp.writeFile(path.join(windowFolder(h,known.id),'startup.log'),"ENOENT: open '"+first+"'\n");await journal(h,first,to);
+ await h.service.recover();
+ assert.deepEqual(journals(h),[]);assert.deepEqual(holds(h.dir,MARK),[]);
+});
+
+for(const both of [false,true])test('a rename finished late keeps the window the project got meanwhile'+(both?', and the first one when that has unsaved work too':''),async t=>{
+ const h=await setup(t),first=await plain(h),known=await h.service.registry.byFile(first),to=hiddenProject(h);
+ await seal.rewrite(first,await seal.create('pw'));await fsp.rename(first,to);await windowOf(h,known.id,first);
+ const newer=await h.service.open(to);assert.notEqual(newer.id,known.id);
+ for(const id of [newer.id,...(both?[known.id]:[])]){await fsp.mkdir(path.join(windowFolder(h,id),'open','x'),{recursive:true});await fsp.writeFile(path.join(windowFolder(h,id),'open','x','document.md'),'unsaved');}
+ await journal(h,first,to);await h.service.recover();
+ assert.equal((await h.service.open(to)).id,newer.id);assert.deepEqual(journals(h),[]);
+ assert.deepEqual((await stored(h)).map(item=>item.id).sort(),(both?[newer.id,known.id]:[newer.id]).sort());
+ assert.deepEqual(holds(h.dir,MARK),[]);if(!both)assert.deepEqual(await h.service.registry.forgotten(),[known.id]);
+});
+
+test('a process number in use does not hold up a rename written down before the computer started, or 30 days ago',async t=>{
+ const h=await setup(t),first=await plain(h),to=hiddenProject(h);
+ t.mock.method(os,'uptime',()=>3600);
+ await journal(h,first,to,{pid:process.ppid,age:1800000});await h.service.recover();assert.equal(journals(h).length,1,'written since: its process runs');
+ await fsp.rm(path.join(h.home,'workspaces',journals(h)[0]));
+ await journal(h,first,to,{pid:process.ppid,age:7200000});await h.service.recover();assert.deepEqual(journals(h),[]);
+ t.mock.method(os,'uptime',()=>90*86400);
+ await journal(h,path.join(h.dir,'far','a.nmpr'),path.join(h.dir,'far','b.nmpr'),{pid:process.ppid,age:31*86400000});await h.service.recover();assert.deepEqual(journals(h),[]);
 });
 
 test('start-up removes the placeholder of a rename that never happened, and waits when it cannot tell',async t=>{
@@ -406,6 +489,17 @@ test('the sidebar waits to list a project until its password is set',async t=>{
  assert.deepEqual((await state(h)).inner,MARK);
 });
 
+test('when the eight hours end after a password was set here, the sidebar offers Unlock and asks nothing',async t=>{
+ const h=await setup(t),file=await plain(h),handlers={};
+ require('../src/main/project-ipc.cjs')({ipcMain:{handle:(name,job)=>{handlers[name]=job;}},dialog:{},getWin:()=>null,nmFiles,projectService:h.service,protect:h.protect});
+ h.answers=[set];const {file:hidden}=await h.protect.manage(file);h.asked.length=0;
+ assert.equal((await handlers['project-tree'](null,hidden)).rows.length,1);
+ let listing;h.tell=async()=>{listing=await handlers['project-tree'](null,hidden);};
+ h.later=seal.TTL_MS+1000;await h.protect.sweep();
+ const locked={locked:true,readOnly:true,rows:[],orphans:[]};
+ assert.deepEqual(listing,locked);assert.deepEqual(await handlers['project-tree'](null,hidden),locked);assert.deepEqual(h.asked,[]);
+});
+
 // The save path of main.cjs, with its real modules.
 function mainSave(h){
  const source=fs.readFileSync(require.resolve('../src/main/main.cjs'),'utf8'),cut=(start,end)=>{const at=source.indexOf(start);return source.slice(at,source.indexOf(end,at));};
@@ -450,6 +544,47 @@ test('a change tells the new revision only of a Notepad this process held',async
  h.answers=[change];assert.equal((await h.protect.manage(file)).revision,undefined);
 });
 
+// A Notepad this process holds open, protected unless its password is about to be set, and a version of it saved by another machine.
+async function heldNotepad(h,action){
+ const {saveDocument}=mainSave(h),file=path.join(h.folder,'Single.nm'),copy=path.join(h.dir,'Other.nm'),id=require('node:crypto').randomUUID();
+ let doc=await saveDocument({id,path:file,text:'body',meta:{},assets:{}},false,false);
+ if(action!=='set'){h.answers=[set];doc.revision=(await h.protect.manage(file)).revision;doc=await saveDocument({...doc,text:'body again',meta:{},assets:{}},false,false);}
+ await fsp.copyFile(file,copy);await seal.adopt(copy);
+ const {NmSessions}=require('../src/archive/nm-session.cjs'),other=new NmSessions({workRoot:path.join(h.dir,'other'),setTimer:()=>null,clearTimer:()=>{},tempDirectory:h.dir});
+ const {id:held}=(await other.openDocument(copy)).doc;await other.save({id:held,text:'the other machine',meta:{},assets:{}},copy,{pack:true});await other.closeAll();
+ return {file,doc,saveDocument,arrive:()=>fsp.rename(copy,file)};
+}
+const answers={set,change,remove};
+for(const action of Object.keys(answers))for(const when of ['before the change','while the file is released','just before it is rewritten'])test(action+': a version from another machine that came '+when+' is not overwritten unasked',async t=>{
+ const h=await setup(t),{file,doc,saveDocument,arrive}=await heldNotepad(h,action),session=nmFiles.sessions().get(file);assert.ok(session);
+ if(when==='before the change')await arrive();
+ else if(when==='just before it is rewritten'){const rewrite=seal.rewrite;t.mock.method(seal,'rewrite',async(...args)=>{await arrive();return rewrite(...args);});}
+ else{const close=session.close;session.close=async(...args)=>{const result=await close.apply(session,args);await arrive();return result;};}
+ h.answers=[answers[action]];const done=await h.protect.manage(file);
+ assert.equal(done.action,action);assert.equal(done.revision,undefined,'the window is not told a version it never saw');
+ await assert.rejects(saveDocument({...doc,text:'typed meanwhile',meta:{},assets:{}},false,false),/changed outside this window/);
+ await nmFiles.sessions().closeAll();assert.match(await textIn(file),/the other machine/);
+});
+
+for(const action of Object.keys(answers))test(action+': a Notepad can still be saved after the change failed',async t=>{
+ const h=await setup(t),{file,doc,saveDocument}=await heldNotepad(h,action);
+ // Autosaved since: only the change writes this into the file.
+ const kept=await saveDocument({...doc,text:'autosaved',meta:{},assets:{}},false,true);
+ once(t,seal,'rewrite');h.errors=[];h.answers=[answers[action]];const done=await h.protect.manage(file);
+ assert.deepEqual(h.errors,['EIO: refused']);assert.equal(done.action,null);
+ await saveDocument({...kept,revision:done.revision,text:'typed meanwhile',meta:{},assets:{}},false,false);
+ await nmFiles.sessions().closeAll();assert.match(await textIn(file),/typed meanwhile/);
+});
+
+test('the old path does not lead to another project that took the new name since',async t=>{
+ const h=await setup(t),first=await plain(h),hidden=hiddenProject(h);
+ h.answers=[set];await h.protect.manage(first);
+ h.answers=[change];await h.protect.manage(hidden);assert.equal(await h.protect.idle(first),hidden,'a changed password is no other project');
+ await fsp.rename(hidden,path.join(h.dir,'away.nmpr'));await legacy(h,'Protected Project','other');
+ assert.equal(await h.protect.idle(first),first);
+ await fsp.rm(hidden);await fsp.rename(path.join(h.dir,'away.nmpr'),hidden);assert.equal(await h.protect.idle(first),hidden);
+});
+
 test('after a password change the old path leads to the new one, unless a file is there',async t=>{
  const h=await setup(t),first=await plain(h),hidden=hiddenProject(h);
  h.answers=[set];await h.protect.manage(first);
@@ -471,6 +606,12 @@ test('a note opened or drafted while a password is set is found in the moved pro
  assert.equal((await opening).path,to);assert.equal((await drafting).path,to);
  assert.equal((await placed({path:old})).path,to,'and afterwards');
  assert.deepEqual(holds(path.join(h.dir,'library'),MARK),[]);
+});
+
+test('a refused rename names the file, so the log can leave it out',async t=>{
+ const h=await setup(t),{scrub}=require('../src/main/startup-log.cjs');await plain(h);
+ const other=await h.service.create(path.join(h.folder,'Other')),error=await h.service.rename(other,MARK).catch(e=>e);
+ assert.equal(error.message,'A project named '+MARK+'.nmpr already exists.');assert.equal(scrub(error.message),'A project named <file>.nmpr already exists.');
 });
 
 test('a copy without the name that arrives before encryption gets the name again',async t=>{
@@ -501,6 +642,10 @@ test('no name of a note or project reaches startup.log',async t=>{
   ["protect: O'Zyzzyva's notes.nm kept",'protect: <file>.nm kept'],
   ['NoteMind file pack: /a/Zyzzyva.wm Error: no','NoteMind file pack: <file>.wm Error: no'],
   ['Error: "Zyzzyva" is locked.','Error: "<file>" is locked.'],
+  ['Error: "Sean "big" Zyzzyva" is password protected. Open its file.','Error: "<file>" is password protected. Open its file.'],
+  ['renderer: [2,"[ipc] project-tree: Error: \\"Zyzzyva\\" is locked."]','renderer: [2,"[ipc] project-tree: Error: \\"<file>" is locked."]'],
+  ['[ipc] workspace-rename: Error: A project named Big Zyzzyva already exists.','[ipc] workspace-rename: Error: A project named <file> already exists.'],
+  ['Error: A project named Big Zyzzyva.nmpr already exists there.','Error: A project named <file>.nmpr already exists there.'],
   ['    at move (/app/src/archive/nm-project.cjs:1:2)','    at move (/app/src/archive/nm-project.cjs:1:2)'],
   ['load failed: -3 ERR_ABORTED','load failed: -3 ERR_ABORTED'],
  ]){assert.equal(scrub(line),left);assert.equal(scrub(left),left,'once is enough');}
