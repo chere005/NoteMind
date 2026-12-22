@@ -6,11 +6,9 @@
  }
  function codeSpan(){
   restoreCaret();const selection=getSelection();if(!selection.rangeCount)return;
-  const range=selection.getRangeAt(0),inside=selectionElement()?.closest('code');
-  if(inside&&!inside.closest('pre')){NoteMindHistory.transaction(()=>{const kids=[...inside.childNodes];inside.replaceWith(...kids);});richChanged=true;markDirty();return;}
-  if(range.collapsed)return;
-  NoteMindHistory.transaction(()=>{const code=document.createElement('code');code.append(range.extractContents());range.insertNode(code);range.selectNodeContents(code);selection.removeAllRanges();selection.addRange(range);});
-  richChanged=true;markDirty();
+  if(!selection.isCollapsed){window.NoteMindWriting.toggleMark('code');return;}
+  const inside=selectionElement()?.closest('code');
+  if(inside&&!inside.closest('pre')){NoteMindHistory.transaction(()=>{const kids=[...inside.childNodes];inside.replaceWith(...kids);});richChanged=true;markDirty();}
  }
  const webLink=value=>/^https?:\/\//i.test(value||'');
  const anchorOf=node=>(node?.nodeType===1?node:node?.parentElement)?.closest('a[href]');
