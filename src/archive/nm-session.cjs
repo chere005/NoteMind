@@ -445,13 +445,13 @@ class NmSessions{
  // A folder that is still there for this file when it is opened: clean ones are deleted, anything with unsaved changes is
  // moved aside (never deleted) so that recovery can still offer it.
  async settleLeftover(folder,file){
-  const state=working.readState(folder);
-  if(!state){const names=fs.readdirSync(folder);if(names.length){await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});}return;}
+  const state=working.readState(folder),again=()=>{if(!seal.coverOf(file))seal.uncover(folder);return fsp.mkdir(folder,{recursive:true});};   // not with the key of a password that has been removed
+  if(!state){const names=fs.readdirSync(folder);if(names.length){await working.setAside(folder);await again();}return;}
   const owner=working.lockOwner(folder);if(owner&&(owner.live&&!owner.self))return;   // a live owner: acquireLock decides
   const exists=fs.existsSync(file);let matches=false;if(exists&&state.source.size!==null)matches=await working.matchesStamp(file,state.source,{packing:state.packing});
   const status=working.classify({state,matches,exists});
-  if(status==='clean'){if(!await working.removeFolder(folder))await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});return;}
-  await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});
+  if(status==='clean'){if(!await working.removeFolder(folder))await working.setAside(folder);await again();return;}
+  await working.setAside(folder);await again();
  }
  // Open the document in the in-memory shape; see Session.document.
  async openDocument(file,{fresh=false,adopt,adoptSidecar}={}){

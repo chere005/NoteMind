@@ -111,12 +111,13 @@ function allocateFolder(root,id,sourcePath,{not=new Set()}={}){
  const base=safeId(id);
  for(let n=0;n<1000;n++){
   const folder=path.join(root,n?base+'-'+(n+1):base);if(not.has(folder))continue;
-  const covered=seal.coverLike(folder,sourcePath);   // a protected file's working copy is encrypted with its key
-  if(!fs.existsSync(folder)){if(!covered)seal.uncover(folder);fs.mkdirSync(folder,{recursive:true});return {folder,fresh:true};}   // nor with the key of a password that has been removed: nobody could read it after a crash
+  const held=seal.coverOf(folder),covered=seal.coverLike(folder,sourcePath);   // a protected file's working copy is encrypted with its key
+  const fresh=()=>{if(!covered)seal.uncover(folder);fs.mkdirSync(folder,{recursive:true});return {folder,fresh:true};};   // nor with the key of a password that has been removed: nobody could read it after a crash
+  if(!fs.existsSync(folder))return fresh();
   const state=readState(folder);
   if(state&&path.resolve(state.source.path).toLowerCase()===path.resolve(sourcePath).toLowerCase())return {folder,fresh:false};
-  if(!state&&!fs.readdirSync(folder).length)return {folder,fresh:true};
-  if(covered)seal.uncover(folder);
+  if(!state&&!fs.readdirSync(folder).length)return fresh();
+  if(covered){if(held)seal.cover(folder,held);else seal.uncover(folder);}   // another document's, perhaps open: it goes on with its own key
  }
  throw Error('Too many working folders for one document.');
 }
