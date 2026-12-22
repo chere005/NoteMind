@@ -13,6 +13,7 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   notes:async file=>{const held=sessions().get(file);if(held)return (await held.catalogNow()).notes;const {archive,catalog}=await nmproject.readContainer(file);await archive.close();return catalog.notes;}
  };
  if(notesStore)projectService?.onRename?.((from,to,move)=>notesStore.rename(from,to,{move}));   // the notes' records and version history follow their project
+ if(notesStore)projectService?.onCopy?.((from,to)=>notesStore.copyProject(from,to));   // ... and Save Project As gives the copy its own
  const checked=file=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid project.');return file;};
  const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};
  const host=()=>{const window=getWin?.();return window&&!window.isDestroyed?.()?window:null;};

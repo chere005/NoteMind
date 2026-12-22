@@ -149,6 +149,18 @@ class NotesStore {
   const note=projects().parseNotePath(file);
   return note?await require('./file-presence.cjs').fileProbe({documents:this.documentsFolder?.()})(note.file)!=='gone':!!await fs.stat(file).catch(()=>null);
  }
+ // Save Project As: each note of the copy at `to` starts with a record of its own and the history its note at `from` has now, whichever
+ // project its id was first listed for. A note without a record here is listed when it is first opened (registerInIndex).
+ async copyProject(from,to) {
+  const moved=mover(from,to),live=Object.values((await this.readIndex()).records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[];
+  for(const {recoveryRoot,...record} of live){
+   const target=!record.sealed&&moved(record.path);
+   if(target&&!taken.has(keyPath(target)))made.push({...record,id:randomUUID(),path:target,versions:await this.copyVersions(record.versions||[])});
+  }
+  if(!made.length)return;
+  try{await this.transaction(index=>{for(const record of made)index.records[record.id]=record;});}
+  catch(error){for(const record of made)await this.purgeNoteFiles(record.id,{...notePurge(record),roots:[]}).catch(()=>{});throw error;}
+ }
  // The same versions under new ids. Version files are never written again, so a second name for each is enough; one that cannot be had is left out and stays with the first note.
  async copyVersions(versions) {
   const copies=[],file=({id,storage})=>path.join(this.root,'versions',id+(storage==='snapshot-v1'?'.snapshot.json':'.wm'));
