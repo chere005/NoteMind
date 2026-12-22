@@ -63,3 +63,14 @@ test('a document above 4 MiB takes that reader by itself',async t=>{
  assert.ok(files['word/document.xml'].length>4*1024*1024);const back=await importWordFile(file,{});
  assert.ok(back.text.startsWith('Fact[^1].\n\nlorem'));assert.ok(back.text.endsWith('\n\n[^1]: The source text.'));
 });
+test('a footnote that is named again stays a mark when a Word export is opened again',async t=>{
+ const text='See Smith[^s] and again Smith[^s] in 200[^s] years, **bold**[^t][^s].\n\n| Year |\n| --- |\n| 190[^t] |\n\n[^s]: Source, see page 12[^t].\n\n[^t]: Second.',one='[\\[1\\]](#footnote-1)',two='[\\[2\\]](#footnote-2)',{file,bytes}=await exported(t,text);
+ const wanted=`See Smith${one} and again Smith${one} in 200${one} years, **bold**${two}${one}.\n\n| Year |\n| --- |\n| 190${two} |\n\n1.  Source, see page 12${two}. [↑](#footnote-ref-1)\n    \n2.  Second. [↑](#footnote-ref-2)`;
+ for(const back of [await importWordFile(file,{}),await require('../src/main/documents.cjs').importWord(bytes)]){assert.equal(back.text,wanted);assert.deepEqual(back.warnings,[]);}
+});
+test('numbers in the footnote style of a document from another program are read as before',async t=>{
+ const {file,files}=await exported(t,'Smith[^s] and Smith[^s].\n\n[^s]: Source.');
+ // Without the bookmarks of this app's own export a number in that style may be anything.
+ files['word/document.xml']=Buffer.from(files['word/document.xml'].toString().replaceAll('_RefNmNote','_Ref12345'));await fs.writeFile(file,zip.pack(files));
+ assert.equal((await importWordFile(file,{})).text,'Smith[\\[1\\]](#footnote-1) and Smith1.\n\n1.  Source. [↑](#footnote-ref-1)');
+});
