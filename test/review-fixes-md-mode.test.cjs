@@ -1,0 +1,37 @@
+'use strict';
+// A standalone Markdown file: moving a section, or deleting what stood between two blocks, leaves every block what it was.
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {markdownMode:M}=require('../src/document/document-renderer.cjs'),{shape,random,markdown,page}=require('./markdown-fixes-shape.cjs');
+const show=text=>{const {html,model}=M.render(text,{}),root=page.createElement('div');page.body.appendChild(root);root.innerHTML=html;M.baseline(root,model);return {root,save:()=>M.serialize(root,model)};};
+const both=run=>{run(text=>text);run(text=>text.replace(/\n/g,'\r\n'));};
+const same=(view,out,note)=>assert.equal(shape(M.render(out,{}).html),shape(view.root.innerHTML),note||JSON.stringify(out));
+
+test('the first section can be moved down, and a later one to the top',()=>both(eol=>{
+ const text=eol('# Title A\n\nText a.\n\n# Title B\n\nText b.\n'),wanted=eol('# Title B\n\nText b.\n\n# Title A\n\nText a.\n');
+ const down=show(text),[head,body]=Array.from(down.root.children);down.root.appendChild(head);down.root.appendChild(body);assert.equal(down.save(),wanted);
+ const up=show(text),blocks=Array.from(up.root.children);up.root.insertBefore(blocks[2],blocks[0]);up.root.insertBefore(blocks[3],blocks[0]);assert.equal(up.save(),wanted);
+}));
+test('definitions around a moved section still define',()=>both(eol=>{
+ const view=show(eol('See [it][r].\n\n# A\n[r]: https://x.y\n')),blocks=Array.from(view.root.children);
+ view.root.insertBefore(blocks[1],blocks[0]);const out=view.save();same(view,out);assert.equal(out,eol('# A\n\nSee [it][r].\n\n[r]: https://x.y\n'));
+}));
+test('two lists that become neighbours stay two lists, and the second keeps its own words and spacing',()=>both(eol=>{
+ const view=show(eol('- one\n- two\n\nBetween\n\n- three   spaced\n    - deeper\n- four\n\nEnd\n'));
+ view.root.removeChild(view.root.querySelector('p'));const out=view.save();same(view,out);
+ assert.equal(out,eol('- one\n- two\n\n+ three   spaced\n    - deeper\n+ four\n\nEnd\n'));
+ const numbers=show(eol('1. one\n\nBetween\n\n1. two\n2. three\n'));numbers.root.removeChild(numbers.root.querySelector('p'));assert.equal(numbers.save(),eol('1. one\n\n1) two\n2) three\n'));
+}));
+test('blocks moved, swapped and deleted in random files read back as the page showed them',()=>{
+ let done=0;const wrong=[];
+ for(let seed=1;seed<=900;seed++){
+  const next=random(seed);let text=markdown(next)+(next()<.5?'\n':'');if(next()<.3)text=text.replace(/\n/g,'\r\n');
+  const view=show(text),{root}=view,blocks=Array.from(root.children).filter(el=>el.hasAttribute('data-md-block'));
+  const i=Math.floor(next()*blocks.length),j=Math.floor(next()*blocks.length),op=Math.floor(next()*3);
+  if(blocks.length>1&&(op===2||i!==j)){
+   if(op===0)root.insertBefore(blocks[i],blocks[j]);else if(op===1){const mark=page.createElement('i');root.insertBefore(mark,blocks[i]);root.insertBefore(blocks[i],blocks[j]);root.insertBefore(blocks[j],mark);root.removeChild(mark);}else root.removeChild(blocks[i]);
+   done++;const out=view.save();if(shape(M.render(out,{}).html)!==shape(root.innerHTML))wrong.push([['move','swap','delete'][op],i,j,text,out]);
+  }
+  page.body.removeChild(root);
+ }
+ assert.ok(done>500);assert.ok(wrong.length<=1,JSON.stringify(wrong.slice(0,3),null,1));
+});

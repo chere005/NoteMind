@@ -59,9 +59,9 @@ module.exports=({md,td,write})=>{
   }
   return {html,model:{text,front,blocks,base:[]}};
  }
- // The blocks and definitions a piece of source holds: other than its parts hold when two of them run together.
- const holds=source=>{const env={markdownMode:true,notemindFootnotes:[]};return {blocks:md.parse(source,env).filter(t=>t.level===0&&t.nesting>=0&&!t.type.startsWith('footnote_')).length,names:[...Object.keys(env.references||{}),...Object.keys(env.footnotes?.refs||{})]};};
- const together=(...parts)=>{const whole=holds(parts.join('')),each=parts.map(holds);return whole.blocks!==each.reduce((sum,part)=>sum+part.blocks,0)||whole.names.length!==new Set(each.flatMap(part=>part.names)).size;};
+ // The blocks (each with the line it starts on) and definitions a piece of source holds: other than its parts hold when two of them run together.
+ const holds=(source,line=0)=>{const env={markdownMode:true,notemindFootnotes:[]};return {blocks:md.parse(source,env).filter(t=>t.level===0&&t.nesting>=0&&!t.type.startsWith('footnote_')).map(t=>t.type+t.tag+(line+t.map[0])),names:[...Object.keys(env.references||{}),...Object.keys(env.footnotes?.refs||{})]};};
+ const together=(...parts)=>{let line=0;const whole=holds(parts.join('')),each=parts.map(part=>{const held=holds(part,line);line+=norm(part).split('\n').length-1;return held;});return whole.blocks.join()!==each.flatMap(part=>part.blocks).join()||whole.names.length!==new Set(each.flatMap(part=>part.names)).size;};
  // The page's blocks; the editor puts a table into a box that scrolls.
  const blocksOf=root=>Array.from(root.children).map(el=>/\bnotepad-table-scroll\b/.test(el.className)&&el.querySelector('table[data-md-block]')||el);
  // The Markdown text of the page: untouched blocks and gaps are the original bytes.
@@ -79,33 +79,38 @@ module.exports=({md,td,write})=>{
   // Gaps of deleted blocks keep what is not blank (link and footnote definitions).
   const flushAbsent=upTo=>{for(;cursor<upTo;cursor++){const g=gap.get(regions[cursor]);if(present.has(regions[cursor]))continue;if(last)last.loose=true;if(g.trim()){blank();out+=g.trim();separate=true;last=null;}}};
   // Blocks that were not neighbours before, or one of which was edited, may run together: a blank line keeps them apart, and for two
-  // lists another marker on the edited one (indented code after a list becomes fenced). `last` is the block written last, `loose`
-  // when it was edited or something after it is gone, and `behind` the text before it.
-  const remark=(el,text)=>{
+  // lists another marker on the edited one (indented code after a list becomes fenced); when neither was edited, the second one keeps its
+  // bytes except for the markers, unless it is so far indented that it would become part of the first. `last` is the block written last, `loose` when it was edited or something after it is gone, `at` its
+  // place in the file, and `behind` the text before it. The gap a moved block brings along may hold no line break at all.
+  const remark=(el,text,edited)=>{
    if(el.nodeName==='PRE')return [toEol(toMd(wrapped(el)),eol)];if(!/^[UO]L$/.test(el.nodeName))return [];const own=/^\s*\d*([-+*.)])/.exec(text)?.[1];
-   return (el.nodeName==='UL'?['-','+','*']:['.',')']).filter(sign=>sign!==own).map(sign=>{const box=wrapped(el);box.firstChild.setAttribute('data-nm-other',sign);return toEol(toMd(box),eol);});
+   const signs=(el.nodeName==='UL'?['-','+','*']:['.',')']).filter(sign=>sign!==own),written=sign=>{const box=wrapped(el);if(sign)box.firstChild.setAttribute('data-nm-other',sign);return toEol(toMd(box),eol);};
+   if(edited)return signs.map(written);
+   const starts=md.parse(norm(text),{markdownMode:true}).filter(t=>t.type==='list_item_open'&&t.level===1).map(t=>t.map[0]);
+   const signed=sign=>text.split('\n').map((line,i)=>starts.includes(i)?line.replace(/^(\s*\d*)[-+*.)]/,(all,start)=>start+sign):line).join('\n');
+   return [...signs.map(signed).filter(choice=>holds(choice).blocks.join()===holds(text).blocks.join()),written(),...signs.map(written)];
   };
-  function put(before,piece,el,edited){
-   if(last&&piece&&(edited||last.loose)&&together(last.text,out.slice(last.end)+before,piece)){
+  function put(before,piece,el,edited,at){
+   if(last&&piece&&(edited||last.loose||at!==last.at+1)&&(!(out.slice(last.end)+before).includes('\n')||together(last.text,out.slice(last.end)+before,piece))){
     const between=out.slice(last.end)+before;
     if(between.trim()||!/\n[ \t]*\r?\n/.test(between)){blank();before=before.replace(LEADING_BLANK,'');if(before.trim())before=before.trimEnd()+eol+eol;}
     const gap=out.slice(last.end)+before;
     if(together(last.text,gap,piece)){
-     const mine=(edited||el.nodeName==='PRE')&&remark(el,piece).find(choice=>!together(last.text,gap,choice)),theirs=!mine&&last.edited&&remark(last.el,last.text).find(choice=>!together(choice,gap,piece)&&!(last.behind&&together(last.behind,last.gap,choice)));
+     const own=()=>remark(el,piece,edited).find(choice=>!together(last.text,gap,choice)),mine=(edited||el.nodeName==='PRE')&&own(),theirs=!mine&&last.edited&&remark(last.el,last.text,true).find(choice=>!together(choice,gap,piece)&&!(last.behind&&together(last.behind,last.gap,choice)));
      // A code block that ran to the end of the file without a closing fence gets one before anything follows it.
      const fence=/^ {0,3}(`{3,}|~{3,})/.exec(last.text)?.[1];
-     if(mine)piece=mine;else if(theirs)out=out.slice(0,last.end-last.text.length)+theirs+out.slice(last.end);else if(fence)out=out.slice(0,last.end)+eol+fence+out.slice(last.end);
+     if(mine){piece=mine;edited=true;}else if(theirs)out=out.slice(0,last.end-last.text.length)+theirs+out.slice(last.end);else if(fence)out=out.slice(0,last.end)+eol+fence+out.slice(last.end);else{const other=own();if(other){piece=other;edited=true;}}
     }
    }
    out+=before;
-   if(piece){const gap=last&&out.slice(last.end);out+=piece;last={text:piece,end:out.length,el,edited,loose:edited,behind:last?.text,gap};}else if(last)last.loose=true;
+   if(piece){const gap=last&&out.slice(last.end);out+=piece;last={text:piece,end:out.length,el,edited,loose:edited,at,behind:last?.text,gap};}else if(last)last.loose=true;
   }
   for(const el of blocksOf(root)){
    const region=regionOf(el);
    if(!region||placed.has(region)){const fresh=toEol(toMd(wrapped(el)),eol);if(fresh){blank();put('',fresh,el,true);separate=true;}continue;}
    placed.add(region);flushAbsent(order.get(region));cursor=order.get(region)+1;
    let g=gap.get(region);
-   if(separate){blank();g=g.replace(LEADING_BLANK,'');separate=false;}
+   if(separate||out===bom&&order.get(region)){blank();g=g.replace(LEADING_BLANK,'');separate=false;}
    if(region.key==='front'){
     out+=g;
     const now=norm(el.textContent).replace(/\n$/,''),was=norm(text.slice(region.start,region.end));
@@ -113,9 +118,11 @@ module.exports=({md,td,write})=>{
    }
    const block=blocks[region.key],current=toMd(wrapped(el));
    if(model.base[region.key]===undefined){const box=el.ownerDocument.createElement('div');box.innerHTML=block.html;model.base[region.key]=toMd(box);}
-   const edited=current!==model.base[region.key];put(g,edited?toEol(current,eol):text.slice(block.start,block.end),el,edited);
+   const edited=current!==model.base[region.key];put(g,edited?toEol(current,eol):text.slice(block.start,block.end),el,edited,order.get(region));
   }
   flushAbsent(regions.length);
+  // Definitions at the end of the file need a blank line when another block now stands before them.
+  if(last&&tail.trim()&&last.at!==regions.length-1&&together(last.text,tail))separate=true;
   if(separate&&tail){const rest=tail.replace(LEADING_BLANK,'');if(rest)blank();out+=rest;if(!/\n$/.test(out))out+=eol;}else out+=tail;
   return out;
  }
