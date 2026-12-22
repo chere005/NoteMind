@@ -71,7 +71,7 @@
  // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.
  const controlNode=n=>n?.nodeType===1&&n.hasAttribute('data-editor-control');
  // A picture, drawing or rule counts as something written, although it has no text.
- const holds=n=>n.nodeType!==3&&(n.nodeName==='IMG'||!!n.querySelector?.('img,hr,input,.notemind-graphic,.missing-image'));
+ const holds=n=>!!n&&n.nodeType!==3&&(n.nodeName==='IMG'||!!n.querySelector?.('img,hr,input,.notemind-graphic,.missing-image'));
  function leafBefore(node,offset){let n=node.nodeType===3?(offset>0?node:null):node.childNodes[offset-1],at=node;
   for(;;){while(!n){if(at===rich)return null;n=at.previousSibling;at=at.parentNode;}
    if(n.nodeType===3&&!n.length){at=n.parentNode;n=n.previousSibling;}else if(n.nodeType===1&&n.lastChild&&n.nodeName!=='BR'){at=n;n=n.lastChild;}else return n;}}
@@ -84,7 +84,12 @@
   const after=document.createRange();after.selectNodeContents(block);after.setStart(range.startContainer,range.startOffset);
   const before=document.createRange();before.selectNodeContents(block);before.setEnd(range.startContainer,range.startOffset);
   const atEnd=!text(after),empty=atEnd&&!text(before),previous=leafBefore(range.startContainer,range.startOffset),blankLine=atEnd&&previous?.nodeName==='BR'&&block.contains(previous);
-  if(!empty&&!blankLine){document.execCommand('insertLineBreak');richChanged=true;markDirty();return true;}
+  if(!empty&&!blankLine){
+   // Behind a drawing, or a picture and the button after it, the browser would break the line of the next block instead.
+   const box=range.startContainer;let to=box.nodeType===1?range.startOffset:0;while(controlNode(box.childNodes[to-1]))to--;const drawn=box.childNodes[to-1];
+   if(atEnd&&holds(drawn)){const next=document.createElement('br');drawn.after(document.createElement('br'),next);selection.collapse(box,to+1);richChanged=true;markDirty();return true;}
+   document.execCommand('insertLineBreak');richChanged=true;markDirty();return true;
+  }
   const p=document.createElement('p');p.append(document.createElement('br'));
   if(empty){if(block.matches('blockquote')&&block.parentElement?.closest('blockquote')){block.after(p);block.remove();}else{block.replaceWith(p);}}
   else{previous.remove();for(const n of [...block.childNodes])if(!controlNode(n)&&after.intersectsNode(n)&&!n.textContent.trim()&&!holds(n)&&n!==previous)n.remove();while(block.lastChild&&block.lastChild.nodeName==='BR')block.lastChild.remove();block.after(p);}

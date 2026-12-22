@@ -140,6 +140,11 @@ require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, tes
       await undo(); await undo(); await undo(); page.equal(await page.saved(), before, 'undone ' + block);
       await pictures('Top\n\n' + block + '\n\nEnd\n'); await at('start'); await page.enter(); page.ok((await page.saved()).includes('![](img/a.png)'), 'Return before it: ' + await page.saved());
     }
+    // The caret can stand behind the button a heading ends with, too.
+    await pictures('Top\n\n## ![](img/a.png)\n\nEnd\n'); const before = await page.js('richChanged=true;currentText().trim()');
+    page.ok(await page.js(`(()=>{const h=rich.querySelector('h2');rich.focus();getSelection().selectAllChildren(h);getSelection().collapseToEnd();return h.lastChild.matches('button[data-editor-control]');})()`), 'the heading has its fold button');
+    await page.enter(); await page.type('x'); page.equal((await page.saved()).replace(/\s*<br>\s*|  \n/g, '|'), 'Top\n\n## ![](img/a.png)|x\n\nEnd', 'behind the button');
+    await undo(); await undo(); page.equal(await page.saved(), before, 'undone behind the button');
     await page.open('Top\n\n> [!NOTE]\n> \n\nEnd\n'); await page.js(`(()=>{const p=rich.querySelector('blockquote p');rich.focus();getSelection().collapse(p,p.childNodes.length);})()`); await page.enter(); await page.type('x');
     page.equal(await page.saved(), 'Top\n\nx\n\nEnd', 'an empty callout still ends');
   });
