@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {linuxNames, appImageProblem, feedProblem, stage, verifyOutput} = require('../scripts/package-linux.cjs');
+const {linuxNames, appImageProblem, feedProblem, stage, verifyOutput: checkOutput} = require('../scripts/package-linux.cjs');
 const pkg = require('../package.json');
 const {appUpdateYml} = require('../scripts/package-win.cjs');
 const license = fs.readFileSync(path.join(__dirname, '..', 'LICENSE'), 'utf8');
@@ -79,14 +79,19 @@ test('the AppImage stage keeps the app, drops the duplicate runtime and writes t
 });
 
 test('the packaged output is checked: header, executable bit and feed', () => {
+  // Windows keeps no executable bit (every file reads as 0o666): there the check is given the bit this test set, and all else is real.
+  let executable = true;
+  const fileSystem = process.platform === 'win32' ? {...fs, statSync: (...args) => { const stat = fs.statSync(...args); stat.mode = executable ? stat.mode | 0o100 : stat.mode & ~0o100; return stat; }} : fs;
+  const chmod = (file, mode) => { fs.chmodSync(file, mode); executable = !!(mode & 0o100); };
+  const verifyOutput = options => checkOutput({...options, fileSystem});
   for (const arch of ['x64', 'arm64']) {
     const folder = scratch('notemind-linux-out-'), {appImage, feed} = linuxNames('3.1.0', arch), bytes = appImageBytes(arch);
     fs.writeFileSync(path.join(folder, appImage), bytes, {mode: 0o755});
     fs.writeFileSync(path.join(folder, feed), feedFor('3.1.0', appImage, bytes));
     assert.equal(verifyOutput({version: '3.1.0', arch, folder}), path.join(folder, appImage));
-    fs.chmodSync(path.join(folder, appImage), 0o644);
-    if (process.platform !== 'win32') assert.throws(() => verifyOutput({version: '3.1.0', arch, folder}), /not executable/);
-    fs.chmodSync(path.join(folder, appImage), 0o755);
+    chmod(path.join(folder, appImage), 0o644);
+    assert.throws(() => verifyOutput({version: '3.1.0', arch, folder}), /not executable/);
+    chmod(path.join(folder, appImage), 0o755);
     fs.writeFileSync(path.join(folder, appImage), appImageBytes(arch === 'x64' ? 'arm64' : 'x64'));
     assert.throws(() => verifyOutput({version: '3.1.0', arch, folder}), /not built for/);
     fs.writeFileSync(path.join(folder, appImage), bytes);

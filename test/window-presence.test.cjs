@@ -105,8 +105,9 @@ test('after an update deleted the running AppImage, a new window starts the newe
   const folder = '/home/user/Applications', mount = '/tmp/.mount_NoteMiAbCdEf', execPath = mount + '/NoteMind';
   const env = {APPIMAGE: folder + '/NoteMind-3.1.0-linux-x86_64.AppImage', APPDIR: mount};
   const run = files => selfExecutable({platform: 'linux', env, execPath, resolve: file => file, exists: file => files.includes(path.basename(file)), readdir: () => files});
-  assert.equal(run(['NoteMind-3.2.0-linux-x86_64.AppImage', 'notes.txt']), folder + '/NoteMind-3.2.0-linux-x86_64.AppImage');
-  assert.equal(run(['NoteMind-3.2.0-linux-x86_64.AppImage', 'NoteMind-3.10.0-linux-x86_64.AppImage', 'NoteMind-4.0.0-linux-arm64.AppImage']), folder + '/NoteMind-3.10.0-linux-x86_64.AppImage', 'numeric order, same CPU only');
+  // The successor's path is put together by this system's path rules (Linux in real use; this test also runs on Windows).
+  assert.equal(run(['NoteMind-3.2.0-linux-x86_64.AppImage', 'notes.txt']), path.join(folder, 'NoteMind-3.2.0-linux-x86_64.AppImage'));
+  assert.equal(run(['NoteMind-3.2.0-linux-x86_64.AppImage', 'NoteMind-3.10.0-linux-x86_64.AppImage', 'NoteMind-4.0.0-linux-arm64.AppImage']), path.join(folder, 'NoteMind-3.10.0-linux-x86_64.AppImage'), 'numeric order, same CPU only');
   assert.equal(run(['NoteMind-3.0.0-linux-x86_64.AppImage']), execPath, 'an older copy is never started in its place');
   assert.equal(run([]), execPath);
   const renamedByUser = {APPIMAGE: folder + '/NoteMind.AppImage', APPDIR: mount};

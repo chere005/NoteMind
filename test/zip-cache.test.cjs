@@ -1,8 +1,10 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),zlib=require('node:zlib'),crypto=require('node:crypto');
 const source=fs.readFileSync(require.resolve('../src/archive/zip.cjs'),'utf8'),relative=require('node:module').createRequire(require.resolve('../src/archive/zip.cjs'));
 function isolated(native=true){let calls=0;const module={exports:{}};vm.runInNewContext(source,{module,exports:module.exports,Buffer,Uint32Array,require:name=>name==='node:zlib'?{...zlib,crc32:native?zlib.crc32:undefined,deflateRawSync:(bytes,options)=>{if(options?.level!==1)calls++;return zlib.deflateRawSync(bytes,options)}}:relative(name)});return {...module.exports,calls:()=>calls};}
+// Random bytes that no file type begins with: one buffer in 65,536 would begin as a gzip file does, be stored as it is and not be counted.
+const plain=size=>{const bytes=crypto.randomBytes(size);bytes[0]=1;bytes[4]=0;return bytes;};
 test('unchanged assets reuse compression across renamed archives; mutations and caller buffers stay isolated',()=>{
- const zip=isolated(),data=crypto.randomBytes(4096),original=Buffer.from(data);
+ const zip=isolated(),data=plain(4096),original=Buffer.from(data);
  const first=zip.pack({'assets/one.bin':data});zip.pack({'assets/two.bin':data});assert.equal(zip.calls(),1);
  data[0]^=255;const second=zip.pack({'assets/one.bin':data});assert.equal(zip.calls(),2);
  assert.deepEqual(zip.unpack(first)['assets/one.bin'],original);assert.deepEqual(zip.unpack(second)['assets/one.bin'],data);
@@ -14,7 +16,7 @@ test('portable CRC fallback creates archives compatible with native CRC and dete
  const end=bytes.length-22,central=bytes.readUInt32LE(end+16);bytes.writeUInt32LE((bytes.readUInt32LE(central+16)^1)>>>0,central+16);assert.throws(()=>fallback.unpack(bytes),/Corrupt/);
 });
 test('compression cache evicts by entry count and refreshes recently used content',()=>{
- const zip=isolated(),data=Array.from({length:513},()=>crypto.randomBytes(1024));
+ const zip=isolated(),data=Array.from({length:513},()=>plain(1024));
  for(let i=0;i<512;i++)zip.pack({a:data[i]});zip.pack({a:data[0]});zip.pack({a:data[512]});assert.equal(zip.calls(),513);
  zip.pack({a:data[0]});assert.equal(zip.calls(),513);zip.pack({a:data[1]});assert.equal(zip.calls(),514);
 });
