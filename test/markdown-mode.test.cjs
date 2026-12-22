@@ -37,6 +37,13 @@ test('inserted and deleted blocks leave the rest alone and keep definitions of d
  const empty=show('');const p=page.createElement('p');p.textContent='New text';empty.root.appendChild(p);assert.equal(save(empty),'New text');
  const crlf=show('A\r\n\r\nB\r\n');const q=page.createElement('p');q.textContent='C';crlf.root.appendChild(q);assert.equal(save(crlf),'A\r\n\r\nB\r\n\r\nC\r\n');
 });
+test('definitions at the end of the file stay on their own line after the last block changes',()=>{
+ for(const eol of ['\n','\r\n'])for(const parts of [['h2'],['p','h2']]){
+  const text=['See [site][x].','','one','','[x]: https://a.b/',''].join(eol),view=show(text),last=view.root.querySelector('p[data-md-block="1"]');
+  for(const tag of parts){const el=page.createElement(tag);el.textContent=tag;view.root.insertBefore(el,last);}last.remove();
+  assert.equal(save(view),['See [site][x].',...parts.map(tag=>(tag==='h2'?'## ':'')+tag),'[x]: https://a.b/'].join(eol+eol)+eol);
+ }
+});
 test('front matter is a metadata block that is editable as text and never interpreted',()=>{
  const text='---\ntags: [a]\npinned: true\n---\n\nBody\n',view=show(text);
  const meta=view.root.querySelector('[data-md-front]');assert.ok(meta);assert.equal(meta.textContent,'---\ntags: [a]\npinned: true\n---');

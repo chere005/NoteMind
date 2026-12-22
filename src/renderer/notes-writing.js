@@ -14,12 +14,14 @@
 
  // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.
  const controlNode=n=>n?.nodeType===1&&n.hasAttribute('data-editor-control');
- function leafBefore(node,offset){let n=node.nodeType===3?(offset>0?node:null):node.childNodes[offset-1];let at=node;while(!n){if(at===rich)return null;n=at.previousSibling;at=at.parentNode;}
-  for(;;){if(n.nodeType===3&&!n.nodeValue.length){n=n.previousSibling||n.parentNode;continue;}if(n.nodeType===1&&n.lastChild&&n.nodeName!=='BR')n=n.lastChild;else return n;}}
+ function leafBefore(node,offset){let n=node.nodeType===3?(offset>0?node:null):node.childNodes[offset-1],at=node;
+  for(;;){while(!n){if(at===rich)return null;n=at.previousSibling;at=at.parentNode;}
+   if(n.nodeType===3&&!n.length){at=n.parentNode;n=n.previousSibling;}else if(n.nodeType===1&&n.lastChild&&n.nodeName!=='BR'){at=n;n=n.lastChild;}else return n;}}
  function styledLineBreak(){
   const selection=getSelection();if(!visual||!selection.rangeCount)return false;const range=selection.getRangeAt(0),block=selectionElement()?.closest('h1,h2,h3,h4,h5,h6,blockquote');
   if(!block||!rich.contains(block)||selectionElement().closest('li,td,th,pre')&&block.contains(selectionElement().closest('li,td,th,pre')))return false;
-  if(!range.collapsed)range.deleteContents();
+  // Return over a selection deletes it first, as typing does; what is left of the last line joins the first.
+  if(!range.collapsed)return NoteMindHistory.transaction(()=>{document.execCommand('delete');return getSelection().isCollapsed&&styledLineBreak();});
   const text=r=>{const f=r.cloneContents();f.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());return f.textContent.replace(/[\u200b\u00a0\s]/g,'');};
   const after=document.createRange();after.selectNodeContents(block);after.setStart(range.startContainer,range.startOffset);
   const before=document.createRange();before.selectNodeContents(block);before.setEnd(range.startContainer,range.startOffset);
