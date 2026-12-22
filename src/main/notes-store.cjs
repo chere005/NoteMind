@@ -366,13 +366,46 @@ class NotesStore {
   }
   return recovered; }
  async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');value={...value,tabs:value.tabs.map(tab=>seal.isProtected(tab?.path)?{id:tab.id,path:tab.path,visual:tab.visual,sealed:true}:tab)};await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
- async recover() { const session=await this.session();if(!session)return null; const index=await this.readIndex(),tabs=[];for(const t of session.tabs){if(index.records[t.id]?.deleted)continue;if(index.records[t.id]?.sealed){tabs.push({id:t.id,path:index.records[t.id].path,visual:t.visual,sealed:true});continue;}try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
+ // A draft that two windows had open: the library lists the copy written last. Words or pictures that only this window's own copy has become a
+ // draft of their own, whose id is returned; else the next autosave here would write the other window's text over them.
+ async splitDraft(id,record) {
+  const own=this.recoveryRoot,last=record&&!record.path&&record.recoveryRoot;if(!last||keyPath(last)===keyPath(own)||!validId(id))return null;
+  const zip=require('../archive/nm-zip.cjs'),read=async folder=>{
+   const archive=await zip.openArchive(path.join(folder,id+'.wm'),{legacy:true});
+   try{return {text:(await zip.readEntry(archive,archive.byName.get('document.md'))).toString('utf8'),assets:archive.entries.filter(entry=>entry.name.startsWith('assets/')).map(entry=>({name:entry.name,key:entry.crc+'|'+entry.size}))};}finally{await archive.close();}
+  };
+  let mine,theirs;try{mine=await read(own);}catch{return null;}
+  try{theirs=await read(last);}catch(error){if(error.code==='ENOENT')return null;theirs={text:'',assets:[]};}
+  const held=new Set(theirs.assets.map(asset=>asset.key));
+  if(theirs.text.includes(mine.text.trim())&&mine.assets.every(asset=>held.has(asset.key)))return null;
+  const next=randomUUID(),copy=(from,to)=>Promise.all(['.wm','.json'].map(ext=>fs.copyFile(path.join(own,from+ext),path.join(own,to+ext)).catch(error=>{if(ext==='.wm'||error.code!=='ENOENT')throw error;})));
+  await copy(id,next);
+  await this.register({id:next,path:null,text:mine.text,meta:record.meta,assets:Object.fromEntries(mine.assets.map(asset=>[asset.name,'']))},{meta:record.meta});
+  await this.removeRecovery(id);   // it is in its own draft now, so another start does not make a second one
+  return next;
+ }
+ async recover() { const session=await this.session();if(!session)return null; const index=await this.readIndex(),tabs=[];for(const t of session.tabs){if(index.records[t.id]?.deleted)continue;
+  const split=await this.splitDraft(t.id,index.records[t.id]).catch(()=>null);
+  if(split)try{tabs.push({...await this.loadDraft(split),dirty:true,visual:t.visual,scroll:t.scroll});if(session.active===t.id)session.active=split;}catch(e){tabs.push({recoveryError:e.message,id:split,path:null});}
+  if(index.records[t.id]?.sealed){tabs.push({id:t.id,path:index.records[t.id].path,visual:t.visual,sealed:true});continue;}try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
  async deleteDraft(id) {return this.transaction(async index=>{const record=index.records[id];if(!record||record.deleted)throw Error('This draft is no longer available.');if(record.path)throw Error('Use Move to Trash for a saved Notepad.');const item={id:randomUUID(),kind:'draft',noteId:id,path:null,name:record.title,deletedAt:new Date().toISOString(),recoveryRoot:record.recoveryRoot||this.recoveryRoot};item.saved=path.join(this.root,'deleted',item.id);await fs.mkdir(item.saved,{recursive:true});for(const ext of ['.wm','.json'])await fs.copyFile(path.join(item.recoveryRoot,id+ext),path.join(item.saved,id+ext));index.deleted.push(item);record.deleted=item.id;return item.id;});}
  // A draft saved over a file the library already lists: the file's own record goes on and the draft's stays behind. Search and All Notepads
  // still find it, but the sidebar does not list it beside the file it became (`savedOver`), until it is opened again.
  async draftSaved(id,file) {
   if(!validId(id)||typeof file!=='string'||!file)return false;
   return this.transaction(index=>{const record=index.records[id];if(!record||record.path||record.deleted)return false;record.savedOver=file;return true;});
+ }
+ // Versions before 3.5.0 did not write down which draft had been saved over a file the library already listed (`savedOver`). Once: a closed draft
+ // with exactly the title and text of a listed file is taken for one. Resolves to how many there were.
+ async markSavedOver() {
+  const before=await this.readIndex();if(before.savedOverMarked)return 0;
+  const open=await this.openElsewhere(Object.values(before.records));for(const tab of (await this.session())?.tabs||[])open.add(tab?.id);
+  return this.transaction(index=>{
+   const same=record=>JSON.stringify([record.title,record.text]),files=new Map();let count=0;
+   for(const record of Object.values(index.records))if(record.path&&!record.deleted&&!record.replaced&&!record.sealed)files.set(same(record),record.path);
+   for(const record of Object.values(index.records))if(!record.path&&!record.deleted&&!record.savedOver&&!open.has(record.id)&&String(record.text||'').trim()&&files.has(same(record))){record.savedOver=files.get(same(record));count++;}
+   index.savedOverMarked=true;return count;
+  });
  }
  async purgeDraft(id) {
   if(!validId(id))throw Error('Invalid Notepad identity.');
