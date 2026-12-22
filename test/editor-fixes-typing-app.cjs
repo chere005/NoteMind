@@ -167,7 +167,9 @@ require('./helpers/editor-page.cjs')('editor-fixes-typing-app', async (page, tes
     await page.open('> Alpha **bold** tail\n\nEnd\n'); await page.caret('bold'); await page.enter(); await page.type('x');
     await page.keeps('> Alpha **bold**  \n> x tail\n\nEnd');
     await page.open('> Alpha **bold**\n>\n> more\n\nEnd\n'); await page.caret('bold'); await page.enter();
-    page.equal((await page.saved()).replace(/^>\s*$/gm, '>'), '> Alpha **bold**  \n>\n>\n> more\n\nEnd', 'nothing typed yet');
+    // An empty line at the end of a block draws nothing once the note is read again, so it is not saved until something stands on it.
+    page.equal((await page.saved()).replace(/^>\s*$/gm, '>'), '> Alpha **bold**\n>\n> more\n\nEnd', 'nothing typed yet');
+    await page.type('x'); page.equal((await page.keeps()).replace(/^>\s*$/gm, '>'), '> Alpha **bold**  \n> x\n>\n> more\n\nEnd', 'at the end of bold text');
     await page.open('Alpha **bold** tail\n\nEnd\n'); const before = await page.saved(); await page.caret('bold'); await page.enter(['shift']); await page.type('x');
     await page.keeps('Alpha **bold**  \nx tail\n\nEnd', 'Shift+Return');
     await page.open('Alpha **bold** tail\n\nEnd\n'); await page.caret('bold'); await page.enter(['shift']); await undo();
