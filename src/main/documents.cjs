@@ -1,8 +1,6 @@
 const fs=require('node:fs/promises');
 const path=require('node:path');
 let D,syntaxCSS,printCSS;const renderer=()=>require('../document/document-renderer.cjs');
-// A standalone .md or .markdown file is plain Markdown (docs/NM-FORMAT-v2.md §8.1): its properties are not part of the page, and what only means something in a note stays text.
-function markdownFile(doc){const {markdownMode}=renderer();return markdownMode.isMarkdownPath(doc.path)?{...doc,path:null,text:doc.text.slice(markdownMode.layout(doc.text).bodyStart),meta:{}}:null;}
 async function importWord(bytes,{signal}={}){
  const check=()=>{if(signal?.aborted)throw Object.assign(Error('Conversion cancelled.'),{name:'AbortError'});};check();
  const mammoth=require('mammoth'),{toMarkdown}=renderer(),assets={};let count=0;
@@ -23,7 +21,7 @@ function inline(tokens,assets,layout,style={}){
 }
 async function exportWord(doc,images={},options={}){
  D ||= require('docx');const {md}=renderer(),{wordLayout,listIndent}=require('../word/word-layout.cjs'),layout=wordLayout(options.pageSize);
- const plain=markdownFile(doc);doc=plain||doc;
+ const plain=require('../document/plain-markdown.cjs').plainMarkdown(doc);doc=plain||doc;
  const env={markdownMode:!!(plain||options.markdownMode),notemindFootnotes:[]},notes={env,numbers:new Map(),bodies:{},count:0,open:null};
  images={...images,__attachments:doc.meta?.attachments||{},__imageWidths:doc.meta?.imageWidths||{},__notes:notes};const tokens=md.parse(doc.text,env),children=[],lists=[],quotes=[],numbering=[];let heading,listInstance=0;
  for(let i=0;i<tokens.length;i++){const t=tokens[i];
@@ -66,7 +64,7 @@ async function exportWord(doc,images={},options={}){
 const printRole=name=>require('../shared/palette-data.cjs').roles[name].light;
 function printColours(){const {roles,colors}=require('../shared/palette-data.cjs'),light=name=>roles[name].light;return 'h1{color:'+light('heading-1')+'}h2{color:'+light('heading-2')+'}h3,h4,h5,h6{color:'+light('heading-3')+'}code,pre{color:'+light('code-text')+'}:not(pre)>code{background:'+light('code-background')+';padding:0 .25em;border-radius:3px}pre code{background:transparent}mark{background:'+light('highlight-background')+';color:inherit}blockquote{border-left-color:'+light('border')+'}'+Object.entries(colors).map(([name,value])=>'.nm-color-'+name+'{color:'+value.light+'}').join('')+'.nm-color :is(a,code,mark,u,strong,em,del,s){color:inherit}';}
 function printHtml(doc,options={}){
- const plain=markdownFile(doc);doc=plain||doc;
+ const plain=require('../document/plain-markdown.cjs').plainMarkdown(doc);doc=plain||doc;
  const {render}=renderer(),readCSS=(dir,name)=>require('node:fs').readFileSync(path.join(__dirname,'..',dir,name),'utf8');
  // The rest of the syntax sheet styles the editor toolbar and completion menu.
  syntaxCSS??=readCSS('renderer','syntax.css').split('#rich pre.code-block')[0];
@@ -74,4 +72,4 @@ function printHtml(doc,options={}){
  const colours='body{color:'+printRole('text')+'}pre{background:'+printRole('code-background')+'}a{color:'+printRole('link')+'}'+printColours();
  return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:'+(options.preview?' blob:':'')+(options.files?' file:':'')+'; style-src \'unsafe-inline\'">'+(options.truncated?'<meta name="notemind-preview-truncated" content="1">':'')+'<meta name="color-scheme" content="light"><style>'+syntaxCSS+printCSS+colours+'</style><body class="syntax-light">'+
   render(doc.text,doc.assets,doc.meta,options.imageUrl,options.imageSize,{markdownMode:!!plain,eagerImages:options.eagerImages,metadataAttachments:true,graphicTheme:'light',graphicMaxWidth:renderer().graphics.PAGE_WIDTH}).replace(/<button\b[^>]*>[\s\S]*?<\/button>/gi,'')+'</body>';}
-module.exports={importWord,exportWord,printHtml,markdownFile};
+module.exports={importWord,exportWord,printHtml};
