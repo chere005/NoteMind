@@ -12,6 +12,19 @@ function page(markdown) {
 }
 const typed = text => { const document = createWindow('<div id="rich"><p></p></div>').document, root = document.getElementById('rich'), node = document.createTextNode(text); root.firstChild.appendChild(node); return {root, point: rules.inlineRule(root, {node, offset: text.length})}; };
 
+test('Backspace at the start of a callout takes its first line out and leaves the label', () => {
+  const p = page('> [!NOTE]\n> First\n>\n> Second\n');
+  assert.ok(rules.backspaceAtStart(p.root, p.at('First')));
+  assert.equal(p.saved(), 'First\n\n> [!NOTE]\n> Second');
+  assert.equal(p.root.querySelector('blockquote').textContent.trim().replace(/\s+/g, ' '), 'NoteSecond');
+  const one = page('> [!TIP]\n> Only\n');
+  assert.ok(rules.backspaceAtStart(one.root, one.at('Only')));
+  assert.equal(one.saved(), 'Only');
+  const list = page('> [!TIP]\n> Only\n>\n> - item\n');
+  assert.ok(rules.backspaceAtStart(list.root, list.at('Only')));
+  assert.equal(list.saved(), 'Only\n\n> [!TIP]\n> -   item');
+});
+
 test('formatted text is followed by a control that is never saved, not by a hidden character', () => {
   for (const [text, saved] of [['a `x`', 'a `x`'], ['a **x**', 'a **x**'], ['a ==x==', 'a ==x==']]) {
     const {root, point} = typed(text);

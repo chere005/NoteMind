@@ -28,6 +28,9 @@
  rich.addEventListener('keyup',releaseCaret);
  document.addEventListener('selectionchange',()=>{
   releaseCaret();
+  // A callout's label is not text: a click on it goes to the line below it.
+  const c=caret(),label=c&&(c.node.nodeType===1?c.node:c.node.parentElement).closest('.notemind-callout-label');
+  if(label)put({node:label.parentNode,offset:[...label.parentNode.childNodes].indexOf(label)+1});
  });
  rich.addEventListener('input',e=>{
   if(!visual||quiet||e.isComposing||e.inputType!=='insertText')return;

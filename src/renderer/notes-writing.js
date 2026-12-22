@@ -44,7 +44,7 @@
   if(!block||!rich.contains(block)||selectionElement().closest('li,td,th,pre')&&block.contains(selectionElement().closest('li,td,th,pre')))return false;
   // Return over a selection deletes it first, as typing does; what is left of the last line joins the first.
   if(!range.collapsed)return NoteMindHistory.transaction(()=>{document.execCommand('delete');return getSelection().isCollapsed&&styledLineBreak();});
-  const text=r=>{const f=r.cloneContents();f.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());return f.textContent.replace(/[\u200b\u00a0\s]/g,'');};
+  const text=r=>{const f=r.cloneContents();f.querySelectorAll('[data-editor-control],.notemind-callout-label').forEach(n=>n.remove());return f.textContent.replace(/[\u200b\u00a0\s]/g,'');};
   const after=document.createRange();after.selectNodeContents(block);after.setStart(range.startContainer,range.startOffset);
   const before=document.createRange();before.selectNodeContents(block);before.setEnd(range.startContainer,range.startOffset);
   const atEnd=!text(after),empty=atEnd&&!text(before),previous=leafBefore(range.startContainer,range.startOffset),blankLine=atEnd&&previous?.nodeName==='BR'&&block.contains(previous);
@@ -139,9 +139,26 @@
  function collapseAll(value){doc.meta ||= {};doc.meta.collapsed=value?[...rich.querySelectorAll('h1,h2,h3,h4,h5,h6')].map(h=>h.dataset.headingKey):[];markDirty();decorate();}
  function decorate(){
   window.NoteMindCode?.decorate();window.NoteMindTables?.decorate();window.NoteMindStyles?.update();
-  if(!visual)return;ensureEnd();const collapsed=new Set(doc.meta?.collapsed||[]);for(const el of rich.children)el.classList.remove('heading-folded');
+  if(!visual)return;ensureEnd();labels();const collapsed=new Set(doc.meta?.collapsed||[]);for(const el of rich.children)el.classList.remove('heading-folded');
   window.headingSeen=new Map();let folds=[];rich.querySelectorAll(':scope > h1,:scope > h2,:scope > h3,:scope > h4,:scope > h5,:scope > h6').forEach((h,i)=>{h.querySelectorAll('[data-editor-control=fold]').forEach(b=>b.remove());const seen=(window.headingSeen||=new Map());h.dataset.headingKey=h.textContent+'#'+(seen.get(h.textContent)||0);seen.set(h.textContent,(seen.get(h.textContent)||0)+1);h.dataset.legacyKey=i+':'+h.textContent;});
   for(const el of rich.children){const level=/^H[1-6]$/.test(el.tagName)?Number(el.tagName[1]):0;if(level)folds=folds.filter(f=>f<level);if(folds.length)el.classList.add('heading-folded');if(level){const key=el.dataset.headingKey,legacy=el.dataset.legacyKey,closed=collapsed.has(key)||collapsed.has(legacy),b=document.createElement('button');b.type='button';b.className='heading-toggle';b.dataset.editorControl='fold';b.contentEditable='false';b.setAttribute('aria-label',(closed?'Expand ':'Collapse ')+el.textContent);b.title=(closed?'Expand':'Collapse')+' this heading and its contents';b.setAttribute('aria-expanded',String(!closed));b.textContent=closed?'▸':'▾';b.onmousedown=e=>e.preventDefault();b.onclick=e=>{e.preventDefault();doc.meta ||= {};const values=new Set(doc.meta.collapsed||[]);if(closed){values.delete(key);values.delete(legacy);}else values.add(key);doc.meta.collapsed=[...values];markDirty();decorate();};el.append(b);if(closed)folds.push(level);}}
+ }
+ // The label of a callout shows its kind and is never text: nothing can be typed into it, it stands first in its callout and nowhere else, and
+ // an empty callout has a line to type on.
+ const LABELS={NOTE:'Note',TIP:'Tip',IMPORTANT:'Important',WARNING:'Warning',CAUTION:'Caution'};
+ function labels(){
+  for(const label of rich.querySelectorAll('.notemind-callout-label'))if(label.closest('[data-callout]')?.querySelector('.notemind-callout-label')!==label)label.remove();
+  for(const box of rich.querySelectorAll('blockquote[data-callout]')){
+   let label=box.querySelector('.notemind-callout-label'),line=box.firstElementChild;while(line?.matches('[data-editor-control]'))line=line.nextElementSibling;
+   if(!label||label.closest('blockquote')!==box||label.parentElement!==line){
+    if(label&&label.closest('blockquote')!==box||!label){label=document.createElement('span');label.className='notemind-callout-label';label.setAttribute('aria-hidden','true');}
+    if(line?.nodeName!=='P'){line=document.createElement('p');box.prepend(line);}
+    line.prepend(label);
+   }
+   if(label.textContent!==LABELS[box.dataset.callout]&&LABELS[box.dataset.callout])label.textContent=LABELS[box.dataset.callout];
+   if(label.contentEditable!=='false')label.contentEditable='false';
+   if(!line.nextElementSibling&&bare(line)&&!line.querySelector('br'))line.append(placeholder());
+  }
  }
  rich.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){if(e.target.checked)e.target.setAttribute('checked','');else e.target.removeAttribute('checked');richChanged=true;markDirty();}});
  rich.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key==='Tab'){const el=selectionElement();if(el?.closest('li')){e.preventDefault();format(e.shiftKey?'outdent':'indent');}
@@ -154,5 +171,5 @@
  window.addEventListener('notemind-command',e=>{if(e.detail==='writingTools')$('writingTools').click();});
  const more=document.createElement('button');more.id='writingTools';$('toolbar').insertBefore(more,$('toolbar').querySelector('.grow'));
  for(const [label,command]of [['☑','checklist'],['Highlight','highlight']]){const b=document.createElement('button');b.textContent=label;b.title=command==='checklist'?'Checklist':'Highlight';b.dataset.writing=command;b.onclick=()=>format(command);$('toolbar').insertBefore(b,more);}
- window.NoteMindWriting={format,insertMarkdown,insertText,parts,tight,toggleMark,indentKind,tableAction,addTable,decorate,collapseAll,insideFence,fenceState};
+ window.NoteMindWriting={format,insertMarkdown,insertText,parts,tight,toggleMark,labels,indentKind,tableAction,addTable,decorate,collapseAll,insideFence,fenceState};
 })();

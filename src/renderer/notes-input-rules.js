@@ -4,7 +4,9 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.NoteMindInputRules=factory();})(typeof self!=='undefined'?self:this,function(){
  const ZWSP='​',BLOCKS='P,LI,H1,H2,H3,H4,H5,H6,BLOCKQUOTE,PRE,TD,TH,UL,OL,TABLE,DIV';
  const plain=text=>text.replace(/[ ]/g,' ').split(ZWSP).join('');
- const isControl=node=>node.nodeType===1&&node.hasAttribute('data-editor-control');
+ // A callout's label ("Note") is drawn, not written, so it counts as a control: it is never text before the caret.
+ const isLabel=node=>node.nodeType===1&&node.classList.contains('notemind-callout-label');
+ const isControl=node=>node.nodeType===1&&(node.hasAttribute('data-editor-control')||isLabel(node));
  const within=(root,node)=>!!node&&(node===root||root.contains(node));
  const elementOf=node=>node&&node.nodeType===1?node:node&&node.parentNode;
  const closest=(root,node,names)=>{for(let n=elementOf(node);n&&n!==root;n=n.parentNode)if(n.nodeType===1&&names.split(',').includes(n.nodeName))return n;return null;};
@@ -56,6 +58,8 @@
    if(block.nodeName==='LI'&&!/^\[/.test(typed))continue;
    const doc=block.ownerDocument;
    stripLeading(block,textBefore(block,caret).length);
+   // The first line of a callout holds its label, which stays behind in a paragraph of its own.
+   const label=Array.from(block.childNodes).find(isLabel);if(label){const line=doc.createElement('p');line.appendChild(label);block.parentNode.insertBefore(line,block);}
    if(block.nodeName==='LI'){taskItem(doc,block,/[xX]/.test(match[1]));return {node:block,offset:block.childNodes.length>2?2:block.childNodes.length};}
    let made;
    if(kind==='ul'||kind==='ol'||kind==='task'){
@@ -163,10 +167,20 @@
   if(quote){
    const first=Array.from(quote.childNodes).find(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim()));
    const inner=closest(quote,node,'P');
-   if(inner&&first===inner){if(plain(textBefore(inner,caret)).trim())return null;quote.parentNode.insertBefore(inner,quote);if(!Array.from(quote.childNodes).some(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim())))quote.parentNode.removeChild(quote);return caretStart(inner);}
+   if(inner&&first===inner){if(plain(textBefore(inner,caret)).trim())return null;const label=Array.from(inner.childNodes).find(isLabel);if(label)return leaveCallout(quote,inner,label);quote.parentNode.insertBefore(inner,quote);if(!Array.from(quote.childNodes).some(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim())))quote.parentNode.removeChild(quote);return caretStart(inner);}
    if(!quote.querySelector('p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote')){if(plain(textBefore(quote,caret)).trim())return null;const p=doc.createElement('p');moveContent(quote,p);fill(p);quote.parentNode.replaceChild(p,quote);return caretStart(p);}
   }
   return null;
+ }
+ // The first line leaves its callout; what is left keeps the label. An empty first line just goes, or takes the callout off a list or table.
+ function leaveCallout(quote,line,label){
+  const doc=quote.ownerDocument,next=Array.from(quote.childNodes).find(n=>n!==line&&n.nodeType===1&&!isControl(n)),empty=itemEmpty(line);
+  line.removeChild(label);
+  if(next&&next.nodeName==='P'){next.insertBefore(label,next.firstChild);if(empty){quote.removeChild(line);return caretStart(next);}}
+  else if(next&&empty){quote.removeChild(line);while(quote.firstChild)quote.parentNode.insertBefore(quote.firstChild,quote);quote.parentNode.removeChild(quote);return caretStart(next.querySelector('p,li,h1,h2,h3,h4,h5,h6,td')||next);}
+  else if(next){const own=doc.createElement('p');own.appendChild(label);quote.insertBefore(own,quote.firstChild);}
+  fill(line);quote.parentNode.insertBefore(line,quote);if(!next)quote.parentNode.removeChild(quote);
+  return caretStart(line);
  }
  // ---------- text that stands directly in the page ----------
  // Pasted or dropped into a blank note, text has no paragraph around it; it gets one, so that every rule and command finds its line.

@@ -24,6 +24,46 @@
  function annotationSelection(target,selected){const point={...target};let append=false;if(!visual&&Number.isInteger(point.start)&&Number.isInteger(point.end)&&point.start>=2&&point.end+2<=String(point.text||'').length&&point.text.slice(point.start-2,point.start)==='=='&&point.text.slice(point.end,point.end+2)==='=='){selected=point.text.slice(point.start-2,point.end+2);point.start-=2;point.end+=2;}else if(visual&&point.range){const range=point.range.cloneRange(),node=range.startContainer.nodeType===1?range.startContainer.childNodes[range.startOffset]||range.startContainer:range.startContainer,mark=(node.nodeType===1?node:node.parentElement)?.closest?.('mark');if(mark&&mark.contains(range.startContainer)&&mark.contains(range.endContainer)&&range.toString()===mark.textContent){range.setStartAfter(mark);range.collapse(true);point.range=range;selected=NoteMindDocument.toMarkdown(mark.outerHTML).trim();append=true;}}return{target:point,selected,append};}
  function annotate(){const captured=N.captureInsertion(),selected=selectedText(captured);if(!selected)throw Error('Select the passage to annotate first.');if(/[\r\n]/.test(selected))throw Error('Select one passage at a time.');const {target,selected:passage,append}=annotationSelection(captured,selected),body=document.createElement('div');body.className='reference-form';const note=textArea('Annotation','Why is this passage important?',4,'The passage will be highlighted inline and its note will appear at the end.');body.append(note.wrap);const d=N.dialog('Annotate Selection',body,[{label:'Add Annotation',run:()=>{const content=note.area.value.trim();if(!content)throw Error('Enter the annotation first.');const highlighted=passage.includes('==')?passage:'=='+passage+'==';d.close();insert(target,append?' ^[Annotation: '+escapeFootnote(content)+']':highlighted+' ^[Annotation: '+escapeFootnote(content)+']');}}]);note.area.focus();return d;}
  function editFootnote(reference){if(!reference||!rich.contains(reference))return;const area=textArea('Footnote text','Add a note that appears at the end of the Notepad.',4);area.area.value=decode(reference.getAttribute('data-notemind-footnote'));const body=document.createElement('div');body.className='reference-form';body.append(area.wrap);const d=N.dialog('Edit Footnote',body,[{label:'Save Footnote',run:()=>{const content=area.area.value.trim();if(!content)throw Error('Footnote text cannot be empty.');reference.setAttribute('data-notemind-footnote',encode(content));refreshFootnotes();richChanged=true;markDirty();window.NoteMindWriting?.decorate();d.close();}}]);area.area.focus();return d;}
- function callout(kind){const allowed=new Set(['NOTE','TIP','IMPORTANT','WARNING','CAUTION']);kind=String(kind).toUpperCase();if(!allowed.has(kind))throw Error('Choose a supported callout type.');const target=N.captureInsertion(),selected=selectedText(target),quoted=selected?selected.split('\n').map(line=>line?'> '+line:'>').join('\n'):'> ';return insert(target,'\n\n> [!'+kind+']\n'+quoted+'\n\n',{inline:false});}
+ function callout(kind){const allowed=new Set(['NOTE','TIP','IMPORTANT','WARNING','CAUTION']);kind=String(kind).toUpperCase();if(!allowed.has(kind))throw Error('Choose a supported callout type.');if(visual)return calloutInPage(kind);const target=N.captureInsertion(),selected=selectedText(target),quoted=selected?selected.split('\n').map(line=>line?'> '+line:'>').join('\n'):'> ';return insert(target,'\n\n> [!'+kind+']\n'+quoted+'\n\n',{inline:false});}
+ // In the page a callout is made from the blocks themselves, so they keep their formatting and nothing is typed into the text. With a
+ // selection the selected blocks become the callout; without one an empty callout opens below the block the caret is in.
+ function calloutInPage(kind){
+  const W=window.NoteMindWriting,range=N.captureInsertion().range,ELIGIBLE='p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote,table,.notepad-table-scroll';
+  const make=()=>{const box=document.createElement('blockquote');name(box);return box;},name=box=>{box.className='note-callout note-callout-'+kind.toLowerCase();box.dataset.callout=kind;};
+  const top=n=>{while(n&&n.parentNode!==rich)n=n.parentNode;return n;},region=(from,to)=>{if(from.dataset.mdBlock!==undefined)to.dataset.mdBlock=from.dataset.mdBlock;};
+  NoteMindHistory.transaction(()=>{
+   if(range&&rich.contains(range.startContainer))NoteMindInputRules.looseLine(rich,{node:range.startContainer,offset:0});
+   const chosen=W.tight(range),picked=chosen&&!chosen.collapsed?W.parts(chosen):[],tops=[...new Set(picked.map(p=>top(p.n)))],keep=chosen&&[chosen.startContainer,chosen.startOffset,chosen.endContainer,chosen.endOffset];
+   const choose=(...ends)=>{rich.focus({preventScroll:true});getSelection().setBaseAndExtent(...ends);};let made=[];
+   if(tops.length===1&&tops[0].matches?.('blockquote')){made=tops;name(tops[0]);}
+   else if(tops.length&&!(tops.length===1&&tops[0].matches?.('table,.notepad-table-scroll'))){
+    // Only the selected items of a list go in; the items before and after them stay lists of their own.
+    const covered=li=>picked.some(p=>li.contains(p.n));
+    for(const list of new Set([tops[0],tops.at(-1)]))if(list.matches?.('ul,ol')){
+     const items=[...list.children].filter(n=>n.nodeName==='LI'),from=items.findIndex(covered),to=items.findLastIndex(covered),first=Number(list.getAttribute('start')||1),part=(some,at)=>{const other=list.cloneNode(false);if(list.nodeName==='OL'){if(at===1)other.removeAttribute('start');else other.setAttribute('start',at);}other.append(...some);return other;};
+     if(to<items.length-1){const rest=part(items.slice(to+1),first+to+1);rest.removeAttribute('data-md-block');list.after(rest);}
+     if(from>0){list.before(part(items.slice(0,from),first));list.removeAttribute('start');list.removeAttribute('data-md-block');}
+    }
+    // A drawing, a page break or the front matter between the blocks stays where it is and ends the callout.
+    let box=null;for(let n=tops[0],end=tops.at(-1).nextSibling;n&&n!==end;){const next=n.nextSibling;
+     if(n.nodeType===1&&n.matches(ELIGIBLE)&&!n.matches('[data-md-front]')){if(!box){box=make();region(n,box);n.before(box);made.push(box);}box.append(n);}
+     else if(n.nodeType===1&&!n.matches('[data-editor-control]'))box=null;
+     n=next;}
+    for(const fold of made.flatMap(box=>[...box.querySelectorAll('[data-editor-control=fold]')]))fold.remove();
+   }
+   if(made.length){W.labels();choose(...keep);}
+   else{
+    const box=make(),line=document.createElement('p');line.append(document.createElement('br'));box.append(line);
+    const at=range&&rich.contains(range.endContainer)?range.endContainer===rich?rich.childNodes[range.endOffset]:top(range.endContainer):null,foot=rich.querySelector(':scope > .notemind-footnotes');
+    if(at&&range.endContainer===rich)at.before(box);
+    else if(at?.nodeName==='P'&&!at.matches('[data-md-front]')&&!at.textContent.replace(/[\s\u200b]/g,'')&&!at.querySelector('img,sup,input,[contenteditable=false]')){region(at,box);at.replaceWith(box);}
+    else if(at)at.after(box);
+    else if(foot)foot.before(box);
+    else rich.append(box);
+    W.labels();choose(line,1,line,1);
+   }
+   richChanged=true;markDirty();W.decorate();
+  });
+ }
  window.NoteMindReferences={citation,footnote,annotate,hasTextSelection,editFootnote,callout,refreshFootnotes,webAddress};
 })();

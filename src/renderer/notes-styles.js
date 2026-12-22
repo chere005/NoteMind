@@ -155,7 +155,7 @@
   function setBlocks(style,ends){
     const heading=/^h[1-6]$/.test(style),list=['ul','ol','task'].includes(style);
     let picked=covered(ends).filter(editable);if(!picked.length)return;
-    if(style==='pre'&&picked.some(n=>is(n,'img')||is(n,'[contenteditable=false]:not(sup)')))return;
+    if(style==='pre'&&picked.some(n=>is(n,'img')||is(n,'[contenteditable=false]:not(sup,.notemind-callout-label)')))return;
     // List items keep their list when the selection holds other text too.
     const mixed=picked.some(n=>near(n,'li'))&&picked.some(n=>!near(n,'li')),whole=mixed&&(style==='blockquote'||style==='pre');
     if(!whole){const code=new Set(picked.map(n=>near(n,'pre')).filter(Boolean));for(const pre of code)uncode(pre,ends);if(code.size)picked=covered(ends).filter(editable);}
@@ -212,7 +212,7 @@
   }
   // Typing over a selection that ended in a heading leaves that heading with nothing but its fold arrow.
   function clearEmpty(){const at=getSelection()?.anchorNode;for(const h of rich.querySelectorAll('h1,h2,h3,h4,h5,h6'))if(!fixed(h)&&!h.contains(at)&&!leaves(h).length)h.remove();}
-  function tidy(over=false){clearLook();liftBlocks();if(over)clearEmpty();}
+  function tidy(over=false){clearLook();liftBlocks();if(over)clearEmpty();window.NoteMindWriting?.labels();}
 
   // `chosen` is the selection a menu was opened on; without one the style goes to the live selection.
   function apply(style,chosen=null){return NoteMindHistory.transaction(()=>applyStyle(style,chosen));}
