@@ -22,6 +22,7 @@ async function library(t){
   cut(source,"const MISSING_FILE_REVISION=","ipcMain.handle('open',"),
   cut(source,"ipcMain.handle('choose-folder',","ipcMain.handle('list-folder',"),
   cut(source,'const virtualNote=','const projectContainsPath='),
+  cut(source,"ipcMain.handle('create-folder',",'const projectContainsPath='),
   cut(source,"ipcMain.handle('rename-entry',",'const ownsPadEvent='),
   cut(source,"ipcMain.handle('file-history',","ipcMain.handle('reveal-path',"),
   cut(source,'const documentWrites=',"ipcMain.handle('save',"),

@@ -840,7 +840,7 @@ ipcMain.handle('quick-reference',()=>fileOperationRequests.run(async()=>{
   return file;
 }));
 ipcMain.handle('project-history',(_,label,before,after)=>fileOperationRequests.run(()=>fileActions.project(String(label),before,after)));
-ipcMain.handle('file-history',(_,which)=>fileOperationRequests.run(async()=>{if(!['undo','redo'].includes(which))throw Error('Invalid action');const settled=new Map();for(const file of fileActions.pending(which))settled.set(file,await nmFiles.settleOpenCopies(file));const result=await fileActions.step(which);if(result?.change){await notesStore.rename(result.change.from,result.change.to);await projectService.recents.moved(result.change.from,result.change.to).catch(()=>{});await nmFiles.reopenMoved(settled.get(result.change.from),result.change.from,result.change.to);}await notesStore.reconcileDeleted(result?.restored);notesIPC.send();return result;}));
+ipcMain.handle('file-history',(_,which)=>fileOperationRequests.run(async()=>{if(!['undo','redo'].includes(which))throw Error('Invalid action');const settled=new Map();for(const file of fileActions.pending(which))settled.set(file,await nmFiles.settleOpenCopies(file,{leaveMissing:await goneFile(file)}));const result=await fileActions.step(which);if(result?.change){await notesStore.rename(result.change.from,result.change.to);await projectService.recents.moved(result.change.from,result.change.to).catch(()=>{});await nmFiles.reopenMoved(settled.get(result.change.from),result.change.from,result.change.to);}await notesStore.reconcileDeleted(result?.restored);notesIPC.send();return result;}));
 
 ipcMain.handle('reveal-path', (_, source) => {refuseNote(source,'It is not a file on disk.');return shell.showItemInFolder(source);});
 
