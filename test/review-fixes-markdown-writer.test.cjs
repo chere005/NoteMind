@@ -45,3 +45,10 @@ test('two highlights that touch stay two highlights',()=>{
  same('<p><mark>é</mark><span style><mark>x</mark></span></p>');same('<p><mark>é</mark><span><mark>x</mark></span>==<mark>z</mark></p>');
  for(const html of ['<p><mark>é</mark>=<mark>x</mark></p>','<p>a=<mark>x</mark></p>','<p><mark>a</mark>==b</p>'])same(html);
 });
+test('an item that holds only a picture keeps it',()=>{
+ const assets={'img/a.png':'iVBORw0KGgo='},shown=text=>M.render(text,assets,{});
+ for(const item of ['- ','1. ','- [ ] ','- [x] ','- one\n  - ','1. one\n   1. ','> - ','- one\n\n  '])for(const picture of ['![pic](img/a.png)','![](img/a.png)','**![pic](img/a.png)**','[![pic](img/a.png)](https://q.r)'])for(const next of ['','\n','\n\nend']){
+  const html=shown(item+picture+next),saved=M.toMarkdown(html);
+  assert.ok(saved.includes('](img/a.png)'),JSON.stringify(item+picture)+' -> '+JSON.stringify(saved));assert.equal(shape(shown(saved)),shape(html),saved);
+ }
+});
