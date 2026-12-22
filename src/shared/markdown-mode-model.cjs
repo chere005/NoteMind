@@ -78,7 +78,7 @@ module.exports=({md,td,write})=>{
   let previous=bom.length;for(const r of regions){gap.set(r,text.slice(previous,r.start));previous=Math.max(previous,r.end);}
   const tail=text.slice(previous),regionOf=el=>{const raw=el.hasAttribute('data-md-front')?'front':el.getAttribute('data-md-block');return raw===null?null:byKey.get(raw==='front'?raw:Number(raw))||null;};
   const present=new Set();for(const el of blocksOf(root)){const r=regionOf(el);if(r)present.add(r);}
-  let out=bom,separate=false,cursor=0,last=null;const placed=new Set();
+  let out=bom,separate=false,cursor=0,last=null,top=false;const placed=new Set();
   const blank=()=>{if(out.length>bom.length)out+=(/\n$/.test(out)?'':eol)+(/\n\r?\n$/.test(out)?'':eol);};
   // Gaps of deleted blocks keep what is not blank (link and footnote definitions).
   const flushAbsent=upTo=>{for(;cursor<upTo;cursor++){const g=gap.get(regions[cursor]);if(present.has(regions[cursor]))continue;if(last)last.loose=true;if(g.trim()){blank();out+=g.trim();separate=true;last=null;}}};
@@ -115,7 +115,8 @@ module.exports=({md,td,write})=>{
    if(!region||placed.has(region)){const fresh=toEol(toMd(wrapped(el)),eol);if(fresh){blank();put('',fresh,el,true);separate=true;}continue;}
    placed.add(region);flushAbsent(order.get(region));cursor=order.get(region)+1;
    let g=gap.get(region);
-   if(separate||out===bom&&order.get(region)){blank();g=g.replace(LEADING_BLANK,'');separate=false;}
+   if(out===bom&&order.get(region))top=true;
+   if(separate||top&&out===bom){blank();g=g.replace(LEADING_BLANK,'');separate=false;}
    if(region.key==='front'){
     out+=g;
     // Return in it makes a <br>, which is a new line of the front matter too.
@@ -131,6 +132,8 @@ module.exports=({md,td,write})=>{
   // Definitions at the end of the file need a blank line when another block now stands before them.
   if(last&&tail.trim()&&last.at!==regions.length-1&&together(last.text,tail))separate=true;
   if(separate&&tail){const rest=tail.replace(LEADING_BLANK,'');if(rest)blank();out+=rest;if(!/\n$/.test(out))out+=eol;}else out+=tail;
+  // Between two rules, `name: words` at the top of the file would be read as front matter once what stood above is gone.
+  if(top&&layout(out).front)out=bom+eol+out.slice(bom.length);
   return out;
  }
  // The editor decorates the page after it is drawn (code language buttons, fold buttons). Taking each block's baseline from the

@@ -11,6 +11,14 @@ test('the first section can be moved down, and a later one to the top',()=>both(
  const down=show(text),[head,body]=Array.from(down.root.children);down.root.appendChild(head);down.root.appendChild(body);assert.equal(down.save(),wanted);
  const up=show(text),blocks=Array.from(up.root.children);up.root.insertBefore(blocks[2],blocks[0]);up.root.insertBefore(blocks[3],blocks[0]);assert.equal(up.save(),wanted);
 }));
+test('text between two rules does not become front matter when what stands above it goes',()=>both(eol=>{
+ for(const [above,gap] of [['# Title\n\n','\n'],['Intro\n\n','\n'],['---\na: 1\n---\n\n','\n']]){
+  const below='---\nAuthor: me\n---\n\nText\n',view=show(eol(above+below));view.root.removeChild(view.root.firstElementChild);
+  const out=view.save();assert.equal(out,eol(gap+below));assert.equal(M.layout(out).front,null);same(view,out);
+  const again=show(out);assert.equal(again.save(),out);
+ }
+ const plain=show(eol('# Title\n\n---\n\nText\n\n---\n\nMore\n'));plain.root.removeChild(plain.root.firstElementChild);assert.equal(plain.save(),eol('---\n\nText\n\n---\n\nMore\n'));
+}));
 test('definitions around a moved section still define',()=>both(eol=>{
  const view=show(eol('See [it][r].\n\n# A\n[r]: https://x.y\n')),blocks=Array.from(view.root.children);
  view.root.insertBefore(blocks[1],blocks[0]);const out=view.save();same(view,out);assert.equal(out,eol('# A\n\nSee [it][r].\n\n[r]: https://x.y\n'));
