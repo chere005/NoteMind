@@ -108,7 +108,8 @@ module.exports=({md,td,write})=>{
     }
    }
    out+=before;
-   if(piece){const gap=last&&out.slice(last.end);out+=piece;last={text:piece,end:out.length,el,edited,loose:edited,at,behind:last?.text,gap};}else if(last)last.loose=true;
+   // Nothing but `before` stands behind the last block in most cases. Cutting it out of the text would copy all of the text for each block.
+   if(piece){const gap=last&&(out.length-before.length===last.end?before:out.slice(last.end));out+=piece;last={text:piece,end:out.length,el,edited,loose:edited,at,behind:last?.text,gap};}else if(last)last.loose=true;
   }
   for(const el of blocksOf(root)){
    const region=regionOf(el);

@@ -17,6 +17,7 @@ function fixture(choice,extra={}){
   adoptCommitted(){},
   api:{},
   clearTimeout(){},
+  crypto,
   decorate(){},
   dirty:true,
   ensureActiveTab(){},
@@ -85,6 +86,7 @@ test('Save As over a file whose other tab has edits asks first and keeps them if
  assert.equal(await f.save(true),true);
  assert.equal(asked,1);
  assert.equal(other.doc.path,null);
+ assert.ok(other.doc.id&&other.doc.id!=='o');   // a note of its own: the id now belongs to the file that replaced it
  assert.equal(other.dirty,true);
  assert.deepEqual(f.events.map(e=>e.kind),['save']);
 });
