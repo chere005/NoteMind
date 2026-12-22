@@ -72,7 +72,7 @@ test('a [ after an unescaped !, ^ or ] is not a span; an escaped one is',()=>{
 
 test('a span with ^ first is not a span, and a defined shortcut reference never turns a valid span into a link',()=>{
  assert.ok(!/nm-color/.test(body('[^a]{color=red}')));
- assert.equal(body('[overdue]{color=red}\n\n[overdue]: https://example.com'),para(span('red','overdue')));
+ assert.equal(body('[overdue]{color=red}\n\n[overdue]: https://example.com'),para(span('red','overdue'))+'\n<!--notemind-source:%5Boverdue%5D%3A%20https%3A%2F%2Fexample.com-->');
 });
 
 test('a literal of the shape is written [text]\\{color=red} and reads back as text',()=>{

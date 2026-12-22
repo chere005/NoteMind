@@ -31,10 +31,10 @@ function layout(text){
  return {bom,front,bodyStart};
 }
 const LEADING_BLANK=/^[ \t]*(?:\r?\n)*/;
-module.exports=({md,td})=>{
+module.exports=({md,td,write})=>{
  const escape=md.utils.escapeHtml;
  // Markdown mode has no text colour (§8.1): a colour span in a pasted fragment is written as its plain text.
- const toMd=input=>{td.markdownMode=true;try{return td.turndown(input).replace(/^\n+|\s+$/g,'');}finally{td.markdownMode=false;}};
+ const toMd=input=>{td.markdownMode=true;try{return write(input).replace(/^\n+|\s+$/g,'');}finally{td.markdownMode=false;}};
  const wrapped=el=>{const box=el.ownerDocument.createElement('div');box.appendChild(el.cloneNode(true));return box;};
  function render(text,{assets={},imageUrl,imageSize}={}){
   const {front,bodyStart}=layout(text),body=text.slice(bodyStart),env={assets,meta:{},imageUrl,imageSize,markdownMode:true,notemindFootnotes:[]};
