@@ -56,10 +56,10 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  ipcMain.handle('notes-scan',async(_,roots,{includeAliases=false,skip=[]}={})=>{
   while(scanning)await scanning.catch(()=>{});
   scanning=(async()=>{
-   await store.pruneStale({keep:isOpenFile}).catch(()=>{});
+   await store.pruneStale({keep:file=>closed||isOpenFile(file)}).catch(()=>{});
    let seen=0;
    const pending=[...new Set(roots)],excluded=new Set(skip),result=[],aliases=[];
-   while(pending.length&&seen<5000){
+   while(pending.length&&seen<5000&&!closed){   // quitting waits for the file being read, not for the rest
     const p=pending.pop();
     if(excluded.has(p))continue;
     let stat;
@@ -86,6 +86,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
      }
     }catch{}
    }
+   if(closed)throw Error('The Notepad is closing.');   // a list cut short is not the library
    return includeAliases?{ids:result,aliases}:result;
   })();
   try{return await scanning;}finally{scanning=null;send();}
