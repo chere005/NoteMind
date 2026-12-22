@@ -4,8 +4,17 @@
  let serial=0,internal=false;
  const readBase64=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
  const say=message=>{$('status').textContent=message;};
+ // Markdown that no reader of a page sees (definitions, comments) travels in the page's comments and in these attributes. Only the app's
+ // own page may carry it, so a page from elsewhere loses them before it is read.
+ const HIDDEN=/^data-(?:nm-|md-|(?:footnote-source|info)$)/;
+ function dropComments(root){const walk=root.ownerDocument.createTreeWalker(root,128),comments=[];while(walk.nextNode())comments.push(walk.currentNode);for(const comment of comments)comment.remove();return root;}
+ function foreign(root){
+  dropComments(root);
+  for(const node of root.querySelectorAll('*'))for(const {name} of [...node.attributes])if(HIDDEN.test(name))node.removeAttribute(name);
+  return root;
+ }
  // An HTML-only clipboard (no plain text beside it) becomes Markdown; pictures, scripts and styles are left out.
- function markdownFromHtml(html){const parsed=new DOMParser().parseFromString(html,'text/html');parsed.querySelectorAll('script,style,img,iframe,object,link,meta').forEach(n=>n.remove());return NoteMindDocument.toMarkdown(parsed.body.innerHTML).trim();}
+ function markdownFromHtml(html){const parsed=new DOMParser().parseFromString(html,'text/html');parsed.querySelectorAll('script,style,img,iframe,object,link,meta').forEach(n=>n.remove());parsed.querySelectorAll('[data-image-source]').forEach(n=>n.removeAttribute('data-image-source'));return NoteMindDocument.toMarkdown(foreign(parsed.body)).trim();}
  // Pictures from one Notepad's paste or drop go in one at a time, in order; a paste that arrives while an earlier one is still
  // reading continues at the earlier one's insertion point instead of capturing the same stale caret.
  const flights=new Map(),handled=new WeakSet();
@@ -51,9 +60,10 @@
   const markdown=NoteMindDocument.toMarkdown(holder.innerHTML).trim(),token=crypto.randomUUID();
   clips.set(token,{markdown,assets:window.NoteMindDocumentSync?.copyAssets?window.NoteMindDocumentSync.copyAssets(doc.assets,all):Object.fromEntries(all.map(name=>[name,doc.assets[name]])),names,panes,widths});
   while(clips.size>8)clips.delete(clips.keys().next().value);
-  const plain=markdown.replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\n{3,}/g,'\n\n').trim();
+  // What goes to other programs holds what is seen; the hidden lines stay with the record.
+  const seen=dropComments(holder.cloneNode(true)),plain=NoteMindDocument.toMarkdown(seen.innerHTML).trim().replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\n{3,}/g,'\n\n').trim();
   event.clipboardData.setData('text/plain',plain);
-  event.clipboardData.setData('text/html','<div data-notemind-clip="'+token+'">'+holder.innerHTML+'</div>');
+  event.clipboardData.setData('text/html','<div data-notemind-clip="'+token+'">'+seen.innerHTML+'</div>');
   event.clipboardData.setData(clipType,token);
   event.preventDefault();
   return true;
@@ -225,5 +235,5 @@
  }
  rich.addEventListener('contextmenu',editorMenu);
  source.addEventListener('contextmenu',editorMenu);
- window.NoteMindClipboard={paste,drop,items,markdownFromHtml,markdownToCopy,copyMarkdown};
+ window.NoteMindClipboard={paste,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
 })();

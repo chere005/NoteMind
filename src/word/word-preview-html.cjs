@@ -37,6 +37,7 @@ class PreviewInline{
  async image(src,alt,run){const info=this.sink.assetInfo(src)||{},dimensions=info.width&&info.height?' width="'+info.width+'" height="'+info.height+'"':'';alt=alt||'Image';const reference=alt.length>4096?await this.sink.longAttribute(alt):null;this.emit('<img data-word-asset="'+esc(src)+'"'+dimensions+' loading="lazy" decoding="async" alt="'+esc(reference?'Image':alt)+'"'+(reference?' data-word-alt="'+esc(reference)+'"':'')+'>',run);}
  checkbox(checked,run){this.begin();this.emit(this.value.list?'<input type="checkbox" aria-label="Complete task"'+(checked?' checked':'')+' contenteditable="false"> ':checked?'[x] ':'[ ] ',run);}
  break(run){this.pending='';this.emit('<br>\n',run);}
+ note(label,run){this.emit('<sup>'+label+'</sup>',run);}
  finish(){this.pending='';this.transition([]);return this.content;}
 }
 module.exports={PreviewHTML,esc};

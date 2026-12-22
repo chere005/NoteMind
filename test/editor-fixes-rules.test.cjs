@@ -57,6 +57,22 @@ test('Delete finds the checklist item below, and only that', () => {
   assert.equal(rules.itemBelow(p.root, p.at('one')), null);
 });
 
+test('hidden lines between two blocks go behind the later one before Backspace or Delete joins them', () => {
+  const hidden = '[x]: # (comment)\n[r]: https://x.y';
+  for (const [text, at, back, saved] of [
+    ['One\n\n' + hidden + '\n\nTwo\n\nEnd', 'Two', true, 'One\n\nTwo\n\n' + hidden + '\n\nEnd'],
+    ['One\n\n' + hidden + '\n\nTwo\n\nEnd', 'One', false, 'One\n\nTwo\n\n' + hidden + '\n\nEnd'],
+    ['One\n\n' + hidden + '\n\n- a\n- b\n\nEnd', 'One', false, 'One\n\n-   a\n-   b\n\n' + hidden + '\n\nEnd'],
+    ['> One\n>\n> [x]: # (comment)\n\nTwo', 'Two', true, '> One\n\nTwo\n\n[x]: # (comment)'],
+    ['One\n\n' + hidden, 'One', false, 'One\n\n' + hidden],
+    ['One\n\n' + hidden + '\n\n| a |\n| --- |\n| b |', 'a', true, 'One\n\n' + hidden + '\n\n| a |\n| --- |\n| b |'],
+  ]) {
+    const p = page(text); rules.keepHidden(p.root, p.at(at, !back), back); assert.equal(p.saved(), saved, text + (back ? ' back' : ' on'));
+  }
+  const inside = page('One\n\n[x]: # (comment)\n\nTwo'); rules.keepHidden(inside.root, {...inside.at('Two'), offset: 1}, true);
+  assert.equal(inside.saved(), 'One\n\n[x]: # (comment)\n\nTwo');
+});
+
 test('text that stands directly in the page gets a paragraph, with the marks beside it', () => {
   const document = createWindow('<div id="rich">one <b>two</b><p>next</p></div>').document, root = document.getElementById('rich');
   assert.ok(rules.looseLine(root, {node: root.firstChild, offset: 1}));

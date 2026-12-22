@@ -1,8 +1,8 @@
 // Main stages immutable media in bounded private spools; live document assets stay unchanged.
 const fs = require("node:fs/promises"), path = require("node:path"), os = require("node:os"), { createHash } = require("node:crypto");
 const {isMarkedAsUntransferable}=require('node:worker_threads');
-const { imageSize } = require("image-size"), { isRawAsset } = require("../archive/archive-raw-assets.cjs"), { ENTRY_BYTES, TOTAL_BYTES } = require("../archive/archive-limits.cjs");
-const CHUNK = 196608, WORKING = 256 * 1024 * 1024, MAX_PIXELS = 64 * 1024 * 1024, MAX_OUTPUT_PIXELS = 16 * 1024 * 1024;
+const { imageSize } = require("image-size"), { isRawAsset } = require("../archive/archive-raw-assets.cjs"), { ENTRY_BYTES, TOTAL_BYTES } = require("../archive/archive-limits.cjs"), { crc32 } = require("../archive/zip-stream.cjs");
+const CHUNK = 196608, WORKING = 256 * 1024 * 1024, MAX_PIXELS = 64 * 1024 * 1024, MAX_OUTPUT_PIXELS = 16 * 1024 * 1024, PNG = Buffer.from("89504e470d0a1a0a", "hex"), JPEG_END = Buffer.from([0xff, 0xd9]);
 const abort = () => Object.assign(Error("Word export cancelled."), { name: "AbortError" }), check = (signal) => {
   if (signal?.aborted) throw abort();
 }, task = () => new Promise(setImmediate);
@@ -66,10 +66,68 @@ function dimensions(header) {
   const rotated = info.orientation >= 5 && info.orientation <= 8;
   return { ...info, width: rotated ? info.height : info.width, height: rotated ? info.width : info.height };
 }
+// Reads a PNG or JPEG as it is copied. A picture that is cut short or changed still shows its upper part, in the note as in the Word file,
+// so it goes in and the person is told; one without any picture data shows nothing and is left out.
+class PictureCheck {
+  constructor() {
+    this.small = Buffer.alloc(8);
+    this.have = 0;
+    this.step = "signature";
+    this.data = false;
+    this.at = 0;
+    this.end = -1;
+    this.last = 0;
+  }
+  feed(bytes) {
+    const part = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), end = part.lastIndexOf(JPEG_END);
+    if (end >= 0) this.end = this.at + end;
+    else if (this.last === 0xff && part[0] === 0xd9) this.end = this.at - 1;
+    this.last = part[part.length - 1];
+    this.at += part.length;
+    for (let at = 0; at < part.length && !["whole", "damaged"].includes(this.step); ) {
+      const size = this.step === "check" ? 4 : 8;
+      if (this.step === "body") {
+        const stop = Math.min(part.length, at + this.left);
+        this.crc = crc32(part.subarray(at, stop), this.crc);
+        this.data ||= this.type === "IDAT";
+        this.left -= stop - at;
+        at = stop;
+      } else {
+        const copied = part.copy(this.small, this.have, at, Math.min(part.length, at + size - this.have));
+        at += copied;
+        this.have += copied;
+        if (this.have < size) break;
+        this.have = 0;
+        if (this.step === "signature") this.step = this.small.equals(PNG) ? "chunk" : "damaged";
+        else if (this.step === "chunk") {
+          this.left = this.small.readUInt32BE(0);
+          this.type = this.small.toString("latin1", 4);
+          this.crc = crc32(this.small.subarray(4));
+          this.step = "body";
+        } else if (/^[A-Z]/.test(this.type) && this.crc !== this.small.readUInt32BE(0)) this.step = "damaged";
+        else this.step = this.type === "IEND" ? "whole" : "chunk";
+      }
+      if (this.step === "body" && !this.left) this.step = "check";
+    }
+  }
+  // "whole", "damaged" or "empty"; `header` is the file's first MiB.
+  result(type, header) {
+    if (type === "png") return this.data ? this.step === "whole" ? "whole" : "damaged" : "empty";
+    if (type !== "jpg") return "whole";
+    for (let at = 2; at + 4 <= header.length; at += 2 + header.readUInt16BE(at + 2)) {
+      while (header[at] === 0xff && header[at + 1] === 0xff) at++;
+      if (header[at] !== 0xff || at + 4 > header.length) return "empty";
+      if (header[at + 1] !== 0xda) continue;
+      const scan = at + 2 + header.readUInt16BE(at + 2);
+      return scan >= this.at ? "empty" : this.end >= scan ? "whole" : "damaged";
+    }
+    return this.at > header.length ? "whole" : "empty";
+  }
+}
 async function spool(value, file, storage, signal, {handle:borrowedHandle}={}) {
   let bytes = isRawAsset(value) ? value.bytes : ArrayBuffer.isView(value) ? value.byteLength : typeof value === "string" ? value.length / 4 * 3 - (value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0) : NaN;
   if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > ENTRY_BYTES) throw unusable("Word images must be at most 50 MiB.");
-  const handle = borrowedHandle||await fs.open(file, "wx", 384), hash = createHash("sha256"), header = Buffer.allocUnsafeSlow(Math.min(bytes, 1024 * 1024));
+  const handle = borrowedHandle||await fs.open(file, "wx", 384), hash = createHash("sha256"), header = Buffer.allocUnsafeSlow(Math.min(bytes, 1024 * 1024)), picture = new PictureCheck();
   let at = 0;
   try {
     while (at < bytes) {
@@ -81,13 +139,15 @@ async function spool(value, file, storage, signal, {handle:borrowedHandle}={}) {
         if (part.length !== end - at) throw Error("Word image source changed.");
         if (at < header.length) Buffer.from(part.buffer, part.byteOffset, Math.min(part.length, header.length - at)).copy(header, at);
         hash.update(part);
+        picture.feed(part);
         await write(handle, part);
       }finally{if(ownedRaw||!raw&&!ArrayBuffer.isView(value))discard(part);}
       at = end;
       await task();
     }
-    const stat = await handle.stat({ bigint: true }), sha256 = hash.digest("hex");
-    return { file, bytes, sha256, identity: require("./word-file.cjs").identity(stat), info: dimensions(header) };
+    const stat = await handle.stat({ bigint: true }), sha256 = hash.digest("hex"), info = dimensions(header), state = picture.result(info.type, header);
+    if (state === "empty") throw unusable("A Word image holds no picture data.");
+    return { file, bytes, sha256, identity: require("./word-file.cjs").identity(stat), info, damaged: state === "damaged" };
   } finally {
     try{if(!borrowedHandle)await handle.close();}finally{discard(header);}
   }
@@ -111,7 +171,7 @@ async function exportInScope(doc, file, options, services, expected) {
     const assetNames=Object.keys(doc.assets||{}),metadata = { ...doc, assets: Object.fromEntries(assetNames.map((name) => [name, ""])) }, names = assetNames.length?await storage.wordImageNames(metadata):[];
     check(signal);
     directory = await fs.mkdtemp(path.join(services.tempRoot, "notemind-word-media-"));
-    const images = /* @__PURE__ */ Object.create(null), sources = /* @__PURE__ */ new Map();
+    const images = /* @__PURE__ */ Object.create(null), sources = /* @__PURE__ */ new Map(), damaged = [];
     let total = 0, index = 0;
     for (const name of names) {
       check(signal);
@@ -129,6 +189,7 @@ async function exportInScope(doc, file, options, services, expected) {
         sources.set(key, source);
       }
       if (source) images[name] = { source, info: source.info };
+      if (source?.damaged) damaged.push(name);
     }
     const consumed = [...new Map(Object.values(doc.assets || {}).filter(isRawAsset).map((value) => [value.rawAssetToken, value])).values()];
     if (consumed.length) await storage.unpinScopedRawAssets(consumed);
@@ -193,6 +254,8 @@ async function exportInScope(doc, file, options, services, expected) {
     const attachments = Object.fromEntries(Object.entries(doc.meta?.attachments || {}).map(([name, value]) => [name, {thumbnail: value?.thumbnail}]));
     const packet = {text: doc.text, title: doc.title, assets: {}, meta: {attachments}};
     receipt = await (services.wordJobs || require("./word-export-jobs.cjs").jobs).run(packet, images, wireOptions, { file, spoolRoot: directory, expected }, {signal, onStarted:services.onPackage, beforeStart:async()=>{working=await waitWorking(storage,signal);link(working.signal);check(signal);}});
+    const kept = damaged.filter((name) => images[name]);
+    if (kept.length) (receipt.warnings ||= []).push("Damaged pictures, which may show only in part or not at all: " + require("./word-file.cjs").shortList(kept) + ".");
     return receipt;
   } catch (error) {
     failure = error;

@@ -21,9 +21,9 @@ test('callouts show a title and their colour in the streamed document',async t=>
  assert.doesNotMatch(files['word/document.xml'].toString().replace(/(Plain quote \[!NOTE\]|\[!NOTE\] literal)/g,''),/\[!/);
 });
 test('the buffered writer agrees',async()=>assert.deepEqual(paragraphs(zip.unpack(await exportWord({text,assets:{}}))),expected));
-test('a callout in a heading or a numbered item keeps the title apart from the heading and the number once',async t=>{
+test('a mark in a heading stays text, as on the page, and a callout in a numbered item shows the number once',async t=>{
  const list=paragraphs(await streamed(t,'> ### [!NOTE] Head\n\n1. > [!TIP]\n   > Inside\n2. Two'));
- assert.deepEqual(list,[['Note',blue,true,null],['Head',blue,false,'Heading3'],['Tip',blue,true,'ListParagraph'],['Inside',blue,false,'ListParagraph'],['Two',null,false,'ListParagraph']]);
+ assert.deepEqual(list,[['[!NOTE] Head',plain,false,'Heading3'],['Tip',blue,true,'ListParagraph'],['Inside',blue,false,'ListParagraph'],['Two',null,false,'ListParagraph']]);
 });
 test('the stream recognises exactly the callouts the renderer does',()=>{
  const read=token=>(token.children||[]).map(child=>[child.type,child.content,child.meta]);

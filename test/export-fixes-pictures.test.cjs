@@ -1,7 +1,7 @@
 // Word export finishes when a picture cannot go into the file: its description and address stand in, nothing is fetched, and the person is told.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {ArchiveCodec}=require('../src/archive/archive-codec.cjs'),{exportWordWithMedia}=require('../src/word/word-export-media.cjs'),{exportWord}=require('../src/main/documents.cjs'),zip=require('../src/archive/zip.cjs');
-const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64').toString('base64');
+const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64').toString('base64');
 const words=xml=>xml.split('</w:p>').map(p=>[...p.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map(m=>m[1]).join('')).filter(Boolean);
 async function run(t,doc,{convertImageFile=()=>assert.fail('no conversion expected'),...options}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-export-pictures-')),storage=new ArchiveCodec({idleMs:1}),file=path.join(root,'export.docx');

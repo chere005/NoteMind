@@ -149,14 +149,14 @@ async function readContainer(file){
  }catch(error){await archive.close();throw error;}
 }
 // ---------- titles, previews and search ----------
-const titleOf=text=>require('../main/notes-store.cjs').titleOf(text);
+const titleOf=text=>require('../main/notes-store.cjs').titleOf(text),{letters,findText}=require('../renderer/notes-title.js');
 function stripFrontMatter(text){
  const match=/^﻿?---[ \t]*\r?\n(?:[^]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
  return match?text.slice(match[0].length):text;
 }
 function summarize(text){
  const body=stripFrontMatter(String(text||'')),title=titleOf(body);
- const lines=body.split(/\r?\n/).map(line=>line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i,'').replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/[*_`=]/g,'').trim()).filter(Boolean);
+ const lines=body.split(/\r?\n/).map(line=>letters(line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i,'').replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/[*_`=]/g,'')).trim()).filter(Boolean);
  let tags=[];try{const found=require('./markdown-metadata.cjs').read(String(text||''),{}).meta?.tags;if(Array.isArray(found))tags=found.filter(tag=>typeof tag==='string').slice(0,100);}catch{}
  return {title,excerpt:(lines.slice(1,3).join(' ')||'').slice(0,140),tags};
 }
@@ -217,9 +217,9 @@ async function search({archive,project,catalog:held,overlay,query}){
   if(row.type!=='note'||row.missing)continue;
   let text='';const local=overlay?.('notes/'+row.id+'/document.md');
   try{text=local?await fsp.readFile(local,'utf8'):(()=>{const entry=held.notes.get(row.id)?.get('document.md');return entry?null:'';})();if(text===null)text=(await zip.readEntry(archive,held.notes.get(row.id).get('document.md'))).toString('utf8');}catch{text='';}
-  const lower=text.toLowerCase(),at=lower.indexOf(needle),inName=row.name.toLowerCase().includes(needle);
+  const {text:shown,at}=findText(text,needle),inName=row.name.toLowerCase().includes(needle);
   if(at<0&&!inName)continue;
-  const start=Math.max(0,at-40);hits.push({...row,snippet:at<0?row.excerpt:text.slice(start,at+needle.length+80).replace(/\s+/g,' ').trim()});
+  const start=Math.max(0,at-40);hits.push({...row,snippet:at<0?row.excerpt:shown.slice(start,at+needle.length+80).replace(/\s+/g,' ').trim()});
  }
  return hits;
 }

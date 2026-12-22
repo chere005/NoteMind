@@ -211,6 +211,27 @@
   if(space&&space.nodeType===3&&/^[ \u00a0]/.test(space.data))space.data=space.data.slice(1);
   return {caret:null};
  }
+ // ---------- hidden lines between two blocks ----------
+ // Definitions and comments of the note stand in the page as comments. Joining two blocks takes everything between them, so when the caret
+ // stands where Backspace (`back`) or Delete would join, they go behind the later block first.
+ function keepHidden(rootEl,caret,back){
+  const node=caret&&caret.node,seen=text=>/[^ \t\r\n\u200b]/.test(text);if(!within(rootEl,node)||closest(rootEl,node,'TD,TH'))return;
+  if(node.nodeType===3&&seen(back?node.data.slice(0,caret.offset):node.data.slice(caret.offset)))return;
+  const own=closest(rootEl,node,'P,LI,H1,H2,H3,H4,H5,H6,PRE'),next=n=>{for(;n&&n!==rootEl;n=n.parentNode){const beside=back?n.previousSibling:n.nextSibling;if(beside)return beside;}return null;},passed=[];
+  let at=node.nodeType===1&&node.childNodes[back?caret.offset-1:caret.offset]||next(node);
+  while(at){
+   if(at.nodeType===8){if(at.nodeValue.startsWith('notemind-source:'))passed.push(at);}
+   else if(at.nodeType===3){if(seen(at.data))break;}
+   else if(at.nodeType===1&&!isControl(at)){
+    if(/^(IMG|HR|INPUT|TABLE)$/.test(at.nodeName)||at.getAttribute('contenteditable')==='false'||at.nodeName==='BR'&&!(own&&own.contains(at)))break;
+    const inside=back?at.lastChild:at.firstChild;if(inside){at=inside;continue;}
+   }
+   at=next(at);
+  }
+  let later=back?node.nodeType===1&&node.childNodes[caret.offset]||node:at;if(!at||!passed.length||later===rootEl)return;
+  while(!passed.every(comment=>later.parentNode.contains(comment))||/^(UL|OL)$/.test(later.parentNode.nodeName))later=later.parentNode;
+  const place=later.nextSibling;for(const comment of back?passed.reverse():passed)later.parentNode.insertBefore(comment,place);
+ }
  // ---------- text that stands directly in the page ----------
  // Pasted or dropped into a blank note, text has no paragraph around it; it gets one, so that every rule and command finds its line.
  function looseLine(rootEl,caret){
@@ -279,5 +300,5 @@
   if(last.nodeName==='P')return {node:last,offset:last.childNodes.length&&last.lastChild.nodeName==='BR'?0:last.childNodes.length};
   const p=newParagraph(rootEl.ownerDocument);rootEl.appendChild(p);return startOf(p);
  }
- return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,itemBelow,deleteForward,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
+ return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,itemBelow,deleteForward,keepHidden,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
 });

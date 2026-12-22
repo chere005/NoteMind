@@ -73,33 +73,23 @@ function streamMarkdown(text, onToken, { check = () => {
   md.block.tokenize(state, 0, state.lineMax);
   sink.flush();
   check();
-  // The renderer's callout rule reads a whole quote; here it gets the quote's first text, which decides whether it is one.
-  const callouts = active("notemind_callouts"); let unread = 0;
-  const readCallout = (token) => {
-    const quote = new core.Token("blockquote_open", "blockquote", 1), end = new core.Token("blockquote_close", "blockquote", -1), scope = new md.core.State("", md, env);
-    scope.tokens = [quote, token, end];
-    callouts?.(scope);
+  // The renderer's callout and checkbox rules look for the paragraph that opens a quote or a list item, so they get just that.
+  const opening = { blockquote_open: active("notemind_callouts"), list_item_open: active("tasks") };
+  const readOpening = (token, [before, open]) => {
+    const rule = open === "paragraph_open" && opening[before];
+    if (!rule) return;
+    const scope = new md.core.State("", md, env);
+    scope.tokens = [new core.Token(before, "", 1), new core.Token(open, "p", 1), token];
+    rule(scope);
   };
-  const inlineRules = coreRules.filter((rule) => rule.enabled && !["normalize", "block", "strip_references", "inline", "tasks", "footnote_tail"].includes(rule.name));
+  const inlineRules = coreRules.filter((rule) => rule.enabled && !["normalize", "block", "strip_references", "inline", "tasks", "notemind_callouts", "footnote_tail"].includes(rule.name));
   sink.reset((token, previous) => {
     if (token.type === "reference_definition") return;
-    if (token.type === "blockquote_open") unread++;
-    else if (token.type === "blockquote_close" && unread) unread--;
     try {
     if (token.type === "inline") {
       if (token.content.length >= inlineThreshold) token.children = parseInline(token.content, md, env, {check});
       else { token.children = []; md.inline.parse(token.content, md, env, token.children); }
-      if (unread) { unread = 0; readCallout(token); }
-      if (previous[previous.length - 1] === "paragraph_open" && previous[previous.length - 2] === "list_item_open") {
-        const first = token.children[0];
-        if (first?.type === "text" && /^\[[ xX]\] /.test(first.content)) {
-          const checked = first.content[1].toLowerCase() === "x";
-          first.content = first.content.slice(4);
-          const task = new core.Token("task_check", "input", 0);
-          task.meta = { checked };
-          token.children.unshift(task);
-        }
-      }
+      readOpening(token, previous);
       const inline = new md.core.State("", md, env);
       inline.tokens = [token];
       for (const rule of inlineRules) { if (rule.name === 'linkify' && linkifyTokens(token.children, token.content, md, check)) continue; if (rule.name === 'text_join' && joinText(token.children, {normalize: true, check})) continue; rule.fn(inline); }
@@ -129,6 +119,8 @@ function imageNamesAtLimit(doc, options, maximumTextBytes) {
   }, {...options, maximumTextBytes, consumeInline: true});
   return [...names];
 }
+// What may open a list item, or end an empty one, without a paragraph that could take the item's number.
+const UNMARKED = /^(?:fence|code_block|hr|table_open|notemind_page_break|bullet_list_open|ordered_list_open|list_item_close)$/;
 // A callout's first paragraph holds its title, then the text that starts at `from` (none when the marker stands alone).
 function calloutTitle(children) {
   if (children[0]?.type !== "notemind_callout_label") return null;
@@ -144,4 +136,4 @@ function missingPicture(token) {
 }
 function imageNames(doc, options) { return imageNamesAtLimit(doc, options, MAX_TEXT); }
 function appImageNames(doc, options) { return imageNamesAtLimit(doc, options, APP_TEXT_BYTES); }
-module.exports = { streamMarkdown, calloutTitle, missingPicture, imageNames, appImageNames, BlockSink };
+module.exports = { streamMarkdown, calloutTitle, UNMARKED, missingPicture, imageNames, appImageNames, BlockSink };
