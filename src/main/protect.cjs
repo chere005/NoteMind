@@ -132,13 +132,20 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   if(/\.nmpr$/i.test(file)){const {archive,project}=await require('../archive/nm-project.cjs').readContainer(file);await archive.close();return project.id;}
   const archive=await zip.openArchive(file,{legacy:false});try{return JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8')).id;}finally{await archive.close();}
  };
- // Whether text left for a file at another path is this file's: it is that very document, as the text last saw it, and it was moved from
- // there. A copy shares the password and perhaps the id, so nothing is taken while the file is still at that path or its drive is away.
+ // Whether text left for a file at another path is this file's: it is that very document, and it was moved from there. 'newer' when the file
+ // is as the text last saw it, 'both' when it changed since, else null. A copy shares the password and perhaps the id, so nothing is taken
+ // while the document is still at that path, or while nobody can tell (its drive is away, another program holds it).
  async function movedFrom(state,file,salt,probe){
-  const from=state.source.path;
-  if((state.profile==='project')!==/\.nmpr$/i.test(file)||state.source.size===null||state.id!==await documentId(file).catch(()=>null)||!await working.matchesStamp(file,state.source,{packing:state.packing}))return false;
-  const there=await probe(from);if(there)return there==='gone';
-  return await seal.sealedId(from)!==salt||await documentId(from).then(id=>id!==state.id,()=>false);
+  const from=state.source.path,asLeft=at=>state.source.size===null?false:working.matchesStamp(at,state.source,{packing:state.packing}).catch(()=>false),idOf=at=>documentId(at).catch(()=>null);
+  if((state.profile==='project')!==/\.nmpr$/i.test(file))return null;
+  const same=await asLeft(file);if(!same&&state.id!==await idOf(file))return null;
+  const there=await probe(from);
+  if(there?there!=='gone':!seal.identity(from))return null;
+  if(!there&&await seal.sealedId(from)===salt){
+   const borrowed=!!salt&&!seal.coverOf(from);if(borrowed)seal.cover(from,salt);   // read with this password, for this look only
+   try{const id=await idOf(from);if(!id||id===state.id||await asLeft(from))return null;}finally{if(borrowed){zip.dropCached(from);seal.uncover(from);}}
+  }
+  return same?'newer':'both';
  }
  // What still waits in a working folder, this window's or another's (a process of its own), is encrypted with the old password: once that
  // is gone, nobody could read or offer it. What a crash left in another window's folder is offered here: that window may never open again.
@@ -153,13 +160,14 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
    try{
     const state=plain||borrowed&&working.readState(folder);if(!state)continue;
     const here=pathKey(state.source.path)===key;
-    if(!here&&(lock?.live||!await movedFrom(state,file,salt,probe)))continue;
+    const moved=here||lock?.live?null:await movedFrom(state,file,salt,probe);
+    if(!here&&!moved)continue;
     const [name]=Object.values(await working.openElsewhere(folder));
     if(name)throw Error('"'+name+'" from the project "'+nameOf(file)+'" is open in another program. Close it there first. Nothing was changed.');
     if(lock?.live&&!lock.self){if(unsaved(folder))refuse('in another NoteMind window. Save it there first.');continue;}
     // This window's own were offered before the file was opened.
     if(at!==own||!here)for(const entry of await nmDocument.scan(root,{only:folder})){
-     if(!here){if(entry.status==='clean')continue;Object.assign(entry,{held:false,target:file,status:'newer',state:{...entry.state,source:{...entry.state.source,path:file}}});}
+     if(!here&&entry.status!=='clean')Object.assign(entry,{held:false,target:file,status:moved,state:{...entry.state,source:{...entry.state.source,path:file}}});
      recovered(file,[await nmFiles.recoverer().act(entry)]);
     }
     if(unsaved(folder))refuse('from before NoteMind last closed. Recover or discard them first.');

@@ -81,8 +81,6 @@
   await api.session({tabs:[...waiting,...kept.filter(t=>!t.placeholder).map(t=>({id:t.doc.id,path:t.doc.path,visual:t.visual,scroll:t===activeTab?window.NoteMindScroll?.anchor():t.scroll}))],active:activeTab?.doc.id});
  }
  const assertDraftDurable=value=>{if(value?.durabilityWarning||value?.durabilityConfirmed===false){window.NoteMindDocumentSync?.releaseDocument?.(value);throw Error(value.durabilityWarning||'The latest recovery draft disk durability could not be confirmed.');}return value;};
- // The file of an open tab got its password outside this window (NotesStore.draft): its changes are only in the tab until they are saved.
- const passworded=error=>/ has a password now, set outside this window\./.test(error?.message||'');
  async function persist(tab,saveFile=true,{requireDurable=false}={}){
   if(tab.placeholder||tab.unavailable)return;   // an unavailable tab holds no more than its recovery copy, perhaps less
   let retryRecovery=false;const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
@@ -122,7 +120,7 @@
  function schedule(delay=700){if(!ready)return;clearTimeout(timer);timer=setTimeout(()=>{timer=null;void flush().catch(error=>$('status').textContent='Could not save draft: '+error.message);},delay);}
  function flushRevision(){const revision=[ready,...tabs.flatMap(tab=>[tab,tab.doc,tab.editVersion||0,tab.visual,tab.dirty])];for(const job of closingDrafts.values())revision.push(job.tab,job.generation,job.editVersion,job.persisted);return revision;}
 
- async function flush({requireDurable=false}={}){if(startupRun&&!ready)await startupRun;ensureActiveTab();return serial(async()=>{let unkept=null;for(const tab of [...tabs])try{await persist(tab,true,{requireDurable});}catch(error){if(!passworded(error))throw error;unkept=error;}await session();updateTitle();window.notemind.dirty(tabs.some(tab=>tab.dirty),!activeTab.placeholder);if(unkept)throw unkept;});}
+ async function flush({requireDurable=false}={}){if(startupRun&&!ready)await startupRun;ensureActiveTab();return serial(async()=>{for(const tab of [...tabs])await persist(tab,true,{requireDurable});await session();updateTitle();window.notemind.dirty(tabs.some(tab=>tab.dirty),!activeTab.placeholder);});}
  async function flushTarget(target,{requireDurable=false}={}){
   const tab=target?.tab;if(!tab)throw Error('The original Notepad is no longer open.');if(startupRun&&!ready)await startupRun;let joining=closingDrafts.get(tab);
   for(;;){
@@ -149,8 +147,7 @@
  async function saveTab(tab,saveAs=false,into=null){if(!tabs.includes(tab))return false;
   if(tab.unavailable&&!await reopenUnavailable(tab)){if(!tabs.includes(tab))return false;if(!saveAs||tab.unavailable?.unread)editable(tab);}   // Save As keeps the text that is shown
   clearTimeout(timer);try{return await serial(async()=>{
-  await persist(tab,false).catch(error=>{if(!passworded(error))throw error;});   // saving asks for the password, and Save As needs none
-  const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
+  await persist(tab,false);const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
   let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,...(into?{saveInto:into}:{}),otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){adoptCommitted(tab,error);throw error}if(!saved)return false;try{
   for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
   // The page stays as it is, with the caret in it, unless saving changed the text or the kind of file.

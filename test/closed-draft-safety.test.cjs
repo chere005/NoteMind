@@ -232,14 +232,3 @@ test('ink preparation during a reopened close preserves newer live text and the 
  const h=await fixture(),gate=deferred();let preparing=false;const pdf={captureSnapshot:(_tab,snapshot)=>snapshot,copyCapture:noop,prepareSnapshot:async(_tab,snapshot)=>{preparing=true;await gate.promise;return {...snapshot,assets:{...snapshot.assets,'assets/captured-ink.json':'INK'}};}};
  const queueGate=deferred();h.hooks.session=()=>queueGate.promise;const flushing=h.notes.flush();await until(()=>h.sessions.length>0);h.c.window.NoteMindPDFReferences=pdf;const closing=h.c.closeTab(h.a);h.c.addTab({...copy(h.a.doc),text:'Stale file'});assert.equal(h.c.activeTab,h.a);queueGate.resolve();await flushing;await until(()=>preparing);h.c.activateTab(h.b);h.edit(h.a,'New text while ink encodes');gate.resolve();await closing;assert.equal(h.a.doc.text,'New text while ink encodes');assert.equal(h.source.value,'Other B');await h.notes.flush();assert.equal(h.stored.get('A').text,'New text while ink encodes');
 });
-
-test('a file that got its password elsewhere keeps its changes in the tab: the other tabs are kept as before, and Save still works',async()=>{
- const h=await fixture();h.edit(h.a,'typed');h.edit(h.b,'other');let saved=null;
- const refused=doc=>{if(doc.id==='A'&&doc.dirty)throw Error('Error invoking remote method: Error: "A" has a password now, set outside this window. Save to enter it, or use Save As to keep your changes in another file.');};
- h.hooks.draft=refused;h.hooks.autosave=doc=>{refused(doc);};
- await assert.rejects(h.notes.flush(),/has a password now/);assert.equal(h.a.dirty,true);assert.equal(h.a.doc.text,'typed');assert.equal(h.b.dirty,false);assert.equal(h.stored.get('B').text,'other');
- h.c.window.notemind.save=async doc=>{saved=structuredClone(doc);h.hooks.draft=null;return {...doc,revision:'saved',recoverySaved:true};};
- assert.equal(await h.notes.saveTab(h.a),true);assert.equal(saved.text,'typed');assert.equal(h.a.dirty,false);
- // Any other failure still stops a save.
- h.edit(h.a,'more');saved=null;h.hooks.draft=()=>{throw Error('ENOSPC');};await assert.rejects(h.notes.saveTab(h.a),/ENOSPC/);assert.equal(saved,null);
-});
