@@ -28,8 +28,28 @@
  const before=c=>c.node.nodeType===1?c.node.childNodes[c.offset-1]:c.offset===0&&c.node.previousSibling;
  function releaseCaret(){if(!hold||composing)return;const c=caret();if(!c||before(c)!==hold){hold.remove();hold=null;}}
  rich.addEventListener('keyup',releaseCaret);
+ // A note may start with a callout, and its label is locked. The browser finds no way past that: Select All took no edit afterwards, and
+ // Ctrl+Home (Command-Up) did not move. So the note starts behind the label. Null for any other note.
+ function top(){
+  let n=rich.firstElementChild;for(;n&&!n.matches('.notemind-callout-label');n=n.firstElementChild)for(let b=n.previousSibling;b;b=b.previousSibling)if(b.nodeType===3&&/\S/.test(b.data))return null;
+  return n&&{node:n.parentNode,offset:[...n.parentNode.childNodes].indexOf(n)+1};
+ }
+ const mac=window.notemind?.platform==='darwin',chosen=()=>{const s=getSelection(),r=visual&&s?.rangeCount&&!s.isCollapsed?s.getRangeAt(0):null,point=r&&rich.contains(r.commonAncestorContainer)&&top();return point&&r.comparePoint(point.node,point.offset)===0?{s,r,point}:null;};
+ function pastLabel(){
+  const {s,r,point}=chosen()||{};if(!r||r.startContainer===point.node&&r.startOffset===point.offset)return;
+  const back=s.focusNode===r.startContainer&&s.focusOffset===r.startOffset,start=[point.node,point.offset],end=[r.endContainer,r.endOffset];s.setBaseAndExtent(...back?[...end,...start]:[...start,...end]);
+ }
+ // Select All was used on such a note.
+ const whole=()=>{const r=chosen()?.r;return !!r&&r.endContainer===rich&&r.endOffset===rich.childNodes.length;};
+ rich.addEventListener('keydown',e=>{
+  pastLabel();if(e.defaultPrevented||e.isComposing||e.altKey)return;
+  const every=e.keyCode===65&&!e.shiftKey&&(mac?e.metaKey&&!e.ctrlKey:e.ctrlKey&&!e.metaKey),start=e.key==='Home'&&(e.ctrlKey||e.metaKey)||mac&&e.key==='ArrowUp'&&e.metaKey;if(!every&&!start)return;
+  const s=getSelection(),point=visual&&s?.rangeCount&&rich.contains(s.focusNode)&&top();if(!point)return;
+  e.preventDefault();if(every){window.NoteMindPicture.selectAll();pastLabel();return;}
+  if(e.shiftKey)s.extend(point.node,point.offset);else put(point);rich.parentElement.scrollTop=0;
+ },true);
  document.addEventListener('selectionchange',()=>{
-  releaseCaret();
+  releaseCaret();pastLabel();
   // A callout's label is not text: a click on it goes to the line below it.
   const c=caret(),label=c&&(c.node.nodeType===1?c.node:c.node.parentElement).closest('.notemind-callout-label');
   if(label)put({node:label.parentNode,offset:[...label.parentNode.childNodes].indexOf(label)+1});
@@ -76,5 +96,5 @@
   event.preventDefault();event.stopImmediatePropagation();rich.focus({preventScroll:true});
   NoteMindHistory.transaction(()=>{const point=rules.afterLastBlock(rich);put(point);richChanged=true;markDirty();});
  },true);
- window.NoteMindTyping={caret,literally};
+ window.NoteMindTyping={caret,literally,whole};
 })();

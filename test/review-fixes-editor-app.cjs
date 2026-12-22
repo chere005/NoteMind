@@ -1,0 +1,72 @@
+// Found when the editor fixes were reviewed: a note that starts with a callout, callouts deleted whole, marks taken off again, pictures in a
+// line, and the time a long note takes. Run: electron test/hidden-runner.cjs review-fixes-editor-app
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
+require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, test) => {
+  const undo = async () => { await page.key('z', null, ['control']); await page.pause(80); };
+  // From one place in the text to another, in either direction.
+  const select = async (from, edge, to = from, end = edge) => {
+    await page.js(`(()=>{const find=(text,edge)=>{const walk=document.createTreeWalker(rich,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode()){const at=n.data.indexOf(text);if(at>=0&&!n.parentElement.closest('[data-editor-control]'))return [n,at+(edge==='end'?text.length:0)];}throw Error('no text '+text);};
+      rich.focus();getSelection().setBaseAndExtent(...find(${JSON.stringify(from)},'${edge}'),...find(${JSON.stringify(to)},'${end}'));})()`);
+    await page.pause(30);
+  };
+  const all = async how => { if (how === 'keys') { await page.key('End', null, ['control']); await page.key('a', null, ['control']); } else await page.command('selectAll'); await page.pause(30); };
+  // What Cut does to the page, without the clipboard of this computer.
+  const cut = async () => { await page.js(`rich.dispatchEvent(new InputEvent('beforeinput',{inputType:'deleteByCut',bubbles:true,cancelable:true}));document.execCommand('delete');void 0`); await page.pause(60); };
+  const pictures = async text => {
+    await page.js(`addTab({path:null,text:${JSON.stringify(text)},assets:${JSON.stringify({'img/a.png': PNG})},meta:{}});switchMode(true);rich.focus();void 0`);
+    await page.pause(120);
+  };
+  const clipboard = async (type, data) => page.js(`(()=>{const dt=${data || 'new DataTransfer()'};window.__clip=dt;rich.dispatchEvent(new ClipboardEvent('${type}',{clipboardData:dt,bubbles:true,cancelable:true}));})()`).then(() => page.pause(120));
+  const annotate = async text => {
+    await page.js('NoteMindReferences.annotate();void 0'); await page.pause(60);
+    await page.js(`(()=>{const d=[...document.querySelectorAll('dialog[open]')].at(-1);d.querySelector('textarea').value=${JSON.stringify(text)};[...d.querySelectorAll('button')].find(b=>b.textContent.trim()==='Add Annotation').click();})()`); await page.pause(100);
+  };
+  const first = '> [!NOTE]\n> First\n>\n> Second\n\nTail\n', whole = [first, '> [!NOTE]\n> Only\n', '> [!TIP]\n> - one\n> - two\n\nTail\n', '> [!TIP]\n> # Head\n>\n> text\n', '- > [!NOTE]\n  > First\n\nTail\n'];
+
+  await test('Select All in a note that starts with a callout, then Backspace, Delete, Cut or Return, clears the note', async () => {
+    for (const [how, notes] of [['command', whole], ['keys', whole.slice(0, 1)]]) for (const note of notes) for (const [name, act] of [['Backspace', () => page.key('Backspace')], ['Delete', () => page.key('Delete')], ['Return', () => page.enter()],
+      ['Cut', cut]]) {
+      await page.open(note); const before = await page.saved(); await all(how); await act();
+      page.equal([await page.saved(), await page.js(`rich.querySelectorAll('blockquote').length`)], ['', 0], how + ', ' + name + ' ' + JSON.stringify(note));
+      await undo(); page.equal(await page.saved(), before, 'after one Undo, ' + name);
+      await all(how); await act(); await page.type('xy'); await page.keeps('xy', 'typed after ' + name);
+    }
+  });
+
+  await test('typing and composing over Select All replaces a note that starts with a callout', async () => {
+    for (const [name, act] of [['typed', () => page.type('xy')], ['composed', () => page.compose('xy')], ['inserted', async () => {
+      page.contents.insertText('xy'); await page.pause(60);
+    }]]) for (const how of ['command', 'keys']) {
+      await page.open(first); await all(how); await act();
+      page.equal((await page.saved()).replace(/^> \[!NOTE\]\n> /, ''), 'xy', name + ', ' + how); await page.keeps();
+    }
+  });
+
+  await test('the start of a note that starts with a callout can be reached and selected to', async () => {
+    for (const note of [first, '> > [!NOTE]\n> > First\n\nTail\n']) {
+      await page.open(note); const before = await page.saved(); await page.caret('Tail'); await page.key('Home', null, ['control']); await page.type('x');
+      page.equal(await page.saved(), before.replace('First', 'xFirst'), 'Ctrl+Home');
+      await page.open(note); await page.caret('Tail'); await page.key('Home', null, ['control', 'shift']);
+      page.equal((await page.js('getSelection().toString()')).replace(/\s+/g, ' ').trim(), (note === first ? 'First Second' : 'First') + ' Tail', 'Ctrl+Shift+Home');
+      await page.type('x'); page.equal(await page.saved(), before.replace(/First[^]*$/, 'x'), 'typed over it');
+    }
+    // Any other note is left to the browser.
+    await page.open('Head\n\n' + first); await page.caret('Tail'); await page.key('Home', null, ['control']); await page.type('x');
+    page.ok((await page.saved()).startsWith('xHead\n\n> [!NOTE]\n> First'), 'text first: ' + await page.saved());
+  });
+
+  await test('text selected inside the only callout of a note is replaced in the callout', async () => {
+    await page.open('> [!NOTE]\n> Only\n'); await select('Only', 'start', 'Only', 'end'); await page.key('Backspace'); await page.type('xy');
+    await page.keeps('> [!NOTE]\n> xy');
+  });
+
+  await test('a callout deleted together with the text before it does not come back empty', async () => {
+    for (const [note, end, tail] of [['Before\n\n> [!NOTE]\n> First\n\nTail\n', 'First', 'Tail'], ['Before\n\n' + first, 'Second', 'Tail'], ['Before\n\n> [!TIP]\n> - one\n> - two\n', 'two', ''], ['Before\n\n> [!TIP]\n> one\n\n> [!NOTE]\n> two\n\nTail\n', 'two', 'Tail']]) {
+      await page.open(note); const before = await page.saved(); await select('Before', 'start', end, 'end'); await page.key('Backspace');
+      page.equal([await page.saved(), await page.js(`rich.querySelectorAll('blockquote').length`)], [tail, 0], 'Backspace ' + JSON.stringify(note));
+      await undo(); page.equal(await page.saved(), before, 'after one Undo');
+      await select('Before', 'start', end, 'end'); await page.type('xy'); await page.keeps(tail ? 'xy\n\n' + tail : 'xy', 'typed over');
+    }
+    await page.open('Before\n\n> [!NOTE]\n> Only\n'); await all('command'); await page.key('Backspace'); page.equal(await page.saved(), '', 'Select All');
+  });
+});

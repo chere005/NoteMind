@@ -213,11 +213,14 @@
   for(const el of rich.children){const level=/^H[1-6]$/.test(el.tagName)?Number(el.tagName[1]):0;if(level)folds=folds.filter(f=>f<level);if(folds.length)el.classList.add('heading-folded');if(level){const key=el.dataset.headingKey,legacy=el.dataset.legacyKey,closed=collapsed.has(key)||collapsed.has(legacy),b=document.createElement('button');b.type='button';b.className='heading-toggle';b.dataset.editorControl='fold';b.contentEditable='false';b.setAttribute('aria-label',(closed?'Expand ':'Collapse ')+el.textContent);b.title=(closed?'Expand':'Collapse')+' this heading and its contents';b.setAttribute('aria-expanded',String(!closed));b.textContent=closed?'▸':'▾';b.onmousedown=e=>e.preventDefault();b.onclick=e=>{e.preventDefault();doc.meta ||= {};const values=new Set(doc.meta.collapsed||[]);if(closed){values.delete(key);values.delete(legacy);}else values.add(key);doc.meta.collapsed=[...values];markDirty();decorate();};el.append(b);if(closed)folds.push(level);}}
  }
  // The label of a callout shows its kind and is never text: nothing can be typed into it, it stands first in its callout and nowhere else, and
- // an empty callout has a line to type on.
+ // an empty callout has a line to type on. A callout deleted together with the text before it leaves a frame without lines, which goes too; `all`
+ // says that everything was selected, and then the callout the note started with does not stay behind either.
  const LABELS={NOTE:'Note',TIP:'Tip',IMPORTANT:'Important',WARNING:'Warning',CAUTION:'Caution'};
- function labels(){
+ const LINES='p,h1,h2,h3,h4,h5,h6,li,pre,td,th,'+FIXED;
+ function labels(all=false){
   for(const label of rich.querySelectorAll('.notemind-callout-label'))if(label.closest('[data-callout]')?.querySelector('.notemind-callout-label')!==label)label.remove();
   for(const box of rich.querySelectorAll('blockquote[data-callout]')){
+   if(!box.querySelector(LINES)&&!/\S/.test(box.textContent)&&!box.contains(getSelection().anchorNode)){box.remove();continue;}
    let label=box.querySelector('.notemind-callout-label'),line=box.firstElementChild;while(line?.matches('[data-editor-control]'))line=line.nextElementSibling;
    if(!label||label.closest('blockquote')!==box||label.parentElement!==line){
     if(label&&label.closest('blockquote')!==box||!label){label=document.createElement('span');label.className='notemind-callout-label';label.setAttribute('aria-hidden','true');}
@@ -228,6 +231,7 @@
    if(label.contentEditable!=='false')label.contentEditable='false';
    if(!line.nextElementSibling&&bare(line)&&!line.querySelector('br'))line.append(placeholder());
   }
+  if(all&&bare(rich)){const p=document.createElement('p');p.append(placeholder());rich.replaceChildren(p);caretAt(p,0);}
  }
  rich.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){if(e.target.checked)e.target.setAttribute('checked','');else e.target.removeAttribute('checked');richChanged=true;markDirty();}});
  rich.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key==='Tab'){const el=selectionElement();if(el?.closest('li')){e.preventDefault();format(e.shiftKey?'outdent':'indent');}
