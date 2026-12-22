@@ -120,6 +120,12 @@ class NotesStore {
     if(!record.deleted){existing=record;break;}
     existing??=record;
    }
+   // A note in Recently Deleted does not keep its name taken. What is saved there now is another note; a file found there is the deleted
+   // one put back from the Recycle Bin (its record returns with it) or a different one. The entry in Recently Deleted stays either way.
+   if(existing?.deleted&&(options.adoptDraft===true||await this.present(doc.path))){
+    if(options.adoptDraft!==true&&(doc.id===existing.id||doc.text===existing.text)){delete existing.deleted;options.onReturned?.(existing.id);}
+    else{existing.replaced=true;existing=undefined;}
+   }
    let id=existing?.id || doc.id || randomUUID();
    if(!/^[\w-]{1,80}$/.test(id)) id=randomUUID();
    const other=index.records[id];let origin=null;
@@ -217,7 +223,13 @@ class NotesStore {
   const keys=new Set((paths||[]).map(file=>keyPath(file))),index=await this.readIndex();
   return this.dropRecords(Object.values(index.records).filter(r=>r.path&&!r.deleted&&!r.replaced&&keys.has(keyPath(r.path))).map(r=>({id:r.id,path:r.path})));
  }
- async register(doc, options={}) { return this.transaction(index=>this.registerInIndex(index,doc,options)); }
+ async register(doc, options={}) {
+  let returned=null;const opened=await this.transaction(index=>this.registerInIndex(index,doc,{...options,onReturned:id=>{returned=id;}}));
+  // The note went to the Recycle Bin with typing that was never saved: the file opens as it is, the typing joins its version history.
+  const kept=returned&&!opened.sealed?await this.loadDraft(returned).catch(()=>null):null;
+  if(kept?.dirty)await this.version(kept,'Unsaved changes before deletion');
+  return opened;
+ }
  async list(filter={}) {
   const index=await this.readIndex(); let list=Object.values(index.records).filter(r=>!r.deleted);
   // Records of project notes are private to their project: only an explicit request (or their exact path) lists them.
