@@ -151,12 +151,18 @@ class NotesStore {
   return note?await require('./file-presence.cjs').fileProbe({documents:this.documentsFolder?.()})(note.file)!=='gone':!!await fs.stat(file).catch(()=>null);
  }
  // Save Project As: each note of the copy at `to` starts with a record of its own and the history its note at `from` has now, whichever
- // project its id was first listed for. A note without a record here is listed when it is first opened (registerInIndex).
+ // project its id was first listed for. A note nobody opened here has no record in either project: the copy's gets an empty one, or whichever
+ // is opened first would be taken for the one the other was copied from.
  async copyProject(from,to) {
-  const moved=mover(from,to),live=Object.values((await this.readIndex()).records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[];
+  const moved=mover(from,to),{records}=await this.readIndex(),live=Object.values(records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[];
   for(const {recoveryRoot,...record} of live){
    const target=!record.sealed&&moved(record.path);
    if(target&&!taken.has(keyPath(target)))made.push({...record,id:randomUUID(),path:target,versions:await this.copyVersions(record.versions||[])});
+  }
+  const own=new Set([...taken,...made.map(r=>keyPath(r.path))]),notes=await seal.sealedId(to)?null:await this.knownProjects?.notes(to).catch(()=>null);
+  for(const id of notes?.keys()||[]){
+   const target=projects().notePath(to,id);
+   if(!records[id]&&!own.has(keyPath(target)))made.push({id:randomUUID(),path:target,title:'',text:'',meta:metadata({}),created:'',modified:'',attachments:[]});
   }
   if(!made.length)return;
   try{await this.transaction(index=>{for(const record of made)index.records[record.id]=record;});}
@@ -261,8 +267,14 @@ class NotesStore {
  }); }
  async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...(r.sealed?{pinned:meta?.pinned??r.meta?.pinned}:meta)});return r;}); }
  async record(id) { const r=(await this.readIndex()).records[id]; if(!r || r.deleted) throw Error(r?.deleted===PERMANENT?'This draft was permanently deleted.':'This Notepad could not be found. Restore it from Recently Deleted if needed.'); return r; }
+ // A note takes a name that was free. A record still there is of a file renamed or deleted behind NoteMind's back, which the next clean-up
+ // would drop: it goes now, or its version history would be shown as this note's. `own` picks the records that are the note's.
+ async takeName(file,own=()=>false) {
+  const base=keyPath(file),at=record=>process.platform==='win32'?record.path.toLowerCase():record.path;   // records hold real paths
+  return this.dropRecords(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&!r.replaced&&(at(r)===base||at(r).startsWith(base+path.sep))&&!own(r)).map(r=>({id:r.id,path:r.path})));
+ }
  // A note in Recently Deleted keeps the path it is restored to. `move` renames the file itself while the library is held, so a clean-up never finds the old path gone with the records still on it.
- async rename(from,to,{move}={}) { return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
+ async rename(from,to,{move}={}) { const moved=mover(from,to);await this.takeName(to,record=>!!moved(record.path));return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
   const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta,history:false});check();
@@ -431,7 +443,7 @@ class NotesStore {
   return this.retireDeleted(item=>id===undefined||item.id===id,{onRetired});
  }
  async replaceDeletedAtPath(file,onRetired) {
-  const replacement=keyPath(file);
+  const replacement=keyPath(file);await this.takeName(file);
   return this.retireDeleted(item=>item.path&&keyPath(item.path)===replacement,{replacement,onRetired});
  }
  async retireDeleted(select,{replacement,onRetired}) {

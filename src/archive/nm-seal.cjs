@@ -237,10 +237,13 @@ function statSync(file,options){
 const fs=Object.assign(Object.create(nodeFs),{openSync,readSync,closeSync,readFileSync,statSync});
 
 // ---------- whole files ----------
-// The salt (hex) of a protected file, or null for any other or missing file.
+// The salt (hex) of a protected file, or null for any other or missing file. One that cannot be read now, because another program holds it,
+// is what it was when it was last read: its password is not forgotten, and nothing is written beside or over it in the clear.
 async function sealedId(file){
- let handle;try{handle=await nodeFsp.open(file,'r');}catch{return null;}
- try{const head=await readFully(handle,0,HEADER);return head.subarray(0,8).equals(MAGIC)?parseHeader(head)?.id??null:null;}finally{await handle.close();}
+ let handle,head;
+ try{handle=await nodeFsp.open(file,'r');head=await readFully(handle,0,HEADER);}
+ catch(error){await handle?.close().catch(()=>{});return ['ENOENT','ENOTDIR'].includes(error.code)?null:coverOf(file);}
+ try{return head.subarray(0,8).equals(MAGIC)?parseHeader(head)?.id??null:null;}finally{await handle.close();}
 }
 const isUnlocked=(salt,now=Date.now())=>!!keys.get(salt)&&keys.get(salt).expires>now;
 // Check a password against a protected file. On success the key is held for 8 hours from now and the file is covered.

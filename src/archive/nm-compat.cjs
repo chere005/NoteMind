@@ -78,9 +78,15 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false,deltaBase=()=
  // Folders (section 2.6): a picture goes to img/, any other file to assets/.
  const pictures=new Set([...pictureTargets(doc.text)].map(value=>value)),mapping={},archiveNames=new Map(),taken=new Set();
  const folderOf=name=>{const normalized=lazy.md.normalizeLink(name);return pictures.has(normalized)||pictures.has(name)?'img':'assets';};
+ // The photo under a drawing is listed like any picture. Nothing links to it, so it is the drawing's own entry, not one more copy.
+ const listed=JSON.stringify(meta),backdropOf=name=>{
+  const match=/^assets\/(backdrop-[0-9a-f]{16})(?:-\d+)?(\.\w+)$/.exec(name),entry=match&&'img/'+match[1]+match[2],data=entry&&backdrops.get(entry),size=doc.assets[name]?.bytes;
+  return data&&(size===undefined||size===data.length)&&!doc.text.includes(name)&&!listed.includes(name)?entry:null;
+ };
  for(const name of assetNames){
   if(consumed.has(name))continue;
   if(!MEMORY_NAME.test(name))throw Error('Invalid asset name: '+name);
+  const backdrop=backdropOf(name);if(backdrop){archiveNames.set(name,backdrop);continue;}
   const folder=folderOf(name);let target=folder+'/'+name.slice('assets/'.length);
   if(taken.has(lowerKey(target))){const ext=path.posix.extname(target),stem=target.slice(0,target.length-ext.length);let n=2;while(taken.has(lowerKey(stem+'-'+n+ext)))n++;target=stem+'-'+n+ext;}
   taken.add(lowerKey(target));archiveNames.set(name,target);
@@ -92,7 +98,7 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false,deltaBase=()=
  const text=Object.keys(textMapping).length?lazy.files.rewriteAll(doc.text,textMapping):doc.text;
  const remapped=lazy.files.remapMeta(meta,metaMapping);
  for(const key of ['graphicsPanes'])if(!Object.keys(remapped[key]||{}).length)delete remapped[key];
- const entryNames=[...archiveNames.values(),...backdrops.keys()];
+ const entryNames=[...new Set([...archiveNames.values(),...backdrops.keys()])];
  const fileText=metadata.serialize(text,remapped,{assetNames:entryNames,v2:true}).text;
  return {text:fileText,names:archiveNames,consumed,databases,deltas,backdrops,problems,meta:remapped};
 }

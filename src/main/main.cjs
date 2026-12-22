@@ -138,7 +138,7 @@ app.on('notemind-quit-failed',(label,error)=>{
  });
 });
 
-const closeFlush=new(require('./close-flush-watchdog.cjs').CloseFlushWatchdog)({onTimeout:()=>sheetSaveFailed('The save request timed out.'),onCancel:({owner,requestId})=>{if(!owner.isDestroyed())owner.send('sheets:flush-cancel',{requestId});}});
+const closeFlush=new(require('./close-flush-watchdog.cjs').CloseFlushWatchdog)({onTimeout:()=>sheetSaveFailed('Not everything could be saved.\nThe save request timed out.'),onCancel:({owner,requestId})=>{if(!owner.isDestroyed())owner.send('sheets:flush-cancel',{requestId});}});
 app.on('will-quit',()=>closeFlush.dispose());
 // Quit packs every open .nm (docs/NM-FORMAT-v2.md section 7.3). closeAll has its own deadline and never rejects: a document whose final
 // pack cannot finish in time keeps its working folder (recovery picks it up at the next start) and is reported, so Quit cannot hang on it.
@@ -175,7 +175,8 @@ app.on('before-quit',event=>{
  if(!closeFlush.pending)win.close();
 });
 
-function sheetSaveFailed(reason) { closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving sheets'], defaultId: 0, cancelId: 0, message: 'The drawing sheets could not be saved.', detail: `${reason}\nClosing without saving can lose recent ink.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else quitting=false; }
+// What failed is the first line of the reason when that is a sentence about it; anything else comes from the drawing sheets.
+function sheetSaveFailed(reason) { const [,message='The drawing sheets could not be saved.',detail=reason] = /^((?:Your notes|Not everything) could(?: not)? be saved\.)\n([^]*)$/.exec(reason) || []; closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, message, detail: `${detail}\nClosing without saving can lose recent changes.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else quitting=false; }
 
 const instance = app.requestSingleInstanceLock();
 
@@ -779,8 +780,9 @@ ipcMain.handle('rename-entry', (_, source, name) => fileOperationRequests.run(as
  const sameFile=path.basename(source).toLowerCase()===name.toLowerCase()&&await fileActions.sameEntry(source,target);
  if(!sameFile){try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }}
  await settleDocumentWrites(source);
- const settled=await nmFiles.settleOpenCopies(source);   // the file holds everything typed, and no working copy stays at the old path
- await fileActions.rename(source,target);await notesStore.rename(source,target);await projectService.recents.moved(source,target).catch(()=>{});
+ const settled=await nmFiles.settleOpenCopies(source,{reopen:true});   // the file holds everything typed, and no working copy stays at the old path
+ try{await fileActions.rename(source,target);}catch(error){await nmFiles.reopenMoved(settled,source,source);throw error;}
+ await notesStore.rename(source,target);await projectService.recents.moved(source,target).catch(()=>{});
  await nmFiles.reopenMoved(settled,source,target);
  notesIPC.send();return target;
 }));
@@ -806,8 +808,9 @@ ipcMain.handle('move-entry', (_, source, folder) => fileOperationRequests.run(as
  const stat = await fs.lstat(src); if (stat.isDirectory() && (key(dir) === key(src) || key(dir).startsWith(key(src) + path.sep))) throw Error('A folder cannot be moved inside itself.');
  try { await fs.access(target); throw Error('An item with that name already exists.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
  await settleDocumentWrites(src);
- const settled=await nmFiles.settleOpenCopies(src);
- await fileActions.rename(src,target);await notesStore.rename(src,target);await projectService.recents.moved(src,target).catch(()=>{});
+ const settled=await nmFiles.settleOpenCopies(src,{reopen:true});
+ try{await fileActions.rename(src,target);}catch(error){await nmFiles.reopenMoved(settled,src,src);throw error;}
+ await notesStore.rename(src,target);await projectService.recents.moved(src,target).catch(()=>{});
  await nmFiles.reopenMoved(settled,src,target);
  notesIPC.send();return target;
 }));
@@ -819,8 +822,9 @@ ipcMain.handle('trash-entry', (_, source) => fileOperationRequests.run(async()=>
  // Already gone: nothing to save into; a working copy whose file is missing is left for recovery, never raised.
  const gone=async()=>{await nmFiles.settleOpenCopies(source,{leaveMissing:true}).catch(()=>{});await notesStore.pruneStale({only:source}).catch(()=>{});notesIPC.send();return {missing:true};};
  if(await goneFile(source))return gone();
- try{await settleDocumentWrites(source);await nmFiles.settleOpenCopies(source);await fileActions.trash(source);}
- catch(error){if(await goneFile(source))return gone();throw error;}
+ let settled=[];
+ try{await settleDocumentWrites(source);settled=await nmFiles.settleOpenCopies(source);await fileActions.trash(source);}
+ catch(error){if(await goneFile(source))return gone();await nmFiles.reopenMoved(settled,source,source);throw error;}
  notesIPC.send();return {missing:false};
 }));
 const ownsPadEvent=event=>!!win&&!win.isDestroyed()&&event.sender===win.webContents;
@@ -855,7 +859,7 @@ ipcMain.handle('quick-reference',()=>fileOperationRequests.run(async()=>{
   return file;
 }));
 ipcMain.handle('project-history',(_,label,before,after)=>fileOperationRequests.run(()=>fileActions.project(String(label),before,after)));
-ipcMain.handle('file-history',(_,which)=>fileOperationRequests.run(async()=>{if(!['undo','redo'].includes(which))throw Error('Invalid action');const settled=new Map();for(const file of fileActions.pending(which))settled.set(file,await nmFiles.settleOpenCopies(file,{leaveMissing:await goneFile(file)}));const result=await fileActions.step(which);if(result?.change){await notesStore.rename(result.change.from,result.change.to);await projectService.recents.moved(result.change.from,result.change.to).catch(()=>{});await nmFiles.reopenMoved(settled.get(result.change.from),result.change.from,result.change.to);}await notesStore.reconcileDeleted(result?.restored);notesIPC.send();return result;}));
+ipcMain.handle('file-history',(_,which)=>fileOperationRequests.run(async()=>{if(!['undo','redo'].includes(which))throw Error('Invalid action');const settled=new Map();for(const file of fileActions.pending(which))settled.set(file,await nmFiles.settleOpenCopies(file,{leaveMissing:await goneFile(file),reopen:true}));let result=null;try{result=await fileActions.step(which);}finally{for(const [file,closed] of settled)if(file!==result?.change?.from)await nmFiles.reopenMoved(closed,file,file);}if(result?.change){await notesStore.rename(result.change.from,result.change.to);await projectService.recents.moved(result.change.from,result.change.to).catch(()=>{});await nmFiles.reopenMoved(settled.get(result.change.from),result.change.from,result.change.to);}await notesStore.reconcileDeleted(result?.restored);notesIPC.send();return result;}));
 
 ipcMain.handle('reveal-path', (_, source) => {refuseNote(source,'It is not a file on disk.');return shell.showItemInFolder(source);});
 
@@ -901,9 +905,11 @@ async function saveAsDefault(doc,suggested){
  return doc.path||(doc.initialFolder?path.join(doc.initialFolder,suggested):suggested);
 }
 // After a Save As out of a project note the note's own working copy is closed (its text is now in the new file).
-async function closeProjectNote(virtual){
+async function closeProjectNote(virtual,file){
  const found=virtual?require('../archive/nm-project.cjs').parseNotePath(virtual):null,note=found&&nmFiles.projectSessions().get(found.file)?.notes?.get(found.id);
- if(note)await note.close().catch(()=>{});
+ if(!note)return;
+ await note.enqueue(()=>note.keepRemoved()).catch(()=>{});await nmFiles.sessions().get(file)?.takeKept(note.folder);   // pictures Undo can bring back
+ await note.close().catch(()=>{});
 }
 async function saveDocument(doc,saveAs=false,automatic=false){
  const inProject=!saveAs&&doc?.path?require('../archive/nm-project.cjs').parseNotePath(doc.path):null;if(inProject)return saveProjectNote(doc,inProject,automatic);
@@ -935,6 +941,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   // recovered draft) is compared with that digest. The before-save copy of a version 1 file is checked against that digest.
   let full=null;const wholeFile=async()=>full||(full=await require('../archive/nm-revision.cjs').fullRevision(file));
   if(!saveAs&&!held&&doc.revision&&(!expected||expected.sha256!==doc.revision)&&!(expected?.version===1&&(await wholeFile())?.sha256===doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
+  if(saveAs&&!expected)await notesStore.takeName(file,record=>record.id===doc.id);
   const originalId=doc.id;doc=await notesStore.register({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(originalId&&doc.id!==originalId){delete doc.recoveryId;doc=require('../pdf/pdf-reference-reconcile.cjs').remapOwner(doc,originalId);}
   if(expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected.version===1?await wholeFile():expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(isMd){if(wasNote)doc={...doc,text:require('../archive/markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};doc=await require('../archive/markdown-files.cjs').prepareMode(doc,file);}
@@ -959,7 +966,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    try{if(archive){}else if(prepared){const receipt=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else if(isMd&&expected&&expected.sha256===revision&&expected.bytes===bytes.length){}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected);committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
    if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);if(stamp)require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
   }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
-  if(saveAs&&previousPath&&keyPath(previousPath)!==keyPath(file))await closeProjectNote(previousPath);
+  if(saveAs&&previousPath&&keyPath(previousPath)!==keyPath(file))await closeProjectNote(previousPath,file);
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}

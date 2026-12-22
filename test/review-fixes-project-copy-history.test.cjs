@@ -39,3 +39,15 @@ test('a project copied by another program still starts with the history so far',
  const {h,file,history}=await start(t,['one','two']);await h.nmFiles.projectSessions().get(file('A'))?.close();
  await fs.copyFile(file('A'),file('B'));assert.deepEqual(await history('B'),['one','two']);assert.deepEqual(await history('A'),['one','two']);
 });
+test('a project nobody opened here: what is written in its copy never shows in the first project, whichever is opened first',async t=>{
+ for(const first of ['A','B']){
+  const {h,file,edit,copy,history}=await start(t,['one']);await h.nmFiles.projectSessions().closeAll();
+  await h.store.transaction(index=>{index.records={};});   // as on another computer
+  await copy('A','B');
+  if(first==='A')assert.deepEqual(await history('A'),[]);
+  await edit('B','B 1');await edit('B','B 2');
+  assert.deepEqual((await history('A')).filter(text=>text.startsWith('B')),[]);assert.deepEqual((await history('B')).slice(-2),['B 1','B 2']);
+  await edit('A','A 1');assert.deepEqual((await history('A')).filter(text=>text.startsWith('B')),[]);assert.deepEqual((await history('B')).filter(text=>text.startsWith('A')),[]);
+  assert.equal(await h.exists(file('B')),true);
+ }
+});

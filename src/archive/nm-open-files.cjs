@@ -2,7 +2,7 @@
 // The one NmSessions of this process (open .nm files as working copies, docs/NM-FORMAT-v2.md section 7) and the one recovery
 // helper that goes with it. main.cjs configures them with its dialogs; tests and the plain save path use the defaults.
 const seal=require('./nm-seal.cjs'),fs=seal.fs,path=require('node:path');
-const {NmSessions,keyOf}=require('./nm-session.cjs'),{ProjectSessions}=require('./nm-project-session.cjs'),{createRecovery}=require('./nm-recovery.cjs'),nmdoc=require('./nm-document.cjs');
+const {NmSessions,keyOf}=require('./nm-session.cjs'),{ProjectSessions}=require('./nm-project-session.cjs'),{createRecovery}=require('./nm-recovery.cjs'),nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs');
 let shared=null,projects=null,recovery=null,packMinutes=5,options={};
 const configure=(next={})=>{options=next;shared=null;projects=null;recovery=null;return sessions();};
 const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,...options.sessions});
@@ -11,16 +11,25 @@ const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dial
 const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,beforeOpen:file=>recoverer().beforeOpen(file),...options.sessions});
 const setPackMinutes=minutes=>{if(Number.isFinite(minutes)&&minutes>=1)packMinutes=minutes;};
 // After a successful Save As to another path the old path's working copy is closed without packing (its changes are in the new file).
-const releaseAfterSaveAs=async(oldPath,newPath)=>{if(typeof oldPath!=='string'||!oldPath||keyOf(oldPath)===keyOf(newPath))return false;const old=sessions().get(oldPath);if(!old)return false;await old.close({discard:true});return true;};
-// Before a file or folder is renamed, moved, trashed or copied over: every live working copy at that path or under that folder gets its
-// final pack (no questions asked) and is closed, so the file on disk holds everything typed and no session stays keyed to a path that is
-// about to disappear. Nothing is closed unless every pack succeeded; a failure names the file and nothing moves.
-// `leaveMissing`: a working copy whose file is already gone is left alone (recovery offers it at the next start). Returns the files settled.
-const settleOpenCopies=async(source,{leaveMissing=false}={})=>{
+const releaseAfterSaveAs=async(oldPath,newPath)=>{
+ if(typeof oldPath!=='string'||!oldPath||keyOf(oldPath)===keyOf(newPath))return false;
+ const old=sessions().get(oldPath);if(!old)return false;
+ await sessions().get(newPath)?.takeKept(old.folder);await old.close({discard:true});return true;
+};
+// Before a file or folder is renamed, moved, trashed or copied over: every live working copy at that path or under that folder, a note's
+// or a project's, gets its final pack (no questions asked) and is closed, so the file on disk holds everything typed and no session stays
+// keyed to a path that is about to disappear. Nothing is closed unless every pack succeeded; a failure names the file and nothing moves.
+// `leaveMissing`: a working copy whose file is already gone is left alone (recovery offers it at the next start). `reopen`: reopenMoved
+// follows, so what only the working copy has (pictures Undo can bring back, a project's files open in other programs) waits for it.
+// Returns the files settled.
+const waiting=new Map();   // settled file -> {aside, open}
+const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
  if(typeof source!=='string'||!source)return [];
  const base=keyOf(source),inside=file=>{const key=keyOf(file);return key===base||key.startsWith(base+path.sep);};
- let live=sessions().list().filter(session=>inside(session.file));
+ let live=[...sessions().list(),...projectSessions().list()].filter(session=>inside(session.file));
  if(leaveMissing)live=live.filter(session=>fs.existsSync(session.file));
+ // A program that has one of a project's files open goes on writing into the working folder, which is about to be deleted.
+ for(const session of live)for(const {shown} of session.openFiles?.values()||[])if(await working.inUse(shown))throw Error('"'+path.basename(shown)+'" from the project "'+path.basename(session.file,path.extname(session.file))+'" is open in another program. Close it there first. Nothing was moved.');
  for(const session of live){
   if(session.readOnly)continue;
   try{await session.pack({reason:'save',interactive:false});}
@@ -28,19 +37,25 @@ const settleOpenCopies=async(source,{leaveMissing=false}={})=>{
  }
  const settled=[];
  for(const session of live){
-  try{await session.close({interactive:false});}
-  catch(error){throw Error('"'+path.basename(session.file)+'" could not be saved before this change: '+(error?.message||error)+'. Nothing was moved.');}
+  const open=[...session.openFiles?.keys()||[]];
+  try{const {aside=null}=await session.close({interactive:false,handOver:reopen});if(reopen)waiting.set(keyOf(session.file),{aside,open});}
+  catch(error){await reopenMoved(settled,source,source);throw Error('"'+path.basename(session.file)+'" could not be saved before this change: '+(error?.message||error)+'. Nothing was moved.');}
   settled.push(session.file);
  }
  return settled;
 };
-// After a rename or move the settled files that were open are opened again at their new place, so lazy pictures keep loading and the
-// next save needs no revision check. Best effort: a tab that cannot reopen simply opens its file again at the next use.
+// After a rename or move the settled files that were open are opened again at their new place, or where they still are when it failed, so
+// that the next save needs no revision check. Best effort: a tab that cannot reopen simply opens its file again at the next use.
 const reopenMoved=async(settled,source,target)=>{
  const from=path.resolve(source);
  for(const file of settled||[]){
-  const relative=path.relative(from,path.resolve(file)),moved=relative?path.join(target,relative):target;
-  try{await seal.adopt(moved);await sessions().open(moved);}catch{}
+  const relative=path.relative(from,path.resolve(file)),moved=relative?path.join(target,relative):target,{aside=null,open=[]}=waiting.get(keyOf(file))||{};waiting.delete(keyOf(file));
+  try{
+   await seal.adopt(moved);const session=await (/\.nmpr$/i.test(moved)?projectSessions():sessions()).open(moved);
+   if(aside)await session.takeKept(aside);
+   for(const ref of open)await session.openFile(ref).catch(()=>{});
+  }catch{}
+  if(aside)await working.removeFolder(aside);
  }
 };
 // Changes that could not go into their file when a tab closed or NoteMind quit are offered as a new document there and then.

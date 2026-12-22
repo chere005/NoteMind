@@ -25,3 +25,14 @@ test('preload current getters cancel old drains, reject foreign completion and c
 test('an old rejected preload callback sends no stale failure and leaves the current close heartbeat alive',async()=>{const time=clock(),h=preloadHarness(time),old=deferred(),fresh=deferred();let calls=0;h.api.onSheetsFlush(async request=>{const first=++calls===1;await(first?old.promise:fresh.promise);if(first)throw Error('late old error');h.api.sheetsFlushDone(null,request.requestId)});h.request('old');await tick();h.events.get('sheets:flush-cancel')({}, {requestId:'old'});h.request('new');await tick();old.resolve();await tick();assert.equal(h.sent.filter(row=>row.channel==='sheets:flush-done').length,0);time.advance(1000);assert.equal(h.sent.at(-1).value.requestId,'new');fresh.resolve();await tick();assert.equal(h.sent.filter(row=>row.channel==='sheets:flush-done').length,1);assert.equal(h.sent.at(-1).value.requestId,'new');assert.equal(time.size,0)});
 test('a crashed renderer closes without a flush request, so Quit cannot wait on a page that will never answer',()=>{const h=harness();h.owner.crashed=true;let prevented=false;const event={preventDefault(){prevented=true;}};h.closeEvent(event);assert.equal(prevented,true);assert.equal(h.win.confirmedClose,true);assert.equal(h.win.closes,1);assert.equal(h.sent.length,0,'no flush request goes to a crashed renderer');assert.equal(h.watchdog.pending,false);});
 test('a save failure on a hidden workspace window shows the window before its dialog',()=>{const h=harness();h.win.visible=false;h.start();h.time.advance(10000);assert.equal(h.dialogs.length,1);assert.equal(h.win.shown,1);assert.equal(h.win.visible,true);});
+
+test('the box when the window cannot save names what failed',async()=>{
+ const said=error=>{const h=harness();h.done(h.start(),error);const {message,detail}=h.dialogs[0];return [message,detail.split('\n')[0]];};
+ assert.deepEqual(said('disk full'),['The drawing sheets could not be saved.','disk full']);
+ const slow=harness();slow.start();slow.time.advance(10000);assert.deepEqual([slow.dialogs[0].message,slow.dialogs[0].detail.split('\n')[0]],['Not everything could be saved.','The save request timed out.']);
+ // What the notes window sends when a note's recovery copy cannot be written.
+ const line=fs.readFileSync(require.resolve('../src/renderer/notes-core.js'),'utf8').split('\n').find(row=>row.includes("window.addEventListener('camera-flush'"));let listener;
+ vm.runInNewContext(line,{window:{addEventListener:(_,run)=>{listener=run;}},flush:async()=>{throw Error('ENOSPC: no space left on device');}});
+ const detail={promises:[],requireDurable:true};listener({detail});const error=await Promise.all(detail.promises).catch(value=>value);
+ assert.deepEqual(said(error.message),['Your notes could not be saved.','ENOSPC: no space left on device']);
+});
