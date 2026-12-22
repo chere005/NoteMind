@@ -35,3 +35,16 @@ test('blocks moved, swapped and deleted in random files read back as the page sh
  }
  assert.ok(done>500);assert.ok(wrong.length<=1,JSON.stringify(wrong.slice(0,3),null,1));
 });
+test('what is added below a code block without a closing fence stays out of the code',()=>both(eol=>{
+ for(const fence of ['```','~~~~'])for(const end of ['','\n','\n\n','\n\n\n','\n\n\n\n','\n  \n\n']){
+  const view=show(eol('Intro\n\n'+fence+'js\ncode();'+end));
+  for(const [tag,text] of [['p','My new paragraph'],['h2','Next']]){const el=page.createElement(tag);el.textContent=text;view.root.appendChild(el);}
+  const out=view.save();same(view,out);assert.ok(out.includes(eol('\n'+fence+'\n\nMy new paragraph\n\n## Next')),JSON.stringify(out));
+  // The same when the code itself moves up.
+  const moved=show(eol('Intro\n\nText\n\n'+fence+'js\ncode();'+end));moved.root.insertBefore(moved.root.lastElementChild,moved.root.firstElementChild);same(moved,moved.save());
+ }
+}));
+test('comments with the same label at the top of a file stay apart from a section that moves above them',()=>both(eol=>{
+ const view=show(eol('[//]: # (Made by hand)\n\n[//]: # (Keep the order)\n\n# Title\n\nText\n\n# Second\n'));view.root.insertBefore(view.root.lastElementChild,view.root.firstElementChild);
+ const out=view.save();same(view,out);assert.equal(out,eol('# Second\n\n[//]: # (Made by hand)\n\n[//]: # (Keep the order)\n\n# Title\n\nText\n'));
+}));

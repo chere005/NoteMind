@@ -48,8 +48,8 @@ function* plain(src, from, to) {
 }
 // A `[` directly preceded by an unescaped `!`, `^` or `]` is a picture, an inline footnote or `[a][b]`, never a span.
 const blocked = (src, at) => { const before = src[at - 1]; return (before === '!' || before === '^' || before === ']') && !escaped(src, at - 1); };
-// The span starting at src[start] (a `[`) inside src[start,max): {start, open, close, end, name} or null. `end` is after the `}`.
-function match(src, start = 0, max = src.length) {
+// What could be a span at src[start] (a `[`) inside src[start,max), were it not for spans inside it. The result is match's.
+function candidate(src, start, max) {
   if (src[start] !== '[' || blocked(src, start)) return null;
   const close = closeBracket(src, start, max);
   if (close < 0 || src[close + 1] !== '{') return null;
@@ -61,10 +61,16 @@ function match(src, start = 0, max = src.length) {
     const c = src[i];
     if (c === '!' && src[i + 1] === '[' || c === '^' && src[i + 1] === '[' || c === '[' && src[i + 1] === '^') return null;
     if (c === '<' && /^<br\s*\/?>/i.test(src.slice(i, i + 12))) return null;
-    // Colour spans do not nest: when the text holds a span, the outer brackets and block are text.
-    if (c === '[' && match(src, i, close)) return null;
   }
   return { start, open: start, close, end: close + 1 + found.length, name: found.name };
+}
+// The span starting at src[start] (a `[`) inside src[start,max): {start, open, close, end, name} or null. `end` is after the `}`.
+function match(src, start = 0, max = src.length) {
+  const span = candidate(src, start, max);
+  // Colour spans do not nest: when the text holds a span, the outer brackets and block are text. A candidate inside is a span or holds one,
+  // so looking at each once is enough; asking for a span in every one of them doubled the time with each level.
+  if (span) for (const i of plain(src, start + 1, span.close)) if (src[i] === '[' && candidate(src, i, span.close)) return null;
+  return span;
 }
 // Markdown for already written inline `content` coloured `name`: one span per line, whitespace left outside the brackets.
 // Content a span cannot hold (a picture or footnote) stays uncoloured.

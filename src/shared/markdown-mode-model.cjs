@@ -91,15 +91,16 @@ module.exports=({md,td,write})=>{
    return [...signs.map(signed).filter(choice=>holds(choice).blocks.join()===holds(text).blocks.join()),written(),...signs.map(written)];
   };
   function put(before,piece,el,edited,at){
-   if(last&&piece&&(edited||last.loose||at!==last.at+1)&&(!(out.slice(last.end)+before).includes('\n')||together(last.text,out.slice(last.end)+before,piece))){
+   if(last&&piece&&(edited||last.loose||at!==last.at+1)&&(!/^[ \t]*\r?\n/.test(out.slice(last.end)+before)||together(last.text,out.slice(last.end)+before,piece))){
     const between=out.slice(last.end)+before;
     if(between.trim()||!/\n[ \t]*\r?\n/.test(between)){blank();before=before.replace(LEADING_BLANK,'');if(before.trim())before=before.trimEnd()+eol+eol;}
     const gap=out.slice(last.end)+before;
     if(together(last.text,gap,piece)){
      const own=()=>remark(el,piece,edited).find(choice=>!together(last.text,gap,choice)),mine=(edited||el.nodeName==='PRE')&&own(),theirs=!mine&&last.edited&&remark(last.el,last.text,true).find(choice=>!together(choice,gap,piece)&&!(last.behind&&together(last.behind,last.gap,choice)));
-     // A code block that ran to the end of the file without a closing fence gets one before anything follows it.
+     // A code block that ran to the end of the file without a closing fence gets one before anything follows it; blank lines at its
+     // end are code, so the fence needs its own.
      const fence=/^ {0,3}(`{3,}|~{3,})/.exec(last.text)?.[1];
-     if(mine){piece=mine;edited=true;}else if(theirs)out=out.slice(0,last.end-last.text.length)+theirs+out.slice(last.end);else if(fence)out=out.slice(0,last.end)+eol+fence+out.slice(last.end);else{const other=own();if(other){piece=other;edited=true;}}
+     if(mine){piece=mine;edited=true;}else if(theirs)out=out.slice(0,last.end-last.text.length)+theirs+out.slice(last.end);else if(fence){out=out.slice(0,last.end)+eol+fence+out.slice(last.end);if(!/^[ \t]*\r?\n[ \t]*\r?\n/.test(gap))blank();}else{const other=own();if(other){piece=other;edited=true;}}
     }
    }
    out+=before;
