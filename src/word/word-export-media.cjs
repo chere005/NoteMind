@@ -53,15 +53,22 @@ async function waitWorking(storage, signal, bytes=WORKING) {
     }
   }
 }
+// An empty, damaged or oversized picture is left out of the export; only a failure of the export itself stops it.
+const unusable = (message) => Object.assign(Error(message), { unusablePicture: true });
 function dimensions(header) {
-  const info = imageSize(header);
-  if (!Number.isFinite(info.width) || !Number.isFinite(info.height) || info.width <= 0 || info.height <= 0 || info.width * info.height > MAX_PIXELS) throw Error("A Word image exceeds the safe 64 Mi pixel source limit.");
+  let info;
+  try {
+    info = imageSize(header);
+  } catch (error) {
+    throw unusable(error.message);
+  }
+  if (!Number.isFinite(info.width) || !Number.isFinite(info.height) || info.width <= 0 || info.height <= 0 || info.width * info.height > MAX_PIXELS) throw unusable("A Word image exceeds the safe 64 Mi pixel source limit.");
   const rotated = info.orientation >= 5 && info.orientation <= 8;
   return { ...info, width: rotated ? info.height : info.width, height: rotated ? info.width : info.height };
 }
 async function spool(value, file, storage, signal, {handle:borrowedHandle}={}) {
   let bytes = isRawAsset(value) ? value.bytes : ArrayBuffer.isView(value) ? value.byteLength : typeof value === "string" ? value.length / 4 * 3 - (value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0) : NaN;
-  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > ENTRY_BYTES) throw Error("Word images must be at most 50 MiB.");
+  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > ENTRY_BYTES) throw unusable("Word images must be at most 50 MiB.");
   const handle = borrowedHandle||await fs.open(file, "wx", 384), hash = createHash("sha256"), header = Buffer.allocUnsafeSlow(Math.min(bytes, 1024 * 1024));
   let at = 0;
   try {
@@ -111,12 +118,17 @@ async function exportInScope(doc, file, options, services, expected) {
       if (typeof name !== "string" || !Object.hasOwn(doc.assets || {}, name)) throw Error("A Word image is missing.");
       const value = doc.assets[name], key = isRawAsset(value) ? value.rawAssetToken : ArrayBuffer.isView(value) ? value : {};
       let source = sources.get(key);
-      if (!source) {
-        source = await spool(value, path.join(directory, "source-" + ++index), storage, signal);
-        if ((total += source.bytes) > TOTAL_BYTES) throw Error("The Word source images exceed the document limit.");
+      if (source === undefined) {
+        try {
+          source = await spool(value, path.join(directory, "source-" + ++index), storage, signal);
+          if ((total += source.bytes) > TOTAL_BYTES) throw Error("The Word source images exceed the document limit.");
+        } catch (error) {
+          if (!error.unusablePicture) throw error;
+          source = null;
+        }
         sources.set(key, source);
       }
-      images[name] = { source, info: source.info };
+      if (source) images[name] = { source, info: source.info };
     }
     const consumed = [...new Map(Object.values(doc.assets || {}).filter(isRawAsset).map((value) => [value.rawAssetToken, value])).values()];
     if (consumed.length) await storage.unpinScopedRawAssets(consumed);
@@ -129,13 +141,21 @@ async function exportInScope(doc, file, options, services, expected) {
         continue;
       }
       let result = converted.get(image.source.file);
-      if (!result) {
+      if (result === undefined) {
         working = await waitWorking(storage, signal);
         link(working.signal);
         let output;
         try {
           check(signal);
-          output = await convertImageFile(image.source.file, require("../document/document-renderer.cjs").mime(name), { root: directory, bytes: image.source.bytes, sha256: image.source.sha256, signal, clean: !!options.clean, dimensions: { width: info.width, height: info.height }, maxDimension: 4096, maxRSSBytes: 384 * 1024 * 1024, timeoutMs: 3e4 });
+          try {
+            output = await convertImageFile(image.source.file, require("../document/document-renderer.cjs").mime(name), { root: directory, bytes: image.source.bytes, sha256: image.source.sha256, signal, clean: !!options.clean, dimensions: { width: info.width, height: info.height }, maxDimension: 4096, maxRSSBytes: 384 * 1024 * 1024, timeoutMs: 3e4 });
+          } catch (error) {
+            check(signal);
+            if (error?.name === "AbortError") throw error;
+            converted.set(image.source.file, null);
+            delete images[name];
+            continue;
+          }
           check(signal);
           const bytes = output?.bytes || output?.data, parsed = bytes instanceof Uint8Array ? imageSize(bytes) : null;
           if (!parsed || parsed.type !== "png" || !Number.isSafeInteger(output.width) || !Number.isSafeInteger(output.height) || output.width < 1 || output.height < 1 || output.width > 4096 || output.height > 4096 || output.width * output.height > MAX_OUTPUT_PIXELS || parsed.width !== output.width || parsed.height !== output.height || bytes.byteLength > 80 * 1024 * 1024) throw Error("A converted Word image exceeded its output limit.");
@@ -163,7 +183,8 @@ async function exportInScope(doc, file, options, services, expected) {
           working = null;
         }
       }
-      images[name] = result;
+      if (result) images[name] = result;
+      else delete images[name];
     }
     check(signal);
     const { signal: _, clean: __, onWarning: ___, ...wireOptions } = options;
@@ -202,8 +223,9 @@ async function exportWordWithMedia(doc, file, options = {}, services = {}) {
   return require('./word-export-operations.cjs').operations.run(signal=>exportWordOperation(doc,file,{...options,signal},services),options.signal);
 }
 async function exportWordOperation(doc, file, options = {}, services = {}) {
-  const storage = services.storage || require("../archive/archive-codec.cjs"), settings = { ...services, storage, tempRoot: services.tempRoot || os.tmpdir() }, snapshot = graphicsAsPictures(captureWordDocument(doc)), expected = await (services.guard || require("../main/guarded-write.cjs")).fingerprintFile(file);
+  const storage = services.storage || require("../archive/archive-codec.cjs"), settings = { ...services, storage, tempRoot: services.tempRoot || os.tmpdir() }, captured = captureWordDocument(doc), plain = require("../document/plain-markdown.cjs").plainMarkdown(captured), snapshot = plain || graphicsAsPictures(captured), expected = await (services.guard || require("../main/guarded-write.cjs")).fingerprintFile(file);
   check(options.signal);
+  if (plain) options = { ...options, markdownMode: true };
   if (storage.hasRawAssetScope()) return exportInScope(snapshot, file, options, settings, expected);
   const owner = require("node:crypto").randomUUID(), lease = await storage.preflightRawAssets([], { owner });
   let receipt, failure;

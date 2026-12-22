@@ -13,4 +13,6 @@ function wordLayout(pageSize) {
   }
   return {page:{size,margin}, textWidth, fitImage};
 }
-module.exports = {wordLayout};
+// Left edge of an item's later paragraphs: under the item's text, plus any quote opened inside the item.
+const listIndent = (listQuote, depth, quote) => (listQuote ? listQuote * 480 : 720 * Math.min(9, depth)) + (quote - listQuote) * 480;
+module.exports = {wordLayout, listIndent};
