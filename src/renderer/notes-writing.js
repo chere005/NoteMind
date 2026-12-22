@@ -85,7 +85,28 @@
   const r=document.createRange();r.setStart(p,0);r.collapse(true);selection.removeAllRanges();selection.addRange(r);richChanged=true;markDirty();decorate();return true;
  }
 
+ // A line break at the edge of bold text, or anywhere in inline code or a highlight, would be saved inside the marks and read back as loose
+ // signs. It moves out; the marks close before it and, when text follows, open again after it. Bold at the very end of a heading goes on in its
+ // next line.
  const INLINE='b,strong,i,em,u,ins,s,del,strike,mark,code,a,span,font,sub,sup';
+ function freeBreak(){
+  const s=getSelection();if(!s.rangeCount)return;const keep=[s.anchorNode,s.anchorOffset],br=leafBefore(...keep);if(br?.nodeName!=='BR'||br.closest('pre'))return;
+  const says=(box,from,to)=>{const r=document.createRange();r.selectNodeContents(box);if(from)r.setStartAfter(from);if(to)r.setEndBefore(to);return parts(r).some(p=>p.to?written(p.n):p.n.nodeName!=='BR');};let moved=false;
+  for(let box=br.parentElement;box!==rich&&box.matches(INLINE);box=br.parentElement){
+   const before=says(box,null,br),after=says(box,br);if(!box.matches('code,mark,.nm-color')&&(before&&after||!says(blockOf(box),br)&&blockOf(box).matches('h1,h2,h3,h4,h5,h6')))return moved&&settle();
+   const r=document.createRange();r.setStartAfter(br);r.setEnd(box,box.childNodes.length);const rest=r.extractContents();
+   if(after){const next=box.cloneNode(false);next.append(rest);box.after(br,next);}else box.after(br,rest);
+   if(!before)box.remove();moved=true;
+  }
+  if(moved)settle();
+  function settle(){if(keep[0].nodeType===3&&rich.contains(keep[0]))caretAt(...keep);else caretAfter(br);}
+ }
+ rich.addEventListener('input',e=>{
+  if(!visual||e.isComposing)return;if(e.inputType==='insertLineBreak')freeBreak();
+  // Return behind a highlight takes an empty highlight along, which would be saved as loose == signs.
+  else if(e.inputType==='insertParagraph'){const mark=selectionElement()?.closest('mark'),br=mark?.querySelector('br');if(br&&bare(mark)){mark.replaceWith(br);caretAt(br.parentNode,[...br.parentNode.childNodes].indexOf(br));}}
+ },true);
+
  // ---------- Highlight and Inline Code ----------
  // Both are saved inside one line, so each stretch of selected text gets its own: never around a block, a line break, a picture or the text of
  // another list item. When all the selected text has it already, it is taken off that text; otherwise all of it gets it. With `keep` it is

@@ -147,6 +147,41 @@ require('./helpers/editor-page.cjs')('editor-fixes-typing-app', async (page, tes
     await page.keeps('==Alpha beta== ^[Annotation: why]x\n\nTail', 'triple click');
   });
 
+  await test('Return next to bold text or inside inline code in a heading leaves no loose signs', async () => {
+    for (const [note, at, saved] of [
+      ['# Alpha **bold** tail\n', 'bold', '# Alpha **bold**<br>x tail'],
+      ['# Alpha `code word` tail\n', 'code', '# Alpha `code`<br>`x word` tail'],
+      ['# Alpha `code`\n', 'code', '# Alpha `code`<br>x'],
+      ['# Alpha ==mark== tail\n', 'mark', '# Alpha ==mark==<br>x tail'],
+      ['# Alpha ***both*** tail\n', 'both', '# Alpha ***both***<br>x tail'],
+      ['# Alpha **bold** tail\n', 'bo', '# Alpha **bo<br>xld** tail'],
+    ]) {
+      await page.open(note); await page.caret(at); await page.enter(); await page.type('x');
+      page.equal((await page.saved()).replace(/_/g, '*'), saved, note);
+      const text = await page.js('rich.innerText'); await page.redrawn();
+      page.equal((await page.js('rich.innerText')).replace(/\s+/g, ' ').trim(), text.replace(/\s+/g, ' ').trim(), note + ' drawn again');
+    }
+  });
+
+  await test('Return and Shift+Return beside bold text in a quote and a paragraph', async () => {
+    await page.open('> Alpha **bold** tail\n\nEnd\n'); await page.caret('bold'); await page.enter(); await page.type('x');
+    await page.keeps('> Alpha **bold**  \n> x tail\n\nEnd');
+    await page.open('> Alpha **bold**\n>\n> more\n\nEnd\n'); await page.caret('bold'); await page.enter();
+    page.equal((await page.saved()).replace(/^>\s*$/gm, '>'), '> Alpha **bold**  \n>\n>\n> more\n\nEnd', 'nothing typed yet');
+    await page.open('Alpha **bold** tail\n\nEnd\n'); const before = await page.saved(); await page.caret('bold'); await page.enter(['shift']); await page.type('x');
+    await page.keeps('Alpha **bold**  \nx tail\n\nEnd', 'Shift+Return');
+    await page.open('Alpha **bold** tail\n\nEnd\n'); await page.caret('bold'); await page.enter(['shift']); await undo();
+    page.equal(await page.saved(), before, 'after one Undo');
+  });
+
+  await test('Return behind a highlight at the end of a paragraph or list item saves no loose = signs', async () => {
+    for (const [note, saved] of [['aa ==bb==\n\nEnd\n', 'aa ==bb==\n\nx\n\nEnd'], ['- aa ==bb==\n- End\n', '-   aa ==bb==\n-   x\n-   End']]) {
+      await page.open(note); await page.caret('bb'); await page.enter();
+      page.ok(!/==\s*==/.test(await page.saved()), 'nothing typed yet: ' + JSON.stringify(await page.saved()));
+      await page.type('x'); await page.keeps(saved);
+    }
+  });
+
   await test('Replace puts text in as it is written, for every match', async () => {
     for (const text of ['*x*', '`x`', '**x**', '==x==', '- [ ]']) {
       await page.open('one two one\n\none\n\n- one\n');
