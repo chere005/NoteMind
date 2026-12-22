@@ -57,7 +57,7 @@ class BlockSink {
   }
 }
 function streamMarkdown(text, onToken, { check = () => {
-}, onStats, inlineThreshold = 32768, consumeInline = false, byteLength = value => Buffer.byteLength(value), maximumTextBytes = MAX_TEXT } = {}) {
+}, onStats, env = {}, inlineThreshold = 32768, consumeInline = false, byteLength = value => Buffer.byteLength(value), maximumTextBytes = MAX_TEXT } = {}) {
   if (!Number.isSafeInteger(maximumTextBytes) || maximumTextBytes < 1 || maximumTextBytes > APP_TEXT_BYTES) throw Error("Invalid Markdown text-byte limit.");
   const bytes=typeof text === "string" ? byteLength(text) : NaN;
   if (typeof text !== "string" || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > maximumTextBytes) throw Error("Invalid Word export text.");
@@ -67,7 +67,7 @@ function streamMarkdown(text, onToken, { check = () => {
   if (!Array.isArray(coreRules) || typeof md.block.State !== "function") throw Error("The Word Markdown parser is unavailable.");
   const active = (name) => coreRules.find((rule) => rule.name === name && !rule.enabled === false)?.fn, normalizer = coreRules.find((rule) => rule.name === "normalize")?.fn;
   if (typeof normalizer !== "function") throw Error("The Word Markdown normalizer is unavailable.");
-  const env = {}, core = new md.core.State(text, md, env);
+  const core = new md.core.State(text, md, env);
   normalizer(core);
   const sink = new BlockSink(check), state = new md.block.State(core.src, md, env, sink.tokens);
   md.block.tokenize(state, 0, state.lineMax);
@@ -80,7 +80,7 @@ function streamMarkdown(text, onToken, { check = () => {
     scope.tokens = [quote, token, end];
     callouts?.(scope);
   };
-  const inlineRules = coreRules.filter((rule) => rule.enabled && !["normalize", "block", "strip_references", "inline", "tasks"].includes(rule.name));
+  const inlineRules = coreRules.filter((rule) => rule.enabled && !["normalize", "block", "strip_references", "inline", "tasks", "footnote_tail"].includes(rule.name));
   sink.reset((token, previous) => {
     if (token.type === "reference_definition") return;
     if (token.type === "blockquote_open") unread++;

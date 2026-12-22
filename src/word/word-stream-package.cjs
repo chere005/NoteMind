@@ -1,6 +1,6 @@
 // Worker-only DOCX XML spools keep document-sized models out of the heap.
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path"), { createHash } = require("node:crypto");
-const {resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
+const {md,resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
 const {wordLayout,listIndent}=require("./word-layout.cjs");
 const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, calloutTitle, missingPicture } = require("./word-markdown.cjs");
 const CHUNK = 65536, MAX = 4294967295, identity = (s) => ["dev", "ino"].map((k) => String(s[k])).join(":"), stamp = (s) => ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((k) => String(s[k])).join(":");
@@ -165,15 +165,30 @@ class RowBuffer {
     if (this.spool) return this.spool.write(text);
     this.parts.push(text);
     this.length += text.length;
-    if (this.length > CHUNK) {
-      this.spool = new XMLSpool(this.owner, "row-" + ++this.owner.next + ".xml");
-      for (const part of this.parts) this.spool.write(part);
-      this.parts.length = 0;
-    }
+    if (this.length > CHUNK) this.spill();
   }
-  replay(writer) {
+  spill() {
+    if (this.spool) return this.spool;
+    this.spool = new XMLSpool(this.owner, "row-" + ++this.owner.next + ".xml");
+    for (const part of this.parts) this.spool.write(part);
+    this.parts.length = 0;
+    return this.spool;
+  }
+  // Leaves a place for what `replay` is given, right after everything written so far.
+  hold() {
+    if (this.head || this.spool) return;
+    this.head = this.parts;
+    this.parts = [];
+    this.length = 0;
+  }
+  replay(writer, held) {
+    if (this.head) {
+      for (const part of this.head) writer.write(part);
+      held?.(writer);
+      this.head = null;
+    }
     if (this.spool) {
-      this.spool.copyTo(writer);
+      this.spool.copyTo(writer instanceof RowBuffer ? writer.spill() : writer);
       this.spool.remove();
     } else for (const part of this.parts) writer.write(part);
     this.parts.length = 0;
@@ -213,6 +228,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
         if (alignment) props += '<w:jc w:val="' + alignment + '"/>';
       } else {
         if (!code && !title && heading) props += '<w:pStyle w:val="Heading' + heading + '"/><w:keepNext/><w:keepLines/>';
+        else if (note) props += '<w:pStyle w:val="FootnoteText"/>';
         else if (!code && lists.length) props += '<w:pStyle w:val="ListParagraph"/>';
         if (title) props += "<w:keepNext/>";
         // Only an item's first paragraph takes the marker; what follows lines up under its text.
@@ -224,15 +240,20 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
         if (!code && quote) props += '<w:pBdr><w:left w:val="single" w:color="' + quotes.at(-1) + '" w:sz="12" w:space="12"/></w:pBdr>';
         if (!code && left) props += '<w:ind w:left="' + left + '"/>';
         if (code) props += '<w:shd w:fill="F3F3F3" w:color="auto"/>';
-        props += '<w:spacing w:after="' + (code ? 0 : 120) + '"/>';
+        if (!note) props += '<w:spacing w:after="' + (code ? 0 : 120) + '"/>';
       }
       if (props) writer.write("<w:pPr>" + props + "</w:pPr>");
+      if (note && !cell) note.body.hold();
       paragraphs++;
     }, image2 = function(writer, name, alt, max = 560, link = null) {
       const assetName = resolveAssetName(name,images)||name, item = media.get(assetName);
       const preferred = imageWidth(doc.meta?.imageWidths?.[assetName]);
       const {width, height} = layout.fitImage(item.info, preferred, max);
       const cx = Math.round(width * 9525), cy = Math.round(height * 9525), id = ++drawing;
+      if (note && !noteMedia.has(item.rid)) {
+        noteMedia.add(item.rid);
+        relate(item.rid, "image", "media/" + item.file);
+      }
       if (link) writer.write('<w:hyperlink r:id="' + link + '" w:history="1">');
       writer.write('<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:effectExtent t="0" r="0" b="0" l="0"/><wp:docPr id="' + id + '" name="');
       escaped(writer, alt, true);
@@ -276,9 +297,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
             }
           } else {
             link = "rIdNmLink" + ++relation;
-            relationships.write('<Relationship Id="' + link + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="');
-            escaped(relationships, href, true);
-            relationships.write('" TargetMode="External"/>');
+            relate(link, "hyperlink", href, true);
           }
         } else if (type === "link_close") link = null;
         else if (type === "text" || type === "code_inline") run2(writer, type === "code_inline" ? { ...style, code: true } : style, token.content, link);
@@ -291,6 +310,23 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
             leftOut.add(text);
             run2(writer, style, text, link);
           }
+        } else if (type === "footnote_ref") citeNote(writer, noteOf(token.meta.label));
+        else if (type === "notemind_footnote_ref") {
+          // Its own text is ordinary inline Markdown, without footnotes (docs/NM-FORMAT-v2.md §4.11).
+          const content = md.parseInline(token.meta.content, { references: env.references, notemindFootnoteDepth: true })[0].children;
+          if (note) {
+            run2(writer, style, " (", link);
+            inline2(writer, content);
+            run2(writer, style, ")", link);
+          } else {
+            const inner = { body: new RowBuffer(owner), cites: [] };
+            citeNote(writer, inner);
+            enterNote(inner);
+            paragraph2(inner.body);
+            inline2(inner.body, content);
+            inner.body.write("</w:p>");
+            leaveNote();
+          }
         }
         else if (type === "task_check") {
           const checked = token.meta.checked, symbol = checked ? "2612" : "2610";
@@ -299,6 +335,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
         }
       }
     }, finishFirstRow2 = function() {
+      const output = target();
       output.write('<w:tbl><w:tblPr><w:tblW w:type="pct" w:w="5000"/><w:tblBorders>');
       for (const side of ["top", "left", "bottom", "right", "insideH", "insideV"]) output.write("<w:" + side + ' w:val="single" w:color="auto" w:sz="4"/>');
       output.write("</w:tblBorders></w:tblPr><w:tblGrid>");
@@ -308,9 +345,94 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       table.first.replay(output);
       table.first = null;
     };
+    // Word numbers its footnotes in reading order and takes none inside another. A note's text waits until its number is due and
+    // every note it names is known; one named only by other notes goes with the first of them.
+    const env = { notemindFootnotes: [] }, notes = [], labels = /* @__PURE__ */ new Map(), contexts = [], noteMedia = /* @__PURE__ */ new Set();
+    let note = null, noteLinks = null, footnotes = null, written = 0;
+    const target = () => note?.body || output, noteOf = (label) => {
+      if (!labels.has(label)) labels.set(label, { label, cites: [] });
+      return labels.get(label);
+    }, relate = (id, kind, href, external = false) => {
+      if (note && !noteLinks) {
+        noteLinks = new XMLSpool(owner, "footnote-links.xml");
+        noteLinks.write('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">');
+      }
+      const links = note ? noteLinks : relationships;
+      links.write('<Relationship Id="' + id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/' + kind + '" Target="');
+      escaped(links, href, true);
+      links.write(external ? '" TargetMode="External"/>' : '"/>');
+    }, markRun = (writer, xml, text) => {
+      writer.write('<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>' + xml);
+      if (text !== undefined) {
+        writer.write('<w:t xml:space="preserve">');
+        escaped(writer, text);
+        writer.write("</w:t>");
+      }
+      writer.write("</w:r>");
+    }, citeNote = (writer, cited) => {
+      if (note) {
+        note.cites.push(cited);
+        cited.named ||= !cited.number;
+        markRun(writer, "", cited.number || "[" + cited.label + "]");
+      } else if (cited.number) {
+        // A second mark for the same note is Word's own cross-reference to the first.
+        markRun(writer, '<w:fldChar w:fldCharType="begin"/>');
+        markRun(writer, '<w:instrText xml:space="preserve"> NOTEREF _RefNmNote' + cited.number + ' \\f \\h </w:instrText>');
+        markRun(writer, '<w:fldChar w:fldCharType="separate"/>');
+        markRun(writer, "", cited.number);
+        markRun(writer, '<w:fldChar w:fldCharType="end"/>');
+      } else {
+        const id = cited.number = notes.push(cited);
+        writer.write('<w:bookmarkStart w:id="' + id + '" w:name="_RefNmNote' + id + '"/>');
+        markRun(writer, '<w:footnoteReference w:id="' + id + '"/>');
+        writer.write('<w:bookmarkEnd w:id="' + id + '"/>');
+      }
+    }, enterNote = (next) => {
+      contexts.push({ note, lists, quotes, heading, cell, alignment, paragraphs });
+      note = next;
+      lists = [];
+      quotes = [];
+      heading = 0;
+      cell = false;
+      alignment = "";
+    }, leaveNote = () => {
+      note.done = true;
+      note.body.spool?.finish();
+      ({ note, lists, quotes, heading, cell, alignment, paragraphs } = contexts.pop());
+      if (!note) writeNotes(false);
+    }, writeNotes = (last) => {
+      while (written < notes.length && (last || notes[written].done && !notes[written].cites.length)) {
+        if (!footnotes) {
+          footnotes = new XMLSpool(owner, "footnotes.xml");
+          footnotes.write(footnoteBase.slice(0, footnoteBase.lastIndexOf("</w:footnotes>")));
+        }
+        const together = [notes[written]];
+        notes[written++] = null;
+        footnotes.write('<w:footnote w:id="' + written + '">');
+        for (const item of together) {
+          const mark = (writer) => {
+            if (item.number) markRun(writer, "<w:footnoteRef/>");
+            if (item.named) markRun(writer, "", "[" + item.label + "]");
+            run2(writer, {}, " ", null);
+          };
+          if (!item.body.head) {
+            footnotes.write('<w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr>');
+            mark(footnotes);
+            footnotes.write("</w:p>");
+          }
+          item.body.replay(footnotes, mark);
+          for (const cited of item.cites) if (!cited.number && !cited.placed) {
+            cited.placed = true;
+            together.push(cited);
+          }
+        }
+        footnotes.write("</w:footnote>");
+      }
+    };
     var paragraph = paragraph2, image = image2, run = run2, inline = inline2, finishFirstRow = finishFirstRow2;
     const base = readWordTemplate(await exportWord({ text: "", title: doc.title, assets: {} }, {}, options)), document = base["word/document.xml"].toString(), body = document.indexOf("<w:body>") + 8, section = document.lastIndexOf("<w:sectPr>"), rels = base["word/_rels/document.xml.rels"].toString(), numbering = base["word/numbering.xml"].toString(), numbersAt = numbering.indexOf("<w:num ");
-    if (body < 8 || section < body || numbersAt < 0) throw Error("Word template structure changed.");
+    const footnoteBase = base["word/footnotes.xml"].toString();
+    if (body < 8 || section < body || numbersAt < 0 || !footnoteBase.includes("</w:footnotes>")) throw Error("Word template structure changed.");
     const output = new XMLSpool(owner, "document.xml"), relationships = new XMLSpool(owner, "relationships.xml"), abstracts = new XMLSpool(owner, "abstracts.xml"), numbers = new XMLSpool(owner, "numbers.xml");
     output.write(document.slice(0, body));
     relationships.write(rels.slice(0, rels.lastIndexOf("</Relationships>")));
@@ -332,10 +454,10 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       media.set(name, { ...item, info: image3 });
     }
     let heading = 0, cell = false, alignment = "", table = null;
-    const lists = [], quotes = []; // A quote is the colour of its edge.
+    let lists = [], quotes = []; // A quote is the colour of its edge.
     let paragraphs = 0;
     streamMarkdown(doc.text, (token) => {
-      const type = token.type, writer = table?.first || output;
+      const type = token.type, writer = table?.first || target();
       if (type === "heading_open") heading = Number(token.tag.slice(1));
       else if (type === "heading_close") heading = 0;
       else if (type === "blockquote_open") quotes.push("A0A0A0");
@@ -370,8 +492,14 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
           if (end < 0) break;
           at = end + 1;
         }
-      } else if (type === "notemind_page_break") {
-        writer.write('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+      } else if (type === "footnote_reference_open") {
+        // The first definition of a label wins, as the renderer has it; a later one is read and dropped.
+        const known = noteOf(token.meta.label), next = known.body ? { cites: [] } : known;
+        next.body = new RowBuffer(owner);
+        enterNote(next);
+      } else if (type === "footnote_reference_close") leaveNote();
+      else if (type === "notemind_page_break") {
+        if (!note) writer.write('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
         paragraphs++;
       } else if (type === "hr") {
         writer.write('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:color="AAAAAA" w:space="1" w:sz="4"/></w:pBdr></w:pPr></w:p>');
@@ -393,17 +521,30 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
         writer.write("</w:tr>");
         if (table.first) finishFirstRow2();
       } else if (type === "table_close") {
-        output.write("</w:tbl>");
+        // A footnote has to end in a paragraph.
+        target().write("</w:tbl>" + (note ? "<w:p/>" : ""));
         table = null;
       }
-    }, { check, consumeInline: true });
+    }, { check, env, consumeInline: true });
+    writeNotes(true);
     if (!paragraphs) output.write("<w:p/>");
     output.write(document.slice(section));
     relationships.write("</Relationships>");
     numbers.write("</w:numbering>");
     numbers.copyTo(abstracts);
-    const replaced = /* @__PURE__ */ new Set(["word/document.xml", "word/_rels/document.xml.rels", "word/numbering.xml"]), entries = Object.entries(base).filter(([name]) => !replaced.has(name)).map(([name, data]) => ({ name, data, store: false }));
+    const replaced = /* @__PURE__ */ new Set(["word/document.xml", "word/_rels/document.xml.rels", "word/numbering.xml"]);
+    if (footnotes) {
+      footnotes.write("</w:footnotes>");
+      replaced.add("word/footnotes.xml");
+    }
+    if (noteLinks) {
+      noteLinks.write("</Relationships>");
+      replaced.add("word/_rels/footnotes.xml.rels");
+    }
+    const entries = Object.entries(base).filter(([name]) => !replaced.has(name)).map(([name, data]) => ({ name, data, store: false }));
     entries.push({ name: "word/document.xml", ...output.finish() }, { name: "word/_rels/document.xml.rels", ...relationships.finish() }, { name: "word/numbering.xml", ...abstracts.finish() }, ...mediaEntries);
+    if (footnotes) entries.push({ name: "word/footnotes.xml", ...footnotes.finish() });
+    if (noteLinks) entries.push({ name: "word/_rels/footnotes.xml.rels", ...noteLinks.finish() });
     return { entries, images: resources.size, warnings: leftOutWarnings(leftOut), metadataBytes: entries.filter((entry) => !entry.image).reduce((sum, entry) => sum + (entry.data !== void 0 ? entry.data.length : entry.bytes), 0), release };
   } catch (error) {
     try {
