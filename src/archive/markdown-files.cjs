@@ -210,33 +210,40 @@ function repointed(text,source,target,bytewise){
  }
  return mapping;
 }
+const fold=name=>name.normalize('NFC').toLowerCase();
 // `name` as the folder that lists `listed` has it: a drive that finds a name in another case or Unicode form lists it in its own.
-const asListed=(name,listed)=>{const fold=name=>name.normalize('NFC').toLowerCase();return listed.includes(name)?name:listed.find(other=>fold(other)===fold(name));};
-// The names of the pictures folders in `dir` that the links in `text` lead into.
+const asListed=(name,listed)=>listed.includes(name)?name:listed.find(other=>fold(other)===fold(name));
+// The pictures folders in `dir` that the links in `text` lead into, each with the files there that they name.
 async function pictureFolders(text,dir,listed,bytewise){
- const found=new Set();
+ const found=new Map();
  for(const url of references(text)){
   let part=url;try{part=decodeURIComponent(url);}catch{}
   part=part.split(process.platform==='win32'?/[\\/]/:'/');while(part[0]==='.')part.shift();if(part.length<2)continue;
-  const names=[part[0]];if(bytewise&&!/[^\x00-\xff]/.test(part[0])){const raw=Buffer.from(part[0],'latin1');names.push(raw.toString('utf8'),new TextDecoder('windows-1252').decode(raw));}
-  for(const name of names)if(/\.assets$/i.test(name)&&await fs.stat(path.join(dir,name)).then(x=>x.isDirectory(),()=>false))found.add(asListed(name,listed));
+  const names=[part[0]],file=part.slice(1).join('/');if(bytewise&&!/[^\x00-\xff]/.test(part[0])){const raw=Buffer.from(part[0],'latin1');names.push(raw.toString('utf8'),new TextDecoder('windows-1252').decode(raw));}
+  for(const name of names)if(/\.assets$/i.test(name))for(const at of new Set([file,file.replace(/[?#].*$/,'')]))if(await fs.stat(path.join(dir,name,at)).then(()=>true,()=>false)){const folder=asListed(name,listed);if(folder)found.set(folder,(found.get(folder)||new Set()).add(at));}
  }
  return found;
 }
+// Does `text` name `folder`, in a link of any form (HTML and front matter too)? A longer name that ends in it is another folder.
+function naming(folder,listed){
+ const name=fold(folder),longer=listed.map(fold).filter(other=>other!==name&&other.endsWith(name));
+ return text=>{text=fold(md.utils.unescapeAll(text).replace(/(?:%[0-9a-f]{2})+/gi,run=>{try{return decodeURIComponent(run);}catch{return run;}}));for(const other of longer)text=text.replaceAll(other,'\0');return text.includes(name);};
+}
 // A file renamed to a name whose pictures folder is already there (one of a file deleted earlier) keeps its pictures in the folder it had. That
-// folder is its own as well, unless a file of that name is there or another Markdown file shows pictures from it. Resolves to such folders' names.
-async function strayFolders(source,text,bytewise){
- const dir=path.dirname(source),listed=await fs.readdir(dir).catch(()=>[]),found=await pictureFolders(text,dir,listed,bytewise),self=asListed(path.basename(source),listed);
- found.delete(asListed(modeFolder(source),listed));
+// folder is its own as well, unless a file of that name is there or another Markdown file names it. Such folders stay in `found`.
+async function strayFolders(source,found,listed){
+ const dir=path.dirname(source),self=asListed(path.basename(source),listed),named=new Map([...found.keys()].map(folder=>[folder,naming(folder,listed)]));
  for(const name of found.size?listed:[]){
   if(!markdown(name)||name===self)continue;
   found.delete(asListed(modeFolder(name),listed));if(!found.size)break;
-  const other=await fs.readFile(path.join(dir,name)).then(textCodec,()=>null);if(!other)return [];   // it cannot be read: nobody can tell, and nothing is taken from it
-  if(/assets/i.test(other.text))for(const folder of await pictureFolders(other.text,dir,listed,other.bytewise))found.delete(folder);
+  const other=await fs.readFile(path.join(dir,name)).then(textCodec).catch(()=>null);if(!other)return found.clear();   // it cannot be read: nobody can tell, and nothing is taken from it
+  if(!/assets/i.test(other.text))continue;
+  for(const folder of [...found.keys()])if(named.get(folder)(other.text))found.delete(folder);
+  if(other.bytewise)for(const folder of (await pictureFolders(other.text,dir,listed,true)).keys())found.delete(folder);
  }
- return [...found].filter(Boolean);
 }
-async function copyInScope(source,target,{duplicate=false,move=false}={}){
+// A move resolves to the pictures folders that went along, at their new places. `took` is that of the move this one takes back.
+async function copyInScope(source,target,{duplicate=false,move=false,took=null}={}){
  if(duplicate&&/\.(nm|wm)$/i.test(source)&&/\.(nm|wm)$/i.test(target)){
   const salt=await require('./nm-seal.cjs').sealedId(source);if(salt)return duplicateSealed(source,target,salt);
   if(await require('./nm-document.cjs').kind(source)==='v2'){await replaceIfUnchanged(target,await require('./nm-document.cjs').duplicateBytes(source,{id:crypto.randomUUID()}),null);return;}   // docs/NM-FORMAT-v2.md
@@ -252,26 +259,36 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   const sameSource=stat=>stat.dev===sourceIdentity.dev&&stat.ino===sourceIdentity.ino&&stat.size===sourceIdentity.size&&stat.mtimeNs===sourceIdentity.mtimeNs&&stat.ctimeNs===sourceIdentity.ctimeNs;
   const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await fs.readFile(source))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
   // Markdown mode: the bytes move as they are. A <name>.assets folder beside the file follows it, and only the links into it are repointed.
-  await absent(target);let publication,out=bytes;const companions=[];
-  {const own=modeFolder(source),from=path.join(path.dirname(source),own),to=path.join(path.dirname(target),modeFolder(target)),{keyPath}=require('../main/path-key.cjs'),codec=textCodec(bytes),text=codec.text;
+  await absent(target);let publication,out=bytes;const companions=[],{keyPath}=require('../main/path-key.cjs');
+  {const own=modeFolder(source),from=path.join(path.dirname(source),own),to=path.join(path.dirname(target),modeFolder(target)),codec=textCodec(bytes),text=codec.text;
    const taken=place=>fs.stat(place).then(()=>true,()=>false),away=keyPath(path.dirname(from))!==keyPath(path.dirname(to));
    // What a move had to leave behind (a picture in use) is there with the same pictures: the file goes to them, and nothing is copied.
    const same=async(from,to)=>{const {contents}=require('./move-entry.cjs');try{return await contents(from)===await contents(to);}catch{return false;}};
    const refused=to=>Object.assign(Error('The folder "'+path.basename(to)+'" already exists there, and the pictures of this file need that name.'),{code:'EEXIST',path:to});
-   const strays=/assets/i.test(text)?await strayFolders(source,text,codec.bytewise):[];
-   // With its pictures in another folder, one of its name that it does not mention is not its own: it stays where it is.
-   const plain=text=>text.normalize('NFC').toLowerCase(),mentions=()=>{let decoded=text;try{decoded=decodeURIComponent(text.replace(/%(?![0-9a-f]{2})/gi,'%25'));}catch{}return [text,decoded].some(text=>plain(text).includes(plain(own)));};
-   if(from!==to&&await fs.stat(from).then(x=>x.isDirectory(),()=>false)&&(!strays.length||codec.bytewise||mentions())){
+   const beside=place=>fs.stat(place).then(x=>x.isDirectory(),()=>false),holds=from!==to&&await beside(from),listed=/assets/i.test(text)&&(holds||move&&away)?await fs.readdir(path.dirname(source)).catch(()=>[]):[];
+   const links=listed.length?await pictureFolders(text,path.dirname(source),listed,codec.bytewise):new Map(),linked=links.delete(asListed(own,listed)),found=new Map(links);
+   if(!took)await strayFolders(source,found,listed);
+   const strays=[];for(const name of took?took.filter(place=>place!==from).map(place=>path.basename(place)):found.keys())if(await beside(path.join(path.dirname(source),name)))strays.push(name);
+   // With its pictures in another folder, one of its name that it does not name is not its own: it stays where it is. A move back takes its own if it came along.
+   if(holds&&(linked||naming(own,listed)(text)||(took?took.includes(from):!strays.length||codec.bytewise||await taken(path.join(from,'notemind.json'))))){
     const there=await taken(to);
     if(!there||await same(from,to)){const mapping=repointed(text,source,target,codec.bytewise);if(Object.keys(mapping).length)out=codec.encode(rewriteAll(text,mapping));if(!there)companions.push({from,to});}
     // In another folder its links would lead into the pictures that are there already, and its own would stay behind.
-    else if(away&&Object.keys(repointed(text,source,from+'.md',codec.bytewise)).length)throw refused(to);}
+    else if(away&&Object.keys(repointed(text,source,from+'.md',codec.bytewise)).length){
+     if(!took)throw refused(to);
+     // A move back never fails for that: its own gets a free name beside the other.
+     let free,i=2;do free=path.join(path.dirname(target),modeStem(target)+' '+i++ +path.extname(target));while(await taken(free)||await taken(path.join(path.dirname(free),modeFolder(free)))||strays.some(name=>fold(name)===fold(modeFolder(free))));
+     out=codec.encode(rewriteAll(text,repointed(text,source,free,codec.bytewise)));companions.push({from,to:path.join(path.dirname(free),modeFolder(free))});
+    }}
    if(move&&away)for(const name of strays){
     const stray={from:path.join(path.dirname(source),name),to:path.join(path.dirname(target),name)};
-    if(!await taken(stray.to)&&!companions.some(item=>keyPath(item.to)===keyPath(stray.to)))companions.push(stray);else if(!await same(stray.from,stray.to))throw refused(stray.to);
+    if(!await taken(stray.to)&&!companions.some(item=>keyPath(item.to)===keyPath(stray.to)))companions.push(stray);
+    // Where a folder of that name is there already, the pictures the file shows must be in it.
+    else for(const file of links.get(name)||[])if(!await same(path.join(stray.from,file),path.join(stray.to,file)))throw refused(stray.to);
    }}
   // exFAT and FAT32 give an empty file a new number at its new name; one empty file is as good as another.
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&(!publication.bytes||stat.ino===publication.ino)&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
+  if(companions.some(item=>{const inside=path.relative(keyPath(item.from),keyPath(path.dirname(target)));return !/^\.\.(?:[\\/]|$)/.test(inside)&&!path.isAbsolute(inside);}))throw Error('A file cannot be moved into the folder of its own pictures.');
   await checkSource();
   const uncopy=async()=>{for(const item of companions)if(item.stamps)await remove(item.to);};
   try{for(const item of companions)item.stamps=await copyChecked(item.from,item.to);}catch(error){await uncopy().catch(cleanup=>{error.moveCleanupError=cleanup.message;});throw error;}
@@ -286,6 +303,7 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
    await briefly(async()=>{await checkSource();await byName(source,file=>fs.unlink(file));});
   }catch(error){try{for(const item of pictures)await item.back();for(const item of companions)await fs.lstat(item.from);if(await targetOwned()){await byName(target,file=>fs.unlink(file));await uncopy();}}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}
   for(const item of pictures)await item.drop().catch(()=>item.back()).catch(()=>{});
+  return companions.map(item=>item.to);
  });
 }
 // A raw copy remains compatible with old snapshots; the adjacent Notepad preserves editable assets.

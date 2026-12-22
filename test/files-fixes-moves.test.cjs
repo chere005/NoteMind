@@ -145,3 +145,58 @@ test('on Windows such a pictures folder can be a junction',{skip:!windows},async
  const {dir,now,to}=await besideLeftover(t),real=path.join(dir,'Real pictures'),own=path.join(dir,'A.assets');await fs.rename(own,real);await fs.symlink(real,own,'junction');
  await copy(now,to,{move:true});assert.ok(await there(path.join(dir,'sub','A.assets','map.png')));assert.equal(await there(own),false);assert.ok((await fs.lstat(path.join(dir,'sub','A.assets'))).isSymbolicLink());assert.ok(await there(path.join(real,'map.png')));
 });
+// The same through Undo and Redo, which take back what the step did, whatever lies beside the file by then.
+const history=dir=>require('../src/main/file-actions.cjs')(path.join(dir,'..',path.basename(dir)+'-backup'),async()=>{});
+const picture=async(dir,folder,text='x')=>{await fs.mkdir(path.join(dir,folder),{recursive:true});await fs.writeFile(path.join(dir,folder,'m.png'),Buffer.concat([PNG,Buffer.from(text)]));};
+async function room(t){const {dir}=await pics(t,'unused.md','');await fs.rm(path.join(dir,'unused.md'));await fs.rm(path.join(dir,'unused.assets'),{recursive:true,force:true});const sub=path.join(dir,'sub');await fs.mkdir(sub);const files=history(dir);return {dir,sub,files,at:(...name)=>path.join(dir,...name),write:(name,text)=>fs.writeFile(path.join(dir,name),text)};}
+test('Undo and Redo of a move take exactly the pictures folders it took',async t=>{
+ // A file in the other folder has the name of the pictures folder, or a dead link into it.
+ for(const [name,text] of [['README.md','plain'],['Other.md','![m](README.assets/none.png)']]){
+  const {dir,sub,files,at,write}=await room(t);await write('README.md','![m](README.assets/m.png)\n');await picture(dir,'README.assets');await picture(dir,'B.assets','old');await fs.writeFile(path.join(sub,name),text);
+  const states=[await names(dir)];await files.rename(at('README.md'),at('B.md'));states.push(await names(dir));await files.rename(at('B.md'),at('sub','B.md'));states.push(await names(dir));assert.equal(await shown(at('sub','B.md')),1);
+  for(const which of ['undo','redo','undo'])  {await files.step(which);assert.deepEqual(await names(dir),states[which==='undo'?1:2],name+' '+which);assert.equal(await shown(which==='undo'?at('B.md'):at('sub','B.md')),1);}
+  await files.step('undo');assert.deepEqual(await names(dir),states[0]);assert.equal(await shown(at('README.md')),1);
+ }
+ // Two files that share a folder, both moved, one taken back at a time.
+ const {dir,files,at,write}=await room(t);await write('X.md','![m](S.assets/m.png)');await write('Y.md','![m](S.assets/m.png)');await picture(dir,'S.assets');const before=await names(dir);
+ await files.rename(at('X.md'),at('sub','X.md'));await files.rename(at('Y.md'),at('sub','Y.md'));assert.deepEqual([await shown(at('sub','X.md')),await shown(at('sub','Y.md'))],[1,1]);
+ await files.step('undo');assert.equal(await shown(at('Y.md')),1);await files.step('undo');assert.equal(await shown(at('X.md')),1);assert.deepEqual(await names(dir),before);
+});
+test('Undo leaves a folder in the other place that the move did not bring',async t=>{
+ const {dir,sub,files,at,write}=await room(t);await write('A.md','a');await write('C.md','![m](A.assets/m.png)');await picture(dir,'A.assets');await picture(sub,'A.assets','other');const before=await names(dir);
+ await files.rename(at('C.md'),at('sub','C.md')).then(()=>files.step('undo'),error=>assert.equal(error.code,'EEXIST'));assert.deepEqual(await names(dir),before);assert.equal(await shown(at('C.md')),1);
+ const two=await room(t);await two.write('C.md','![m](A.assets/gone.png)');await picture(two.sub,'A.assets');const start=await names(two.dir);
+ await two.files.rename(two.at('C.md'),two.at('sub','C.md'));await two.files.step('undo');assert.deepEqual(await names(two.dir),start);
+});
+test('a picture added after the move comes back with Undo, beside the leftover folder',async t=>{
+ const {dir,files,at,write}=await room(t);await write('A.md','![m](A.assets/m.png)\n');await picture(dir,'A.assets');await picture(dir,'B.assets','old');await write('B 2.md','has this name');
+ await files.rename(at('A.md'),at('B.md'));await files.rename(at('B.md'),at('sub','B.md'));
+ const doc=await prepareMode({text:'![m](A.assets/m.png)\n\n![n](assets/n.png)\n',assets:{'assets/n.png':b64(Buffer.concat([PNG,Buffer.from('new')]))}},at('sub','B.md'));await fs.writeFile(at('sub','B.md'),modeBytes(doc));assert.equal(await shown(at('sub','B.md')),2);
+ await files.step('undo');assert.equal(await shown(at('B.md')),2);assert.ok(await there(at('B 3.assets')));assert.deepEqual(await names(at('B.assets')),['m.png']);assert.equal(await there(at('sub','B.assets')),false);
+ await files.step('redo');assert.equal(await shown(at('sub','B.md')),2);await files.step('undo');assert.equal(await shown(at('B.md')),2);assert.deepEqual(await names(at('B.assets')),['m.png']);
+});
+test('a file takes its own pictures folder along in every spelling of the link',async t=>{
+ for(const [stem,link,extra] of [['My Trip','My%20Trip.assets','[w](https://example.org/index.php?title=M%FCnchen)'],['My Trip','My%20Trip.assets','20%ab sofort'],['R&D','R&amp;D.assets',''],['my_trip_1','my\\_trip\\_1.assets','']]){
+  const {dir,sub,at,write}=await room(t);await write(stem+'.md','![o](Old.assets/m.png) ![m]('+link+'/m.png) '+extra);await picture(dir,'Old.assets','old');await picture(dir,stem+'.assets');assert.equal(await shown(at(stem+'.md')),2,stem);
+  await copy(at(stem+'.md'),path.join(sub,stem+'.md'),{move:true});assert.equal(await shown(path.join(sub,stem+'.md')),2,stem+extra);
+ }
+ // Also with the information of a version 1 file in it, which no link names.
+ const {dir,sub,at,write}=await room(t);await write('Trip.md','![o](Old.assets/m.png)');await picture(dir,'Old.assets');await fs.mkdir(at('Trip.assets'));await write('Trip.assets/notemind.json','{}');
+ await copy(at('Trip.md'),path.join(sub,'Trip.md'),{move:true});assert.ok(await there(path.join(sub,'Trip.assets','notemind.json')));
+});
+test('a pictures folder stays beside a file that names it in any form',async t=>{
+ for(const text of ['<img src="A.assets/m.png" width="300">','![m](.//A.assets/m.png)','![m](../NAME/A.assets/m.png)','[all](A.assets)','---\ncover: A.assets/m.png\n---\n','![[A.assets/m.png]]']){
+  const {dir,at,write}=await room(t);await write('B.md','![m](A.assets/m.png)');await write('Other.md',text.replace('NAME',path.basename(dir)));await picture(dir,'A.assets');
+  await copy(at('B.md'),at('sub','B.md'),{move:true});assert.ok(await there(at('A.assets','m.png')),text);
+ }
+ // A longer name that ends the same way is another folder, for a neighbour and for the file itself.
+ const {dir,at,write}=await room(t);await write('Trip.md','![m](2026%20Trip.assets/m.png)');await write('Extra 2026 Trip.md','![m](Extra%202026%20Trip.assets/m.png)');for(const name of ['2026 Trip.assets','Extra 2026 Trip.assets','Trip.assets'])await picture(dir,name,name);
+ await copy(at('Trip.md'),at('sub','Trip.md'),{move:true});assert.equal(await shown(at('sub','Trip.md')),1);assert.ok(await there(at('Trip.assets','m.png')));assert.equal(await shown(at('Extra 2026 Trip.md')),1);
+});
+test('a folder of that name in the other place stops a move only when a picture the file shows differs',async t=>{
+ const {dir,sub,at,write}=await room(t);await write('B.md','![m](S.assets/m.png)');await picture(dir,'S.assets');await picture(sub,'S.assets');await fs.writeFile(path.join(sub,'S.assets','more.png'),PNG);
+ await copy(at('B.md'),at('sub','B.md'),{move:true});assert.equal(await shown(at('sub','B.md')),1);assert.ok(await there(at('S.assets','m.png')));
+ await write('C.md','![m](S.assets/m.png)');await picture(dir,'S.assets','other');await assert.rejects(copy(at('C.md'),at('sub','C.md'),{move:true}),{code:'EEXIST'});assert.equal(await shown(at('C.md')),1);
+ // Into the folder of its own pictures it cannot go, and the message says so.
+ await fs.rm(at('sub'),{recursive:true});const before=await names(dir);await assert.rejects(copy(at('C.md'),at('S.assets','C.md'),{move:true}),/cannot be moved into the folder of its own pictures/);assert.deepEqual(await names(dir),before);
+});

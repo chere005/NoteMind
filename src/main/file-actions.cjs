@@ -22,7 +22,8 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
  const absent=async target=>{try{await fs.lstat(target);throw Object.assign(Error('An item already exists at '+target),{code:'EEXIST'});}catch(e){if(e.code!=='ENOENT')throw e;}};
  // The same file reached by two spellings of its name (a case-only rename on macOS and Windows).
  const sameEntry=async(from,to)=>{try{const [a,b]=await Promise.all([fs.lstat(from),fs.lstat(to)]);return a.ino===b.ino&&a.dev===b.dev&&a.ino!==0;}catch{return false;}};
- const move=async(from,to)=>{
+ // `trip` keeps which pictures folders the last move of a step took along: the way back takes those, whatever lies beside the file by then.
+ const move=async(from,to,trip={})=>{
   if(from!==to&&await sameEntry(from,to)){
    const temp=require('../archive/short-names.cjs').beside(to,'.'+crypto.randomUUID().slice(0,8)+'.rename','.');
    await require('../archive/markdown-files.cjs').copy(from,temp,{move:true});
@@ -30,7 +31,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
    catch(error){await require('../archive/markdown-files.cjs').copy(temp,from,{move:true}).catch(()=>{});throw error;}
    return {from,to};
   }
-  await absent(to);await require('../archive/markdown-files.cjs').copy(from,to,{move:true});return {from,to};};
+  await absent(to);trip.took=await require('../archive/markdown-files.cjs').copy(from,to,{move:true,took:trip.took});return {from,to};};
  const snapshot=async source=>{const saved=path.join(backupRoot,crypto.randomUUID());await fs.mkdir(backupRoot,{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);return saved;};
  const restore=async(saved,target)=>{await absent(target);await require('../archive/markdown-files.cjs').restore(saved,target);return {restored:target};};
  const record=step=>{past.push(step);future.length=0;refused=null;};
@@ -72,7 +73,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
  };
  return {
   sameEntry,
-  rename:(source,target)=>serial(async()=>{await move(source,target);record({label:'Move / Rename',touches:{undo:[target],redo:[source]},undo:()=>move(target,source),redo:()=>move(source,target)});return target;}),
+  rename:(source,target)=>serial(async()=>{const trip={};await move(source,target,trip);record({label:'Move / Rename',touches:{undo:[target],redo:[source]},undo:()=>move(target,source,trip),redo:()=>move(source,target,trip)});return target;}),
   create:(target,project)=>serial(async()=>{
    await fs.mkdir(target);
    record({label:'New Section',adds:['folders',target],undo:async()=>{await fs.rmdir(target);return {project};},redo:async()=>{await fs.mkdir(target);return {project:project&&{...project,folders:[...project.folders,target]}};}});
