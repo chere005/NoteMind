@@ -34,6 +34,8 @@ async function fingerprintFile(file){
 
 // Prepare the replacement first, then compare again immediately before its atomic commit.
 async function replaceIfUnchanged(file,bytes,expected,{beforeCommit,afterCommit}={}){
+ // Windows refuses to replace a read-only file. Elsewhere the rights of its folder decide, so it would be replaced.
+ if(process.platform!=='win32'&&await require('../archive/nm-working.cjs').readOnlyFile(file))throw Object.assign(Error('"'+path.basename(file)+'" is read only, so it was not replaced.'),{code:'EACCES',path:file});
  const temp=beside(file,'.'+randomUUID()+'.tmp');let committed=false,publication;await fs.mkdir(path.dirname(file),{recursive:true});
  try{
   const handle=await fs.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();if(afterCommit){const owned=await handle.stat({bigint:true});publication={dev:owned.dev,ino:owned.ino,bytes:Number(owned.size),sha256:createHash('sha256').update(bytes).digest('hex')};}}finally{await handle.close();}

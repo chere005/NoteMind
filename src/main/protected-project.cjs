@@ -54,6 +54,8 @@ async function freeFile(folder,stem=NEUTRAL){
 // `before(target)` runs before each name is taken.
 // A rename can fail after it took effect (a network share that loses the reply): only the empty file made here is ever removed.
 async function moveFree(file,stem,before){
+ // Pictures listed from the project are read at its new place, as after a rename (move-entry.cjs).
+ const moved=target=>{require('../archive/lazy-assets.cjs').rememberMove(file,target);return target;};
  for(let n=1;;n++){
   const target=candidate(path.dirname(file),stem,n);
   if(sameName(target,file))return file;
@@ -66,11 +68,11 @@ async function moveFree(file,stem,before){
   catch(error){
    const at=path=>fs.lstat(path,{bigint:true}).catch(failed=>{if(failed.code==='ENOENT')return null;throw failed;});
    const source=await at(file),named=await at(target);
-   if(!source&&named?.size)return target;
+   if(!source&&named?.size)return moved(target);
    if(source&&named&&!named.size&&named.dev===made.dev&&named.ino===made.ino)await fs.rm(target,{force:true}).catch(()=>{});
    throw error;
   }
-  return target;
+  return moved(target);
  }
 }
 module.exports={NEUTRAL,sameName,stemOf,isNeutral,shows,checkName,stemFor,innerName,writeName,freeFile,moveFree};

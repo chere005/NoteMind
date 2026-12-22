@@ -87,13 +87,16 @@ function located(archive,asset){
 }
 // Where NoteMind moved files and folders while notes from them were open (move-entry.cjs), in order: [old path, new path]. An asset
 // keeps the path it was listed at; when that file is gone, or holds something else by now, the asset is read where its file went.
+// A name can be used again (every project with a password is called Protected Project), so every place a file of that name went to is
+// tried: only the entry with the listed CRC-32 and size is taken.
 const moves=[];
 function rememberMove(from,to){const {physicalPath}=require('../main/path-key.cjs');moves.push([physicalPath(from),physicalPath(to)]);}
 function placesOf(file){
  if(!moves.length)return [file];
- const path=require('node:path'),low=value=>process.platform==='win32'?value.toLowerCase():value;let at=require('../main/path-key.cjs').physicalPath(file);
- for(const [from,to] of moves)if(low(at)===low(from)||low(at).startsWith(low(from+path.sep)))at=to+at.slice(from.length);
- return [...new Set([file,at])];
+ const path=require('node:path'),low=value=>process.platform==='win32'?value.toLowerCase():value,places=new Map(),add=at=>{if(!places.has(low(at)))places.set(low(at),at);};
+ add(file);add(require('../main/path-key.cjs').physicalPath(file));
+ for(const [from,to] of moves)for(const at of [...places.values()])if(low(at)===low(from)||low(at).startsWith(low(from+path.sep)))add(to+at.slice(from.length));
+ return [...places.values()];
 }
 // A version 1 note converted by a save is first copied to <userData>/originals (nm-document.cjs backupOriginal). An asset listed
 // from it that the conversion did not keep (a picture replaced before the save, which Undo can bring back) is read from that copy.

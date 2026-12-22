@@ -77,10 +77,11 @@ const pdfReferences=require('../pdf/pdf-reference-service.cjs').register();
 const documentIO=require('../document/document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();}),{signal}));
 const notepadFormat=require('../archive/notepad-format.cjs');
 // Password protection: the password window, opening, setting and the eight-hour lock (protect.cjs).
-const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,moved:(from,to)=>projectService.moved(from,to),relocate:(...args)=>projectService.relocate(...args),getWindow:()=>win,companion:(focused,window)=>window===win&&!!padController?.contents()&&focused.webContents===padController.contents(),settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:logLine});
+const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,moved:(from,to)=>projectService.moved(from,to),relocate:(...args)=>projectService.relocate(...args),workFolders:()=>projectService.workFolders(),getWindow:()=>win,companion:(focused,window)=>window===win&&!!padController?.contents()&&focused.webContents===padController.contents(),settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:logLine});
 const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),place:doc=>placed(doc),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
 // The library records of a project's notes follow its file (virtual paths under it).
-projectService.onMoved((from,to)=>notesStore.rename(from,to));
+projectService.onMoved((from,to,{late}={})=>notesStore.rename(from,to,{late}));
+notesStore.placed=doc=>placedNow(doc);
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 // Container projects (docs/NM-FORMAT-v2.md section 8.2): tree, edits, import and export, and the first-save conversion.
@@ -888,8 +889,14 @@ async function settleDocumentWrites(source){const key=keyPath(source);await Prom
 // A project note's document with its path where the project is now: a password change may move it, and is waited for.
 async function placed(doc){
  const found=doc?.path?require('../archive/nm-project.cjs').parseNotePath(doc.path):null;if(!found)return doc;
- const at=await require('./protect.cjs').idle(found.file);
- return at===found.file?doc:{...doc,path:require('../archive/nm-project.cjs').notePath(at,found.id)};
+ await require('./protect.cjs').idle(found.file);
+ return placedNow(doc);
+}
+// The same without waiting, for a step that already holds the library (NotesStore.draft).
+function placedNow(doc){
+ const {parseNotePath,notePath}=require('../archive/nm-project.cjs'),found=doc?.path?parseNotePath(doc.path):null;if(!found)return doc;
+ const at=require('./protect.cjs').where(found.file);
+ return at===found.file?doc:{...doc,path:notePath(at,found.id)};
 }
 // Saving a note of a container project: the document goes into the note's part of the project's working copy; an explicit save packs.
 async function saveProjectNote(doc,{file,id},automatic){
