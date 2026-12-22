@@ -7,6 +7,11 @@ const nmproject=require('../archive/nm-project.cjs'),migrate=require('../archive
 
 module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,projectService,notesStore=null,protect=null,run=job=>job()}){
  const sessions=()=>nmFiles.projectSessions();
+ // The projects the library may ask which notes they hold: an open one as it is now, not as last packed. Sealed ones keep no history.
+ if(notesStore&&projectService?.registry)notesStore.knownProjects={
+  files:async()=>(await projectService.registry.list()).filter(item=>item.container&&!item.sealed&&item.file).map(item=>item.file),
+  notes:async file=>{const held=sessions().get(file);if(held)return (await held.catalogNow()).notes;const {archive,catalog}=await nmproject.readContainer(file);await archive.close();return catalog.notes;}
+ };
  if(notesStore)projectService?.onRename?.((from,to,move)=>notesStore.rename(from,to,{move}));   // the notes' records and version history follow their project
  const checked=file=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid project.');return file;};
  const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};

@@ -4,6 +4,7 @@ const {randomUUID, createHash} = require('node:crypto');
 const archiveCodec = require('../archive/archive-codec.cjs');
 const {keyPath,physicalPath}=require('./path-key.cjs');
 const seal=require('../archive/nm-seal.cjs');
+const projects=()=>require('../archive/nm-project.cjs');
 const PERMANENT='permanently-deleted';
 const validId=id=>typeof id==='string'&&/^[\w-]{1,80}$/.test(id);
 const notePurge=(record,...roots)=>({
@@ -121,12 +122,12 @@ class NotesStore {
    }
    let id=existing?.id || doc.id || randomUUID();
    if(!/^[\w-]{1,80}$/.test(id)) id=randomUUID();
-   const other=index.records[id];
+   const other=index.records[id];let origin=null;
    if(other?.deleted){
-    if(doc.path&&!existing&&options.adoptDraft!==true)id=randomUUID();
+    if(doc.path&&!existing&&options.adoptDraft!==true){id=randomUUID();origin=other;}
     else throw Error(other.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('editing'));
    }else if(other&&doc.path&&!other.path&&options.adoptDraft!==true)id=randomUUID();
-   else if(other?.path && doc.path && keyPath(other.path)!==keyPath(doc.path) && await fs.stat(other.path).catch(()=>null)) id=randomUUID();
+   else if(other?.path && doc.path && keyPath(other.path)!==keyPath(doc.path) && await this.present(other.path)){id=randomUUID();origin=other;}
    const previous=index.records[id] || {}, now=new Date().toISOString();
    // A password protected file is listed by its file name alone: no text, title, tags or attachment names are stored.
    if(seal.isProtected(doc.path)){
@@ -139,10 +140,27 @@ class NotesStore {
    const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(/\.(md|markdown)$/i.test(doc.path||'')?doc.text.slice(require('../shared/markdown-mode-model.cjs').layout(doc.text).bodyStart):doc.text);
    const {sealed:_sealed,stub:_stub,...kept}=previous;
    const entry={...kept, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
+   // A copy of a project (Save Project As) holds the same note ids. The copy's note starts with the history so far, but in files of its own: what is done to one side never reaches the other.
+   if(origin?.path&&projects().parseNotePath(origin.path)&&options.history!==false)entry.versions=await this.copyVersions(origin.versions||[]);
    if(!doc.path)entry.recoveryRoot=this.recoveryRoot;index.records[id]=entry;
    // The library keeps a summary; the open document keeps every value (picture widths, drawing panes, front matter).
    const full=require('../archive/markdown-metadata.cjs').withDefaults({...(options.meta ?? doc.meta ?? previous.meta ?? {}),tags:meta.tags,pinned:meta.pinned,collapsed:meta.collapsed,attachments:meta.attachments});
    return {...doc, id, title:entry.title, meta:full, created:entry.created};
+ }
+ // Whether the file behind a record's path is still there. A project's note has no file of its own: its project stands for it, also while its drive is away.
+ async present(file) {
+  const note=projects().parseNotePath(file);
+  return note?await require('./file-presence.cjs').fileProbe({documents:this.documentsFolder?.()})(note.file)!=='gone':!!await fs.stat(file).catch(()=>null);
+ }
+ // The same versions under new ids. Version files are never written again, so a second name for each is enough; one that cannot be had is left out and stays with the first note.
+ async copyVersions(versions) {
+  const copies=[],file=({id,storage})=>path.join(this.root,'versions',id+(storage==='snapshot-v1'?'.snapshot.json':'.wm'));
+  for(let at=0;at<versions.length;at+=24)copies.push(...await Promise.all(versions.slice(at,at+24).map(async version=>{
+   if(!validId(version.id))return null;
+   const copy={...version,id:randomUUID()};
+   return fs.link(file(version),file(copy)).catch(()=>fs.copyFile(file(version),file(copy),1)).then(()=>copy,()=>null);
+  })));
+  return copies.filter(Boolean);
  }
  // Drop library records whose file is gone, or that sit where the library never indexes (backups, bundles, app state).
  // Stats run in small batches so a large library never blocks; `keep(file)` spares files that are open right now.
@@ -165,18 +183,34 @@ class NotesStore {
  // Remove library records ({id,path}) with their version files. Returns the ones removed.
  async dropRecords(gone) {
   if(!gone.length)return [];
-  const removed=[];
+  const removed=[],kept=await this.heldElsewhere(gone);
   const purges=await this.transaction(current=>{
    const found=[];
    for(const item of gone){
     const record=current.records[item.id];
     if(!record||record.deleted||!record.path||keyPath(record.path)!==keyPath(item.path))continue;
+    const other=kept.get(item.id);
+    if(other&&!Object.values(current.records).some(r=>r.path&&!r.replaced&&keyPath(r.path)===keyPath(other))){record.path=other;continue;}
     found.push(notePurge(record));removed.push(item);delete current.records[item.id];
    }
    return found;
   });
   for(const purge of purges||[])for(const version of purge.versions)if(validId(version.id))await fs.rm(path.join(this.root,'versions',version.id+(version.storage==='snapshot-v1'?'.snapshot.json':'.wm')),{force:true}).catch(()=>{});
   return removed;
+ }
+ // NoteMind 3.3.0 let the copy of a project take over the one record both had for a note. Such a record is not dropped with one side while
+ // another project still has the note (or cannot be read just now): it goes back there. id -> the note's path in that project.
+ async heldElsewhere(gone) {
+  const found=new Map(),notes=new Map();let files;
+  for(const item of gone){
+   const note=projects().parseNotePath(item.path);if(!note||note.id!==item.id)continue;
+   for(const file of files||=await this.knownProjects?.files()||[]){
+    if(keyPath(file)===keyPath(note.file))continue;
+    if(!notes.has(file))notes.set(file,await this.knownProjects.notes(file).catch(error=>error.code==='ENOENT'||error.code==='ENOTDIR'?new Map():null));
+    if(notes.get(file)?.has(note.id)??true){found.set(item.id,projects().notePath(file,note.id));break;}
+   }
+  }
+  return found;
  }
  // The records at these paths go (a deleted project note's record and versions).
  async dropPaths(paths) {
@@ -215,7 +249,7 @@ class NotesStore {
  async rename(from,to,{move}={}) { return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
-  const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta});check();
+  const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta,history:false});check();
   const state={recoveryId:'00000000-0000-0000-0000-000000000000',path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle},canonical=await require('../archive/markdown-files.cjs').canonicalAsync(registered);check();
   const result=await archiveCodec.validateNotepad(canonical,{extra:{'recovery.json':state},signal});check();return result;
  }
