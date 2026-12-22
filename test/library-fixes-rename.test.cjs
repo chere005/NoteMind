@@ -37,3 +37,11 @@ test('Add Files lists a file picked through a folder link by the path it is open
  let choose;require('node:vm').runInNewContext(cut(source,"ipcMain.handle('choose-files',"," ipcMain.handle('workspace-seed'"),{ipcMain:{handle:(_,run)=>{choose=run;}},dialog:{showOpenDialog:async()=>({canceled:false,filePaths:[picked]})},win:()=>null,require:name=>{assert.equal(name,'./path-key.cjs');return {physicalPath};}});
  assert.deepEqual([...await choose()],[path.join(h.notes,'Budget.nm')]);
 });
+test('the pictures of a Markdown file stay with it when it is renamed after a rename that only changed upper and lower case',async t=>{
+ const h=await library(t),pictures=path.join(h.notes,'Mark.assets'),read=async file=>{const text=await fs.readFile(file,'utf8'),url=/\]\(([^)]+)\)/.exec(text)[1];return fs.readFile(path.join(path.dirname(file),decodeURIComponent(url)),'utf8');};
+ await fs.mkdir(pictures);await fs.writeFile(path.join(pictures,'m.png'),'the picture');await fs.writeFile(path.join(h.notes,'Mark.md'),'# Mark\n\n![M](Mark.assets/m.png)\n');
+ const upper=await h.run('rename-entry',path.join(h.notes,'Mark.md'),'MARK.md');assert.equal(await read(upper),'the picture');
+ const next=await h.run('rename-entry',upper,'Next.md');assert.equal(await read(next),'the picture');
+ await h.run('file-history','undo');assert.equal(await read(upper),'the picture');await h.run('file-history','redo');assert.equal(await read(next),'the picture');
+ const copy=await h.run('duplicate-entry',next);assert.equal(await read(copy),'the picture');
+});
