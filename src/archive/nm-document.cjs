@@ -45,7 +45,7 @@ async function claimFolder(workRoot,id,file){
  if(fresh)return folder;
  const owner=working.lockOwner(folder);if(owner&&(owner.live||owner.self))return folder;   // acquireLock refuses
  const state=working.readState(folder),dirty=!state||owner||working.later(state.changed,state.packed)||!!state.packing;
- if(!dirty){await fsp.rm(folder,{recursive:true,force:true});await fsp.mkdir(folder,{recursive:true});return folder;}
+ if(!dirty){if(!await working.removeFolder(folder))await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});return folder;}
  await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});return folder;
 }
 // Section 6: before a version 1 file is replaced by its conversion its exact bytes are copied to <userData>/originals, flushed
@@ -139,7 +139,7 @@ async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('nod
   let removedNames=new Set();
   try{const archive=await zip.openArchive(file);try{for(const entry of archive.entries)removedNames.add(entry.name);}finally{await archive.close();}}catch{}
   const result=await pack.pack({folder,target:file,removedNames,overwrite:overwrite||(exists&&!state.source.directory),hooks});
-  await fsp.rm(folder,{recursive:true,force:true});   // a clean close deletes the working folder
+  await working.removeFolder(folder);   // a clean close deletes the working folder
   return {...result,problems:plan.problems};
  }finally{working.releaseLock(folder,lock.record);}
 }
@@ -168,7 +168,7 @@ async function compact(file,{workRoot=defaultWorkRoot()}={}){
   await pack.unpack(file,folder);
   await working.writeState(folder,{...working.newState({id,source:await working.takeStamp(file)}),changed:new Date().toISOString()});
   await pack.pack({folder,target:file,forceCompact:true});
- }finally{working.releaseLock(folder,lock.record);await fsp.rm(folder,{recursive:true,force:true});}
+ }finally{working.releaseLock(folder,lock.record);await working.removeFolder(folder);}
  return {before,after:fs.statSync(file).size};
 }
 // Section 7.4: every working folder left behind (a crash, or a close that could not finish), classified. Folders whose lock is held
@@ -190,11 +190,11 @@ async function scan(workRoot=defaultWorkRoot(),{alive}={}){
 }
 // Settle one scanned folder: 'pack' writes the unsaved changes into the file (overwriting a changed file when status is both), 'discard' deletes the folder.
 async function settle(entry,action,{hooks={}}={}){
- if(action==='discard'||entry.status==='clean'){await fsp.rm(entry.folder,{recursive:true,force:true});return {action:'discard'};}
+ if(action==='discard'||entry.status==='clean'){await working.removeFolder(entry.folder);return {action:'discard'};}
  if(action!=='pack'||entry.status==='unreadable')throw Error('Choose Pack or Discard.');
  const lock=working.acquireLock(entry.folder);if(!lock.acquired)throw Error('This document is open.');
  try{if(entry.state?.profile==='project')await working.foldOpenFiles(entry.folder);await pack.pack({folder:entry.folder,target:entry.target,removedNames:new Set(entry.state?.removed||[]),overwrite:entry.status!=='newer',hooks});}finally{working.releaseLock(entry.folder,lock.record);}
- await fsp.rm(entry.folder,{recursive:true,force:true});return {action:'pack'};
+ await working.removeFolder(entry.folder);return {action:'pack'};
 }
 // <userData>/open (NOTEMIND_DATA overrides userData), or a temporary folder where Electron is not available.
 function userDataFolder(name){

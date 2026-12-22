@@ -92,7 +92,8 @@ function acquireLock(folder,{pid=process.pid,alive=processAlive}={}){
  }
  return {acquired:false,owner:lockOwner(folder,{pid,alive})};
 }
-const releaseLock=(folder,record)=>{const lock=readLock(folder);if(lock&&(!record||lock.token===record.token))fs.rmSync(path.join(folder,LOCK_NAME),{force:true});};
+// A lock that is refused for now goes with its folder, or is a dead owner's once this process ends.
+const releaseLock=(folder,record)=>{const lock=readLock(folder);if(lock&&(!record||lock.token===record.token))try{fs.rmSync(path.join(folder,LOCK_NAME),{force:true});}catch(error){if(!TRANSIENT.has(error.code))throw error;}};
 // ---------- working.json ----------
 const validState=state=>state&&state.format===WORKING_FORMAT&&state.version===1&&typeof state.id==='string'&&state.source&&typeof state.source.path==='string'&&(state.source.size===null||Number.isFinite(state.source.size));
 function readState(folder){try{const state=JSON.parse(fs.readFileSync(path.join(folder,STATE_NAME),'utf8'));return validState(state)?state:null;}catch{return null;}}
@@ -117,6 +118,13 @@ function allocateFolder(root,id,sourcePath){
 }
 // A leftover folder that must not be reused or deleted: renamed beside itself, where recovery (listWorking) still finds it.
 async function setAside(folder){const target=folder+'.aside-'+Date.now()+'-'+randomUUID().slice(0,6);await renameWithRetry(folder,target);return target;}
+// Delete a working folder that is no longer needed. Failing to is no failure of the save, close or open it follows: what another program
+// still holds is marked clean, so nothing offers it as unsaved work and the next start deletes it.
+async function removeFolder(folder){
+ const state=readState(folder);
+ try{await fsp.rm(folder,{recursive:true,force:true,maxRetries:5,retryDelay:40});return true;}
+ catch{if(state)await writeState(folder,{...state,changed:null,packing:undefined}).catch(()=>{});return false;}
+}
 // Every working folder under root: {folder,state,lock} (state null = unreadable).
 function listWorking(root){
  let names=[];try{names=fs.readdirSync(root);}catch{return [];}
@@ -146,4 +154,4 @@ async function foldOpenFiles(folder){
  }
  return folded;
 }
-module.exports={readOpenFiles,writeOpenFiles,foldOpenFiles,setAside,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+module.exports={readOpenFiles,writeOpenFiles,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};

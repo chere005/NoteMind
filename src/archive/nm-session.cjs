@@ -302,7 +302,7 @@ class Session{
   try{const index=pack.readIndex(this.folder);for(const name of Object.keys(index))if(!['manifest.json','document.md'].includes(name))delete index[name];await pack.writeIndex(this.folder,index);}catch{}
  }
  // A read-only session (another process owns the folder) never touches the folder or its lock.
- async discardNow(){this.clearTimers();lazyAssets.cancelFill(this.file,this.prefix);this.closed=true;if(!this.readOnly){working.releaseLock(this.folder,this.lock?.record);await fsp.rm(this.folder,{recursive:true,force:true}).catch(()=>{});}this.manager.forget(this);}
+ async discardNow(){this.clearTimers();lazyAssets.cancelFill(this.file,this.prefix);this.closed=true;if(!this.readOnly){working.releaseLock(this.folder,this.lock?.record);await working.removeFolder(this.folder);}this.manager.forget(this);}
  // ----- closing -----
  // Final pack, then the folder is deleted. If the pack cannot finish the error is raised and the folder is KEPT for recovery.
  close({discard=false,interactive=true}={}){
@@ -316,7 +316,7 @@ class Session{
     this.closed=true;lazyAssets.cancelFill(this.file,this.prefix);
     if(this.keepFolder)return {closed:true,kept:true,reason:'The quit deadline passed.'};
     working.releaseLock(this.folder,this.lock?.record);
-    await fsp.rm(this.folder,{recursive:true,force:true});
+    await working.removeFolder(this.folder);
     this.manager.forget(this);
     return {closed:true,...result};
    }catch(error){
@@ -382,12 +382,12 @@ class NmSessions{
  // moved aside (never deleted) so that recovery can still offer it.
  async settleLeftover(folder,file){
   const state=working.readState(folder);
-  if(!state){const names=fs.readdirSync(folder);if(names.length){await fsp.rename(folder,folder+'.aside-'+Date.now());await fsp.mkdir(folder,{recursive:true});}return;}
+  if(!state){const names=fs.readdirSync(folder);if(names.length){await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});}return;}
   const owner=working.lockOwner(folder);if(owner&&(owner.live&&!owner.self))return;   // a live owner: acquireLock decides
   const exists=fs.existsSync(file);let matches=false;if(exists&&state.source.size!==null)matches=await working.matchesStamp(file,state.source,{packing:state.packing});
   const status=working.classify({state,matches,exists});
-  if(status==='clean'){await fsp.rm(folder,{recursive:true,force:true});await fsp.mkdir(folder,{recursive:true});return;}
-  await fsp.rename(folder,folder+'.aside-'+Date.now());await fsp.mkdir(folder,{recursive:true});
+  if(status==='clean'){if(!await working.removeFolder(folder))await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});return;}
+  await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});
  }
  // Open the document in the in-memory shape; see Session.document.
  async openDocument(file,{fresh=false,adopt,adoptSidecar}={}){
