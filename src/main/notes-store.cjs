@@ -84,7 +84,7 @@ async function atomicArchive(file,doc,options){
  finally{try{await prepared.cleanup();}catch(error){if(failure)failure.archiveCleanupError=error.message;else{if(committed)error.notemindFileCommitted=true;throw error;}}}
 }
 class NotesStore {
- constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); }
+ constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); this.restoredKeys = new Set(); }
  async readIndexState() {
   let encoded;try{encoded=await fs.readFile(path.join(this.root,'index.json'));}catch(error){if(error.code!=='ENOENT')throw error;return{index:{records:Object.create(null),smartFolders:[],deleted:[],sort:'manual'},encoded:null};}
   try{const index=await archiveCodec.runOutsideRawScope(()=>archiveCodec.parseJson(encoded));if(!index||typeof index!=='object'||Array.isArray(index)||!index.records||typeof index.records!=='object'||Array.isArray(index.records))throw Error('The Notepad library index is damaged.');Object.setPrototypeOf(index.records,null);return{index,encoded};}catch(error){require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(encoded);throw error;}
@@ -257,8 +257,8 @@ class NotesStore {
  }); }
  async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...(r.sealed?{pinned:meta?.pinned??r.meta?.pinned}:meta)});return r;}); }
  async record(id) { const r=(await this.readIndex()).records[id]; if(!r || r.deleted) throw Error(r?.deleted===PERMANENT?'This draft was permanently deleted.':'This Notepad could not be found. Restore it from Recently Deleted if needed.'); return r; }
- // `move` renames the file itself while the library is held, so a clean-up never finds the old path gone with the records still on it.
- async rename(from,to,{move}={}) { return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
+ // A note in Recently Deleted keeps the path it is restored to. `move` renames the file itself while the library is held, so a clean-up never finds the old path gone with the records still on it.
+ async rename(from,to,{move}={}) { return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
   const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta,history:false});check();
@@ -492,13 +492,26 @@ class NotesStore {
   const target=alternate || item.path;try{await fs.lstat(target);throw Error('An item already exists at '+target);}catch(e){if(e.code!=='ENOENT')throw e;}
   await fs.mkdir(path.dirname(target),{recursive:true});await require('../archive/markdown-files.cjs').restore(item.saved,target);index.deleted=index.deleted.filter(x=>x.id!==id);
   for(const r of Object.values(index.records))if(r.deleted===id){
-   delete r.deleted;delete r.replaced;if(alternate)r.path=target+r.path.slice(item.path.length);let revision;
-   for(const folder of new Set([this.recoveryRoot,r.recoveryRoot].filter(Boolean))){
-    const file=path.join(folder,r.id+'.json');let state;try{state=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT'||error instanceof SyntaxError)continue;throw error;}
-    revision??=digest(await fs.readFile(r.path));await atomic(file,JSON.stringify({...state,path:r.path,revision}));
-   }
-  }return target;
+   delete r.deleted;delete r.replaced;r.path=await this.restoredPath(r.path,item.path,target);let revision;
+   // The files are back, so a draft that cannot be brought along must not turn the restore into an error. Its revision is the one its
+   // file is judged by (nm-revision.cjs); a project's note is judged by the project, and has no file to read.
+   for(const folder of new Set([this.recoveryRoot,r.recoveryRoot].filter(Boolean)))try{
+    const file=path.join(folder,r.id+'.json'),state=JSON.parse(await fs.readFile(file,'utf8'));
+    if(!projects().parseNotePath(r.path))revision??=(await require('../archive/nm-revision.cjs').fileRevision(r.path)).sha256;
+    await atomic(file,JSON.stringify({...state,path:r.path,...(revision?{revision}:{})}));
+   }catch{}
+  }this.restoredKeys.add(keyPath(target));return target;
  });}
- async reconcileDeleted(restored) {return this.transaction(async index=>{for(const item of [...index.deleted])if(item.path&&restored&&keyPath(item.path)===keyPath(restored)){index.deleted=index.deleted.filter(x=>x.id!==item.id);for(const r of Object.values(index.records))if(r.deleted===item.id){delete r.deleted;delete r.replaced;}}});}
+ // Where a record belongs once its item is back at `target`. In 3.3.0 a rename of the old folder also changed the paths of notes in
+ // Recently Deleted: such a path is no longer inside the item, and is found again by its end.
+ async restoredPath(file,from,target) {
+  const inside=mover(from,target)(file);if(inside)return inside;
+  const note=projects().parseNotePath(file),parts=(note?.file||file).split(/[\\/]/),isFile=at=>fs.stat(at).then(stat=>stat.isFile(),()=>false),found=at=>note?projects().notePath(at,note.id):at;
+  if(await isFile(target))return found(target);
+  for(let n=1;n<parts.length;n++){const at=path.join(target,...parts.slice(n));if(await isFile(at))return found(at);}
+  return file;
+ }
+ // For a file restored without the library. What restoreDeleted brought back is settled already: another entry with that path is an older note.
+ async reconcileDeleted(restored) {if(restored&&this.restoredKeys.delete(keyPath(restored)))return;return this.transaction(async index=>{for(const item of [...index.deleted])if(item.path&&restored&&keyPath(item.path)===keyPath(restored)){index.deleted=index.deleted.filter(x=>x.id!==item.id);for(const r of Object.values(index.records))if(r.deleted===item.id){delete r.deleted;delete r.replaced;}}});}
 }
 module.exports={NotesStore,titleOf,resolveTitleOf,metadata,atomic,digest};
