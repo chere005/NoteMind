@@ -14,7 +14,8 @@
   return root;
  }
  // An HTML-only clipboard (no plain text beside it) becomes Markdown; pictures, scripts and styles are left out.
- function markdownFromHtml(html){const parsed=new DOMParser().parseFromString(html,'text/html');parsed.querySelectorAll('script,style,img,iframe,object,link,meta').forEach(n=>n.remove());parsed.querySelectorAll('[data-image-source]').forEach(n=>n.removeAttribute('data-image-source'));return NoteMindDocument.toMarkdown(foreign(parsed.body)).trim();}
+ // Google Docs puts a whole page into a <b> of normal weight, which is no bold.
+ function markdownFromHtml(html){const parsed=new DOMParser().parseFromString(html,'text/html');parsed.querySelectorAll('b[style*="font-weight:normal"]').forEach(n=>n.replaceWith(...n.childNodes));parsed.querySelectorAll('script,style,img,iframe,object,link,meta').forEach(n=>n.remove());parsed.querySelectorAll('[data-image-source]').forEach(n=>n.removeAttribute('data-image-source'));return NoteMindDocument.toMarkdown(foreign(parsed.body)).trim();}
  // Pictures from one Notepad's paste or drop go in one at a time, in order; a paste that arrives while an earlier one is still
  // reading continues at the earlier one's insertion point instead of capturing the same stale caret.
  const flights=new Map(),handled=new WeakSet();
@@ -92,11 +93,12 @@
  rich.addEventListener('copy',event=>{copyPictures(event);});
  rich.addEventListener('cut',event=>{if(!copyPictures(event))return;void ownCut([...clips.values()].at(-1)).catch(()=>{});window.NoteMindImageGaps?.removeSelection?.();});
  const insertHtml=html=>{const markdown=markdownFromHtml(html);if(markdown)window.NoteMindWriting.insertMarkdown(markdown);return !!markdown;};
- // True when the clipboard was handled here; plain text and tables stay with the editor's own paste.
+ const clipOf=data=>clips.get(/data-notemind-clip="([\w-]+)"/.exec(data.getData('text/html'))?.[1]||data.getData(clipType));
+ // True when the clipboard was handled here; plain text and single tables stay with the editor's own paste.
  function paste(event){
   const data=event.clipboardData,text=data.getData('text/plain'),html=data.getData('text/html'),images=[...data.files].filter(file=>types[file.type]);
   if(handled.has(event))return true;
-  const clip=clips.get(/data-notemind-clip="([\w-]+)"/.exec(html)?.[1]||data.getData(clipType));
+  const clip=clipOf(data);
   if(clip){handled.add(event);try{insertClip(clip);}catch(error){say(error.message);}return true;}
   if(!text&&images.length){handled.add(event);queueImages(images).catch(error=>say(error.message));return true;}
   if(!text&&html)return insertHtml(html);
@@ -241,5 +243,5 @@
  }
  rich.addEventListener('contextmenu',editorMenu);
  source.addEventListener('contextmenu',editorMenu);
- window.NoteMindClipboard={held:()=>[...clips.values()].map(clip=>clip.assets),paste,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
+ window.NoteMindClipboard={held:()=>[...clips.values()].map(clip=>clip.assets),paste,holds:event=>!!clipOf(event.clipboardData),insertHtml,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
 })();

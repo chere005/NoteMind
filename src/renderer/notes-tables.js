@@ -190,6 +190,8 @@
     $('insertTable').classList.toggle('selected',true);$('insertTable').title='Table actions';
   }
   function schedule() { if(!scheduled){scheduled=true;requestAnimationFrame(position);} }
+  // Once the first table is taken out of a page: is anything to be seen left on it?
+  function more(page) { page.querySelectorAll('script,style,template').forEach(n=>n.remove()); return !!page.querySelector('table')||/[^\s\u200b\ufeff]/.test(page.textContent); }
   function paste(event) {
     if(!visual)return false;
     const entry=target(anchor()),html=event.clipboardData.getData('text/html'),text=event.clipboardData.getData('text/plain');
@@ -201,13 +203,20 @@
     else values=textValues(text);
     if(!values.length||values.length>1000||Math.max(...values.map(row=>row.length))>100){$('status').textContent='Paste a table with at most 1,000 rows and 100 columns.';return true;}
     event.preventDefault();
-    if(!entry){insert(values);return true;}
+    const clip=window.NoteMindClipboard,around=table&&more(parsed.body);
+    if(!entry){
+      // What the app copied with its pictures, or a page with more on it than this table, goes in whole.
+      if(table&&(clip.holds(event)?clip.paste(event):around&&clip.insertHtml(html)))return true;
+      insert(values);return true;
+    }
     const host=entry.closest('table'),rows=[...host.rows],startRow=selected?.axis==='column'?0:rows.indexOf(entry.parentElement),startColumn=selected?.axis==='row'?0:entry.cellIndex,width=Math.max(rows[0].children.length,startColumn+Math.max(...values.map(row=>row.length)));
     clearSelection();
     for(const row of rows)while(row.children.length<width)row.append(blank());
     while(host.rows.length<startRow+values.length)host.tBodies[0].append(newRow(width));
     values.forEach((row,y)=>row.forEach((value,x)=>host.rows[startRow+y].children[startColumn+x].innerHTML=value||'<br>'));
-    focus(host.rows[startRow].children[startColumn]);changed();return true;
+    focus(host.rows[startRow].children[startColumn]);changed();
+    if(around)$('status').textContent='Only the table was pasted. Paste outside a table to keep the text around it.';
+    return true;
   }
   rich.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
