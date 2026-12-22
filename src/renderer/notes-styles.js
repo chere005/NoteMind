@@ -212,7 +212,9 @@
   }
   // Typing over a selection that ended in a heading leaves that heading with nothing but its fold arrow.
   function clearEmpty(){const at=getSelection()?.anchorNode;for(const h of rich.querySelectorAll('h1,h2,h3,h4,h5,h6'))if(!fixed(h)&&!h.contains(at)&&!leaves(h).length)h.remove();}
-  function tidy(over=false){clearLook();liftBlocks();if(over)clearEmpty();window.NoteMindWriting?.labels();}
+  // Code is saved as plain characters, so bold and the like cannot be kept in it and are not shown there either.
+  function plainCode(){const marks=[...rich.querySelectorAll('pre :is(b,strong,i,em,u,ins,s,del,strike,mark,font)')].filter(n=>!fixed(n));if(!marks.length)return;const ends=grips();for(const n of marks)n.replaceWith(...n.childNodes);if(ends)select(ends);}
+  function tidy(over=false){clearLook();liftBlocks();plainCode();if(over)clearEmpty();window.NoteMindWriting?.labels();}
 
   // `chosen` is the selection a menu was opened on; without one the style goes to the live selection.
   function apply(style,chosen=null){return NoteMindHistory.transaction(()=>applyStyle(style,chosen));}

@@ -214,4 +214,17 @@ require('./helpers/editor-page.cjs')('editor-fixes-typing-app', async (page, tes
       page.equal(await page.js(`rich.querySelectorAll('em,strong,code,mark,input').length`), 0, 'formatting for ' + text);
     }
   });
+
+  await test('bold, italic, underline and strikethrough in a code block change nothing', async () => {
+    await page.open('Up\n\n```\ncode here\n```\n\nDown\n'); const before = await page.saved();
+    for (const id of ['fmtBold', 'fmtItalic', 'fmtUnderline', 'fmtStrike', 'fmtHighlight', 'fmtCode']) {
+      await page.through('here', 'here'); await page.command(id);
+      page.equal(await page.js(`[rich.querySelectorAll('pre :is(b,strong,i,em,u,s,strike,del,mark,code code)').length,getSelection().toString()]`), [0, 'here'], id);
+    }
+    await page.caret('code'); await page.key('b', null, ['control']); await page.type('x');
+    page.equal(await page.js(`[rich.querySelectorAll('pre :is(b,strong)').length,rich.querySelector('pre code').textContent.trim()]`), [0, 'codex here'], 'typed after Ctrl+B');
+    await page.through('Up', 'Down'); await page.command('fmtBold');
+    await page.keeps('**Up**\n\n```\ncodex here\n```\n\n**Down**', 'over a code block');
+    page.ok(before.includes('code here'), before);
+  });
 });
