@@ -128,7 +128,7 @@ async function setAside(folder){const target=folder+'.aside-'+Date.now()+'-'+ran
 async function removeFolder(folder){
  const state=readState(folder);
  // That program can still save into a project's file it has open. Such files stay, so the next start finds and offers what it saved.
- if(state&&!later(state.changed,state.packed)&&!state.packing&&await keepOpenElsewhere(folder))return false;
+ if(state&&await keepOpenElsewhere(folder,state))return false;
  for(let attempt=0;;attempt++)try{await fsp.rm(folder,{recursive:true,force:true});return true;}
  catch(error){
   if(attempt<10&&(TRANSIENT.has(error.code)||error.code==='ENOTEMPTY')){await sleep(20*(attempt+1));continue;}
@@ -159,11 +159,18 @@ function openCopies(folder){
   const [id,segment]=ref.split('/');return [{ref,shown:path.join(folder,'files',id,'open',name),held:path.join(folder,'files',id,segment)}];
  });
 }
-// The ones another program still has open, so that the folder cannot be deleted: {ref:name}.
-async function openElsewhere(folder){const map={};for(const {ref,shown} of openCopies(folder))if(await inUse(shown,{remove:true}))map[ref]=path.basename(shown);return map;}
-// Leave nothing in the folder but those files and what foldOpenFiles compares them with. false: there are none.
-async function keepOpenElsewhere(folder){
+// The ones another program still has open, or has a file of its own open beside, so that the folder cannot be deleted: {ref:name}.
+async function openElsewhere(folder){
+ const map={};
+ for(const {ref,shown} of openCopies(folder))for(const name of await fsp.readdir(path.dirname(shown)).catch(()=>[]))if(await inUse(path.join(path.dirname(shown),name),{remove:true})){map[ref]=path.basename(shown);break;}
+ return map;
+}
+// Leave nothing in the folder but those files and what foldOpenFiles compares them with. false: there are none. Of changes that were
+// discarded nothing is offered again: only what the program saves from now on.
+async function keepOpenElsewhere(folder,state){
  const map=await openElsewhere(folder),ids=Object.keys(map).map(ref=>ref.split('/')[0]);if(!ids.length)return false;
+ if(later(state.changed,state.packed)||state.packing)await foldOpenFiles(folder).catch(()=>{});
+ await writeState(folder,{...state,changed:null,packing:undefined,removed:[]}).catch(()=>{});
  const clear=async(dir,keep)=>{for(const name of await fsp.readdir(dir).catch(()=>[]))if(!keep.includes(name))await fsp.rm(path.join(dir,name),{recursive:true,force:true}).catch(()=>{});};
  await writeOpenFiles(folder,map).catch(()=>{});await clear(folder,[STATE_NAME,OPEN_NAME,'files']);await clear(path.join(folder,'files'),ids);
  return true;
