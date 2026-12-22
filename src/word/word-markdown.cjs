@@ -119,6 +119,11 @@ function imageNamesAtLimit(doc, options, maximumTextBytes) {
   }, {...options, maximumTextBytes, consumeInline: true});
   return [...names];
 }
+// A picture Word cannot take (a web address, a missing or damaged file) leaves its description and address. Nothing is ever fetched.
+function missingPicture(token) {
+  const source = String(token.attrGet("src") || ""), address = /^data:/i.test(source) ? source.slice(0, source.search(/[;,]|$/)) : md.normalizeLinkText(source);
+  return (token.content.trim() || "Image") + (address ? " (" + address + ")" : "");
+}
 function imageNames(doc, options) { return imageNamesAtLimit(doc, options, MAX_TEXT); }
 function appImageNames(doc, options) { return imageNamesAtLimit(doc, options, APP_TEXT_BYTES); }
-module.exports = { streamMarkdown, imageNames, appImageNames, BlockSink };
+module.exports = { streamMarkdown, missingPicture, imageNames, appImageNames, BlockSink };

@@ -2,7 +2,7 @@
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path"), { createHash } = require("node:crypto");
 const {resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
 const {wordLayout}=require("./word-layout.cjs");
-const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown } = require("./word-markdown.cjs");
+const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, missingPicture } = require("./word-markdown.cjs");
 const CHUNK = 65536, MAX = 4294967295, identity = (s) => ["dev", "ino"].map((k) => String(s[k])).join(":"), stamp = (s) => ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((k) => String(s[k])).join(":");
 class XMLSpool {
   constructor(owner, name) {
@@ -179,6 +179,11 @@ class RowBuffer {
     this.parts.length = 0;
   }
 }
+function leftOutWarnings(pictures) {
+  if (!pictures.size) return [];
+  const names = [...pictures].slice(0, 10).map((text) => text.length > 160 ? text.slice(0, 159) + "\u2026" : text), more = pictures.size - names.length;
+  return ["Not included as pictures, only their description and address: " + names.join("; ") + (more ? "; and " + more + " more" : "") + "."];
+}
 async function wordStreamPackage(doc, images, options, { spoolRoot, check = () => {
 } } = {}) {
   if (typeof spoolRoot !== "string" || !path.isAbsolute(spoolRoot)) throw Error("Word XML requires a private spool folder.");
@@ -218,7 +223,6 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       paragraphs++;
     }, image2 = function(writer, name, alt, max = 560, link = null) {
       const assetName = resolveAssetName(name,images)||name, item = media.get(assetName);
-      if (!item) throw Error("Missing document image: " + name);
       const preferred = imageWidth(doc.meta?.imageWidths?.[assetName]);
       const {width, height} = layout.fitImage(item.info, preferred, max);
       const cx = Math.round(width * 9525), cy = Math.round(height * 9525), id = ++drawing;
@@ -271,7 +275,15 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
         } else if (type === "link_close") link = null;
         else if (type === "text" || type === "code_inline") run2(writer, type === "code_inline" ? { ...style, code: true } : style, token.content, link);
         else if (type === "softbreak" || type === "hardbreak") run2(writer, style, "", link, true);
-        else if (type === "image") image2(writer, token.attrGet("src"), token.content, 560, link);
+        else if (type === "image") {
+          const src = token.attrGet("src");
+          if (media.has(resolveAssetName(src, images))) image2(writer, src, token.content, 560, link);
+          else {
+            const text = missingPicture(token);
+            leftOut.add(text);
+            run2(writer, style, text, link);
+          }
+        }
         else if (type === "task_check") {
           const checked = token.meta.checked, symbol = checked ? "2612" : "2610";
           writer.write('<w:sdt><w:sdtPr><w14:checkbox><w14:checked w14:val="' + (checked ? 1 : 0) + '"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox></w:sdtPr><w:sdtContent><w:r><w:sym w:char="' + symbol + '" w:font="MS Gothic"/></w:r></w:sdtContent></w:sdt>');
@@ -297,6 +309,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
     abstracts.write(numbering.slice(0, numbersAt));
     numbers.write(numbering.slice(numbersAt, numbering.lastIndexOf("</w:numbering>")));
     const media = /* @__PURE__ */ new Map(), resources = /* @__PURE__ */ new Map(), mediaEntries = [];
+    const leftOut = /* @__PURE__ */ new Set();
     let relation = 0, drawing = 0, ordered = 1;
     for (const [name, image3] of Object.entries(images)) {
       const key = image3.type + ":" + image3.contentHash;
@@ -374,7 +387,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
     numbers.copyTo(abstracts);
     const replaced = /* @__PURE__ */ new Set(["word/document.xml", "word/_rels/document.xml.rels", "word/numbering.xml"]), entries = Object.entries(base).filter(([name]) => !replaced.has(name)).map(([name, data]) => ({ name, data, store: false }));
     entries.push({ name: "word/document.xml", ...output.finish() }, { name: "word/_rels/document.xml.rels", ...relationships.finish() }, { name: "word/numbering.xml", ...abstracts.finish() }, ...mediaEntries);
-    return { entries, images: resources.size, metadataBytes: entries.filter((entry) => !entry.image).reduce((sum, entry) => sum + (entry.data !== void 0 ? entry.data.length : entry.bytes), 0), release };
+    return { entries, images: resources.size, warnings: leftOutWarnings(leftOut), metadataBytes: entries.filter((entry) => !entry.image).reduce((sum, entry) => sum + (entry.data !== void 0 ? entry.data.length : entry.bytes), 0), release };
   } catch (error) {
     try {
       await release();
