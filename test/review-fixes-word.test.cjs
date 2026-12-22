@@ -36,3 +36,17 @@ test('pictures are packed so that LibreOffice opens the document',async t=>{
  let entries=0;for(let at=bytes.indexOf('PK\x01\x02','latin1');at>=0;at=bytes.indexOf('PK\x01\x02',at+4,'latin1')){entries++;assert.ok(bytes.readUInt16LE(at+10)!==0||!(bytes.readUInt16LE(at+8)&8),'entry '+bytes.toString('utf8',at+46,at+46+bytes.readUInt16LE(at+28)));}
  assert.equal(entries,Object.keys(files).length);
 });
+test('a damaged picture is named, and one without picture data leaves its description',async t=>{
+ const good=png(),flipped=Buffer.from(good);flipped[good.length>>1]^=1;
+ const jpeg=Buffer.concat([Buffer.from('ffd8ffe000104a46494600010100000100010000ffc0000b080010001001011100ffda0008010100003f00','hex'),Buffer.alloc(400,0x55),Buffer.from('ffd9','hex')]);
+ const pictures={'good.png':good,'half.png':good.subarray(0,good.length>>1),'flipped.png':flipped,'head.png':good.subarray(0,40),'good.jpg':jpeg,'half.jpg':jpeg.subarray(0,200)},names=Object.keys(pictures);
+ const {files,warnings}=await exported(t,names.map(name=>'!['+name+'](img/'+name+')').join('\n\n'),Object.fromEntries(names.map(name=>['img/'+name,pictures[name].toString('base64')])));
+ assert.deepEqual(paragraphs(files).map(([words])=>words).filter(Boolean),['head.png (img/head.png)']);
+ assert.equal(warnings.length,2);assert.ok(warnings.some(value=>/^Not included as pictures/.test(value)&&value.includes('head.png (img/head.png)')));
+ assert.ok(warnings.includes('Damaged pictures, which may show only in part or not at all: img/half.png; img/flipped.png; img/half.jpg.'),warnings.join('\n'));
+});
+test('footnotes that nothing refers to are named when the document is written',async t=>{
+ const first=await exported(t,'Fact^[see also [^b] here] and[^a].\n\n[^a]: Used.\n\n[^b]: Only named inside another note.\n\n[^c]: Never named.');
+ assert.deepEqual(first.warnings,['Footnotes that nothing refers to were left out: b; c.']);
+ const second=await exported(t,'Fact[^a], again[^a].\n\n[^a]: See [^b].\n\n[^b]: Used by the first.');assert.deepEqual(second.warnings,[]);
+});

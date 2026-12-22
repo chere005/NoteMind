@@ -2,7 +2,7 @@
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path"), { createHash } = require("node:crypto");
 const {md,resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
 const {wordLayout,listIndent}=require("./word-layout.cjs");
-const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, calloutTitle, missingPicture, UNMARKED } = require("./word-markdown.cjs");
+const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, calloutTitle, missingPicture, UNMARKED } = require("./word-markdown.cjs"), { shortList } = require("./word-file.cjs");
 const CHUNK = 65536, MAX = 4294967295, identity = (s) => ["dev", "ino"].map((k) => String(s[k])).join(":"), stamp = (s) => ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((k) => String(s[k])).join(":");
 class XMLSpool {
   constructor(owner, name) {
@@ -194,10 +194,11 @@ class RowBuffer {
     this.parts.length = 0;
   }
 }
-function leftOutWarnings(pictures) {
-  if (!pictures.size) return [];
-  const names = [...pictures].slice(0, 10).map((text) => text.length > 160 ? text.slice(0, 159) + "\u2026" : text), more = pictures.size - names.length;
-  return ["Not included as pictures, only their description and address: " + names.join("; ") + (more ? "; and " + more + " more" : "") + "."];
+function leftOutWarnings(pictures, notes) {
+  const warnings = [];
+  if (pictures.size) warnings.push("Not included as pictures, only their description and address: " + shortList([...pictures]) + ".");
+  if (notes.length) warnings.push("Footnotes that nothing refers to were left out: " + shortList(notes) + ".");
+  return warnings;
 }
 async function wordStreamPackage(doc, images, options, { spoolRoot, check = () => {
 } } = {}) {
@@ -550,7 +551,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
     entries.push({ name: "word/document.xml", ...output.finish() }, { name: "word/_rels/document.xml.rels", ...relationships.finish() }, { name: "word/numbering.xml", ...abstracts.finish() }, ...mediaEntries);
     if (footnotes) entries.push({ name: "word/footnotes.xml", ...footnotes.finish() });
     if (noteLinks) entries.push({ name: "word/_rels/footnotes.xml.rels", ...noteLinks.finish() });
-    return { entries, images: resources.size, warnings: leftOutWarnings(leftOut), metadataBytes: entries.filter((entry) => !entry.image).reduce((sum, entry) => sum + (entry.data !== void 0 ? entry.data.length : entry.bytes), 0), release };
+    return { entries, images: resources.size, warnings: leftOutWarnings(leftOut, [...labels.values()].filter((item) => item.body && !item.number && !item.placed).map((item) => item.label)), metadataBytes: entries.filter((entry) => !entry.image).reduce((sum, entry) => sum + (entry.data !== void 0 ? entry.data.length : entry.bytes), 0), release };
   } catch (error) {
     try {
       await release();

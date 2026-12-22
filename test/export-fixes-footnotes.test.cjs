@@ -1,7 +1,7 @@
 // Footnotes of both kinds reach Word as real footnotes: a numbered mark in the text and its words in footnotes.xml.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{createHash}=require('node:crypto'),{DOMParser}=require('@xmldom/xmldom');
 const {wordStreamPackage}=require('../src/word/word-stream-package.cjs'),{writeZipFile}=require('../src/archive/zip-stream.cjs'),zip=require('../src/archive/zip.cjs'),{exportWord,importWord}=require('../src/main/documents.cjs');
-const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64'),picture={width:20,height:10,type:'png',contentHash:createHash('sha256').update(png).digest('hex')};
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64'),picture={width:20,height:10,type:'png',contentHash:createHash('sha256').update(png).digest('hex')};
 async function streamed(t,text,images={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'notemind-export-footnotes-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
  const packet=await wordStreamPackage({text,assets:{},title:'Footnotes'},images,{},{spoolRoot:root}),file=path.join(root,'footnotes.docx');
