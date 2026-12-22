@@ -212,7 +212,7 @@ class NotesStore {
    const note=projects().parseNotePath(item.path);if(!note||note.id!==item.id)continue;
    for(const file of files||=await this.knownProjects?.files()||[]){
     if(keyPath(file)===keyPath(note.file))continue;
-    if(!notes.has(file))notes.set(file,await this.knownProjects.notes(file).catch(error=>error.code==='ENOENT'||error.code==='ENOTDIR'?new Map():null));
+    if(!notes.has(file))notes.set(file,await this.knownProjects.notes(file).catch(error=>/^(ENOENT|ENOTDIR|SEAL_.*)$/.test(error.code)?new Map():null));   // gone, or protected since and so without history
     if(notes.get(file)?.has(note.id)??true){found.set(item.id,projects().notePath(file,note.id));break;}
    }
   }
