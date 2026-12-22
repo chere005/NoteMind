@@ -32,7 +32,7 @@ test('the box when the window cannot save names what failed',async()=>{
  const slow=harness();slow.start();slow.time.advance(10000);assert.deepEqual([slow.dialogs[0].message,slow.dialogs[0].detail.split('\n')[0]],['Not everything could be saved.','The save request timed out.']);
  // What the notes window sends when a note's recovery copy cannot be written.
  const line=fs.readFileSync(require.resolve('../src/renderer/notes-core.js'),'utf8').split('\n').find(row=>row.includes("window.addEventListener('camera-flush'"));let listener;
- vm.runInNewContext(line,{window:{addEventListener:(_,run)=>{listener=run;}},flush:async()=>{throw Error('ENOSPC: no space left on device');}});
+ vm.runInNewContext(line,{window:{addEventListener:(_,run)=>{listener=run;}},flushAll:async()=>{throw Error('ENOSPC: no space left on device');}});
  const detail={promises:[],requireDurable:true};listener({detail});const error=await Promise.all(detail.promises).catch(value=>value);
  assert.deepEqual(said(error.message),['Your notes could not be saved.','ENOSPC: no space left on device']);
 });

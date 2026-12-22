@@ -103,3 +103,45 @@ test('a renamed Markdown file is read again by the library, because the links in
   await store.rename(from,path.join(dir,next));assert.equal((await store.record(id)).fileMtime,again?undefined:5,name);
  }
 });
+// B.md was deleted earlier and its B.assets is still there. A.md takes the name B.md: its pictures stay in A.assets.
+async function besideLeftover(t,link='A.assets/map.png'){
+ const {dir,file}=await pics(t,'A.md','![m]('+link+')\n'),sub=path.join(dir,'sub'),now=path.join(dir,'B.md');await fs.mkdir(sub);await fs.mkdir(path.join(dir,'B.assets'));await fs.writeFile(path.join(dir,'B.assets','old.png'),Buffer.concat([PNG,PNG]));
+ await copy(file,now,{move:true});assert.equal(await shown(now),1);return {dir,sub,now,to:path.join(sub,'B.md')};
+}
+test('a file renamed beside a leftover pictures folder takes its own pictures along when it is moved, and back',async t=>{
+ for(const link of ['A.assets/map.png','./A.assets/map.png','a.assets/map.png',...(windows?['A.assets\\map.png']:[])]){
+  const {dir,sub,now,to}=await besideLeftover(t,link).catch(error=>{if(link[0]==='a'&&!windows)return {};throw error;});if(!dir)continue;   // a drive that tells upper from lower case
+  await copy(now,to,{move:true});assert.equal(await shown(to),1,link);assert.deepEqual(await names(dir),['B.assets','B.assets/old.png','sub','sub/A.assets','sub/A.assets/map.png','sub/B.md']);
+  await copy(to,now,{move:true});assert.equal(await shown(now),1,link);assert.deepEqual(await names(dir),['A.assets','A.assets/map.png','B.assets','B.assets/old.png','B.md','sub']);
+  // Another name in the same folder: the leftover folder is not the file's, and stays.
+  await copy(now,path.join(dir,'C.md'),{move:true});assert.equal(await shown(path.join(dir,'C.md')),1);assert.ok(await there(path.join(dir,'B.assets','old.png')));assert.equal(await there(path.join(dir,'C.assets')),false);
+ }
+});
+test('a picture added after such a rename moves along too',async t=>{
+ const {dir,now,to}=await besideLeftover(t),added=Buffer.concat([PNG,Buffer.from('new')]),doc=await prepareMode({text:'![m](A.assets/map.png)\n\n![n](assets/n.png)\n',assets:{'assets/n.png':b64(added)}},now);await fs.writeFile(now,modeBytes(doc));assert.equal(await shown(now),2);
+ await copy(now,to,{move:true});assert.equal(await shown(to),2);assert.equal(await there(path.join(dir,'A.assets')),false);assert.equal(await there(path.join(dir,'B.assets')),false);
+ await copy(to,now,{move:true});assert.equal(await shown(now),2);
+});
+test('a pictures folder that another file has or shows stays with that file',async t=>{
+ for(const [name,text] of [['A.md','a new file of that name'],['Other.markdown','![m](A.assets/map.png)']]){
+  const {dir,now,to}=await besideLeftover(t),other=path.join(dir,name);await fs.writeFile(other,text);await copy(now,to,{move:true});
+  assert.ok(await there(path.join(dir,'A.assets','map.png')),name);assert.equal(await shown(other),name==='A.md'?0:1);
+  // The last file that shows them takes them, and the links of both are whole again.
+  if(name!=='A.md'){await copy(other,path.join(dir,'sub',name),{move:true});assert.deepEqual([await shown(to),await shown(path.join(dir,'sub',name))],[1,1]);}
+ }
+});
+test('such a file is not moved where another folder has the name of its pictures folder, and a picture in use stops the move',async t=>{
+ const {dir,sub,now,to}=await besideLeftover(t),before=await names(dir);await fs.mkdir(path.join(sub,'A.assets'));
+ await assert.rejects(copy(now,to,{move:true}),error=>error.code==='EEXIST'&&error.path===path.join(sub,'A.assets'));await fs.rmdir(path.join(sub,'A.assets'));assert.deepEqual(await names(dir),before);
+ // The second of its two folders cannot be copied: the first copy goes again.
+ await fs.writeFile(now,'![m](A.assets/map.png) ![o](B.assets/old.png)\n');
+ t.mock.method(fs,'cp',(from,...rest)=>path.basename(from)==='A.assets'?Promise.reject(Object.assign(Error('in use'),{code:'EBUSY'})):cp(from,...rest));
+ await assert.rejects(copy(now,to,{move:true}),{code:'EBUSY'});t.mock.restoreAll();assert.deepEqual(await names(dir),before);assert.equal(await shown(now),2);
+ // Or it cannot be taken out of the way: both are whole at the old place.
+ if(windows){const held=await fs.open(path.join(dir,'A.assets','map.png'),'r');try{await copy(now,to,{move:true}).then(()=>assert.fail('moved'),()=>{});}finally{await held.close();}assert.equal(await shown(now),2);assert.deepEqual(await names(dir),before);}
+ await copy(now,to,{move:true});assert.equal(await shown(to),2);
+});
+test('on Windows such a pictures folder can be a junction',{skip:!windows},async t=>{
+ const {dir,now,to}=await besideLeftover(t),real=path.join(dir,'Real pictures'),own=path.join(dir,'A.assets');await fs.rename(own,real);await fs.symlink(real,own,'junction');
+ await copy(now,to,{move:true});assert.ok(await there(path.join(dir,'sub','A.assets','map.png')));assert.equal(await there(own),false);assert.ok((await fs.lstat(path.join(dir,'sub','A.assets'))).isSymbolicLink());assert.ok(await there(path.join(real,'map.png')));
+});
