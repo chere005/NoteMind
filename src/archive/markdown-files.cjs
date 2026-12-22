@@ -168,8 +168,17 @@ async function scopedAssets(run){
  finally{try{await lease.release();await codec.releaseRawAssets(owner);}catch(error){if(!failed&&!['ARCHIVE_RAW_LEASE_LOST','ARCHIVE_RAW_ASSET_MISSING'].includes(error.code))throw error;}}
 }
 async function absent(file){if(await readExisting(file)!==null)throw Object.assign(Error('An item already exists at '+file),{code:'EEXIST'});}
+// A duplicate of a password protected note has the same password: it is encrypted from its first byte, the temporary file too.
+async function duplicateSealed(source,target,salt){
+ const seal=require('./nm-seal.cjs');await seal.require(source);
+ const bytes=await require('./nm-document.cjs').duplicateBytes(source,{id:crypto.randomUUID()});
+ await absent(target);seal.cover(target,salt);
+ try{await require('./nm-project-import.cjs').writeNew(target,bytes);}
+ catch(error){if(await fs.lstat(target).then(()=>false,()=>true))seal.uncover(target);else await seal.adopt(target);throw error;}
+}
 async function copyInScope(source,target,{duplicate=false,move=false}={}){
  if(duplicate&&/\.(nm|wm)$/i.test(source)&&/\.(nm|wm)$/i.test(target)){
+  const salt=await require('./nm-seal.cjs').sealedId(source);if(salt)return duplicateSealed(source,target,salt);
   if(await require('./nm-document.cjs').kind(source)==='v2'){await replaceIfUnchanged(target,await require('./nm-document.cjs').duplicateBytes(source,{id:crypto.randomUUID()}),null);return;}   // docs/NM-FORMAT-v2.md
   const bytes=await require('../main/read-limited.cjs').readLimited(source,200*1024*1024,'The Notepad is too large to duplicate.'),input=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength?bytes:Uint8Array.from(bytes),duplicated=await require('./archive-codec.cjs').duplicateArchiveOwned(input,{id:crypto.randomUUID()});
   await replaceIfUnchanged(target,duplicated,null);

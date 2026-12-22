@@ -749,6 +749,7 @@ ipcMain.handle('copy-project-notepad',(_,source,fromId,toId,folder)=>fileOperati
  if(!from||!to||!contains(from,source)&&!(from.files||[]).some(file=>keyPath(file)===keyPath(source)))throw Error('The original Notepad no longer belongs to that project.');
  if(folder&&(typeof folder!=='string'||!path.isAbsolute(folder)||!contains(to,folder)))throw Error('The destination folder no longer belongs to this project.');
  const destination=folder||await projectContentFolder(to);
+ await require('./protect.cjs').open(source);   // a protected note is copied with its password, which is asked for first
  await settleDocumentWrites(source);
  await nmFiles.sessions().get(source)?.pack({reason:'save',interactive:false});   // the copy holds the unpacked edits too
  const target=await fileActions.copyNotepad(source,destination,folder?null:projectFilesAndFolders(to));
@@ -773,6 +774,7 @@ ipcMain.handle('rename-entry', (_, source, name) => fileOperationRequests.run(as
 
 ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async()=>{
  refuseNote(source,'Duplicate it from the project list.');
+ if(/\.(nm|wm)$/i.test(source))await require('./protect.cjs').open(source);   // asked for its password first (docs/NM-FORMAT-v2.md 11.2)
  await settleDocumentWrites(source);
  await require('../archive/nm-open-files.cjs').sessions().get(source)?.pack({reason:'save',interactive:false});   // an open .nm: its unpacked edits go into the file the copy is made from
  const ext=path.extname(source),stem=path.basename(source,ext);
