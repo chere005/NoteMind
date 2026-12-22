@@ -175,9 +175,20 @@ module.exports=({md,td,colourName})=>{
   }
  }
  function prepare(root){footnotes(root);formats(root);lists(root);lineBreaks(root);neighbours(root);}
- const root={filter:()=>false,replacement:content=>content},forNode=td.rules.forNode.bind(td.rules);
+ // Turndown adds one block after another to the text so far and copies all of it every time. A long page is written in parts, and every mark is
+ // settled within its part, so what is copied stays short and holds no marks.
+ function parts(root){
+  const nodes=Array.from(root.childNodes),size=Math.max(24,Math.ceil(Math.sqrt(nodes.length)));let part=null,count=0;if(nodes.length<=size)return;
+  // Each part starts with a block, so text that runs on is never cut.
+  for(const n of nodes.reverse()){
+   if(!part){part=root.ownerDocument.createElement('div');part.setAttribute('data-nm-part','');root.insertBefore(part,n.nextSibling);count=0;}
+   part.insertBefore(n,part.firstChild);if(++count>=size&&isBlock(n))part=null;
+  }
+ }
+ const root={filter:()=>false,replacement:content=>content},part={filter:()=>false,replacement:content=>finish(content)},forNode=td.rules.forNode.bind(td.rules);
  td.rules.forNode=n=>{
-  if(n.nodeType===1&&n.hasAttribute('data-nm-root')){prepare(n);return root;}
+  if(n.nodeType===1&&n.hasAttribute('data-nm-root')){prepare(n);parts(n);return root;}
+  if(n.nodeType===1&&n.hasAttribute('data-nm-part'))return part;
   // An empty list item or code block is still there.
   if(n.isBlank&&(n.nodeName==='LI'||n.nodeName==='PRE'||n.querySelector('li,pre')))n.isBlank=false;
   return forNode(n);

@@ -13,12 +13,16 @@
  // Its parts in order: text with the selected stretch of it, and what else stands in a line (a picture, a break, a fixed part).
  const FIXED='[contenteditable=false],img,br,hr,input,textarea,svg',BLOCK='p,h1,h2,h3,h4,h5,h6,li,ul,ol,td,th,tr,tbody,table,blockquote,pre,div,section';
  const written=n=>/\S/.test(n.data),blockOf=n=>{const el=(n.nodeType===1?n:n.parentElement).closest(BLOCK);return el&&rich.contains(el)?el:rich;};
+ // Only what lies between the ends of the range is looked at, so it takes no longer in a long note.
  function parts(range){
-  const found=[];(function look(root){for(const n of root.childNodes){
-   if(!range.intersectsNode(n))continue;
-   if(n.nodeType===3){const from=n===range.startContainer?range.startOffset:0,to=n===range.endContainer?range.endOffset:n.length;if(to>from)found.push({n,from,to});}
-   else if(n.nodeType===1&&!n.matches('[data-editor-control],.notemind-callout-label')){if(n.matches(FIXED))found.push({n});else look(n);}
-  }})(rich);
+  const {startContainer:start,startOffset,endContainer:end,endOffset}=range,way=n=>{const on=new Map();if(rich.contains(n))for(;n!==rich;n=n.parentNode)on.set(n.parentNode,n);return on;},down=way(start),up=way(end),found=[];
+  (function look(root){
+   const stop=root===end?root.childNodes[endOffset]:up.get(root)?.nextSibling;
+   for(let n=root===start?root.childNodes[startOffset]:down.get(root)||root.firstChild;n&&n!==stop;n=n.nextSibling){
+    if(n.nodeType===3){const from=n===start?startOffset:0,to=n===end?endOffset:n.length;if(to>from)found.push({n,from,to});}
+    else if(n.nodeType===1&&!n.matches('[data-editor-control],.notemind-callout-label')){if(n.matches(FIXED))found.push({n});else look(n);}
+   }
+  })(rich);
   return found;
  }
  // The selection without the blocks it only touches: a triple click ends at the start of the next one, which is not meant.
@@ -61,7 +65,7 @@
   const box=blockOf(range.startContainer),last=holder.content.lastChild,empty=box!==rich&&bare(box)&&[...box.querySelectorAll('br')].filter(n=>blockOf(n)===box).at(-1);
   range.insertNode(holder.content);if(empty)empty.remove();const rest=last.nextSibling;if(rest?.nodeType===3&&!rest.length)rest.remove();caretAfter(last);
  }
- function insertMarkdown(text,capturedRange=null,inline=false){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();if(inline)return NoteMindHistory.transaction(()=>{insertInline(NoteMindDocument.md.renderInline(text,{notemindFootnotes:[]}));richChanged=true;markDirty();decorate();});document.execCommand('insertHTML',false,render(text,{omitInlineFootnotes:true}));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
+ function insertMarkdown(text,capturedRange=null,inline=false){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();if(inline)return NoteMindHistory.transaction(()=>{insertInline(render(text,{inline:true}));richChanged=true;markDirty();decorate();});document.execCommand('insertHTML',false,render(text,{omitInlineFootnotes:true}));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
  function insertText(text){if(visual){restoreCaret();document.execCommand('insertText',false,text);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
 
  // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.
@@ -117,10 +121,10 @@
   // Footnote numbers may stand in a highlight. Code that holds == cannot: the first == would end the highlight.
   const fits=n=>n.nodeType===3?!n.parentElement.closest('pre')&&!(!code&&n.parentElement.closest('code')?.textContent.includes('==')):!code&&n.matches('sup[data-notemind-footnote]');
   const picked=parts(range).map(p=>({...p,fits:fits(p.n)})),text=picked.filter(p=>p.fits&&p.to&&/\S/.test(p.n.data.slice(p.from,p.to)));if(!text.length)return;
-  const off=text.every(p=>own(p.n));if(off&&keep)return;
+  const off=text.every(p=>own(p.n));if(off&&keep)return;let last;
   NoteMindHistory.transaction(()=>{
    for(const p of picked)if(p.to&&p.fits){if(p.to<p.n.length)p.n.splitText(p.to);if(p.from)p.n=p.n.splitText(p.from);}
-   const first=text[0].n,last=text.at(-1).n;
+   const first=text[0].n;last=text.at(-1).n;
    if(off){for(const p of picked)if(p.fits&&own(p.n))takeOut(p.n,own(p.n));}
    else{
     const runs=[];let run=null,place=null;
@@ -142,7 +146,7 @@
    // Spaces at its ends stay outside, as they are saved.
    const head=nodes[0],tail=nodes.at(-1);
    if(tail.nodeType===3&&unit(tail)===tail&&/\s$/.test(tail.data))tail.splitText(tail.data.trimEnd().length);
-   if(head.nodeType===3&&unit(head)===head&&/^\s/.test(head.data)){const rest=head.splitText(head.length-head.data.trimStart().length);nodes[0]=rest;if(tail===head)nodes[nodes.length-1]=rest;}
+   if(head.nodeType===3&&unit(head)===head&&/^\s/.test(head.data)){const rest=head.splitText(head.length-head.data.trimStart().length);nodes[0]=rest;if(tail===head)nodes[nodes.length-1]=rest;if(last===head)last=rest;}
    const from=unit(nodes[0]),to=unit(nodes.at(-1));
    // A highlight inside one link or colour stays in it; bold and italic are split around it.
    let stop=code?from.parentNode:blockOf(from);const wrap=!code&&from.parentElement.closest('a,.nm-color');if(wrap&&wrap.contains(to)&&wrap!==to&&rich.contains(wrap))stop=wrap;
@@ -172,7 +176,7 @@
   else if(quote.parentElement?.closest('blockquote')){quote.replaceWith(...quote.childNodes);}
   else{const blocks=[...quote.childNodes].some(n=>n.nodeType===1&&/^(P|H[1-6]|UL|OL|PRE|BLOCKQUOTE|TABLE|DIV)$/.test(n.nodeName));if(blocks)quote.replaceWith(...quote.childNodes);else{const p=document.createElement('p');p.append(...quote.childNodes);if(!p.childNodes.length)p.append(document.createElement('br'));quote.replaceWith(p);}}
   if(keep&&rich.contains(keep[0])&&rich.contains(keep[2])){const r=document.createRange();try{r.setStart(keep[0],keep[1]);r.setEnd(keep[2],keep[3]);getSelection().removeAllRanges();getSelection().addRange(r);}catch{}}
-  richChanged=true;markDirty();decorate();}
+  labels();richChanged=true;markDirty();decorate();}
  // Every item the selection touches moves one level, with its own sub-items; what is selected stays selected.
  function indentItems(deeper){
   const live=getSelection(),range=live.getRangeAt(0),all=new Set(range.collapsed?[selectionElement().closest('li')]:parts(tight(range)).map(p=>(p.n.nodeType===1?p.n:p.n.parentElement).closest('li'))),items=[...all].filter(li=>li&&rich.contains(li)&&![...all].some(other=>other&&other!==li&&other.contains(li)));
@@ -213,11 +217,14 @@
   for(const el of rich.children){const level=/^H[1-6]$/.test(el.tagName)?Number(el.tagName[1]):0;if(level)folds=folds.filter(f=>f<level);if(folds.length)el.classList.add('heading-folded');if(level){const key=el.dataset.headingKey,legacy=el.dataset.legacyKey,closed=collapsed.has(key)||collapsed.has(legacy),b=document.createElement('button');b.type='button';b.className='heading-toggle';b.dataset.editorControl='fold';b.contentEditable='false';b.setAttribute('aria-label',(closed?'Expand ':'Collapse ')+el.textContent);b.title=(closed?'Expand':'Collapse')+' this heading and its contents';b.setAttribute('aria-expanded',String(!closed));b.textContent=closed?'▸':'▾';b.onmousedown=e=>e.preventDefault();b.onclick=e=>{e.preventDefault();doc.meta ||= {};const values=new Set(doc.meta.collapsed||[]);if(closed){values.delete(key);values.delete(legacy);}else values.add(key);doc.meta.collapsed=[...values];markDirty();decorate();};el.append(b);if(closed)folds.push(level);}}
  }
  // The label of a callout shows its kind and is never text: nothing can be typed into it, it stands first in its callout and nowhere else, and
- // an empty callout has a line to type on.
+ // an empty callout has a line to type on. A callout deleted together with the text before it leaves a frame without lines, which goes too; `all`
+ // says that everything was selected, and then the callout the note started with does not stay behind either.
  const LABELS={NOTE:'Note',TIP:'Tip',IMPORTANT:'Important',WARNING:'Warning',CAUTION:'Caution'};
- function labels(){
+ const LINES='p,h1,h2,h3,h4,h5,h6,li,pre,td,th,'+FIXED;
+ function labels(all=false){
   for(const label of rich.querySelectorAll('.notemind-callout-label'))if(label.closest('[data-callout]')?.querySelector('.notemind-callout-label')!==label)label.remove();
   for(const box of rich.querySelectorAll('blockquote[data-callout]')){
+   if(!box.querySelector(LINES)&&!/\S/.test(box.textContent)&&!box.contains(getSelection().anchorNode)){box.remove();continue;}
    let label=box.querySelector('.notemind-callout-label'),line=box.firstElementChild;while(line?.matches('[data-editor-control]'))line=line.nextElementSibling;
    if(!label||label.closest('blockquote')!==box||label.parentElement!==line){
     if(label&&label.closest('blockquote')!==box||!label){label=document.createElement('span');label.className='notemind-callout-label';label.setAttribute('aria-hidden','true');}
@@ -226,15 +233,16 @@
    }
    if(label.textContent!==LABELS[box.dataset.callout]&&LABELS[box.dataset.callout])label.textContent=LABELS[box.dataset.callout];
    if(label.contentEditable!=='false')label.contentEditable='false';
-   if(!line.nextElementSibling&&bare(line)&&!line.querySelector('br'))line.append(placeholder());
+   if(!line.nextElementSibling&&!line.querySelector('br')&&bare(line))line.append(placeholder());
   }
+  if(all&&bare(rich)){const p=document.createElement('p');p.append(placeholder());rich.replaceChildren(p);caretAt(p,0);}
  }
  rich.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){if(e.target.checked)e.target.setAttribute('checked','');else e.target.removeAttribute('checked');richChanged=true;markDirty();}});
  rich.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key==='Tab'){const el=selectionElement();if(el?.closest('li')){e.preventDefault();format(e.shiftKey?'outdent':'indent');}
    // Tables and code keep their own Tab. Elsewhere Tab stays in the note: a quote nests or lifts; Body text and headings have no Markdown indent, so nothing changes.
    else if(visual&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement===rich&&el&&rich.contains(el)&&!el.closest('td,th,pre')){e.preventDefault();if(el.closest('blockquote'))indentBlock(!e.shiftKey);}}
   if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&styledLineBreak()){e.preventDefault();return;}
-  if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li');if(li?.matches('.task-item')){e.preventDefault();if(!li.textContent.trim()){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());
+  if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li');if(li?.matches('.task-item')){e.preventDefault();if(!li.textContent.trim()&&![...li.querySelectorAll(FIXED)].some(n=>!/^(BR|INPUT)$/.test(n.nodeName))){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());
    // The sub-items go along with the rest of the line. When nothing is left of the line itself, it still needs a place to type above them.
    const own=next.childNodes[2];if(own?.nodeName==='P')own.replaceWith(...own.childNodes);const kids=[...next.childNodes].slice(2),sub=kids.findIndex(n=>/^(UL|OL)$/.test(n.nodeName)),line=sub<0?kids:kids.slice(0,sub);if(!line.some(n=>n.textContent.trim()||n.nodeType===1&&(n.matches(FIXED)||n.querySelector(FIXED)))){line.forEach(n=>n.remove());next.childNodes[1].after(placeholder());}li.after(next);const r=document.createRange();r.setStart(next,2);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}richChanged=true;markDirty();}}
  });
