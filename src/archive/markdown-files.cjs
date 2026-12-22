@@ -125,6 +125,8 @@ async function legacyCompanion(file){
  for(const folder of [modeFolder(file),sidecarFolder(file),legacyFolder(file)])try{if((await fs.stat(path.join(path.dirname(file),folder,'notemind.json'))).isFile())return true;}catch{}
  return false;
 }
+// A file as a link destination: nothing in its name ends the link or reads as something else.
+const destination=file=>encodeURI(file).replace(/[#?()]|&(?=#?\w+;)/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 const dataBytes=data=>typeof data==='string'?Buffer.from(data,'base64'):null;
 // Pictures the person inserted since the file was read (names that are not an existing identical file next to the .md) become ordinary
 // files in <name>.assets/ and their links are rewritten; everything else in the text is left exactly as it is.
@@ -143,7 +145,7 @@ async function prepareMode(doc,file){
   await fs.mkdir(path.join(dir,folder),{recursive:true});
   for(const name of fresh){
    const data=doc.assets[name],hash=await assetHashAsync({[name]:data},name),target=folder+'/'+path.basename(name,path.extname(name)).replace(/[^\p{L}\p{N}_.-]/gu,'-').slice(0,40)+'-'+hash.slice(0,10)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'');
-   await writeAsset(path.join(dir,target),data);mapping[name]=encodeURI(target);assets[target]=data;
+   await writeAsset(path.join(dir,target),data);mapping[name]=destination(target);assets[target]=data;
   }
   text=rewriteAll(text,mapping);
  }
@@ -189,17 +191,17 @@ function textCodec(bytes){
 function repointed(text,source,target,bytewise){
  // The file may have been renamed in upper and lower case only, and exFAT and HFS+ list its name decomposed: a link that spells the
  // folder another way still leads into it. One that already spells the new name, but for the Unicode form, stays as it is.
- const own=modeFolder(source),next=modeFolder(target),from=path.join(path.dirname(source),own),{keyPath}=require('../main/path-key.cjs'),nfc=name=>name.normalize('NFC');
+ const own=modeFolder(source),next=modeFolder(target),from=path.join(path.dirname(source),own),{keyPath}=require('../main/path-key.cjs'),nfc=name=>name.normalize('NFC'),same=process.platform==='darwin'?nfc:name=>name;
  const decode=url=>{try{return decodeURIComponent(url);}catch{return url;}},leads=name=>name===own||nfc(name).toLowerCase()===nfc(own).toLowerCase()&&keyPath(path.join(path.dirname(source),name))===keyPath(from);
  const mapping={};
  for(const url of references(text)){
-  const parts=decode(url).split('/');let at=0;while(parts[at]==='.')at++;   // other editors begin such a link with ./
+  const parts=decode(url).split(process.platform==='win32'?/[\\/]/:'/');let at=0;while(parts[at]==='.')at++;   // other editors begin such a link with ./
   let name=parts[at];if(at>=parts.length-1)continue;
-  // Read a byte a character, a UTF-8 name in the link comes apart: it is put together again.
-  if(bytewise&&!leads(name)&&!/[^\x00-\xff]/.test(name))name=Buffer.from(name,'latin1').toString('utf8');
+  // Read a byte a character, a UTF-8 name in the link comes apart, and one in Windows-1252 has other dashes and quotes.
+  if(bytewise&&!leads(name)&&!/[^\x00-\xff]/.test(name)){const raw=Buffer.from(name,'latin1');name=[raw.toString('utf8'),new TextDecoder('windows-1252').decode(raw)].find(leads)??name;}
   // On a Mac the two Unicode forms are one name; elsewhere a link in the old form would lead nowhere.
-  if(!leads(name)||(name===own?own===next:nfc(name)===nfc(next)))continue;
-  const through=parts.slice(0,at+1).join('/'),folder=encodeURI(name===own?next:nfc(next)).replace(/[#?()]|&(?=#?\w+;)/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+  if(!leads(name)||(name===own?own===next:same(name)===same(next)))continue;
+  const through=parts.slice(0,at+1).join('/'),folder=destination(name===own?next:same(next));
   mapping[url]=written=>{
    for(const {index:end} of written.matchAll(/\/|%2f|\\\/|&(?:#0*47|#x0*2f|sol);/gi))if(decode(md.normalizeLink(md.utils.unescapeAll(written.slice(0,end))))===through)return written.slice(0,end).replace(/[^/]*$/,()=>folder)+written.slice(end);
    // None of its slashes ends the folder as it is written: the link is written anew.
@@ -226,9 +228,12 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   // Markdown mode: the bytes move as they are. A <name>.assets folder beside the file follows it, and only the links into it are repointed.
   await absent(target);let publication,out=bytes,companion=null;
   {const from=path.join(path.dirname(source),modeFolder(source)),to=path.join(path.dirname(target),modeFolder(target));
-   if(from!==to&&await fs.stat(from).then(x=>x.isDirectory(),()=>false)&&await fs.stat(to).then(()=>false,()=>true)){
-    const codec=textCodec(bytes),text=codec.text,mapping=repointed(text,source,target,codec.bytewise);
-    if(Object.keys(mapping).length)out=codec.encode(rewriteAll(text,mapping));companion={from,to};}}
+   if(from!==to&&await fs.stat(from).then(x=>x.isDirectory(),()=>false)){
+    const {keyPath}=require('../main/path-key.cjs'),codec=textCodec(bytes),text=codec.text,taken=await fs.stat(to).then(()=>true,()=>false);
+    if(!taken){const mapping=repointed(text,source,target,codec.bytewise);if(Object.keys(mapping).length)out=codec.encode(rewriteAll(text,mapping));companion={from,to};}
+    // In another folder its links would lead into the pictures that are there already, and its own would stay behind.
+    else if(keyPath(path.dirname(from))!==keyPath(path.dirname(to))&&Object.keys(repointed(text,source,from+'.md',codec.bytewise)).length)
+     throw Object.assign(Error('The folder "'+path.basename(to)+'" already exists there, and the pictures of this file need that name.'),{code:'EEXIST',path:to});}}
   // exFAT and FAT32 give an empty file a new number at its new name; one empty file is as good as another.
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&(!publication.bytes||stat.ino===publication.ino)&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   await checkSource();
@@ -239,6 +244,7 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   let pictures=null;
   try{
    await checkSource();if(!await targetOwned())throw Error('The move destination changed outside NoteMind. Both files remain in place.');
+   {const stat=await fs.stat(source);await fs.utimes(target,stat.atime,stat.mtime).catch(()=>{});await fs.chmod(target,stat.mode&0o777).catch(()=>{});}   // the date and the read-only mark stay
    if(companion)pictures=await setAside(companion.from,companion.stamps);   // a picture in use stops the move while both are whole
    await briefly(async()=>{await checkSource();await byName(source,file=>fs.unlink(file));});
   }catch(error){try{await pictures?.back();if(companion)await fs.lstat(companion.from);if(await targetOwned()){await byName(target,file=>fs.unlink(file));if(companion)await remove(companion.to);}}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}

@@ -73,10 +73,21 @@ async function remove(file){
   for(let attempt=0;;attempt++)try{await fs.rm(file,{recursive:true,force:true});break;}catch(error){if(process.platform!=='win32'||attempt>=10||!['EPERM','EBUSY','EACCES','ENOTEMPTY'].includes(error.code))throw error;await new Promise(resolve=>setTimeout(resolve,20*(attempt+1)));}
  }catch(error){for(const [folder,mode] of changed.reverse())await fs.chmod(folder,mode).catch(()=>{});throw error;}   // what stays allows what it did
 }
+// What only this module still names, and another program holds a part of: tried again for some minutes. Never the user's own names.
+function later(file,left=20){setTimeout(()=>{remove(file).catch(()=>{if(left>1)later(file,left-1);});},later.every).unref?.();}
+later.every=30000;
+// A link to a folder, made again as the junction it was: Windows lets everybody make those, but not symbolic links.
+async function junction(from,to){
+ if(process.platform!=='win32'||!(await fs.lstat(from)).isSymbolicLink())return false;
+ const link=await fs.readlink(from);
+ if(!/^[a-z]:[\\/]/i.test(link)||await fs.stat(from).then(stat=>!stat.isDirectory(),()=>false))return false;
+ await fs.symlink(link,to,'junction');return true;
+}
 // Copy to a hidden name that only this call knows, and compare. Nothing is left of a copy that fails.
 async function copyHidden(source,temp){
  const before=await stamps(source),listed=new Map();
- const filter=async from=>{
+ const filter=async(from,to)=>{
+  if(await junction(from,to))return false;
   if(path.resolve(from)===path.resolve(source)||!path.basename(from).startsWith('._'))return true;
   const folder=path.dirname(from);if(!listed.has(folder))listed.set(folder,new Set(await children(folder)));
   return listed.get(folder).has(path.basename(from));
@@ -85,14 +96,16 @@ async function copyHidden(source,temp){
   await fs.cp(source,temp,{recursive:true,force:false,errorOnExist:true,preserveTimestamps:true,verbatimSymlinks:true,filter});
   await flush(temp);
   if(await contents(temp)!==await contents(source)||await stamps(source)!==before)throw Error('The item changed while it was being moved. Try again.');
- }catch(error){await remove(temp).catch(cleanup=>{error.moveCleanupError=cleanup.message;});throw error;}
+ }catch(error){await remove(temp).catch(cleanup=>{error.moveCleanupError=cleanup.message;later(temp);});throw error;}
  return before;
 }
+// Passing readers (a virus scanner, a sync program) hold a folder that was just made longer than one that is in use.
+const fresh={attempts:35};
 // The same to a name that is free. What is there already is never merged into or removed.
 async function copyChecked(source,target){
  await free(target);
  const temp=hidden(target),before=await copyHidden(source,temp);
- try{await renameWithRetry(temp,target,{before:()=>free(target)});}catch(error){await remove(temp).catch(cleanup=>{error.moveCleanupError=cleanup.message;});throw error;}
+ try{await renameWithRetry(temp,target,{...fresh,before:()=>free(target)});}catch(error){await remove(temp).catch(cleanup=>{error.moveCleanupError=cleanup.message;later(temp);});throw error;}
  return before;
 }
 // Take an item that has been copied out of the way in one step: Windows refuses while anything in it is open, before a file is gone.
@@ -104,7 +117,7 @@ async function setAside(source,before){
  await byName(stored,from=>renameWithRetry(from,aside));
  const same=()=>stamps(aside).then(now=>now===before,()=>false);
  if(!await same()){await back();throw Error('The item changed while it was being moved. Try again.');}
- return {back,drop:async()=>{try{await remove(aside);}catch(error){if(await same())throw error;}}};   // once a part is gone, the copy is the item
+ return {back,drop:async()=>{try{await remove(aside);}catch(error){if(await same())throw error;later(aside);}}};   // once a part is gone, the copy is the item
 }
 // Pictures listed from a moved file are read at its new place (lazy-assets.cjs).
 async function moveEntry(source,target){await move(source,target);require('./lazy-assets.cjs').rememberMove(source,target);}
@@ -113,13 +126,13 @@ async function move(source,target){
  const temp=hidden(target),before=await copyHidden(source,temp);let published=null,original=null;
  try{
   const copy=await stamps(temp);
-  await renameWithRetry(temp,target,{before:()=>free(target)});published=copy;
+  await renameWithRetry(temp,target,{...fresh,before:()=>free(target)});published=copy;
   original=await setAside(source,before);await original.drop();
  }catch(error){
   // The copy goes only while the original is in its place and nobody has changed the copy.
-  try{await original?.back();if(!published)await remove(temp);else{await fs.lstat(source);if(await stamps(target)===published)await remove(target);}}
+  try{await original?.back();if(!published)await remove(temp).catch(cleanup=>{later(temp);throw cleanup;});else{await fs.lstat(source);if(await stamps(target)===published)await remove(target);}}
   catch(cleanup){error.moveCleanupError=cleanup.message;}
   throw error;
  }
 }
-module.exports={moveEntry,copyChecked,setAside,remove,byName};
+module.exports={moveEntry,copyChecked,setAside,remove,byName,later};

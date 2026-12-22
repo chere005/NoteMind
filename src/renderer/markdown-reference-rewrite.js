@@ -5,7 +5,7 @@ function rewrite(md,text,mapping,remove=false){
  const targets=new Map(Object.entries(mapping).filter(([from,to])=>from!==to).map(([from,to])=>[md.normalizeLink(from),to]));if(!targets.size)return text;
  const offsets=[],normalized=text.replace(/\r\n?|\0/g,(value,index)=>{offsets.push([index,value.length]);return value==='\0'?'\ufffd':'\n';});
  const originalOffset=position=>{let extra=0;for(const [at,length]of offsets){if(at-extra>=position)break;extra+=length-1;}return position+extra;};
- const parser=Object.create(md),block=[],contexts=new Map();let active=null;
+ const parser=Object.create(md),block=[],contexts=new Map(),found=new Map();let active=null;
  parser.helpers={...md.helpers,parseLinkDestination(source,start,max){const parsed=md.helpers.parseLinkDestination(source,start,max),key=parsed.ok&&md.normalizeLink(parsed.str);if(parsed.ok&&targets.has(key)){const angle=source[start]==='<';(active?.ranges||block).push({source,start:start+(angle?1:0),end:parsed.pos-(angle?1:0),target:targets.get(key),destination:true});}return parsed;}};
  function rules(original,inline){const copy=Object.create(original),chains=new Map();copy.ruler={getRules:chain=>{if(!chains.has(chain))chains.set(chain,original.ruler.getRules(chain).map(rule=>(...args)=>{
   const state=args[0],ranges=active?.ranges||block,before=ranges.length,start=state.pos,tokenCount=state.tokens?.length,ok=rule(...args),silent=args[inline?1:3];
@@ -16,12 +16,14 @@ function rewrite(md,text,mapping,remove=false){
  }));return chains.get(chain);}};return copy;}
  parser.block=rules(md.block,false);parser.inline=rules(md.inline,true);
  parser.inline.parse=function(source,instance,env,tokens){const previous=active,context={ranges:[]};active=context;try{md.inline.parse.call(this,source,instance,env,tokens);contexts.set(tokens,context.ranges);}finally{active=previous;}};
+ // A later rule gives a token other children (an address beside a link becomes one too): its ranges are noted under the token itself.
+ parser.core=Object.create(md.core);parser.core.ruler={getRules:chain=>md.core.ruler.getRules(chain).map(rule=>state=>{rule(state);for(const token of state.tokens)if(contexts.has(token.children))found.set(token,contexts.get(token.children));})};
  const tokens=parser.parse(text,{}),changes=block.filter(range=>range.source===normalized),lines=normalized.split('\n'),starts=[];let total=0;for(const line of lines){starts.push(total);total+=line.length+1;}
  // Inline token content omits list/quote prefixes; table cells also unescape pipes.
  // Map each content line back to its original line before applying parser offsets.
  let bounds=[0,lines.length];const columns=new Map();
  for(const token of tokens){
-  if(token.map)bounds=token.map;if(token.type!=='inline')continue;const ranges=contexts.get(token.children)||[];
+  if(token.map)bounds=token.map;if(token.type!=='inline')continue;const ranges=found.get(token)||[];
   const anchors=[];let line=bounds[0],contentOffset=0;
   for(const content of token.content.split('\n')){
    let found=false;
