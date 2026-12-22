@@ -52,6 +52,16 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
   send();return true;
  });
  ipcMain.handle('notes-files-presence',(_,files)=>filesPresence(files));
+ // A .nm too large to be opened for a scan is listed from its manifest, text and entry names; nothing else in it is read.
+ const SCAN_BYTES=200*1024*1024;
+ async function listLarge(file){
+  const zip=require('../archive/nm-zip.cjs'),archive=await zip.openArchive(file,{legacy:false});
+  try{
+   const read=async name=>(await zip.readEntry(archive,archive.byName.get(name))).toString('utf8'),{version,id,created}=JSON.parse(await read('manifest.json'));if(version!==2)throw Error('This is not a version 2 NoteMind file.');
+   const {text,meta,names}=require('../archive/nm-compat.cjs').readV2({text:await read('document.md'),entryNames:archive.entries.map(entry=>entry.name).filter(name=>/^(?:img|assets)\//.test(name)),getDatabase:()=>null,readEntry:()=>null});
+   return await store.register({path:file,id,created,text,meta,assets:Object.fromEntries([...names.values()].map(name=>[name,'']))});
+  }finally{await archive.close();}
+ }
  let scanning=null;
  ipcMain.handle('notes-scan',async(_,roots,{includeAliases=false,skip=[]}={})=>{
   while(scanning)await scanning.catch(()=>{});
@@ -70,7 +80,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
      for(const entry of entries)if(!entry.name.startsWith('.')&&!(entry.isDirectory()&&appState.hiddenFolder(p,entry.name))&&!appState.strayTemp(entry.name))pending.push(path.join(p,entry.name));
      continue;
     }
-    if(!appState.indexable(p)||stat.size>200*1024*1024)continue;
+    const large=stat.size>SCAN_BYTES;if(!appState.indexable(p)||large&&!/\.(nm|wm)$/i.test(p))continue;
     seen++;
     try{
      const actual=await fs.realpath(p),key=keyPath(actual);
@@ -78,11 +88,11 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
      const existing=(await store.list({paths:[actual]})).find(record=>record.path&&keyPath(record.path)===key);
      if(existing?.fileMtime===stat.mtimeMs)continue;
      // A password protected file is listed by name; scanning never asks for passwords or reads inside.
-     const doc=/\.(nm|wm)$/i.test(actual)&&await seal.sealedId(actual)?await store.register({path:actual,text:'',assets:{}}):await openPath(actual,false);
+     const doc=/\.(nm|wm)$/i.test(actual)&&await seal.sealedId(actual)?await store.register({path:actual,text:'',assets:{}}):large?await listLarge(actual):await openPath(actual,false);
      if(doc.id){
       await store.transaction(index=>{index.records[doc.id].fileMtime=stat.mtimeMs;index.records[doc.id].modified=stat.mtime.toISOString();});
       result.push(doc.id);
-      if(Object.keys(doc.assets||{}).some(name=>mime(name)))void indexDocument(null,doc).catch(()=>{});
+      if(!large&&Object.keys(doc.assets||{}).some(name=>mime(name)))void indexDocument(null,doc).catch(()=>{});
      }
     }catch{}
    }
