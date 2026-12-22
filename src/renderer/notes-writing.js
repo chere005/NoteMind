@@ -31,7 +31,37 @@
  }
  const choose=range=>{const s=getSelection();s.removeAllRanges();s.addRange(range);},caretAt=(node,offset)=>{const r=document.createRange();r.setStart(node,offset);r.collapse(true);choose(r);},caretAfter=n=>caretAt(n.parentNode,[...n.parentNode.childNodes].indexOf(n)+1);
  const placeholder=()=>document.createElement('br'),bare=line=>![...line.querySelectorAll(FIXED)].some(n=>n.nodeName!=='BR'&&!n.matches('[data-editor-control],.notemind-callout-label'))&&!parts((r=>(r.selectNodeContents(line),r))(document.createRange())).some(p=>p.to&&written(p.n));
- function insertMarkdown(text,capturedRange=null,inline=false){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();const html=inline?NoteMindDocument.md.renderInline(text,{notemindFootnotes:[]}):render(text,{omitInlineFootnotes:true});document.execCommand('insertHTML',false,html);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
+
+ // Something that stands inside a line (a footnote, a citation, a link) goes into the line the caret is in, and the caret goes right behind it.
+ // The browser's own insert put a fixed part at the end of a paragraph on a line of its own and left the caret inside it.
+ function insertInline(html){
+  if(!html)return;let range=tight(getSelection().getRangeAt(0));
+  if(!range.collapsed){if(blockOf(range.startContainer)===blockOf(range.endContainer))range.deleteContents();else{choose(range);document.execCommand('delete');range=getSelection().getRangeAt(0);}}
+  const element=()=>range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement,line=()=>{const p=document.createElement('p');p.append(placeholder());return p;};
+  // Not inside a fixed part or code, which would hold it as plain characters.
+  let locked;while((locked=element().closest('[contenteditable=false],code,pre'))&&rich.contains(locked)&&locked!==rich){
+   if(locked.matches('pre')||locked.parentElement===rich){const p=line();(locked.closest('pre')||locked).after(p);range.setStart(p,0);}else range.setStartAfter(locked);
+   range.collapse(true);
+  }
+  if(element()===rich||element().matches('blockquote,div')&&element().querySelector(':scope > :is('+BLOCK+')')){const p=line();range.insertNode(p);range.setStart(p,0);range.collapse(true);}
+  // Coloured text cannot follow a footnote directly in the saved note (§4.17), so the number goes to the end of the word before.
+  const place=(node,offset)=>{range.setStart(node,offset);range.collapse(true);},text=range.startContainer,tint=element().closest('.nm-color');
+  if(text.nodeType===3&&html.includes('notemind-footnote-ref')&&(tint?/^\S/.test(text.data.slice(range.startOffset)):range.startOffset===text.length&&text.nextSibling?.matches?.('.nm-color'))){
+   const before=text.data.slice(0,range.startOffset),word=before.trimEnd();if(word!==before)place(text,word.length);else if(tint)place(text,before.length+/^\S*/.exec(text.data.slice(before.length))[0].length);
+  }
+  // At the edge of bold text, a link or the like it goes beside that, not into it. A link cannot hold another link, nor a colour a footnote:
+  // inside one of those, that ends before it and goes on after it.
+  for(let box=element();rich.contains(box)&&box.matches(INLINE);box=element()){
+   const side=(from,to)=>{const part=document.createRange();part.setStart(...from);part.setEnd(...to);return part;},shows=part=>{const f=part.cloneContents();return /\S/.test(f.textContent)||!!f.querySelector(FIXED);},at=[range.startContainer,range.startOffset],rest=side(at,[box,box.childNodes.length]);
+   if(shows(rest)){if(!shows(side([box,0],at))){place(box.parentNode,[...box.parentNode.childNodes].indexOf(box));continue;}if(!box.matches('a,.nm-color'))break;const more=box.cloneNode(false);more.append(rest.extractContents());box.after(more);}
+   range.setStartAfter(box);range.collapse(true);if(!shows(side([box,0],[box,box.childNodes.length])))box.remove();
+  }
+  const holder=document.createElement('template');holder.innerHTML=html;
+  if(element().closest('mark'))for(const mark of holder.content.querySelectorAll('mark'))mark.replaceWith(...mark.childNodes);
+  const box=blockOf(range.startContainer),last=holder.content.lastChild,empty=box!==rich&&bare(box)&&[...box.querySelectorAll('br')].filter(n=>blockOf(n)===box).at(-1);
+  range.insertNode(holder.content);if(empty)empty.remove();const rest=last.nextSibling;if(rest?.nodeType===3&&!rest.length)rest.remove();caretAfter(last);
+ }
+ function insertMarkdown(text,capturedRange=null,inline=false){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();if(inline)return NoteMindHistory.transaction(()=>{insertInline(NoteMindDocument.md.renderInline(text,{notemindFootnotes:[]}));richChanged=true;markDirty();decorate();});document.execCommand('insertHTML',false,render(text,{omitInlineFootnotes:true}));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
  function insertText(text){if(visual){restoreCaret();document.execCommand('insertText',false,text);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
 
  // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.
@@ -55,6 +85,7 @@
   const r=document.createRange();r.setStart(p,0);r.collapse(true);selection.removeAllRanges();selection.addRange(r);richChanged=true;markDirty();decorate();return true;
  }
 
+ const INLINE='b,strong,i,em,u,ins,s,del,strike,mark,code,a,span,font,sub,sup';
  // ---------- Highlight and Inline Code ----------
  // Both are saved inside one line, so each stretch of selected text gets its own: never around a block, a line break, a picture or the text of
  // another list item. When all the selected text has it already, it is taken off that text; otherwise all of it gets it. With `keep` it is
@@ -154,7 +185,10 @@
  function decorate(){
   window.NoteMindCode?.decorate();window.NoteMindTables?.decorate();window.NoteMindStyles?.update();
   if(!visual)return;ensureEnd();labels();const collapsed=new Set(doc.meta?.collapsed||[]);for(const el of rich.children)el.classList.remove('heading-folded');
-  window.headingSeen=new Map();let folds=[];rich.querySelectorAll(':scope > h1,:scope > h2,:scope > h3,:scope > h4,:scope > h5,:scope > h6').forEach((h,i)=>{h.querySelectorAll('[data-editor-control=fold]').forEach(b=>b.remove());const seen=(window.headingSeen||=new Map());h.dataset.headingKey=h.textContent+'#'+(seen.get(h.textContent)||0);seen.set(h.textContent,(seen.get(h.textContent)||0)+1);h.dataset.legacyKey=i+':'+h.textContent;});
+  window.headingSeen=new Map();let folds=[];rich.querySelectorAll(':scope > h1,:scope > h2,:scope > h3,:scope > h4,:scope > h5,:scope > h6').forEach((h,i)=>{h.querySelectorAll('[data-editor-control=fold]').forEach(b=>b.remove());
+   // Between a footnote number that ends the heading and the fold arrow there is no place to type without a line end.
+   if(h.lastChild?.nodeType===1&&h.lastChild.matches('[contenteditable=false]'))h.append(placeholder());
+   const seen=(window.headingSeen||=new Map());h.dataset.headingKey=h.textContent+'#'+(seen.get(h.textContent)||0);seen.set(h.textContent,(seen.get(h.textContent)||0)+1);h.dataset.legacyKey=i+':'+h.textContent;});
   for(const el of rich.children){const level=/^H[1-6]$/.test(el.tagName)?Number(el.tagName[1]):0;if(level)folds=folds.filter(f=>f<level);if(folds.length)el.classList.add('heading-folded');if(level){const key=el.dataset.headingKey,legacy=el.dataset.legacyKey,closed=collapsed.has(key)||collapsed.has(legacy),b=document.createElement('button');b.type='button';b.className='heading-toggle';b.dataset.editorControl='fold';b.contentEditable='false';b.setAttribute('aria-label',(closed?'Expand ':'Collapse ')+el.textContent);b.title=(closed?'Expand':'Collapse')+' this heading and its contents';b.setAttribute('aria-expanded',String(!closed));b.textContent=closed?'▸':'▾';b.onmousedown=e=>e.preventDefault();b.onclick=e=>{e.preventDefault();doc.meta ||= {};const values=new Set(doc.meta.collapsed||[]);if(closed){values.delete(key);values.delete(legacy);}else values.add(key);doc.meta.collapsed=[...values];markDirty();decorate();};el.append(b);if(closed)folds.push(level);}}
  }
  // The label of a callout shows its kind and is never text: nothing can be typed into it, it stands first in its callout and nowhere else, and
