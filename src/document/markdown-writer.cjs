@@ -19,8 +19,8 @@ const remove=n=>n.parentNode.removeChild(n);
 const unwrap=el=>{while(el.firstChild)el.parentNode.insertBefore(el.firstChild,el);remove(el);};
 
 module.exports=({md,td,colourName})=>{
- const markId='\uE000'+Math.random().toString(36).slice(2),mark=kind=>markId+kind+'\uE000',strip=text=>text.replace(anyMark,'');
- const markOf=kinds=>markId+'(['+kinds+'])\uE000',anyMark=new RegExp(markId+'.\uE000','g');
+ const markId='\x91'+Math.random().toString(36).slice(2,5),mark=kind=>markId+kind+'\x91',strip=text=>text.replace(anyMark,'');
+ const markOf=kinds=>markId+'(['+kinds+'])\x91',anyMark=new RegExp(markId+'.\x91','g');
  // b: a bracket that a literal ! or ^ must not touch · l: syntax only at the start of a line · e, f: == in text, in an address
  // r: a line break · n: a colon after a footnote number would start its text · h: a highlight's own == · o, c: an emphasis run opening, closing · u, v: around a bare web address
  const kindOf=el=>el.nodeType===1?KIND[el.nodeName]||(colourName(el)?'colour':null):null;
@@ -129,15 +129,15 @@ module.exports=({md,td,colourName})=>{
    const items=Array.from(list.childNodes).filter(li=>li.nodeName==='LI');
    for(const li of items){
     // The item's first line, and whether anything stands on it. An empty one keeps its line break as <br>: a checkbox needs the
-    // space after it, and `-` alone under a line of text is a heading underline.
+    // space after it, and `-` alone under a line of text is a heading underline. A typed space alone draws nothing either.
     const first=step({nextSibling:li.firstChild},'nextSibling'),host=first?.nodeName==='P'&&!first.hasAttribute('data-nm-source')?first:li,line=[];
     for(let n=host.firstChild;n&&!isBlock(n);n=n.nextSibling)line.push(n);
-    const box=line.find(n=>n.nodeName==='INPUT'),breaks=line.filter(n=>n.nodeName==='BR'),bare=line.every(n=>blankText(n)||n.nodeName==='BR'||n===box||n.nodeType===3&&!/[^ \t\r\n\u200b]/.test(n.nodeValue));
+    const box=line.find(n=>n.nodeName==='INPUT'),broken=line.some(n=>n.nodeName==='BR'||n.nodeType===1&&n.querySelector('br')),bare=line.every(n=>n===box||blankText(n)||(n.nodeType===3?!/[^\s\u200b]/.test(n.nodeValue):n.nodeName!=='A'&&!holds(n)));
     if(!bare)continue;
     for(const n of line)if(n!==box&&!isControl(n))remove(n);
     const filled=Array.from(li.childNodes).some(n=>isBlock(n)&&holds(n));
     if(box)host.insertBefore(lineBreak(root.ownerDocument),box.nextSibling);
-    else if(breaks.length&&filled)li.insertBefore(lineBreak(root.ownerDocument),li.firstChild);
+    else if(broken&&filled)li.insertBefore(lineBreak(root.ownerDocument),li.firstChild);
     else if(li===items[0]&&!filled&&list.parentNode.nodeName==='LI')li.insertBefore(lineBreak(root.ownerDocument),li.firstChild);
    }
    const inline=li=>Array.from(li.childNodes).filter(n=>!isBlock(n)&&!blankText(n));
@@ -184,10 +184,10 @@ module.exports=({md,td,colourName})=>{
  };
 
  // ---- the finished text ----
- const brackets=new RegExp('(\\\\*)([!^]?)'+mark('b'),'g'),lineStart=new RegExp('^((?:[ \\t>]|[-*+][ \\t]+|\\d{1,9}[.)][ \\t]+|\\[[ xX]\\][ \\t]+)*\\d{0,9})'+mark('l')+'(?=(?:#{1,6}|[+.)])(?:[ \\t]|$)|[|:][-|: ]*$|[-=])','gm'),otherStarts=new RegExp(mark('l'),'g'),breakSpace=new RegExp('[ \\t]*'+mark('r'),'g'),noteColon=new RegExp(mark('n')+'(:?)','g');
+ const brackets=new RegExp('(\\\\*)([!^]?)'+mark('b'),'g'),lineStart=new RegExp('^((?:[ \\t>]|(?:[-*+]|\\d{1,9}[.)]|\\[[ xX]\\])(?=[ \\t]))*\\d{0,9})'+mark('l')+'(?=(?:#{1,6}|[+.)])(?:[ \\t]|$)|[|:][-|: ]*$|[-=])','gm'),otherStarts=new RegExp(mark('l'),'g'),breakSpace=new RegExp('[ \\t]*'+mark('r'),'g'),noteColon=new RegExp(mark('n')+'(:?)','g');
  // An address that cannot stand bare: in <…>, or as a link when that form does not take it.
- // Looking for the end of a link's text, the reader still takes an address whole, with an escaped bracket after it.
- const linkText=text=>/\\[[\]]/.test(text)?text.replace(/([a-z]):\/\//gi,'$1\\://'):text;
+ // Looking for the end of a link's text, the reader still takes an address whole, with an escaped bracket after it; not one in code.
+ const linkText=text=>/\\[[\]]/.test(text)?text.replace(/\\[^]|(`+)(?!`)[^]*?(?<!`)\1(?!`)|([a-z]):\/\//gi,(all,ticks,letter)=>letter?letter+'\\://':all):text;
  const asText=url=>escapeWords(url).replace(/(\\*)&(?=[#a-z])/gi,(all,slashes)=>slashes.length%2?all:slashes+'\\&');
  const spelled=url=>mark('b')+'['+linkText(asText(url))+']('+destination(md.normalizeLink((/^[^:/]+@/.test(url)?'mailto:':'')+url))+')';
  const linked=url=>mark('b')+strip(spelled(url)).replace(/=(?==)/g,'=\\');
@@ -198,19 +198,23 @@ module.exports=({md,td,colourName})=>{
   const signs=new RegExp(markOf('eh')),dropped=new RegExp(markOf('efh'),'g'),fallback=new RegExp(markOf('ef'),'g'),own=mark('h');
   return text.split('\n').map(line=>{
    if(td.markdownMode||!signs.test(line)||!wouldHighlight(strip(line)))return line.replace(dropped,'');
+   // A sign right before a highlight would open it too early; the signs that close the highlight before it do not.
    return line.replace(fallback,'\\').replace(bareAddress,(all,url)=>url.includes('==')?linked(url):all)
-    .split(own).reduce((out,part)=>(/(?:^|[^\\])(?:\\\\)*=$/.test(out)?out.slice(0,-1)+'\\=':out)+part);
+    .split(own).map((part,i,parts)=>i<parts.length-1&&/(?:^|[^\\])(?:\\\\)*=$/.test(part)&&!(i&&part.indexOf('==',2)===part.length-2)?part.slice(0,-1)+'\\=':part).join('');
   }).join('\n');
  }
  // Beside an emphasis run that needs a letter written as a reference, an address stands in <…>: the reference would break it.
  const run='(?:\\*{1,2}|~~)',closedBefore=new RegExp(mark('c')+run+'(?:'+mark('o')+run+')*$'),openedAfter=new RegExp('^(?:'+mark('c')+run+')*'+mark('o'));
  function finishAddresses(text){
+  // The line as it will stand and its links, read once for all its addresses; `from` is where this one stands in it.
+  let line=0,end=-1,shown='',links=null,seen=0,from=0;
   return text.replace(bareAddress,(all,url,at,whole)=>{
-   const end=whole.indexOf('\n',at),line=whole.lastIndexOf('\n',at)+1,before=strip(whole.slice(line,at)),rest=strip(whole.slice(at+all.length,end<0?whole.length:end));
-   let same=false;
-   if(!(/[!^\]]$/.test(url)&&rest[0]==='[')&&!openedAfter.test(whole.slice(at+all.length,at+all.length+200))&&!closedBefore.test(whole.slice(Math.max(line,at-200),at))){
-    if(url.includes('://'))same=!/[a-z0-9+.-]$/i.test(before)&&md.linkify.matchAtStart(url+rest)?.url.replace(/\*+$/,'')===url;
-    else same=!/[*`~]|(?:^|[^a-z0-9])_|_(?:[^a-z0-9]|$)/i.test(url)&&!!md.linkify.match(before+url+rest)?.some(link=>link.index===before.length&&link.lastIndex===before.length+url.length);
+   if(at>end){line=seen=whole.lastIndexOf('\n',at)+1;end=whole.indexOf('\n',at);if(end<0)end=whole.length;shown=strip(whole.slice(line,end));links=null;from=0;}
+   from+=strip(whole.slice(seen,at)).length;seen=at+all.length;
+   const start=from,stop=from+=url.length;let same=false;
+   if(!(/[!^\]]$/.test(url)&&shown[stop]==='[')&&!openedAfter.test(whole.slice(at+all.length,at+all.length+200))&&!closedBefore.test(whole.slice(Math.max(line,at-200),at))){
+    if(url.includes('://'))same=!/[a-z0-9+.-]/i.test(shown.slice(start?start-1:0,start))&&md.linkify.matchAtStart(shown.slice(start))?.url.replace(/\*+$/,'')===url;
+    else same=!/[*`~]|(?:^|[^a-z0-9])_|_(?:[^a-z0-9]|$)/i.test(url)&&(links??=new Map((md.linkify.match(shown)||[]).map(link=>[link.index,link.lastIndex]))).get(start)===stop;
    }
    return same?url:autolink.test(url)?'<'+url+'>':linked(url);
   });
@@ -235,22 +239,30 @@ module.exports=({md,td,colourName})=>{
  }
  function stretch(source,start,end,items){
   const first=spell(source,start,end,items);if(first.plain)return first.text;
-  const opened=items.filter(item=>item.open&&item.pair&&item.sign==='*'),want=items.map(item=>(item.sign==='~'?'s':item.size===2?'strong':'em')+(item.open?'_open':'_close')).join();
   // The reader's own answer: the same runs, opening and closing in the same order, and no sign left over as text (an address may hold one).
-  const reads=text=>{
-   const tokens=[],have=[];md.inline.parse(text,md,{notemindFootnotes:[],markdownMode:td.markdownMode},tokens);let address=false;
+  const reads=(text,items)=>{
+   const want=items.map(item=>(item.sign==='~'?'s':item.size===2?'strong':'em')+(item.open?'_open':'_close')).join(),tokens=[],have=[];md.inline.parse(text,md,{notemindFootnotes:[],markdownMode:td.markdownMode},tokens);let address=false;
    for(const t of tokens){if(/^(?:strong|em|s)_/.test(t.type))have.push(t.type);else if(t.info==='auto')address=t.nesting>0;else if(t.type==='text'&&!address&&/[*_]|~~/.test(t.content.replace(/\S*(?:@|\/\/)\S*/g,'')))return false;}
    return have.join()===want;
   };
-  if(reads(first.text))return first.text;
+  if(reads(first.text,items))return first.text;
   // Runs that meet can pair up wrongly; `_` for one of them tells them apart.
-  const count=Math.min(opened.length,6);
-  for(let bits=1;bits<1<<count;bits++){
-   for(let k=0;k<count;k++)opened[k].sign=opened[k].pair.sign=bits>>k&1?'_':'*';
-   const other=spell(source,start,end,items);if(reads(other.text))return other.text;
+  const met=new Set();items.forEach((item,i)=>{const next=items[i+1];if(next?.at===item.at+item.size)for(const one of [item,next])met.add(one).add(one.pair);});
+  const vary=(start,end,items)=>{
+   const opened=items.filter(item=>item.open&&item.pair&&item.sign!=='~').sort((a,b)=>met.has(b)-met.has(a)),count=Math.min(opened.length,6);
+   for(let bits=0;bits<1<<count;bits++){
+    for(let k=0;k<count;k++)opened[k].sign=opened[k].pair.sign=bits>>k&1?'_':'*';
+    const {text}=spell(source,start,end,items);if(reads(text,items))return text;
+   }
+   for(const item of opened)item.sign=item.pair.sign='*';
+  };
+  // Those that stand apart are settled one after the other, each with the text around it.
+  const groups=[];let depth=0,last;for(const item of items){if(!depth&&last?.at+last?.size!==item.at)groups.push([]);groups.at(-1).push(item);depth+=item.open?1:-1;last=item;}
+  if(groups.length>1){
+   groups.forEach((group,i)=>{const before=groups[i-1]?.at(-1);vary(before?before.at+before.size:start,groups[i+1]?.[0].at??end,group);});
+   const {text}=spell(source,start,end,items);if(reads(text,items))return text;
   }
-  for(const item of opened)item.sign=item.pair.sign='*';
-  return first.text;
+  return vary(start,end,items)??first.text;
  }
  function spell(source,start,end,items){
   const runs=[];for(const item of items){const last=runs.at(-1);if(last&&last.end===item.at&&last.sign===item.sign){last.end+=item.size;last.opens||=item.open;last.closes||=!item.open;last.count++;}else runs.push({at:item.at,end:item.at+item.size,sign:item.sign,opens:item.open,closes:!item.open,count:1});}
@@ -293,7 +305,7 @@ module.exports=({md,td,colourName})=>{
  td.addRule('strong',{filter:['strong','b'],replacement:delimited('**')});
  td.addRule('emphasis',{filter:['em','i'],replacement:delimited('*')});
  td.addRule('strike',{filter:['del','s','strike'],replacement:delimited('~~')});
- const lastAddress=new RegExp(mark('u')+'([^\\uE000]*=)'+mark('v')+'$'),lastSign=new RegExp('(?:'+mark('e')+')?=([^=]*)$');
+ const lastAddress=new RegExp(mark('u')+'([^\\x91]*=)'+mark('v')+'$'),lastSign=new RegExp('(?:'+mark('e')+')?=([^=]*)$');
  const closeSign=content=>{const text=content.replace(lastAddress,(_,url)=>spelled(url));return /=$/.test(strip(text))?text.replace(lastSign,'&#61;$1'):text;};
  // Markdown mode has no highlight: only its text is written. A sign at the end would join the closing ones.
  td.addRule('highlight',{filter:'mark',replacement:content=>td.markdownMode||!content.trim()?content:mark('h')+'=='+closeSign(content)+'=='});
