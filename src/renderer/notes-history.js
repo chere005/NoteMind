@@ -72,6 +72,31 @@
   if(focused!==rich&&!rich.contains(focused))rich.focus({preventScroll:true});for(const [n,top,left]of scrolled){n.scrollTop=top;n.scrollLeft=left;}
   const range=document.createRange();range.setStart(...pointAt(flat,changeEnd(before,flat.text)));range.collapse(true);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);reveal(range);
  }catch{}}
+ // Draws the page again and puts the caret or selection back where it was. In text that came back different (a newer file, a renamed
+ // picture) a place before or after the difference stays at its text.
+ function placeOf(flat,node,offset){
+  const own=flat.marks.find(m=>m.node===node);if(own)return own.at+offset;
+  const point=document.createRange();point.setStart(node,offset);
+  for(const m of flat.marks){const n=m.node||m.atom||m.block;if(point.comparePoint(n,0)>=0&&!n.contains(node))return m.at;}
+  return flat.text.length;
+ }
+ function keepCaret(draw){
+  const view=typeof visual!=='undefined'&&!!visual,focused=document.activeElement;let before=null,places=null;
+  try{
+   if(!view){if(!source.hidden)places=[source.selectionStart,source.selectionEnd,source.selectionDirection];before=source.value;}
+   else{const s=getSelection(),flat=s.rangeCount&&rich.contains(s.anchorNode)&&rich.contains(s.focusNode)&&(focused===rich||rich.contains(focused)||focused===document.body)?flatten(rich):null;
+    if(flat){before=flat.text;places=[placeOf(flat,s.anchorNode,s.anchorOffset),placeOf(flat,s.focusNode,s.focusOffset)];}}
+  }catch{places=null;}
+  const result=draw();if(!places)return result;
+  try{
+   const flat=view?flatten(rich):{text:source.value},now=flat.text,limit=Math.min(before.length,now.length);let head=0,tail=0;
+   while(head<limit&&before[head]===now[head])head++;while(tail<limit-head&&before[before.length-1-tail]===now[now.length-1-tail])tail++;
+   const moved=at=>at<=head?at:at>=before.length-tail?now.length-(before.length-at):Math.min(at,now.length-tail);
+   if(!view)source.setSelectionRange(moved(places[0]),moved(places[1]),places[2]);
+   else getSelection().setBaseAndExtent(...pointAt(flat,moved(places[0])),...pointAt(flat,moved(places[1])));
+  }catch{}
+  return result;
+ }
  function step(redo=false){
   const tab=activeTab;record(tab);typing=null;const item=byTab.get(tab),history=item.history,from=redo?'future':'past',to=redo?'past':'future',next=history[from].at(-1);if(!next)return;const view=typeof visual!=='undefined'&&!!visual,before=caretText(view),scrolled=scrollPositions(view);
   // Move ownership before trimming, so the current state and the most recent redo remain available.
@@ -88,6 +113,6 @@
  function transaction(run){const target=activeTab;initialize(target);batching++;try{return run();}finally{batching--;if(!batching)record(target,true);}}
  window.addEventListener('notemind-document',event=>{const id=event?.detail?.activeId;if(id!==shownId){shownId=id;typing=null;}prune();});const strip=document.getElementById?.('documentTabs');if(strip&&typeof MutationObserver==='function')new MutationObserver(prune).observe(strip,{childList:true});
  function ownedChanged(tab){initialize(tab);const entry=byTab.get(tab);if(entry){last(entry,capture(tab));entry.revision=tab.editVersion||0;}trim();}
- window.NoteMindHistory={retainedAssetSets:()=>retainedAssetSnapshot,isTextInput,initialize,reset,ownedChanged,record,confirmRevision,captureImport,recordImport,step,transaction,prune,stats:()=>({retainedBytes,protectedBytes:totalBytes-retainedBytes,totalBytes,states:entries.size,tabs:records.size,assetScans,metadataScans,metadataClones,maxBytes:MAX_BYTES})};
+ window.NoteMindHistory={keepCaret,retainedAssetSets:()=>retainedAssetSnapshot,isTextInput,initialize,reset,ownedChanged,record,confirmRevision,captureImport,recordImport,step,transaction,prune,stats:()=>({retainedBytes,protectedBytes:totalBytes-retainedBytes,totalBytes,states:entries.size,tabs:records.size,assetScans,metadataScans,metadataClones,maxBytes:MAX_BYTES})};
  window.NoteMindDocumentSync?.setHistoryAssetProvider?.(()=>retainedAssetSnapshot);
 })();
