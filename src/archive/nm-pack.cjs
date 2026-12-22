@@ -104,17 +104,20 @@ async function pack(options){
  const after=async step=>{await hooks.after?.(step);};
  let archive=null,fileLength=0;
  const exists=await fsp.stat(target).then(stat=>{fileLength=stat.size;return true;},error=>{if(error.code==='ENOENT')return false;throw error;});
- // 1. The target must still be what this working copy last wrote or read.
- if(!overwrite){
-  if(state.source&&state.source.size!==null){if(!(await working.matchesStamp(target,state.source,{packing:state.packing})))throw new PackConflict('The file was changed by something else.',{reason:exists?'changed':'missing'});}
-  else if(exists)throw new PackConflict('A file already exists at the target.',{reason:'exists'});
- }
+ // 1. The target must still be what this working copy last wrote or read. Asked again right before the file is changed: the program
+ // it had to wait for may have been writing a new version there.
+ const assertSame=async packing=>{
+  if(overwrite)return;
+  if(state.source&&state.source.size!==null){if(!(await working.matchesStamp(target,state.source,{packing})))throw new PackConflict('The file was changed by something else.',{reason:fs.existsSync(target)?'changed':'missing'});}
+  else if(fs.existsSync(target))throw new PackConflict('A file already exists at the target.',{reason:'exists'});
+ };
+ await assertSame(state.packing);
  try{
   // Replacing a changed file: the folder first gets every entry of the generation it last saw (nothing may be dropped).
   if(overwrite)await keepKnownEntries({folder,target,state,removedNames});
   // An interrupted append left bytes after `from`: they are discarded before anything else (section 7.3, step 4). matchesStamp
   // has already refused a tail that ends in a directory of its own (a later writer's generation): that is an external change.
-  if(exists&&state.packing&&!overwrite&&Number.isSafeInteger(state.packing.from)&&fileLength>state.packing.from){await truncateTo(target,state.packing.from);fileLength=state.packing.from;}
+  if(exists&&state.packing&&!overwrite&&Number.isSafeInteger(state.packing.from)&&fileLength>state.packing.from){await truncateTo(target,state.packing.from,()=>assertSame(state.packing));fileLength=state.packing.from;}
   // A file that cannot be read now is not an empty one: replacing it would drop every picture that was never unpacked.
   if(exists){try{archive=await working.briefly(()=>zip.openArchive(target));}catch(error){if(error.syscall)throw error;archive=null;}}
   // The directory this pack builds on must be the generation the working copy was stamped with: a reader that lists from the
@@ -165,8 +168,8 @@ async function pack(options){
   }
   // A version 1 file is replaced by its conversion: the original goes into version history first (section 6).
   if(mode==='compact'&&exists&&!isV2)await hooks.beforeConvert?.(target);
-  if(mode==='append')await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now});
-  else{await doCompact({folder,target,state,folderEntries,changed,current,live,archive,removedNames,profile,hooks:{after},now,exists});archive=null;}
+  if(mode==='append')await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});
+  else{await doCompact({folder,target,state,folderEntries,changed,current,live,archive,removedNames,profile,hooks:{after},now,exists,assertSame});archive=null;}
   const stamp=await working.takeStamp(target);
   const next={...working.readState(folder),source:stamp,packed:now().toISOString()};delete next.packing;
   await working.writeState(folder,next);
@@ -183,7 +186,7 @@ async function crcOfFile(file){
  return crc;
 }
 async function cleanup(dir){await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});}
-async function truncateTo(file,length){const handle=await working.briefly(()=>fsp.open(file,'r+'));try{await handle.truncate(length);await handle.sync();}finally{await handle.close();}}
+async function truncateTo(file,length,assertSame){const handle=await working.briefly(()=>fsp.open(file,'r+'));try{await assertSame();await handle.truncate(length);await handle.sync();}finally{await handle.close();}}
 // What an append would produce: the new entries after the old end, then the directory and EOCD.
 function planAppend(archive,changed,current,removed,fileLength){
  const encoded=[],directory=[];let offset=fileLength;
@@ -193,14 +196,16 @@ function planAppend(archive,changed,current,removed,fileLength){
  const dead=length-zip.liveBytes(directory)-dir.size-22;
  return {encoded,directory,dir,dataEnd:offset,length,dead,count:directory.length};
 }
-async function doAppend({folder,target,state,archive,plan,changed,profile='nm',hooks,now}){
+async function doAppend({folder,target,state,archive,plan,changed,profile='nm',hooks,now,assertSame}){
  const from=archive.validEnd;
  if(plan.count>(profile==='project'?zip.PROJECT_LIMITS.entries:zip.LIMITS.entries))throw Error('The document has too many entries.');
  // 4. Record that an append is in progress, durably, before the file is touched.
  await working.writeState(folder,{...state,packing:{from,directory:createHash('sha256').update(Buffer.concat(plan.dir.parts)).digest('hex')}});
  let handle;
  try{
-  handle=await working.briefly(()=>fsp.open(target,'r+'));await hooks.after('packing');
+  handle=await working.briefly(()=>fsp.open(target,'r+'));
+  try{await assertSame();}catch(error){await working.writeState(folder,{...state,packing:undefined});throw error;}   // nothing was appended
+  await hooks.after('packing');
   // 5. New and changed entries, starting right after the old EOCD.
   let at=from;
   for(const entry of plan.encoded){const parts=entry.read?[...entry.parts,await entry.read()]:entry.parts;for(const part of parts){await writeAll(handle,part,at);at+=part.length;}}
@@ -218,7 +223,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
 }
 async function writeAll(handle,buffer,position){let done=0;while(done<buffer.length){const {bytesWritten}=await handle.write(buffer,done,buffer.length-done,position+done);if(!bytesWritten)throw Error('The archive write stopped.');done+=bytesWritten;}}
 // A complete single-generation archive in a temporary file beside the target, flushed, then renamed over it.
-async function doCompact({folder,target,state,folderEntries,changed,current,archive,removedNames,profile='nm',hooks}){
+async function doCompact({folder,target,state,folderEntries,changed,current,archive,removedNames,profile='nm',hooks,assertSame}){
  const project=profile==='project',limits=project?{entries:zip.PROJECT_LIMITS.entries,contents:zip.PROJECT_LIMITS.contents,file:zip.PROJECT_LIMITS.file}:zip.LIMITS,required=project?['project.json']:['document.md','manifest.json'];
  const retained=[...current].filter(([name,value])=>!folderEntries.has(name)&&value.unchanged&&value.entry&&archive).map(([name])=>name);
 const rawNames=[...changed].filter(([,value])=>value.read).map(([name])=>name);
@@ -252,7 +257,7 @@ const rawNames=[...changed].filter(([,value])=>value.read).map(([name])=>name);
   if(at>limits.file)throw Error('The document is too large.');
   await hooks.after('compact-written');
   await handle.sync();await handle.close();handle=null;if(archive)await archive.close().catch(()=>{});
-  await working.renameWithRetry(temp,target);await hooks.after('compact-renamed');
+  await working.renameWithRetry(temp,target,{before:()=>assertSame()});await hooks.after('compact-renamed');
  }finally{await handle?.close().catch(()=>{});await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
 // Size and time are the ones scanFolder saw BEFORE the entry was read: a file changed while it was being packed then differs at the
