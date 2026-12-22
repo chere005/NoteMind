@@ -100,4 +100,29 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
     await open('Top\n\n' + note); await select('done', 'end'); await page.key('Home'); await page.key('End', null, ['shift']); await page.enter(); await page.type('x');
     await saves('Top\n\n- [ ] todo\n- [x] <br>\n- [ ] x\n- [ ] later', 'a whole line with its box');
   });
+
+  // part: code
+  await test('new lines over a selection that starts in code and ends below it are lines of the code', async () => {
+    const note = '```js\nlet a = 1;\nlet b = 2;\n```\n\nAlpha beta gamma.\n', wanted = text => '```js\nlet a = 1;\nlet ' + text + 'beta gamma.\n```';
+    for (const [name, act, text] of [['Return', () => page.enter(), '\n'], ['Shift+Return', () => page.enter(['shift']), '\n'], ['paste', () => paste('P1\nP2'), 'P1\nP2']]) for (const ends of [['b = ', 'beta'], ['beta', 'b = ']]) {
+      await open(note); const before = await page.saved(); await select(ends[0], 'start', ends[1], 'start'); await act(); await undone(before, name);
+      await select(ends[0], 'start', ends[1], 'start'); await act(); await page.type('q'); await page.keeps(wanted(text + 'q'), name);
+      page.equal(await count('pre br'), 0, 'breaks in the code');
+    }
+    await open('```\none\n```\n\nmid\n\n```\ntwo\n```\n'); await select('ne', 'start', 'wo', 'start'); await page.enter(); await page.type('q');
+    await page.keeps('```\no\nqwo\n```', 'into other code'); page.equal(await count('pre'), 1, 'code blocks');
+  });
+  await test('Return at the very end of a code block starts a new line', async () => {
+    await page.fresh(); await page.type('```'); await page.type('a'); await page.enter(); await page.type('b'); await page.enter(); await page.type('c'); await page.keeps('```\na\nb\nc\n```', 'typed');
+    await select('c', 'end'); for (let n = 0; n < 3; n++) await page.enter();
+    await page.type('d'); await page.keeps('```\na\nb\nc\n```\n\nd', 'after three times Return');
+    await open('one\n\nEnd\n'); await select('one', 'end'); await style('pre'); await page.enter(); await page.type('two'); await page.keeps('```\none\ntwo\n```\n\nEnd', 'made from a paragraph');
+  });
+  await test('a table inserted with the caret in code goes below the block', async () => {
+    const code = '```js\nlet a = 1;\nlet b = 2;\n```', cells = '| cell |  |\n| --- | --- |\n|  |  |';
+    for (const [to, edge] of [['b = ', 'start'], ['2', 'end']]) {
+      await open(code + '\n\nEnd\n'); const before = await page.saved(); await select('b = ', 'start', to, edge); await table(); await undone(before, 'insert');
+      await select('b = ', 'start', to, edge); await table(); await page.type('cell'); await page.keeps(code + '\n\n' + cells + '\n\nEnd', to);
+    }
+  });
 });

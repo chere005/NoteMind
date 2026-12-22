@@ -299,12 +299,13 @@
   if(presses>=2||at===0)return {caret:paragraphBefore(pre)};
   return {wait:true};
  }
- // Enter at the end of a code block that already ends in two empty lines leaves the block and drops those lines.
+ // Enter at the end of a code block that already ends in two empty lines leaves the block and drops those lines. The line break that ends the
+ // block may stand behind the caret.
  function codeEnter(rootEl,caret){
   const pre=closest(rootEl,caret&&caret.node,'PRE');if(!pre)return null;
-  const code=codeOf(pre),text=code.textContent;
-  if(offsetIn(code,caret)!==text.length||!/\n\n$/.test(text))return null;
-  code.textContent=text.replace(/\n\n$/,'');if(!code.textContent.length)code.appendChild(code.ownerDocument.createElement('br'));
+  const code=codeOf(pre),text=code.textContent,at=offsetIn(code,caret),before=text.slice(0,at);
+  if(!/^\n?$/.test(text.slice(at))||!/\n\n$/.test(before))return null;
+  code.textContent=before.replace(/\n\n$/,'');if(!code.textContent.length)code.appendChild(code.ownerDocument.createElement('br'));
   return paragraphAfter(pre);
  }
  // A click in the empty space below the last block: the paragraph after it, created when the block is not a paragraph.

@@ -53,11 +53,17 @@
  const activeCode=()=>{const s=getSelection(),node=s?.anchorNode,el=node?.nodeType===1?node:node?.parentElement;return el?.closest('pre > code');};
  let frame=0,composing=false;const pending=new Set();
  function schedule(){const code=activeCode();if(code&&rich.contains(code))pending.add(code);if(frame||composing||!pending.size)return;frame=requestAnimationFrame(()=>{frame=0;if(composing)return;for(const code of pending)if(visual&&rich.contains(code)){paint(code);decorateBlock(code);}pending.clear();});}
+ // The line break that ends a block draws no line of its own. A new empty line at the very end needs one more behind the caret, or the browser
+ // would put what is typed next on the line above.
  function insert(code,text){
   if(!selection(code))return;
-  NoteMindHistory.transaction(()=>{const s=getSelection(),range=s.getRangeAt(0),node=document.createTextNode(text);range.deleteContents();range.insertNode(node);range.setStart(node,text.length);range.collapse(true);s.removeAllRanges();s.addRange(range);rich.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));});
+  NoteMindHistory.transaction(()=>{const s=getSelection(),range=s.getRangeAt(0),node=document.createTextNode(text);range.deleteContents();range.insertNode(node);range.selectNodeContents(code);range.setStart(node,text.length);if(text.endsWith('\n')&&!range.toString())node.data+='\n';range.setStart(node,text.length);range.collapse(true);s.removeAllRanges();s.addRange(range);rich.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));});
  }
- rich.addEventListener('paste',e=>{const code=activeCode(),text=e.clipboardData.getData('text/plain');if(!code||!selection(code)||!text)return;e.preventDefault();e.stopImmediatePropagation();insert(code,text.replace(/\r\n?/g,'\n'));},true);
+ // A selection that starts in code and ends below the block. What is left of its last line joins the code, and the browser would put breaks there
+ // that code does not have. So the selection goes first, as with typing, and then the text goes into the code.
+ function startsInCode(){const s=getSelection();if(!s?.rangeCount||s.isCollapsed)return false;const r=s.getRangeAt(0),block=n=>(n.nodeType===1?n:n.parentElement)?.closest('pre > code'),code=block(r.startContainer);return !!code&&rich.contains(code)&&block(r.endContainer)!==code;}
+ function insertAcross(text){NoteMindHistory.transaction(()=>{document.execCommand('delete');const code=activeCode();if(code?.textContent)for(const br of code.querySelectorAll('br'))br.remove();if(code&&selection(code))insert(code,text);else if(text==='\n')document.execCommand('insertParagraph');else document.execCommand('insertText',false,text);});}
+ rich.addEventListener('paste',e=>{const code=activeCode(),text=e.clipboardData.getData('text/plain'),inside=code&&selection(code);if(!text||!inside&&(!startsInCode()||/data-notemind-clip=/.test(e.clipboardData.getData('text/html'))))return;e.preventDefault();e.stopImmediatePropagation();if(inside)insert(code,text.replace(/\r\n?/g,'\n'));else insertAcross(text.replace(/\r\n?/g,'\n'));},true);
  rich.addEventListener('beforeinput',e=>{if(e.isComposing)return;const code=activeCode();if(!code||!selection(code))return;if(e.inputType==='insertText'&&e.data?.includes('\n')){e.preventDefault();insert(code,e.data);}else if(['insertParagraph','insertLineBreak'].includes(e.inputType)){e.preventDefault();insert(code,'\n');}});
  rich.addEventListener('input',schedule);rich.addEventListener('compositionstart',()=>{composing=true;});rich.addEventListener('compositionend',()=>{composing=false;schedule();});
 
@@ -127,7 +133,8 @@
  document.addEventListener('mousedown',e=>{if(multi)clearMulti();},true);
  rich.addEventListener('scroll',()=>{if(multi)drawMulti();},{passive:true});window.addEventListener('resize',()=>{if(multi)drawMulti();});
  rich.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;const code=activeCode();if(!code||!rich.contains(code)||!selection(code))return;
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;
+  const code=activeCode();if(!code||!rich.contains(code)||!selection(code)){if(e.key==='Enter'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&startsInCode()){e.preventDefault();insertAcross('\n');}return;}
   if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();const p=document.createElement('p');p.append(document.createElement('br'));code.parentElement.after(p);const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);richChanged=true;markDirty();return;}
   if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='d'){e.preventDefault();addNextOccurrence(code);return;}
   if(multi&&multi.code===code&&multiKey(e))return;
