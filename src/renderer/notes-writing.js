@@ -117,10 +117,10 @@
   // Footnote numbers may stand in a highlight. Code that holds == cannot: the first == would end the highlight.
   const fits=n=>n.nodeType===3?!n.parentElement.closest('pre')&&!(!code&&n.parentElement.closest('code')?.textContent.includes('==')):!code&&n.matches('sup[data-notemind-footnote]');
   const picked=parts(range).map(p=>({...p,fits:fits(p.n)})),text=picked.filter(p=>p.fits&&p.to&&/\S/.test(p.n.data.slice(p.from,p.to)));if(!text.length)return;
-  const off=text.every(p=>own(p.n));if(off&&keep)return;
+  const off=text.every(p=>own(p.n));if(off&&keep)return;let last;
   NoteMindHistory.transaction(()=>{
    for(const p of picked)if(p.to&&p.fits){if(p.to<p.n.length)p.n.splitText(p.to);if(p.from)p.n=p.n.splitText(p.from);}
-   const first=text[0].n,last=text.at(-1).n;
+   const first=text[0].n;last=text.at(-1).n;
    if(off){for(const p of picked)if(p.fits&&own(p.n))takeOut(p.n,own(p.n));}
    else{
     const runs=[];let run=null,place=null;
@@ -142,7 +142,7 @@
    // Spaces at its ends stay outside, as they are saved.
    const head=nodes[0],tail=nodes.at(-1);
    if(tail.nodeType===3&&unit(tail)===tail&&/\s$/.test(tail.data))tail.splitText(tail.data.trimEnd().length);
-   if(head.nodeType===3&&unit(head)===head&&/^\s/.test(head.data)){const rest=head.splitText(head.length-head.data.trimStart().length);nodes[0]=rest;if(tail===head)nodes[nodes.length-1]=rest;}
+   if(head.nodeType===3&&unit(head)===head&&/^\s/.test(head.data)){const rest=head.splitText(head.length-head.data.trimStart().length);nodes[0]=rest;if(tail===head)nodes[nodes.length-1]=rest;if(last===head)last=rest;}
    const from=unit(nodes[0]),to=unit(nodes.at(-1));
    // A highlight inside one link or colour stays in it; bold and italic are split around it.
    let stop=code?from.parentNode:blockOf(from);const wrap=!code&&from.parentElement.closest('a,.nm-color');if(wrap&&wrap.contains(to)&&wrap!==to&&rich.contains(wrap))stop=wrap;

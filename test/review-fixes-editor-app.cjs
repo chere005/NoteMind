@@ -69,4 +69,37 @@ require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, tes
     }
     await page.open('Before\n\n> [!NOTE]\n> Only\n'); await all('command'); await page.key('Backspace'); page.equal(await page.saved(), '', 'Select All');
   });
+
+  await test('Highlight and Inline Code come off again over checklist items, lines, callouts, bold text and pictures', async () => {
+    for (const [note, from, to] of [
+      ['- [ ] one\n- [x] two\n- [ ] three\n', 'one', 'three'], ['- [ ] one\n- [x] two\n', 'two', 'two'], ['one  \ntwo  \nthree\n', 'one', 'three'], ['Before\n\n> [!NOTE]\n> First line\n', 'Before', 'First line'],
+      ['aa **bb cc** dd\n', 'bb', 'dd'], ['see [link here](https://e.com) now\n', 'see', 'now'], ['aa ![](img/a.png) bb cc\n', 'aa', 'bb cc'],
+    ]) for (const id of ['fmtHighlight', 'fmtCode']) {
+      await pictures(note); await page.js('richChanged=true;void 0'); const before = await page.saved();
+      await select(from, 'start', to, 'end'); await page.command(id);
+      page.ok(await page.saved() !== before, id + ' did nothing: ' + note);
+      page.equal((await page.js('getSelection().toString()')).trim().endsWith(to.split(' ').at(-1)), true, 'selected after ' + id + ' ' + JSON.stringify(note));
+      await page.command(id); page.equal(await page.saved(), before, id + ' twice ' + JSON.stringify(note));
+    }
+    for (const id of ['fmtHighlight', 'fmtCode']) {
+      await page.open('- [ ] one\n- [x] two\n- [ ] three\n'); await page.js('richChanged=true;void 0'); const before = await page.saved(); await page.times('two', 3);
+      await page.command(id); await page.command(id); page.equal(await page.saved(), before, id + ' after a triple click');
+    }
+  });
+
+  await test('Bold and typing after Highlight reach the last selected item', async () => {
+    await page.open('- [ ] one\n- [x] two\n'); await select('one', 'start', 'two', 'end'); await page.command('fmtHighlight'); await page.command('fmtBold');
+    page.equal(await page.js(`[...rich.querySelectorAll('li')].map(li=>li.querySelector('b,strong')?.textContent.trim())`), ['one', 'two'], 'bold');
+    await page.open('- [ ] one\n- [x] two\n'); await select('one', 'start', 'two', 'end'); await page.command('fmtHighlight'); await page.type('Z');
+    page.equal((await page.js('rich.textContent')).trim(), 'Z', 'typed over');
+  });
+
+  await test('Annotate Selection puts the number behind the passage in a checklist, after bold text and after a picture', async () => {
+    for (const [note, from, to, saved] of [
+      ['- [x] buy milk\n- [ ] end\n', 'buy', 'milk', '-   [x]  ==buy milk== ^[Annotation: why]\n-   [ ]  end'], ['aa **bb** cc\n\nEnd\n', 'bb', 'cc', 'aa ==**bb** cc== ^[Annotation: why]\n\nEnd'],
+      ['aa ![](img/a.png) bb cc\n', 'aa', 'bb cc', '==aa== ![](img/a.png) ==bb cc== ^[Annotation: why]'],
+    ]) {
+      await pictures(note); if (from === 'buy') await page.times('buy milk', 3); else await select(from, 'start', to, 'end'); await annotate('why'); await page.keeps(saved, JSON.stringify(note));
+    }
+  });
 });
