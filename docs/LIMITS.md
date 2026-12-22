@@ -18,4 +18,4 @@ The 100-photo rate uses the change in sampled aggregate memory from the first to
 
 ## Moving files
 
-- A move to another drive does not keep Finder tags and comments.
+- On a Mac, a move to another drive does not keep Finder tags, comments or the `._` files that hold them.

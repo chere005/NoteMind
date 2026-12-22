@@ -13,9 +13,10 @@ async function attributes(file){
  try{if(!(await fs.lstat(file)).isFile())return false;handle=await fs.open(file,'r');const head=Buffer.alloc(4);await handle.read(head,0,4,0);return head.readUInt32BE(0)===0x00051607;}
  catch{return false;}finally{await handle?.close();}
 }
-// The names in `folder` that are moved: all but the attributes of a name that is there too.
+// The names in `folder` that are moved: all but, on a Mac, the attributes of a name that is there too. Elsewhere every file is one.
 async function children(folder){
- const all=await fs.readdir(folder),there=new Set(all.map(name=>name.normalize('NFC'))),kept=[];
+ const all=await fs.readdir(folder);if(process.platform!=='darwin')return all;
+ const there=new Set(all.map(name=>name.normalize('NFC'))),kept=[];
  for(const name of all)if(!(name.startsWith('._')&&there.has(name.slice(2).normalize('NFC'))&&await attributes(path.join(folder,name))))kept.push(name);
  return kept;
 }
@@ -55,10 +56,21 @@ async function empty(file){
   else await byName(file,name=>fs.unlink(name));
  }catch{}
 }
+// Before a tree is deleted: its folders are made the user's to change (`changed` keeps what they allowed), and whether a name in it
+// is decomposed. Never through a link: links to folders can lead back into the tree without end.
+async function prepare(file,changed){
+ let decomposed=path.basename(file)!==path.basename(file).normalize('NFC');
+ const stat=await fs.lstat(file);if(!stat.isDirectory())return decomposed;
+ const mode=stat.mode&0o7777;if((mode&0o700)!==0o700){await fs.chmod(file,mode|0o700);changed.push([file,mode]);}
+ for(const child of await fs.readdir(file))if(await prepare(path.join(file,child),changed))decomposed=true;
+ return decomposed;
+}
 async function remove(file){
- const names=await fs.readdir(file,{recursive:true}).catch(()=>[]);
- if([path.basename(file),...names].some(name=>name!==name.normalize('NFC')))await empty(file);
- await fs.rm(file,{recursive:true,force:true,maxRetries:5,retryDelay:50});
+ const changed=[];
+ try{
+  if(await prepare(file,changed).catch(()=>false))await empty(file);
+  await fs.rm(file,{recursive:true,force:true,maxRetries:5,retryDelay:50});
+ }catch(error){for(const [folder,mode] of changed.reverse())await fs.chmod(folder,mode).catch(()=>{});throw error;}   // what stays allows what it did
 }
 // Copy to a hidden name that only this call knows, and compare. Nothing is left of a copy that fails.
 async function copyHidden(source,temp){

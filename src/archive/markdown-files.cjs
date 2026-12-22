@@ -176,6 +176,36 @@ async function duplicateSealed(source,target,salt){
  try{await require('./nm-project-import.cjs').writeNew(target,bytes);}
  catch(error){if(await fs.lstat(target).then(()=>false,()=>true))seal.uncover(target);else await seal.adopt(target);throw error;}
 }
+// A .md as text, and the way back, which gives every byte again: UTF-8, UTF-16 by its mark, or else one character a byte, so that a
+// file in any other encoding changes in its repointed links only.
+function textCodec(bytes){
+ const utf16=big=>({encode:text=>{const out=Buffer.from(text,'utf16le');return big?out.swap16():out;},decode:()=>(big?Buffer.from(bytes).swap16():bytes).toString('utf16le')});
+ const mark=bytes.length%2?null:bytes[0]===0xff&&bytes[1]===0xfe?utf16(false):bytes[0]===0xfe&&bytes[1]===0xff?utf16(true):null;
+ for(const codec of [mark,{encode:text=>Buffer.from(text,'utf8'),decode:()=>bytes.toString('utf8')}])if(codec){const text=codec.decode();if(codec.encode(text).equals(bytes))return {text,encode:codec.encode};}
+ return {text:bytes.toString('latin1'),encode:text=>Buffer.from(text,'latin1'),bytewise:true};
+}
+// The links in `text` that lead into the pictures folder of `source` and need another folder name, each as a change to the link as it
+// is written: the folder is replaced and everything after it stays, escapes, query and fragment too.
+function repointed(text,source,target,bytewise){
+ // The file may have been renamed in upper and lower case only, and exFAT and HFS+ list its name decomposed: a link that spells the
+ // folder another way still leads into it. One that already spells the new name, but for the Unicode form, stays as it is.
+ const own=modeFolder(source),next=modeFolder(target),from=path.join(path.dirname(source),own),{keyPath}=require('../main/path-key.cjs'),nfc=name=>name.normalize('NFC');
+ const decode=url=>{try{return decodeURIComponent(url);}catch{return url;}},leads=name=>name===own||nfc(name).toLowerCase()===nfc(own).toLowerCase()&&keyPath(path.join(path.dirname(source),name))===keyPath(from);
+ const mapping={};
+ for(const url of references(text)){
+  const parts=decode(url).split('/');let at=0;while(parts[at]==='.')at++;   // other editors begin such a link with ./
+  let name=parts[at];if(at>=parts.length-1)continue;
+  // Read a byte a character, a UTF-8 name in the link comes apart: it is put together again.
+  if(bytewise&&!leads(name)&&!/[^\x00-\xff]/.test(name))name=Buffer.from(name,'latin1').toString('utf8');
+  if(!leads(name)||nfc(name)===nfc(next))continue;
+  const through=parts.slice(0,at+1).join('/'),folder=encodeURI(name===own?next:nfc(next)).replace(/[#?()]|&(?=#?\w+;)/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+  mapping[url]=written=>{
+   for(let end=written.indexOf('/');end>=0;end=written.indexOf('/',end+1))if(decode(md.normalizeLink(md.utils.unescapeAll(written.slice(0,end))))===through)return written.slice(0,end).replace(/[^/]*$/,()=>folder)+written.slice(end);
+   return written;
+  };
+ }
+ return mapping;
+}
 async function copyInScope(source,target,{duplicate=false,move=false}={}){
  if(duplicate&&/\.(nm|wm)$/i.test(source)&&/\.(nm|wm)$/i.test(target)){
   const salt=await require('./nm-seal.cjs').sealedId(source);if(salt)return duplicateSealed(source,target,salt);
@@ -195,12 +225,8 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   await absent(target);let publication,out=bytes,companion=null;
   {const from=path.join(path.dirname(source),modeFolder(source)),to=path.join(path.dirname(target),modeFolder(target));
    if(from!==to&&await fs.stat(from).then(x=>x.isDirectory(),()=>false)&&await fs.stat(to).then(()=>false,()=>true)){
-    // The file may have been renamed in upper and lower case only, and exFAT and HFS+ list its name decomposed: a link that spells the
-    // folder another way still leads into it. It is rewritten only when the folder's name changes by more than the Unicode form.
-    const own=modeFolder(source)+'/',{keyPath}=require('../main/path-key.cjs'),plain=name=>name.normalize('NFC').toLowerCase(),renamed=modeFolder(source).normalize('NFC')!==modeFolder(target).normalize('NFC');
-    const inside=url=>{if(url.startsWith(own))return true;const at=url.indexOf('/'),first=url.slice(0,at);return at>0&&plain(first)===plain(modeFolder(source))&&(renamed||first.normalize('NFC')!==modeFolder(source).normalize('NFC'))&&keyPath(path.join(path.dirname(source),first))===keyPath(from);};
-    const text=bytes.toString('utf8'),mapping={};for(const url of references(text)){let decoded=url;try{decoded=decodeURIComponent(url);}catch{}const here=/^(?:\.\/)*/.exec(decoded)[0],link=decoded.slice(here.length);if(inside(link))mapping[url]=encodeURI(here+(link.startsWith(own)?modeFolder(target):modeFolder(target).normalize('NFC'))+link.slice(link.indexOf('/')));}   // other editors begin such a link with ./
-    out=Buffer.from(Object.keys(mapping).length?rewriteAll(text,mapping):text);companion={from,to};}}
+    const codec=textCodec(bytes),text=codec.text,mapping=repointed(text,source,target,codec.bytewise);
+    if(Object.keys(mapping).length)out=codec.encode(rewriteAll(text,mapping));companion={from,to};}}
   // exFAT and FAT32 give an empty file a new number at its new name; one empty file is as good as another.
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&(!publication.bytes||stat.ino===publication.ino)&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   await checkSource();
