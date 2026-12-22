@@ -256,9 +256,13 @@ class NotesStore {
   const state={recoveryId:'00000000-0000-0000-0000-000000000000',path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle},canonical=await require('../archive/markdown-files.cjs').canonicalAsync(registered);check();
   const result=await archiveCodec.validateNotepad(canonical,{extra:{'recovery.json':state},signal});check();return result;
  }
- async draft(doc) { return this.transaction(async index=>{const registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true});
+ async draft(doc) {
+  // A clean note's pictures are still only in its file. In any other draft a picture is left out only when it cannot be read any more: the words are kept without it.
+  const lazyAssets=require('../archive/lazy-assets.cjs'),listed=Object.entries(doc.assets||{}).filter(([,value])=>lazyAssets.isLazy(value)),gone=doc.dirty===false&&doc.path?null:await lazyAssets.unreadable(listed.map(([,value])=>value)),left=new Set(listed.filter(([,value])=>!gone||gone.has(value)).map(([name])=>name));
+  return this.transaction(async index=>{const registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true});
   if(registered.sealed){await this.removeRecovery(registered.id);return {...registered,recoveryId:randomUUID()};}   // its unsaved changes are kept in its own encrypted working copy
-  const state={recoveryId:randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle}; const lazyAssets=require('../archive/lazy-assets.cjs'),stored=doc.dirty===false&&doc.path&&Object.values(registered.assets||{}).some(lazyAssets.isLazy)?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([,value])=>!lazyAssets.isLazy(value)))}:registered;   // a clean note's pictures are still only in its file
+  const state={recoveryId:randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle};
+  const stored=left.size?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([name])=>!left.has(name)))}:registered;
   // ... and the draft says which: without its file it is never taken for the whole note (loadDraft, nm-session.cjs withUnloaded).
   const unloaded=[...new Set([...(doc.unloadedAssets||[]),...Object.keys(registered.assets||{})])].filter(name=>!Object.hasOwn(stored.assets||{},name));if(unloaded.length)state.unloadedAssets=unloaded;
   await atomicArchive(path.join(this.recoveryRoot, registered.id+'.wm'), await require('../archive/markdown-files.cjs').canonicalAsync(stored),{extra:{'recovery.json':state}}); await atomic(path.join(this.recoveryRoot, registered.id+'.json'),JSON.stringify(state));index.records[registered.id].recoveryRoot=this.recoveryRoot;return {...registered,recoveryId:state.recoveryId};}); }

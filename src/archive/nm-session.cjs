@@ -295,7 +295,7 @@ class Session{
   if(this.readOnly)return {mode:'none',skipped:true};
   const state=this.state;if(!state)throw Error('The working copy is unreadable.');
   if(!overwrite&&!later(state.changed,state.packed)&&!state.packing)return {mode:'none',skipped:true};
-  this.clearTimers();
+  this.clearTimers();if(reason!=='close')await this.keepRemoved();
   let result;
   try{
    result=await this.manager.packImpl({folder:this.folder,target:this.file,...await this.packOptions(),overwrite,hooks:this.manager.hooks});
@@ -316,6 +316,20 @@ class Session{
  // A .nm that may not be changed, or whose folder takes no new file, is said to be read only. The working copy goes on taking changes.
  async refused(error){return this.exists&&['EPERM','EACCES','EROFS'].includes(error.code)&&(error.syscall==='open'||await working.readOnlyFile(this.file))?Object.assign(working.readOnlyError(this.file),{cause:error}):error;}
  async fileReadOnly(){return this.exists&&(this.lastError?.code==='FILE_READ_ONLY'||await working.readOnlyFile(this.file));}
+ // What a pack takes out of the .nm can come back (Undo, a paste): a copy stays in the working folder until the document is closed.
+ async keepRemoved(){
+  const names=[...this.removed].filter(name=>/^(img|assets)\//.test(name));if(!this.exists||!names.length)return;
+  let archive;
+  try{
+   archive=await this.openArchive();
+   for(const name of names){
+    const entry=archive.byName.get(name);if(!entry)continue;
+    const copy=path.join(this.folder,'.kept',entry.crc+'-'+entry.size);
+    if(!fs.existsSync(copy)){const data=await zip.readEntry(archive,entry);await fsp.mkdir(path.dirname(copy),{recursive:true});await fsp.writeFile(copy,data);}
+    lazyAssets.rememberRemoved(entry,copy);
+   }
+  }catch{}finally{await archive?.close().catch(()=>{});}   // no copy is no reason not to save
+ }
  // What a pack of this working folder is told: the entries removed and the ones known to have changed.
  async packOptions(){return {removedNames:this.removed,dirty:this.dirty};}
  async afterPacked(){

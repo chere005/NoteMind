@@ -209,6 +209,7 @@ class ProjectSession extends Session{
  }
  // ----- packing -----
  async packNow(options){await this.refreshOpenFiles();return super.packNow(options);}
+ async keepRemoved(){for(const note of this.notes.values())await note.keepRemoved();}
  async adoptOrphans(){
   const catalog=await this.catalogNow(),held=nmproject.references(this.project.items);
   const notes=[...catalog.notes].filter(([id,entries])=>entries.has('document.md')&&!held.notes.includes(id)).map(([id])=>id);
