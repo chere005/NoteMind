@@ -39,6 +39,7 @@
     if (!valid(active)) { active=null; clearSelection(); }
     schedule();
   }
+  const GAP='\u2003';
   function tableHtml(values) {
     const width=Math.max(1,...values.map(row=>row.length));
     return '<table><tbody>'+values.map(row=>'<tr>'+Array.from({length:width},(_,i)=>'<td>'+(row[i]||'<br>')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
@@ -56,6 +57,9 @@
     const id='table-'+crypto.randomUUID();
     document.execCommand('insertHTML',false,tableHtml(values).replace('<table>','<table id="'+id+'">')+'<p><br></p>');
     const table=document.getElementById(id); table?.removeAttribute('id');
+    // The line below is for typing on after the table; when text follows, that is there already and the empty line would only be a gap.
+    const wrap=table&&(table.closest('.notepad-table-scroll')||table),line=wrap?.nextElementSibling;
+    if (line?.nodeName==='P'&&!line.textContent&&line.children.length===1&&line.firstChild.nodeName==='BR'&&line.nextElementSibling?.matches('p:not([data-editor-tail]),h1,h2,h3,h4,h5,h6,ul,ol,blockquote')) line.remove();
     changed(); if (table) focus(table.rows[0].children[0]);
   }
   function add() {
@@ -66,7 +70,7 @@
       if(selection?.rangeCount&&!selection.isCollapsed){
         const fragment=selection.getRangeAt(0).cloneContents();fragment.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());
         const plain=node=>node.nodeType===3?node.textContent.replace(/\n/g,' '):node.nodeName==='BR'?'\n':[...node.childNodes].map(plain).join('')+(/^(P|DIV|LI|H[1-6]|BLOCKQUOTE|PRE)$/.test(node.nodeName)?'\n':'');
-        text=plain(fragment).replace(/ *\n */g,'\n').replace(/\n{2,}/g,'\n').trim();
+        text=plain(fragment).replaceAll(GAP,'\t').replace(/ *\n */g,'\n').replace(/\n{2,}/g,'\n').trim();
       }
     }
     insert(text ? textValues(text,2) : [['',''],['','']]);
@@ -86,7 +90,12 @@
     else if (command==='deleteTable') remove(table);
     else if (command==='convert') {
       const fragment=document.createDocumentFragment();
-      for (const tr of rows) { const p=document.createElement('p'); [...tr.children].forEach((td,i)=>{if(i)p.append(document.createTextNode('\t'));for(const node of td.childNodes)p.append(node.cloneNode(true));}); fragment.append(p); }
+      for (const tr of rows) { const p=document.createElement('p');
+        // An em space, not a tab: saving makes a tab one plain space, and the columns would run together.
+        [...tr.children].forEach((td,i)=>{if(i)p.append(GAP);if(td.textContent.trim()||td.querySelector('img'))for(const node of td.childNodes)p.append(node.cloneNode(true));});
+        // At the ends of a line there is no text to keep apart, and saving drops it.
+        for (const side of ['firstChild','lastChild']) while (p[side]?.nodeType===3&&p[side].data===GAP) p[side].remove();
+        if (!p.childNodes.length) p.append(document.createElement('br')); fragment.append(p); }
       const first=fragment.firstChild; (table.closest('.notepad-table-scroll')||table).replaceWith(fragment); active=null;
       rich.focus();const range=document.createRange();range.selectNodeContents(first);range.collapse(true);getSelection().removeAllRanges();getSelection().addRange(range);
     }

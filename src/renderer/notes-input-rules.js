@@ -4,7 +4,9 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.NoteMindInputRules=factory();})(typeof self!=='undefined'?self:this,function(){
  const ZWSP='​',BLOCKS='P,LI,H1,H2,H3,H4,H5,H6,BLOCKQUOTE,PRE,TD,TH,UL,OL,TABLE,DIV';
  const plain=text=>text.replace(/[ ]/g,' ').split(ZWSP).join('');
- const isControl=node=>node.nodeType===1&&node.hasAttribute('data-editor-control');
+ // A callout's label ("Note") is drawn, not written, so it counts as a control: it is never text before the caret.
+ const isLabel=node=>node.nodeType===1&&node.classList.contains('notemind-callout-label');
+ const isControl=node=>node.nodeType===1&&(node.hasAttribute('data-editor-control')||isLabel(node));
  const within=(root,node)=>!!node&&(node===root||root.contains(node));
  const elementOf=node=>node&&node.nodeType===1?node:node&&node.parentNode;
  const closest=(root,node,names)=>{for(let n=elementOf(node);n&&n!==root;n=n.parentNode)if(n.nodeType===1&&names.split(',').includes(n.nodeName))return n;return null;};
@@ -36,7 +38,7 @@
  }
  function moveContent(from,to){while(from.firstChild){if(from.nodeName==='LI'&&/^(UL|OL)$/.test(from.firstChild.nodeName)&&from!==to)break;to.appendChild(from.firstChild);}}
  const fill=el=>{if(!Array.from(el.childNodes).some(n=>!isControl(n)&&!(n.nodeType===3&&!n.data)))el.appendChild(el.ownerDocument.createElement('br'));};
- const caretStart=el=>{const first=Array.from(el.childNodes).find(n=>!isControl(n)&&n.nodeName!=='INPUT'&&!(n.nodeType===3&&/^[  ]$/.test(n.data)&&el.classList&&el.classList.contains('task-item')));return first?(first.nodeType===3?{node:first,offset:0}:{node:el,offset:Array.from(el.childNodes).indexOf(first)}):{node:el,offset:el.childNodes.length};};
+ const caretStart=el=>{const first=Array.from(el.childNodes).find(n=>!isControl(n)&&n.nodeName!=='INPUT'&&!(n.nodeType===3&&/^[  ]$/.test(n.data)&&el.classList&&el.classList.contains('task-item')));return first?(first.nodeType===3?{node:first,offset:el.classList&&el.classList.contains('task-item')&&/^[ \u00a0]/.test(first.data)?1:0}:{node:el,offset:Array.from(el.childNodes).indexOf(first)}):{node:el,offset:el.childNodes.length};};
  function taskItem(doc,li,checked){
   const input=doc.createElement('input');input.setAttribute('type','checkbox');input.setAttribute('aria-label','Complete task');input.setAttribute('contenteditable','false');if(checked)input.setAttribute('checked','');
   li.insertBefore(doc.createTextNode(' '),li.firstChild);li.insertBefore(input,li.firstChild);li.classList.add('task-item');
@@ -56,6 +58,8 @@
    if(block.nodeName==='LI'&&!/^\[/.test(typed))continue;
    const doc=block.ownerDocument;
    stripLeading(block,textBefore(block,caret).length);
+   // The first line of a callout holds its label, which stays behind in a paragraph of its own.
+   const label=Array.from(block.childNodes).find(isLabel);if(label){const line=doc.createElement('p');line.appendChild(label);block.parentNode.insertBefore(line,block);}
    if(block.nodeName==='LI'){taskItem(doc,block,/[xX]/.test(match[1]));return {node:block,offset:block.childNodes.length>2?2:block.childNodes.length};}
    let made;
    if(kind==='ul'||kind==='ol'||kind==='task'){
@@ -94,7 +98,8 @@
   [/(?:^|[^*\\])\*([^*\s](?:[^*]*[^*\s])?)\*$/,'em',1],
   [/(?:^|[^\w_\\])_([^_\s](?:[^_]*[^_\s])?)_$/,'em',1],
   [/~~([^~\s](?:[^~]*[^~\s])?)~~$/,'del',2],
-  [/==([^=\s](?:[^=]*[^=\s])?)==$/,'mark',2]
+  // Not inside code written without spaces: the == of a==b or f(x)=="y" opens nothing.
+  [/(?:^|[^\w=\\)\]}"'])==([^=\s](?:[^=]*[^=\s])?)==$/,'mark',2]
  ];
  // The closing marker was just typed: wrap what it closes. `markdown` is Markdown mode, where only standard constructs apply.
  function inlineRule(rootEl,caret,{markdown=false}={}){
@@ -110,10 +115,13 @@
    element.appendChild(text);
    const head=node.data.slice(0,start),parent=node.parentNode;
    node.data=head;
-   const anchor=doc.createTextNode(ZWSP+rest);
-   parent.insertBefore(element,node.nextSibling);parent.insertBefore(anchor,element.nextSibling);
+   // The browser would go on typing inside the element, so the caret stands after a control that is never saved. notes-typing.js
+   // takes it away once the caret has moved on.
+   const hold=doc.createElement('span');hold.setAttribute('data-editor-control','caret');hold.setAttribute('contenteditable','false');hold.appendChild(doc.createTextNode(ZWSP));
+   parent.insertBefore(element,node.nextSibling);parent.insertBefore(hold,element.nextSibling);
    if(!head.length)parent.removeChild(node);
-   return {node:anchor,offset:1};
+   if(rest){const after=doc.createTextNode(rest);parent.insertBefore(after,hold.nextSibling);return {node:after,offset:0};}
+   return {node:parent,offset:Array.from(parent.childNodes).indexOf(hold)+1};
   }
   return null;
  }
@@ -132,7 +140,8 @@
   for(const input of Array.from(li.querySelectorAll(':scope > input[type=checkbox]')))input.parentNode.removeChild(input);
   li.classList.remove('task-item');
   const first=li.firstChild;if(first&&first.nodeType===3&&first.data.startsWith(' '))first.data=first.data.slice(1);
-  const nested=[];while(li.lastChild&&/^(UL|OL)$/.test(li.lastChild.nodeName))nested.unshift(li.removeChild(li.lastChild));
+  // Everything from the first nested list on: a list drawn from saved text has line breaks around it.
+  const kids=Array.from(li.childNodes),sub=kids.findIndex(n=>/^(UL|OL)$/.test(n.nodeName)),nested=sub<0?[]:kids.slice(sub).map(n=>li.removeChild(n));
   moveContent(li,p);fill(p);
   const after=[];for(let n=li.nextSibling;n;n=n.nextSibling)after.push(n);
   let tail=null;if(after.length||nested.length){tail=doc.createElement(list.nodeName.toLowerCase());for(const item of after)tail.appendChild(item);if(nested.length){const holder=doc.createElement('li');for(const n of nested)holder.appendChild(n);tail.insertBefore(holder,tail.firstChild);}}
@@ -159,10 +168,58 @@
   if(quote){
    const first=Array.from(quote.childNodes).find(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim()));
    const inner=closest(quote,node,'P');
-   if(inner&&first===inner){if(plain(textBefore(inner,caret)).trim())return null;quote.parentNode.insertBefore(inner,quote);if(!Array.from(quote.childNodes).some(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim())))quote.parentNode.removeChild(quote);return caretStart(inner);}
+   if(inner&&first===inner){if(plain(textBefore(inner,caret)).trim())return null;const label=Array.from(inner.childNodes).find(isLabel);if(label)return leaveCallout(quote,inner,label);quote.parentNode.insertBefore(inner,quote);if(!Array.from(quote.childNodes).some(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim())))quote.parentNode.removeChild(quote);return caretStart(inner);}
    if(!quote.querySelector('p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote')){if(plain(textBefore(quote,caret)).trim())return null;const p=doc.createElement('p');moveContent(quote,p);fill(p);quote.parentNode.replaceChild(p,quote);return caretStart(p);}
   }
   return null;
+ }
+ // The first line leaves its callout; what is left keeps the label. An empty first line just goes, or takes the callout off a list or table.
+ function leaveCallout(quote,line,label){
+  const doc=quote.ownerDocument,next=Array.from(quote.childNodes).find(n=>n!==line&&n.nodeType===1&&!isControl(n)),empty=itemEmpty(line);
+  line.removeChild(label);
+  if(next&&next.nodeName==='P'){next.insertBefore(label,next.firstChild);if(empty){quote.removeChild(line);return caretStart(next);}}
+  else if(next&&empty){quote.removeChild(line);while(quote.firstChild)quote.parentNode.insertBefore(quote.firstChild,quote);quote.parentNode.removeChild(quote);return caretStart(next.querySelector('p,li,h1,h2,h3,h4,h5,h6,td')||next);}
+  else if(next){const own=doc.createElement('p');own.appendChild(label);quote.insertBefore(own,quote.firstChild);}
+  fill(line);quote.parentNode.insertBefore(line,quote);if(!next)quote.parentNode.removeChild(quote);
+  return caretStart(line);
+ }
+ // ---------- Delete before a checklist item ----------
+ // The checklist item whose text Delete would pull up: the caret is at the end of its line and the item is what follows.
+ function itemBelow(rootEl,caret){
+  const node=caret&&caret.node,blank=text=>!/[^ \t\r\n]/.test(text);if(!within(rootEl,node)||closest(rootEl,node,'TD,TH'))return null;
+  if(node.nodeType===3&&!blank(node.data.slice(caret.offset)))return null;
+  const after=n=>{for(;n&&n!==rootEl;n=n.parentNode)if(n.nextSibling)return n.nextSibling;return null;};
+  let at=node.nodeType===1&&node.childNodes[caret.offset]||after(node),breaks=0;
+  while(at){
+   if(at.nodeType===3&&!blank(at.data))return null;
+   if(at.nodeType===1&&!isControl(at)){
+    if(at.nodeName==='INPUT'){const li=closest(rootEl,at,'LI');return li&&li.classList.contains('task-item')&&!li.contains(node)?{li,input:at}:null;}
+    if(at.nodeName==='BR'&&++breaks>1||/^(IMG|HR|TABLE)$/.test(at.nodeName)||at.getAttribute('contenteditable')==='false')return null;
+    if(at.firstChild){at=at.firstChild;continue;}
+   }
+   at=after(at);
+  }
+  return null;
+ }
+ // The browser joins the lines itself, but it would leave the checkbox in the middle of the text. So the box goes first; an empty line
+ // above the item goes instead of the box, and then the caret is returned.
+ function deleteForward(rootEl,caret){
+  const below=itemBelow(rootEl,caret);if(!below)return null;
+  const line=closest(rootEl,caret.node,'P,H1,H2,H3,H4,H5,H6');
+  if(line&&line.parentNode===rootEl&&itemEmpty(line)){rootEl.removeChild(line);return {caret:caretStart(below.li)};}
+  const space=below.input.nextSibling;below.input.parentNode.removeChild(below.input);below.li.classList.remove('task-item');
+  if(space&&space.nodeType===3&&/^[ \u00a0]/.test(space.data))space.data=space.data.slice(1);
+  return {caret:null};
+ }
+ // ---------- text that stands directly in the page ----------
+ // Pasted or dropped into a blank note, text has no paragraph around it; it gets one, so that every rule and command finds its line.
+ function looseLine(rootEl,caret){
+  let node=caret&&caret.node;if(!within(rootEl,node)||node===rootEl)return null;while(node.parentNode!==rootEl)node=node.parentNode;
+  const inline=n=>!!n&&(n.nodeType===3||n.nodeType===1&&/^(A|B|STRONG|I|EM|U|S|DEL|CODE|MARK|SPAN|SUP|SUB|BR)$/.test(n.nodeName)&&(isControl(n)||n.nodeName==='SUP'||n.getAttribute('contenteditable')!=='false'));
+  if(!inline(node)||node.nodeType===3&&!/[^ \t\r\n]/.test(node.data))return null;
+  while(inline(node.previousSibling))node=node.previousSibling;
+  const p=rootEl.ownerDocument.createElement('p');rootEl.insertBefore(p,node);while(inline(p.nextSibling))p.appendChild(p.nextSibling);
+  return caret;
  }
  // ---------- ways out of a code block ----------
  const codeOf=pre=>pre.querySelector('code')||pre;
@@ -222,5 +279,5 @@
   if(last.nodeName==='P')return {node:last,offset:last.childNodes.length&&last.lastChild.nodeName==='BR'?0:last.childNodes.length};
   const p=newParagraph(rootEl.ownerDocument);rootEl.appendChild(p);return startOf(p);
  }
- return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
+ return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,itemBelow,deleteForward,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
 });

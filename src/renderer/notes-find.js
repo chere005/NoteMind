@@ -61,7 +61,7 @@
    matches=[];clearHighlights();let highlight=null;
    if(!visual)matches=scan(current.at(-1)).map(([start,end])=>({start,end}));
    else{
-   const nodes=[],walker=document.createTreeWalker(rich,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,{acceptNode:n=>(n.nodeType===1?n:n.parentElement).closest('[data-editor-control],.notemind-graphic')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});let text='',node,block=null;
+   const nodes=[],walker=document.createTreeWalker(rich,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,{acceptNode:n=>(n.nodeType===1?n:n.parentElement).closest('[data-editor-control],.notemind-graphic,.notemind-callout-label')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});let text='',node,block=null;
    while((node=walker.nextNode())){if(node.nodeType===1){if(node.tagName==='BR')text+='\n';continue;}const owner=node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,pre,blockquote,div,section')||rich;if(nodes.length&&owner!==block&&!text.endsWith('\n'))text+='\n';block=owner;nodes.push({node,start:text.length,end:text.length+node.length});text+=node.textContent;}
    let startIndex=0,endIndex=0;
    for(const [at,stop] of scan(text)){while(startIndex<nodes.length&&nodes[startIndex].end<=at)startIndex++;endIndex=Math.max(endIndex,startIndex);while(endIndex<nodes.length&&nodes[endIndex].end<stop)endIndex++;const start=nodes[startIndex],end=nodes[endIndex];if(start&&end){const range=document.createRange();range.setStart(start.node,at-start.start);range.setEnd(end.node,stop-end.start);matches.push(range);}}
@@ -86,11 +86,13 @@
  function close(){const current=stamp(),match=visual&&sameStamp(cached?.stamp,current)?matches[index]:null;bar.hidden=true;clearHighlights();cached=null;matches=[];index=-1;(visual?rich:source).focus();if(match){const selection=getSelection();selection.removeAllRanges();selection.addRange(match);}}
  const selectedText=()=>visual?getSelection().toString():source.value.slice(source.selectionStart,source.selectionEnd);
  function useSelection(){const text=selectedText();if(!text||text.includes('\n'))return;if(bar.hidden)open();input.value=text;index=-1;move(0);}
+ // The replacement goes in as it is written: the typing shortcuts would turn *x* or `x` into formatting.
+ const put=text=>{const run=()=>document.execCommand(text?'insertText':'delete',false,text),typing=window.NoteMindTyping;return typing?typing.literally(run):run();};
  // One match replaced; the next one comes forward.
  function replaceCurrent(){
   refresh();if(!matches.length)return;if(index<0)index=0;const m=matches[index],text=replacement.value;let after;
   if(!visual){source.setRangeText(text,m.start,m.end,'end');after=m.start+text.length;}
-  else{const selection=getSelection();rich.focus();selection.removeAllRanges();selection.addRange(m);document.execCommand(text?'insertText':'delete',false,text);after=selection.getRangeAt(0).cloneRange();after.collapse(false);richChanged=true;}
+  else{const selection=getSelection();rich.focus();selection.removeAllRanges();selection.addRange(m);put(text);after=selection.getRangeAt(0).cloneRange();after.collapse(false);richChanged=true;}
   markDirty();refresh();index=matches.findIndex(match=>visual?match.compareBoundaryPoints(Range.START_TO_START,after)>=0:match.start>=after);if(index<0)index=0;show();
  }
  // Every match, back to front so earlier spans stay valid; one step of Undo.
@@ -98,7 +100,7 @@
   refresh();if(!matches.length)return;const text=replacement.value,total=matches.length;
   NoteMindHistory.transaction(()=>{
    if(!visual)for(const m of [...matches].reverse())source.setRangeText(text,m.start,m.end,'end');
-   else{const selection=getSelection();rich.focus();for(const range of [...matches].reverse()){selection.removeAllRanges();selection.addRange(range);document.execCommand(text?'insertText':'delete',false,text);}richChanged=true;}
+   else{const selection=getSelection();rich.focus();for(const range of [...matches].reverse()){selection.removeAllRanges();selection.addRange(range);put(text);}richChanged=true;}
    markDirty();
   });
   index=-1;refresh();$('status').textContent='Replaced '+total+(total===1?' match':' matches');

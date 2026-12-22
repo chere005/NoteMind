@@ -9,7 +9,59 @@
   // Below a final heading, quote or code block the writer means a new Body line, not more of that style.
   let target=last;if(last.matches('h1,h2,h3,h4,h5,h6,blockquote,pre')){target=document.createElement('p');target.append(document.createElement('br'));last.after(target);richChanged=true;markDirty();}
   const range=document.createRange();range.selectNodeContents(target);range.collapse(target!==last);getSelection().removeAllRanges();getSelection().addRange(range);});
- function insertMarkdown(text,capturedRange=null,inline=false){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();const html=inline?NoteMindDocument.md.renderInline(text,{notemindFootnotes:[]}):render(text,{omitInlineFootnotes:true});document.execCommand('insertHTML',false,html);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
+ // ---------- what a selection covers ----------
+ // Its parts in order: text with the selected stretch of it, and what else stands in a line (a picture, a break, a fixed part).
+ const FIXED='[contenteditable=false],img,br,hr,input,textarea,svg',BLOCK='p,h1,h2,h3,h4,h5,h6,li,ul,ol,td,th,tr,tbody,table,blockquote,pre,div,section';
+ const written=n=>/\S/.test(n.data),blockOf=n=>{const el=(n.nodeType===1?n:n.parentElement).closest(BLOCK);return el&&rich.contains(el)?el:rich;};
+ function parts(range){
+  const found=[];(function look(root){for(const n of root.childNodes){
+   if(!range.intersectsNode(n))continue;
+   if(n.nodeType===3){const from=n===range.startContainer?range.startOffset:0,to=n===range.endContainer?range.endOffset:n.length;if(to>from)found.push({n,from,to});}
+   else if(n.nodeType===1&&!n.matches('[data-editor-control],.notemind-callout-label')){if(n.matches(FIXED))found.push({n});else look(n);}
+  }})(rich);
+  return found;
+ }
+ // The selection without the blocks it only touches: a triple click ends at the start of the next one, which is not meant.
+ function tight(range){
+  if(!range||range.collapsed||!rich.contains(range.commonAncestorContainer))return range;
+  const real=parts(range).filter(p=>p.to?/\S/.test(p.n.data.slice(p.from,p.to)):p.n.nodeName!=='BR'),made=range.cloneRange(),first=real[0],last=real.at(-1);if(!first)return range;
+  if(first.to)made.setStart(first.n,first.from);else made.setStartBefore(first.n);
+  if(last.to)made.setEnd(last.n,last.to);else made.setEndAfter(last.n);
+  return made;
+ }
+ const choose=range=>{const s=getSelection();s.removeAllRanges();s.addRange(range);},caretAt=(node,offset)=>{const r=document.createRange();r.setStart(node,offset);r.collapse(true);choose(r);},caretAfter=n=>caretAt(n.parentNode,[...n.parentNode.childNodes].indexOf(n)+1);
+ const placeholder=()=>document.createElement('br'),bare=line=>![...line.querySelectorAll(FIXED)].some(n=>n.nodeName!=='BR'&&!n.matches('[data-editor-control],.notemind-callout-label'))&&!parts((r=>(r.selectNodeContents(line),r))(document.createRange())).some(p=>p.to&&written(p.n));
+
+ // Something that stands inside a line (a footnote, a citation, a link) goes into the line the caret is in, and the caret goes right behind it.
+ // The browser's own insert put a fixed part at the end of a paragraph on a line of its own and left the caret inside it.
+ function insertInline(html){
+  if(!html)return;let range=tight(getSelection().getRangeAt(0));
+  if(!range.collapsed){if(blockOf(range.startContainer)===blockOf(range.endContainer))range.deleteContents();else{choose(range);document.execCommand('delete');range=getSelection().getRangeAt(0);}}
+  const element=()=>range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement,line=()=>{const p=document.createElement('p');p.append(placeholder());return p;};
+  // Not inside a fixed part or code, which would hold it as plain characters.
+  let locked;while((locked=element().closest('[contenteditable=false],code,pre'))&&rich.contains(locked)&&locked!==rich){
+   if(locked.matches('pre')||locked.parentElement===rich){const p=line();(locked.closest('pre')||locked).after(p);range.setStart(p,0);}else range.setStartAfter(locked);
+   range.collapse(true);
+  }
+  if(element()===rich||element().matches('blockquote,div')&&element().querySelector(':scope > :is('+BLOCK+')')){const p=line();range.insertNode(p);range.setStart(p,0);range.collapse(true);}
+  // Coloured text cannot follow a footnote directly in the saved note (§4.17), so the number goes to the end of the word before.
+  const place=(node,offset)=>{range.setStart(node,offset);range.collapse(true);},text=range.startContainer,tint=element().closest('.nm-color');
+  if(text.nodeType===3&&html.includes('notemind-footnote-ref')&&(tint?/^\S/.test(text.data.slice(range.startOffset)):range.startOffset===text.length&&text.nextSibling?.matches?.('.nm-color'))){
+   const before=text.data.slice(0,range.startOffset),word=before.trimEnd();if(word!==before)place(text,word.length);else if(tint)place(text,before.length+/^\S*/.exec(text.data.slice(before.length))[0].length);
+  }
+  // At the edge of bold text, a link or the like it goes beside that, not into it. A link cannot hold another link, nor a colour a footnote:
+  // inside one of those, that ends before it and goes on after it.
+  for(let box=element();rich.contains(box)&&box.matches(INLINE);box=element()){
+   const side=(from,to)=>{const part=document.createRange();part.setStart(...from);part.setEnd(...to);return part;},shows=part=>{const f=part.cloneContents();return /\S/.test(f.textContent)||!!f.querySelector(FIXED);},at=[range.startContainer,range.startOffset],rest=side(at,[box,box.childNodes.length]);
+   if(shows(rest)){if(!shows(side([box,0],at))){place(box.parentNode,[...box.parentNode.childNodes].indexOf(box));continue;}if(!box.matches('a,.nm-color'))break;const more=box.cloneNode(false);more.append(rest.extractContents());box.after(more);}
+   range.setStartAfter(box);range.collapse(true);if(!shows(side([box,0],[box,box.childNodes.length])))box.remove();
+  }
+  const holder=document.createElement('template');holder.innerHTML=html;
+  if(element().closest('mark'))for(const mark of holder.content.querySelectorAll('mark'))mark.replaceWith(...mark.childNodes);
+  const box=blockOf(range.startContainer),last=holder.content.lastChild,empty=box!==rich&&bare(box)&&[...box.querySelectorAll('br')].filter(n=>blockOf(n)===box).at(-1);
+  range.insertNode(holder.content);if(empty)empty.remove();const rest=last.nextSibling;if(rest?.nodeType===3&&!rest.length)rest.remove();caretAfter(last);
+ }
+ function insertMarkdown(text,capturedRange=null,inline=false){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();if(inline)return NoteMindHistory.transaction(()=>{insertInline(NoteMindDocument.md.renderInline(text,{notemindFootnotes:[]}));richChanged=true;markDirty();decorate();});document.execCommand('insertHTML',false,render(text,{omitInlineFootnotes:true}));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
  function insertText(text){if(visual){restoreCaret();document.execCommand('insertText',false,text);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
 
  // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.
@@ -22,7 +74,7 @@
   if(!block||!rich.contains(block)||selectionElement().closest('li,td,th,pre')&&block.contains(selectionElement().closest('li,td,th,pre')))return false;
   // Return over a selection deletes it first, as typing does; what is left of the last line joins the first.
   if(!range.collapsed)return NoteMindHistory.transaction(()=>{document.execCommand('delete');return getSelection().isCollapsed&&styledLineBreak();});
-  const text=r=>{const f=r.cloneContents();f.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());return f.textContent.replace(/[\u200b\u00a0\s]/g,'');};
+  const text=r=>{const f=r.cloneContents();f.querySelectorAll('[data-editor-control],.notemind-callout-label').forEach(n=>n.remove());return f.textContent.replace(/[\u200b\u00a0\s]/g,'');};
   const after=document.createRange();after.selectNodeContents(block);after.setStart(range.startContainer,range.startOffset);
   const before=document.createRange();before.selectNodeContents(block);before.setEnd(range.startContainer,range.startOffset);
   const atEnd=!text(after),empty=atEnd&&!text(before),previous=leafBefore(range.startContainer,range.startOffset),blankLine=atEnd&&previous?.nodeName==='BR'&&block.contains(previous);
@@ -31,6 +83,73 @@
   if(empty){if(block.matches('blockquote')&&block.parentElement?.closest('blockquote')){block.after(p);block.remove();}else{block.replaceWith(p);}}
   else{previous.remove();for(const n of [...block.childNodes])if(!controlNode(n)&&after.intersectsNode(n)&&!n.textContent.trim()&&n!==previous)n.remove();while(block.lastChild&&block.lastChild.nodeName==='BR')block.lastChild.remove();block.after(p);}
   const r=document.createRange();r.setStart(p,0);r.collapse(true);selection.removeAllRanges();selection.addRange(r);richChanged=true;markDirty();decorate();return true;
+ }
+
+ // A line break at the edge of bold text, or anywhere in inline code or a highlight, would be saved inside the marks and read back as loose
+ // signs. It moves out; the marks close before it and, when text follows, open again after it. Bold at the very end of a heading goes on in its
+ // next line.
+ const INLINE='b,strong,i,em,u,ins,s,del,strike,mark,code,a,span,font,sub,sup';
+ function freeBreak(){
+  const s=getSelection();if(!s.rangeCount)return;const keep=[s.anchorNode,s.anchorOffset],br=leafBefore(...keep);if(br?.nodeName!=='BR'||br.closest('pre'))return;
+  const says=(box,from,to)=>{const r=document.createRange();r.selectNodeContents(box);if(from)r.setStartAfter(from);if(to)r.setEndBefore(to);return parts(r).some(p=>p.to?written(p.n):p.n.nodeName!=='BR');};let moved=false;
+  for(let box=br.parentElement;box!==rich&&box.matches(INLINE);box=br.parentElement){
+   const before=says(box,null,br),after=says(box,br);if(!box.matches('code,mark,.nm-color')&&(before&&after||!says(blockOf(box),br)&&blockOf(box).matches('h1,h2,h3,h4,h5,h6')))return moved&&settle();
+   const r=document.createRange();r.setStartAfter(br);r.setEnd(box,box.childNodes.length);const rest=r.extractContents();
+   if(after){const next=box.cloneNode(false);next.append(rest);box.after(br,next);}else box.after(br,rest);
+   if(!before)box.remove();moved=true;
+  }
+  if(moved)settle();
+  function settle(){if(keep[0].nodeType===3&&rich.contains(keep[0]))caretAt(...keep);else caretAfter(br);}
+ }
+ rich.addEventListener('input',e=>{
+  if(!visual||e.isComposing)return;if(e.inputType==='insertLineBreak')freeBreak();
+  // Return behind a highlight takes an empty highlight along, which would be saved as loose == signs.
+  else if(e.inputType==='insertParagraph'){const mark=selectionElement()?.closest('mark'),br=mark?.querySelector('br');if(br&&bare(mark)){mark.replaceWith(br);caretAt(br.parentNode,[...br.parentNode.childNodes].indexOf(br));}}
+ },true);
+
+ // ---------- Highlight and Inline Code ----------
+ // Both are saved inside one line, so each stretch of selected text gets its own: never around a block, a line break, a picture or the text of
+ // another list item. When all the selected text has it already, it is taken off that text; otherwise all of it gets it. With `keep` it is
+ // never taken off.
+ function toggleMark(tag,keep=false){
+  const live=getSelection();if(!live.rangeCount||live.isCollapsed)return;const range=tight(live.getRangeAt(0)),code=tag==='code';
+  const own=n=>{const el=n.parentElement.closest(tag);return el&&rich.contains(el)?el:null;},unit=n=>own(n)||!code&&n.parentElement.closest('code')||n;
+  // Footnote numbers may stand in a highlight. Code that holds == cannot: the first == would end the highlight.
+  const fits=n=>n.nodeType===3?!n.parentElement.closest('pre')&&!(!code&&n.parentElement.closest('code')?.textContent.includes('==')):!code&&n.matches('sup[data-notemind-footnote]');
+  const picked=parts(range).map(p=>({...p,fits:fits(p.n)})),text=picked.filter(p=>p.fits&&p.to&&/\S/.test(p.n.data.slice(p.from,p.to)));if(!text.length)return;
+  const off=text.every(p=>own(p.n));if(off&&keep)return;
+  NoteMindHistory.transaction(()=>{
+   for(const p of picked)if(p.to&&p.fits){if(p.to<p.n.length)p.n.splitText(p.to);if(p.from)p.n=p.n.splitText(p.from);}
+   const first=text[0].n,last=text.at(-1).n;
+   if(off){for(const p of picked)if(p.fits&&own(p.n))takeOut(p.n,own(p.n));}
+   else{
+    const runs=[];let run=null,place=null;
+    for(const {n,fits} of picked){if(!fits){run=null;continue;}const here=code?unit(n).parentNode:blockOf(n);if(!run||here!==place)runs.push(run=[]);place=here;run.push(n);}
+    for(const nodes of runs){while(nodes.length&&nodes[0].nodeType===3&&!written(nodes[0]))nodes.shift();while(nodes.length&&nodes.at(-1).nodeType===3&&!written(nodes.at(-1)))nodes.pop();if(nodes.some(n=>n.nodeType===3&&written(n)))mark(nodes);}
+   }
+   live.setBaseAndExtent(first,0,last,last.length);richChanged=true;markDirty();
+  });
+  // The edges of a node as high as it still is the edge, so that splitting leaves no empty marks behind.
+  function edge(n,side,stop){while(!n[side]&&n.parentNode!==stop)n=n.parentNode;return n;}
+  function takeOut(n,box){
+   const cut=(from,to)=>{const r=document.createRange();r.setStart(...from);r.setEnd(...to);const kept=r.extractContents();if(!/\S/.test(kept.textContent)&&!kept.querySelector?.(FIXED))return kept;const copy=box.cloneNode(false);copy.append(kept);return copy;};
+   const start=edge(n,'previousSibling',box),end=edge(n,'nextSibling',box),index=x=>[...x.parentNode.childNodes].indexOf(x);
+   if(end!==box.lastChild||end.parentNode!==box)box.after(cut([end.parentNode,index(end)+1],[box,box.childNodes.length]));
+   if(start!==box.firstChild||start.parentNode!==box)box.before(cut([box,0],[start.parentNode,index(start)]));
+   box.replaceWith(...box.childNodes);
+  }
+  function mark(nodes){
+   // Spaces at its ends stay outside, as they are saved.
+   const head=nodes[0],tail=nodes.at(-1);
+   if(tail.nodeType===3&&unit(tail)===tail&&/\s$/.test(tail.data))tail.splitText(tail.data.trimEnd().length);
+   if(head.nodeType===3&&unit(head)===head&&/^\s/.test(head.data)){const rest=head.splitText(head.length-head.data.trimStart().length);nodes[0]=rest;if(tail===head)nodes[nodes.length-1]=rest;}
+   const from=unit(nodes[0]),to=unit(nodes.at(-1));
+   // A highlight inside one link or colour stays in it; bold and italic are split around it.
+   let stop=code?from.parentNode:blockOf(from);const wrap=!code&&from.parentElement.closest('a,.nm-color');if(wrap&&wrap.contains(to)&&wrap!==to&&rich.contains(wrap))stop=wrap;
+   const r=document.createRange();r.setStartBefore(edge(from,'previousSibling',stop));r.setEndAfter(edge(to,'nextSibling',stop));
+   const made=document.createElement(tag);made.append(r.extractContents());for(const inner of made.querySelectorAll(tag))inner.replaceWith(...inner.childNodes);r.insertNode(made);
+   for(const [side,add] of [['previousSibling','prepend'],['nextSibling','append']]){let other=made[side];while(other&&other.nodeType===3&&!other.length){other.remove();other=made[side];}if(other?.nodeType===1&&other.matches(tag)){made[add](...other.childNodes);other.remove();}}
+  }
  }
 
  // Indent applies to lists, quotes and code; Body text and headings have no indent in Markdown.
@@ -54,17 +173,31 @@
   else{const blocks=[...quote.childNodes].some(n=>n.nodeType===1&&/^(P|H[1-6]|UL|OL|PRE|BLOCKQUOTE|TABLE|DIV)$/.test(n.nodeName));if(blocks)quote.replaceWith(...quote.childNodes);else{const p=document.createElement('p');p.append(...quote.childNodes);if(!p.childNodes.length)p.append(document.createElement('br'));quote.replaceWith(p);}}
   if(keep&&rich.contains(keep[0])&&rich.contains(keep[2])){const r=document.createRange();try{r.setStart(keep[0],keep[1]);r.setEnd(keep[2],keep[3]);getSelection().removeAllRanges();getSelection().addRange(r);}catch{}}
   richChanged=true;markDirty();decorate();}
+ // Every item the selection touches moves one level, with its own sub-items; what is selected stays selected.
+ function indentItems(deeper){
+  const live=getSelection(),range=live.getRangeAt(0),all=new Set(range.collapsed?[selectionElement().closest('li')]:parts(tight(range)).map(p=>(p.n.nodeType===1?p.n:p.n.parentElement).closest('li'))),items=[...all].filter(li=>li&&rich.contains(li)&&![...all].some(other=>other&&other!==li&&other.contains(li)));
+  const keep=[live.anchorNode,live.anchorOffset,live.focusNode,live.focusOffset],stuck=new Set();let moved=false;
+  if(deeper)for(const li of items){
+   // The first item of a list has nothing to go under, and neither have the selected ones that follow it.
+   const above=li.previousElementSibling;if(!above||stuck.has(above)){stuck.add(li);continue;}
+   let list=above.querySelector(':scope > ul,:scope > ol');if(!list){list=document.createElement(li.parentElement.tagName);above.append(list);}list.append(li);moved=true;
+  }
+  // From the last one up, so that each lands above the one after it.
+  else for(const li of items.reverse())if(NoteMindInputRules.outdent(li))moved=true;
+  if(moved&&rich.contains(keep[0])&&rich.contains(keep[2]))live.setBaseAndExtent(...keep);
+  return moved;
+ }
  function place(root,from,to){const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),point=n=>{let left=n;for(let t=walk.currentNode=root,x=walk.nextNode();x;x=walk.nextNode()){if(left<=x.length)return[x,left];left-=x.length;}return[root,root.childNodes.length];};const r=document.createRange();r.setStart(...point(from));r.setEnd(...point(to));getSelection().removeAllRanges();getSelection().addRange(r);}
  function sourceLines(fn){const a=source.selectionStart,b=source.selectionEnd,v=source.value,start=v.lastIndexOf('\n',a-1)+1,endIndex=v.indexOf('\n',b),end=endIndex<0?v.length:endIndex;source.setRangeText(v.slice(start,end).split('\n').map(fn).join('\n'),start,end,'select');markDirty();}
  function format(command){
   if(!visual){if(command==='highlight'){const a=source.selectionStart,b=source.selectionEnd;source.setRangeText('=='+(source.value.slice(a,b)||'highlight')+'==',a,b,'select');markDirty();}else if(command==='checklist')sourceLines(line=>/^\s*[-*+] \[[ x]\] /i.test(line)?line.replace(/\[[ x]\]/i,m=>m==='[ ]'?'[x]':'[ ]'):line.replace(/^(\s*)(?:[-*+] |\d+\. )?/,'$1- [ ] '));else if(command==='numbered')sourceLines((line,i)=>line.replace(/^(\s*)(?:[-*+] |\d+\. )?/,'$1'+(i+1)+'. '));else if(command==='indent'||command==='outdent')indentSource(command==='indent');return;}
   // A keyboard command in the editor uses the live selection; the remembered caret can be stale after a block moved.
   const live=getSelection();if(document.activeElement!==rich||!live.rangeCount||!rich.contains(live.anchorNode))restoreCaret();
-  if(command==='highlight'){const range=getSelection().getRangeAt(0);if(range.collapsed)return;const fragment=range.extractContents(),mark=document.createElement('mark');mark.append(fragment);range.insertNode(mark);range.selectNodeContents(mark);getSelection().removeAllRanges();getSelection().addRange(range);}
-  else if(command==='checklist'){let li=selectionElement()?.closest('li');if(!li){document.execCommand('insertUnorderedList');li=selectionElement()?.closest('li');}if(li){const old=li.querySelector(':scope > input[type=checkbox]');if(old){old.remove();li.classList.remove('task-item');}else{const input=document.createElement('input');input.type='checkbox';input.contentEditable='false';input.setAttribute('aria-label','Complete task');li.prepend(input,document.createTextNode(' '));li.classList.add('task-item');}}}
+  if(command==='highlight'){toggleMark('mark');decorate();return;}
+  if(command==='checklist'){let li=selectionElement()?.closest('li');if(!li){document.execCommand('insertUnorderedList');li=selectionElement()?.closest('li');}if(li){const old=li.querySelector(':scope > input[type=checkbox]');if(old){old.remove();li.classList.remove('task-item');}else{const input=document.createElement('input');input.type='checkbox';input.contentEditable='false';input.setAttribute('aria-label','Complete task');li.prepend(input,document.createTextNode(' '));li.classList.add('task-item');}}}
   else if(command==='numbered')document.execCommand('insertOrderedList');
   else if((command==='indent'||command==='outdent')&&!selectionElement()?.closest('li')){indentBlock(command==='indent');return;}
-  else if(command==='indent'||command==='outdent'){const li=selectionElement()?.closest('li');if(!li)return;if(command==='indent'){const previous=li.previousElementSibling;if(!previous)return;let list=previous.querySelector(':scope > ul,:scope > ol');if(!list){list=document.createElement(li.parentElement.tagName);previous.append(list);}list.append(li);}else{const list=li.parentElement,parent=list.parentElement.closest('li');if(!parent)return;parent.after(li);if(!list.children.length)list.remove();}const range=document.createRange();range.selectNodeContents(li);range.collapse(false);getSelection().removeAllRanges();getSelection().addRange(range);}
+  else if(command==='indent'||command==='outdent'){if(!indentItems(command==='indent'))return;}
   richChanged=true;markDirty();decorate();
  }
  function addTable(){window.NoteMindTables.add();}
@@ -72,20 +205,42 @@
  function collapseAll(value){doc.meta ||= {};doc.meta.collapsed=value?[...rich.querySelectorAll('h1,h2,h3,h4,h5,h6')].map(h=>h.dataset.headingKey):[];markDirty();decorate();}
  function decorate(){
   window.NoteMindCode?.decorate();window.NoteMindTables?.decorate();window.NoteMindStyles?.update();
-  if(!visual)return;ensureEnd();const collapsed=new Set(doc.meta?.collapsed||[]);for(const el of rich.children)el.classList.remove('heading-folded');
-  window.headingSeen=new Map();let folds=[];rich.querySelectorAll(':scope > h1,:scope > h2,:scope > h3,:scope > h4,:scope > h5,:scope > h6').forEach((h,i)=>{h.querySelectorAll('[data-editor-control=fold]').forEach(b=>b.remove());const seen=(window.headingSeen||=new Map());h.dataset.headingKey=h.textContent+'#'+(seen.get(h.textContent)||0);seen.set(h.textContent,(seen.get(h.textContent)||0)+1);h.dataset.legacyKey=i+':'+h.textContent;});
+  if(!visual)return;ensureEnd();labels();const collapsed=new Set(doc.meta?.collapsed||[]);for(const el of rich.children)el.classList.remove('heading-folded');
+  window.headingSeen=new Map();let folds=[];rich.querySelectorAll(':scope > h1,:scope > h2,:scope > h3,:scope > h4,:scope > h5,:scope > h6').forEach((h,i)=>{h.querySelectorAll('[data-editor-control=fold]').forEach(b=>b.remove());
+   // Between a footnote number that ends the heading and the fold arrow there is no place to type without a line end.
+   if(h.lastChild?.nodeType===1&&h.lastChild.matches('[contenteditable=false]'))h.append(placeholder());
+   const seen=(window.headingSeen||=new Map());h.dataset.headingKey=h.textContent+'#'+(seen.get(h.textContent)||0);seen.set(h.textContent,(seen.get(h.textContent)||0)+1);h.dataset.legacyKey=i+':'+h.textContent;});
   for(const el of rich.children){const level=/^H[1-6]$/.test(el.tagName)?Number(el.tagName[1]):0;if(level)folds=folds.filter(f=>f<level);if(folds.length)el.classList.add('heading-folded');if(level){const key=el.dataset.headingKey,legacy=el.dataset.legacyKey,closed=collapsed.has(key)||collapsed.has(legacy),b=document.createElement('button');b.type='button';b.className='heading-toggle';b.dataset.editorControl='fold';b.contentEditable='false';b.setAttribute('aria-label',(closed?'Expand ':'Collapse ')+el.textContent);b.title=(closed?'Expand':'Collapse')+' this heading and its contents';b.setAttribute('aria-expanded',String(!closed));b.textContent=closed?'▸':'▾';b.onmousedown=e=>e.preventDefault();b.onclick=e=>{e.preventDefault();doc.meta ||= {};const values=new Set(doc.meta.collapsed||[]);if(closed){values.delete(key);values.delete(legacy);}else values.add(key);doc.meta.collapsed=[...values];markDirty();decorate();};el.append(b);if(closed)folds.push(level);}}
+ }
+ // The label of a callout shows its kind and is never text: nothing can be typed into it, it stands first in its callout and nowhere else, and
+ // an empty callout has a line to type on.
+ const LABELS={NOTE:'Note',TIP:'Tip',IMPORTANT:'Important',WARNING:'Warning',CAUTION:'Caution'};
+ function labels(){
+  for(const label of rich.querySelectorAll('.notemind-callout-label'))if(label.closest('[data-callout]')?.querySelector('.notemind-callout-label')!==label)label.remove();
+  for(const box of rich.querySelectorAll('blockquote[data-callout]')){
+   let label=box.querySelector('.notemind-callout-label'),line=box.firstElementChild;while(line?.matches('[data-editor-control]'))line=line.nextElementSibling;
+   if(!label||label.closest('blockquote')!==box||label.parentElement!==line){
+    if(label&&label.closest('blockquote')!==box||!label){label=document.createElement('span');label.className='notemind-callout-label';label.setAttribute('aria-hidden','true');}
+    if(line?.nodeName!=='P'){line=document.createElement('p');box.prepend(line);}
+    line.prepend(label);
+   }
+   if(label.textContent!==LABELS[box.dataset.callout]&&LABELS[box.dataset.callout])label.textContent=LABELS[box.dataset.callout];
+   if(label.contentEditable!=='false')label.contentEditable='false';
+   if(!line.nextElementSibling&&bare(line)&&!line.querySelector('br'))line.append(placeholder());
+  }
  }
  rich.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){if(e.target.checked)e.target.setAttribute('checked','');else e.target.removeAttribute('checked');richChanged=true;markDirty();}});
  rich.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key==='Tab'){const el=selectionElement();if(el?.closest('li')){e.preventDefault();format(e.shiftKey?'outdent':'indent');}
    // Tables and code keep their own Tab. Elsewhere Tab stays in the note: a quote nests or lifts; Body text and headings have no Markdown indent, so nothing changes.
    else if(visual&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement===rich&&el&&rich.contains(el)&&!el.closest('td,th,pre')){e.preventDefault();if(el.closest('blockquote'))indentBlock(!e.shiftKey);}}
   if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&styledLineBreak()){e.preventDefault();return;}
-  if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li.task-item');if(li){e.preventDefault();if(!li.textContent.trim()){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());if(next.childNodes.length===2)next.append(document.createElement('br'));li.after(next);const r=document.createRange();r.setStart(next,2);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}richChanged=true;markDirty();}}
+  if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li');if(li?.matches('.task-item')){e.preventDefault();if(!li.textContent.trim()){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());
+   // The sub-items go along with the rest of the line. When nothing is left of the line itself, it still needs a place to type above them.
+   const own=next.childNodes[2];if(own?.nodeName==='P')own.replaceWith(...own.childNodes);const kids=[...next.childNodes].slice(2),sub=kids.findIndex(n=>/^(UL|OL)$/.test(n.nodeName)),line=sub<0?kids:kids.slice(0,sub);if(!line.some(n=>n.textContent.trim()||n.nodeType===1&&(n.matches(FIXED)||n.querySelector(FIXED)))){line.forEach(n=>n.remove());next.childNodes[1].after(placeholder());}li.after(next);const r=document.createRange();r.setStart(next,2);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}richChanged=true;markDirty();}}
  });
  source.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key!=='Tab'&&insideFence(source.value,source.selectionStart))return;if(e.key==='Tab'){e.preventDefault();format(e.shiftKey?'outdent':'indent');}if(e.key==='Enter'&&!e.shiftKey){const at=source.selectionStart;if(at!==source.selectionEnd)return;const from=source.value.lastIndexOf('\n',at-1)+1,line=source.value.slice(from,at),match=line.match(/^(\s*)([-*+] |\d+\. )(\[[ xX]\] )?(.*)$/);if(!match)return;e.preventDefault();if(!match[4].trim())source.setRangeText('',from,at,'end');else{const bullet=/\d/.test(match[2])?(parseInt(match[2])+1)+'. ':match[2];source.setRangeText('\n'+match[1]+bullet+(match[3]?'[ ] ':''),at,at,'end');}markDirty();}});
  window.addEventListener('notemind-command',e=>{if(e.detail==='writingTools')$('writingTools').click();});
  const more=document.createElement('button');more.id='writingTools';$('toolbar').insertBefore(more,$('toolbar').querySelector('.grow'));
  for(const [label,command]of [['☑','checklist'],['Highlight','highlight']]){const b=document.createElement('button');b.textContent=label;b.title=command==='checklist'?'Checklist':'Highlight';b.dataset.writing=command;b.onclick=()=>format(command);$('toolbar').insertBefore(b,more);}
- window.NoteMindWriting={format,insertMarkdown,insertText,indentKind,tableAction,addTable,decorate,collapseAll,insideFence,fenceState};
+ window.NoteMindWriting={format,insertMarkdown,insertText,parts,tight,toggleMark,labels,indentKind,tableAction,addTable,decorate,collapseAll,insideFence,fenceState};
 })();

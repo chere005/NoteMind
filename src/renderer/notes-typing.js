@@ -5,13 +5,41 @@
  const caret=()=>{const s=getSelection();if(!visual||!s?.rangeCount||!s.isCollapsed)return null;const r=s.getRangeAt(0);return rich.contains(r.startContainer)?{node:r.startContainer,offset:r.startOffset}:null;};
  function put(point){if(!point)return;const r=document.createRange();r.setStart(point.node,point.offset);r.collapse(true);const s=getSelection();s.removeAllRanges();s.addRange(r);}
  function apply(run){NoteMindHistory.transaction(()=>{const point=run();if(point){put(point);richChanged=true;markDirty();window.NoteMindCode?.decorate?.();}});return true;}
- let presses=0,pressKey='',pressBlock=null;
+ let presses=0,pressKey='',pressBlock=null,quiet=0,composing=false,hold=null;
+ // Text that a command puts in (Replace All) is meant literally: no shortcut reads it.
+ function literally(run){quiet++;try{return run();}finally{quiet--;}}
+ // A blank note has no line yet. It gets one before the first character goes in, and Return makes paragraphs, so that the shortcuts, which
+ // look for the line they are in, work from the first key on. Text that arrives bare by another way gets its line before it is saved.
+ document.execCommand('defaultParagraphSeparator',false,'p');
+ const isBlank=()=>{for(const n of rich.childNodes)if(n.nodeName!=='BR'&&(n.nodeType!==3||/[^ \t\r\n]/.test(n.data)))return false;return true;};
+ function firstLine(){if(!visual||!isBlank())return;const p=rules.newParagraph(document);rich.replaceChildren(p);put({node:p,offset:0});}
+ function ownLine(){const c=!composing&&caret();if(c&&rules.looseLine(rich,c))put(c);}
+ rich.addEventListener('beforeinput',e=>{
+  if(/^insert/.test(e.inputType))firstLine();
+  const c=/^delete\w*Forward$/.test(e.inputType)&&!e.isComposing&&e.cancelable&&caret(),below=c&&rules.deleteForward(rich,c);
+  if(below?.caret){e.preventDefault();apply(()=>below.caret);}
+ },true);
+ rich.addEventListener('compositionstart',()=>{composing=true;firstLine();},true);
+ rich.addEventListener('compositionend',()=>{composing=false;ownLine();releaseCaret();});
+ // The browser keeps a space typed right behind a footnote, code or bold text unbreakable, also once a word follows it.
+ function plainSpace(){const c=caret(),n=c?.node;if(n?.nodeType===3&&c.offset===2&&/^\u00a0[^\s]/.test(n.data)&&/\S$/.test(n.previousSibling?.textContent||'')){n.replaceData(0,1,' ');put(c);}}
+ rich.addEventListener('input',e=>{composing=e.isComposing;ownLine();releaseCaret();if(e.inputType==='insertText'&&!composing)plainSpace();},true);
+ // The control that holds the caret behind text a shortcut just formatted goes when the caret has moved on or has text to stand in.
+ const before=c=>c.node.nodeType===1?c.node.childNodes[c.offset-1]:c.offset===0&&c.node.previousSibling;
+ function releaseCaret(){if(!hold||composing)return;const c=caret();if(!c||before(c)!==hold){hold.remove();hold=null;}}
+ rich.addEventListener('keyup',releaseCaret);
+ document.addEventListener('selectionchange',()=>{
+  releaseCaret();
+  // A callout's label is not text: a click on it goes to the line below it.
+  const c=caret(),label=c&&(c.node.nodeType===1?c.node:c.node.parentElement).closest('.notemind-callout-label');
+  if(label)put({node:label.parentNode,offset:[...label.parentNode.childNodes].indexOf(label)+1});
+ });
  rich.addEventListener('input',e=>{
-  if(!visual||e.isComposing||e.inputType!=='insertText'&&e.inputType!=='insertCompositionText')return;if(e.inputType==='insertCompositionText')return;
+  if(!visual||quiet||e.isComposing||e.inputType!=='insertText')return;
   const c=caret();if(!c)return;
   const done=rules.blockRule(rich,c)||null;
   if(done){apply(()=>done);return;}
-  const inline=rules.inlineRule(rich,c,{markdown:markdown()});if(inline)apply(()=>inline);
+  const inline=rules.inlineRule(rich,c,{markdown:markdown()});if(inline){hold=rich.querySelector('[data-editor-control=caret]');apply(()=>inline);}
  });
  rich.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||!visual)return;
@@ -22,6 +50,8 @@
    return;
   }
   if(e.key==='Backspace'&&!e.shiftKey){
+   // Behind freshly formatted text there is only the control that holds the caret: Backspace is for the text.
+   if(hold&&before(c)===hold){const made=hold.previousSibling;hold.remove();hold=null;if(made)put({node:made,offset:made.childNodes.length});return;}
    const point=rules.backspaceAtStart(rich,c);
    if(point){e.preventDefault();e.stopImmediatePropagation();apply(()=>point);}
    return;
@@ -46,5 +76,5 @@
   event.preventDefault();event.stopImmediatePropagation();rich.focus({preventScroll:true});
   NoteMindHistory.transaction(()=>{const point=rules.afterLastBlock(rich);put(point);richChanged=true;markDirty();});
  },true);
- window.NoteMindTyping={caret};
+ window.NoteMindTyping={caret,literally};
 })();
