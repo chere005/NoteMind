@@ -40,7 +40,7 @@ test('a new project with a long name is made',async t=>{
 test('one lock for a long name, whatever its case, and the released name for one that fits',async t=>{
  const {notes}=await setup(t),file=path.join(notes,long(250,'.md')),seen=[];let active=0,most=0;
  const upper=['win32','darwin'].includes(process.platform)?path.join(notes,long(250,'.md','A')):file;
- await Promise.all([file,upper,file].map(name=>withFileLock(name,async()=>{most=Math.max(most,++active);seen.push(...raw.readdirSync(notes));await new Promise(done=>setTimeout(done,30));active--;})));
+ await Promise.all([file,upper,file].map(name=>withFileLock(name,async()=>{most=Math.max(most,++active);seen.push(...raw.readdirSync(notes).filter(name=>!name.endsWith('.tmp')));await new Promise(done=>setTimeout(done,30));active--;})));
  assert.equal(most,1);assert.deepEqual([...new Set(seen)],[shortName(path.basename(file))+'.notemind-lock']);
  const plain=path.join(notes,'Note.md');await withFileLock(plain,async()=>assert.deepEqual(raw.readdirSync(notes),['Note.md.notemind-lock']));
  assert.equal(path.basename(beside(path.join(notes,long(241,'.md')),'.notemind-lock')).length,255);

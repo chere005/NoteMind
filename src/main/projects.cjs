@@ -102,6 +102,8 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
  }
  // The first window's folder and the project's own.
  const foldersOf=id=>[home,...(id?[path.join(root,id)]:[])];
+ // Where each window there can be keeps its working copies.
+ const workFolders=async()=>[...new Set([home,...(await registry.list()).map(item=>item.id==='default'?home:path.join(root,item.id))])].map(folder=>path.join(folder,'open'));
  const followWindows=async(id,from,to)=>{const warnings=[];for(const folder of foldersOf(id))warnings.push(...await followWindow(folder,from,to));return warnings;};
  // A project that takes a neutral name leaves no entry under its old one, such as where it was before it was moved in Finder.
  // An entry of the same project whose file is missing follows the name in its own folder, so it links up again if the file returns
@@ -157,7 +159,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
   for(const move of windows)warnings.push(...await followWindows(...move));
   // Earlier runs may have logged the old name.
   if(neutral)for(const folder of new Set(windows.flatMap(([id])=>foldersOf(id))))await startupLog.clean(folder).catch(error=>warnings.push('Log: '+error.message));
-  for(const listener of listeners)try{await listener(from,to);}catch(error){warnings.push(error.message);}
+  for(const listener of listeners)try{await listener(from,to,{late});}catch(error){warnings.push(error.message);}
   return warnings;
  }
  // ----- moving a project file -----
@@ -315,5 +317,5 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
   await remember(file);
   return saved;
  }
- return {home,root,registry,recents,defaultFile,open,windowState,reload,create,createProtected,rename,saveAs,moved,relocate,recover,onMoved:listener=>{listeners.push(listener);},isProject,onRename:fn=>{moveRecords=fn;},onCopy:fn=>{copyRecords=fn;}};
+ return {home,root,workFolders,registry,recents,defaultFile,open,windowState,reload,create,createProtected,rename,saveAs,moved,relocate,recover,onMoved:listener=>{listeners.push(listener);},isProject,onRename:fn=>{moveRecords=fn;},onCopy:fn=>{copyRecords=fn;}};
 };

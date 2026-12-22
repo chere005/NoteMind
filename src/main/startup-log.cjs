@@ -7,7 +7,7 @@ const EXTENSION=/(?<!<file>)\.(?:nmpr|wmpr|nm|wm)(?![A-Za-z0-9_])/gi;
 // Where a name may start: an opening quote (not the apostrophe in a word), or a POSIX, drive letter or UNC path.
 const START=/(?<![\p{L}\p{N}])["'‘“`]|(?<![\p{L}\p{N}_.<>-])\/(?!\s)|(?<![\p{L}\p{N}])[A-Za-z]:[\\/]|(?<![\p{L}\p{N}_\\])\\\\(?=[\p{L}\p{N}?.])/u;
 // The messages that give a name without its extension. A quote in a name does not end it: the first one after a colon starts it.
-const QUOTED=/(?:(?<=^|: |\\)".*"|"[^"]*")(?= is (?:locked|password protected))/g,EXISTS=/A project named (?!<file>).*(?= already exists)/g;
+const QUOTED=/(?:(?<=^|: |\\)".*"|"[^"]*")(?= is (?:locked|password protected|open in another program)| has unsaved changes )/g,EXISTS=/A project named (?!<file>).*(?= already exists)/g;
 function scrubLine(text){
  // Electron quotes the channel, which stays.
  text=text.replace(/(remote method )'([\w:.-]+)'/g,'$1$2').replace(QUOTED,'"<file>"').replace(EXISTS,named=>'A project named <file>'+(/\.nmpr$/i.exec(named)?.[0]||''));

@@ -16,7 +16,8 @@ const lockedError=file=>new seal.SealError('"'+nameOf(file)+'" is locked.','SEAL
 // `dismiss(salt)` closes a password window that names a file of this key.
 // `relocate(file,stem,follow)` gives a project file another name and runs `follow(to)` (projects.cjs writes it down first), which
 // resolves to the warnings of `moved`.
-function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,notesStore=null,userData,moved=async()=>[],relocate=async(file,stem,follow)=>{const to=await hidden.moveFree(file,stem);if(to!==file)await follow(to);return to;},settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now()}){
+// `workFolders()`: where every window keeps its working copies (projects.cjs).
+function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,notesStore=null,userData,moved=async()=>[],relocate=async(file,stem,follow)=>{const to=await hidden.moveFree(file,stem);if(to!==file)await follow(to);return to;},workFolders=async()=>[],settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now()}){
  const waiting=new Map(),asked=new Set(),copies=new Map();   // copies: salt -> hashes of the PDFs inside, whose app copies go when it locks
  // Salts of protected files locked in place (renderer/protect.js): the key stays for the copies already open, but anything else
  // that opens the same content (the file again, a copy, a duplicate, another note of the project) asks for the password first.
@@ -117,11 +118,21 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   const result=await session.close({interactive:true});
   if(result?.kept||result?.discarded)throw Error('The unsaved changes of this file could not be written. Nothing was changed.');
   // What is still waiting in a working folder is encrypted with the old password: once that is gone, nobody could read or offer it.
-  for(const {folder,state} of working.listWorking(sessions.workRoot)){
-   if(!state||path.resolve(state.source.path).toLowerCase()!==file.toLowerCase())continue;
+  const waiting=async(folder,state,unsaved)=>{
+   if(!state||path.resolve(state.source.path).toLowerCase()!==file.toLowerCase())return;
    const [name]=Object.values(await working.openElsewhere(folder));
    if(name)throw Error('"'+name+'" from the project "'+nameOf(file)+'" is open in another program. Close it there first. Nothing was changed.');
-   if(working.later(state.changed,state.packed)||state.packing)throw Error('"'+nameOf(file)+'" has unsaved changes from before NoteMind last closed. Recover or discard them first. Nothing was changed.');
+   if(working.later(state.changed,state.packed)||state.packing)throw Error('"'+nameOf(file)+'" has unsaved changes '+unsaved+' Nothing was changed.');
+  };
+  for(const {folder,state} of working.listWorking(sessions.workRoot))await waiting(folder,state,'from before NoteMind last closed. Recover or discard them first.');
+  // The same in the folders of other windows, which are processes of their own.
+  const salt=await seal.sealedId(file),own=pathKey(sessions.workRoot);
+  for(const root of await workFolders())if(pathKey(root)!==own)for(const {folder,state} of working.listWorking(root)){
+   // Encrypted with this password: read with it, for this look only.
+   const borrowed=!state&&!!salt&&!seal.coverOf(folder)&&await seal.sealedId(path.join(folder,working.STATE_NAME))===salt;
+   if(borrowed)seal.cover(folder,salt);
+   try{await waiting(folder,state||borrowed&&working.readState(folder),'in another NoteMind window that did not close normally. Open that window again to recover or discard them first.');}
+   finally{if(borrowed)seal.uncover(folder);}
   }
  }
  // Told after a password was set, changed or removed (the Open Recent menus show which files are protected).
@@ -145,6 +156,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // The project file takes another name; the key and everything that held its path follow. Resolves to where the file is.
  function move(file,stem){
   return relocate(file,stem,async to=>{
+   moves.set(pathKey(file),{file:to,id:seal.identity(to)});   // before anything waits: a draft may come with the old path from now on
    zip.dropCached(file);
    seal.uncover(file);await seal.adopt(to,now());
    const warnings=await moved(file,to)||[];

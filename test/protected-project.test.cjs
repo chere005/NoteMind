@@ -750,6 +750,8 @@ test('no name of a note or project reaches startup.log',async t=>{
   ["protect: O'Zyzzyva's notes.nm kept",'protect: <file>.nm kept'],
   ['NoteMind file pack: /a/Zyzzyva.wm Error: no','NoteMind file pack: <file>.wm Error: no'],
   ['Error: "Zyzzyva" is locked.','Error: "<file>" is locked.'],
+  ['Error: "plan.pdf" from the project "Zyzzyva" is open in another program. Close it there first.','Error: "<file>" is open in another program. Close it there first.'],
+  ['Error: "Zyzzyva" has unsaved changes in another NoteMind window that did not close normally.','Error: "<file>" has unsaved changes in another NoteMind window that did not close normally.'],
   ['Error: "Sean "big" Zyzzyva" is password protected. Open its file.','Error: "<file>" is password protected. Open its file.'],
   ['renderer: [2,"[ipc] project-tree: Error: \\"Zyzzyva\\" is locked."]','renderer: [2,"[ipc] project-tree: Error: \\"<file>" is locked."]'],
   ['[ipc] workspace-rename: Error: A project named Big Zyzzyva already exists.','[ipc] workspace-rename: Error: A project named <file> already exists.'],
