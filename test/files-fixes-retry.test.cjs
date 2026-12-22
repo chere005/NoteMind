@@ -64,3 +64,10 @@ test('a .nm that cannot be read during a save keeps its pictures',async t=>{
  assert.deepEqual(await entries(file),before);const read=await nmdoc.read(file);assert.match(read.text,/more/);assert.deepEqual(Object.keys(read.lazy).sort(),['assets/d.svg','assets/p.png']);
  await sessions.closeAll();
 });
+test('a recent list that cannot be read is not replaced by a new one',async t=>{
+ const dir=await folder(t,'recents'),file=path.join(dir,'recent.json'),list=require('../src/main/recents.cjs')(file);await list.remember(path.join(dir,'a.nm'));
+ const read=fs.readFile;let refused=99;const mock=t.mock.method(fs,'readFile',async(name,...rest)=>{if(name===file&&refused-->0)throw refusal('EBUSY');return read(name,...rest);});
+ await assert.rejects(list.remember(path.join(dir,'b.nm')),{code:'EBUSY'});
+ refused=process.platform==='win32'?1:0;await list.remember(path.join(dir,'c.nm'));mock.mock.restore();
+ assert.deepEqual((await list.read()).files.map(item=>path.basename(item.path)),['c.nm','a.nm']);
+});

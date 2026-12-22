@@ -12,14 +12,14 @@ function recents(file){
   await fs.mkdir(path.dirname(file),{recursive:true});
   return require('../archive/lock-owner.cjs').claimLock(lock,{io:fs,busy:'Recent files are busy. Try again.'});
  }
- const read=async()=>{
+ const read=async({change=false}={})=>{
   try{
-   const value=JSON.parse(await fs.readFile(file,'utf8'));
+   const value=JSON.parse(await require('../archive/nm-working.cjs').briefly(()=>fs.readFile(file,'utf8')));
    if(Array.isArray(value))return {version:1,files:rows(value.filter(x=>x?.kind!=='project')).slice(0,LIMIT),projects:rows(value.filter(x=>x?.kind==='project')).slice(0,LIMIT)};
    return {version:1,files:rows(value.files).slice(0,LIMIT),projects:rows(value.projects).slice(0,LIMIT)};
-  }catch{return {version:1,files:[],projects:[]};}
+  }catch(error){if(change&&error.code&&error.code!=='ENOENT')throw error;return {version:1,files:[],projects:[]};}   // a list that could not be read is never replaced
  };
- const update=fn=>{serial=serial.catch(()=>{}).then(async()=>{const release=await acquire();let next;try{next=fn(await read());const temp=file+'.'+randomUUID()+'.tmp';try{await fs.writeFile(temp,JSON.stringify(next),{flag:'wx'});await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});}finally{await fs.unlink(temp).catch(()=>{});}}finally{await release();}for(const listener of listeners)try{listener(next);}catch{}return next;});return serial;};
+ const update=fn=>{serial=serial.catch(()=>{}).then(async()=>{const release=await acquire();let next;try{next=fn(await read({change:true}));const temp=file+'.'+randomUUID()+'.tmp';try{await fs.writeFile(temp,JSON.stringify(next),{flag:'wx'});await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});}finally{await fs.unlink(temp).catch(()=>{});}}finally{await release();}for(const listener of listeners)try{listener(next);}catch{}return next;});return serial;};
  const key=kind=>kind==='project'?'projects':'files';
  const remember=(target,kind='file')=>update(all=>{const k=key(kind);all[k]=[{path:target,at:Date.now()},...all[k].filter(x=>!same(x.path,target))].slice(0,LIMIT);return all;});
  const forget=target=>update(all=>({...all,files:all.files.filter(x=>!same(x.path,target)),projects:all.projects.filter(x=>!same(x.path,target))}));
