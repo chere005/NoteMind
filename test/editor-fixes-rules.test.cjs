@@ -48,6 +48,17 @@ test('== in code written without spaces marks nothing', () => {
   for (const text of ['==x==', 'see ==x y==', '(==x==', '\u65e5\u672c==\u8a9e==']) assert.ok(typed(text).point, text);
 });
 
+test('Delete behind a drawing takes the checkbox of the item below, and no letter with it', () => {
+  for (const drawn of [true, false]) {
+    const p = page('- [ ] one\n- [ ] bravo\n'), li = p.root.querySelector('li');
+    // As the editor shows a drawing: a locked box in place of the picture.
+    if (drawn) { const box = p.document.createElement('span'); box.className = 'graphics-pane'; box.setAttribute('contenteditable', 'false'); box.appendChild(p.document.createElement('img')); li.replaceChild(box, p.at('one').node); }
+    const result = rules.deleteForward(p.root, {node: li, offset: li.childNodes.length});
+    assert.equal(p.root.querySelectorAll('li')[1].textContent.trim(), 'bravo'); assert.equal(p.root.querySelectorAll('input').length, 1);
+    assert.equal(!!result.caret, drawn, 'only then the key ends here; elsewhere the browser joins the lines');
+  }
+});
+
 test('Delete finds the checklist item below, and only that', () => {
   const p = page('Top\n\n- [ ] one\n- [x] two\n    - [ ] sub\n\nEnd\n');
   assert.equal(rules.itemBelow(p.root, p.at('Top', true)).li.textContent.trim(), 'one');

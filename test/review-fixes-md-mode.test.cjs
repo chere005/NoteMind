@@ -11,6 +11,14 @@ test('the first section can be moved down, and a later one to the top',()=>both(
  const down=show(text),[head,body]=Array.from(down.root.children);down.root.appendChild(head);down.root.appendChild(body);assert.equal(down.save(),wanted);
  const up=show(text),blocks=Array.from(up.root.children);up.root.insertBefore(blocks[2],blocks[0]);up.root.insertBefore(blocks[3],blocks[0]);assert.equal(up.save(),wanted);
 }));
+test('text between two rules does not become front matter when what stands above it goes',()=>both(eol=>{
+ for(const [above,gap] of [['# Title\n\n','\n'],['Intro\n\n','\n'],['---\na: 1\n---\n\n','\n']]){
+  const below='---\nAuthor: me\n---\n\nText\n',view=show(eol(above+below));view.root.removeChild(view.root.firstElementChild);
+  const out=view.save();assert.equal(out,eol(gap+below));assert.equal(M.layout(out).front,null);same(view,out);
+  const again=show(out);assert.equal(again.save(),out);
+ }
+ const plain=show(eol('# Title\n\n---\n\nText\n\n---\n\nMore\n'));plain.root.removeChild(plain.root.firstElementChild);assert.equal(plain.save(),eol('---\n\nText\n\n---\n\nMore\n'));
+}));
 test('definitions around a moved section still define',()=>both(eol=>{
  const view=show(eol('See [it][r].\n\n# A\n[r]: https://x.y\n')),blocks=Array.from(view.root.children);
  view.root.insertBefore(blocks[1],blocks[0]);const out=view.save();same(view,out);assert.equal(out,eol('# A\n\nSee [it][r].\n\n[r]: https://x.y\n'));
@@ -52,4 +60,13 @@ test('a line break typed in the front matter is a new line of the file',()=>both
  const text=eol('---\ntitle: A\ntags: [x]\n---\n\n# Head\n'),view=show(text),front=view.root.querySelector('[data-md-front]'),[first,second]=front.textContent.split('\ntags');
  assert.equal(view.save(),text);front.textContent=first;front.appendChild(page.createElement('br'));front.appendChild(page.createTextNode('draft: true\ntags'+second));
  assert.equal(view.save(),eol('---\ntitle: A\ndraft: true\ntags: [x]\n---\n\n# Head\n'));assert.equal(front.querySelectorAll('br').length,1,'the page itself is not changed');
+}));
+// The caret can stand beside a table in the box the editor puts it in: arrow keys, Ctrl+End, Backspace at the start of the line below it.
+test('text beside a table is saved in a paragraph of its own, and the table keeps its bytes',()=>both(eol=>{
+ const table='| Left | Right |\n|:-----|------:|\n| a    | b     |\n',text=eol('Intro\n\n'+table+'\nBelow\n'),boxed=()=>{const view=show(text),el=view.root.querySelector('table'),box=page.createElement('div');box.className='notepad-table-scroll';el.parentNode.insertBefore(box,el);box.appendChild(el);return {...view,box,el};};
+ assert.equal(boxed().save(),text);
+ const after=boxed();after.box.appendChild(page.createTextNode('typed '));after.box.appendChild(page.createElement('strong')).textContent='behind';assert.equal(after.save(),eol('Intro\n\n'+table+'\ntyped **behind**\n\nBelow\n'));
+ const before=boxed();before.box.insertBefore(page.createTextNode('typed'),before.el);assert.equal(before.save(),eol('Intro\n\ntyped\n\n'+table+'\nBelow\n'));
+ const joined=boxed(),below=joined.root.lastElementChild;joined.box.appendChild(below.firstChild);joined.root.removeChild(below);assert.equal(joined.save(),eol('Intro\n\n'+table+'\nBelow\n'));
+ const empty=boxed();empty.box.appendChild(page.createElement('br'));assert.equal(empty.save(),text);
 }));

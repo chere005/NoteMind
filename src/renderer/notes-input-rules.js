@@ -234,7 +234,9 @@
   if(line&&line.parentNode===rootEl&&itemEmpty(line)){rootEl.removeChild(line);return {caret:caretStart(below.li)};}
   const space=below.input.nextSibling;below.input.parentNode.removeChild(below.input);below.li.classList.remove('task-item');
   if(space&&space.nodeType===3&&/^[ \u00a0]/.test(space.data))space.data=space.data.slice(1);
-  return {caret:null};
+  // The browser joins nothing to a drawing: it would take the first letter of the item too.
+  let last=caret.node.nodeType===1?caret.node.childNodes[caret.offset-1]:caret.node;while(last&&last.nodeType===3&&!plain(last.data).trim())last=last.previousSibling;
+  return {caret:last&&last.nodeType===1&&last.classList.contains('graphics-pane')?caret:null};
  }
  // ---------- hidden lines between two blocks ----------
  // Definitions and comments of the note stand in the page as comments. Joining two blocks takes everything between them, so when the caret

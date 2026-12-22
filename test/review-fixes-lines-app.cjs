@@ -165,6 +165,23 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
     }
   });
 
+  // The caret can stand beside a table, in the box it scrolls in.
+  await test('text typed or joined beside a table of a .md file is saved', async () => {
+    const table = '| Left | Right |\n|:-----|------:|\n| a    | b     |\n', typed = async () => { await page.type('new'); };
+    let n = 0;
+    for (const [name, text, act, wanted] of [
+      ['Ctrl+End below a last table', 'Intro\n\n' + table, async () => { await page.key('End', null, ['control']); await typed(); }, 'Intro\n\n' + table + '\nnew\n'],
+      ['Ctrl+Home above a first table', table + '\nEnd\n', async () => { await page.key('Home', null, ['control']); await typed(); }, 'new\n\n' + table + '\nEnd\n'],
+      ['the arrow out of the last cell', table + '\nEnd\n', async () => { await select('b', 'end'); await page.key('Right'); await typed(); }, table + '\nnew\n\nEnd\n'],
+      ['Backspace at the start of the line below', table + '\nAlpha **beta**\n\nEnd\n', async () => { await select('Alpha', 'start'); await page.key('Backspace'); await page.type('x'); }, table + '\nxAlpha **beta**\n\nEnd\n'],
+    ]) {
+      const file = path.join(page.report.root, 'table' + ++n + '.md').replace(/\\/g, '/'); fs.writeFileSync(file, text);
+      await page.js(`(async()=>{await addTab(await window.notemind.openPath(${JSON.stringify(file)}));switchMode(true);rich.focus();})()`); await page.pause(200);
+      await act(); await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 40 && fs.readFileSync(file, 'utf8') === text; n++) await page.pause(50);
+      page.equal(fs.readFileSync(file, 'utf8').replace(/\u00a0/g, ' '), wanted, name);
+    }
+  });
+
   // part: behind a selection
   await test('a table over a selection from code into the text below leaves the rest of that text as it is', async () => {
     const rest = '**beta** ![p](img/a.png) [Spec](assets/s.txt) tail', note = '```\ncode one\ncode two\n```\n\nAlpha ' + rest + '\n\nEnd\n';

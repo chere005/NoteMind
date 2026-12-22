@@ -62,8 +62,12 @@ module.exports=({md,td,write})=>{
  // The blocks (each with the line it starts on) and definitions a piece of source holds: other than its parts hold when two of them run together.
  const holds=(source,line=0)=>{const env={markdownMode:true,notemindFootnotes:[]};return {blocks:md.parse(source,env).filter(t=>t.level===0&&t.nesting>=0&&!t.type.startsWith('footnote_')).map(t=>t.type+t.tag+(line+t.map[0])),names:[...Object.keys(env.references||{}),...Object.keys(env.footnotes?.refs||{})]};};
  const together=(...parts)=>{let line=0;const whole=holds(parts.join('')),each=parts.map(part=>{const held=holds(part,line);line+=norm(part).split('\n').length-1;return held;});return whole.blocks.join()!==each.flatMap(part=>part.blocks).join()||whole.names.length!==new Set(each.flatMap(part=>part.names)).size;};
- // The page's blocks; the editor puts a table into a box that scrolls.
- const blocksOf=root=>Array.from(root.children).map(el=>/\bnotepad-table-scroll\b/.test(el.className)&&el.querySelector('table[data-md-block]')||el);
+ // The page's blocks. The editor puts a table into a box that scrolls; what was typed or joined beside the table in that box is a block of its own.
+ const blocksOf=root=>Array.from(root.children).flatMap(el=>{
+  const nodes=/\bnotepad-table-scroll\b/.test(el.className)?Array.from(el.childNodes):[],at=nodes.findIndex(n=>n.nodeName==='TABLE'&&n.hasAttribute('data-md-block'));if(at<0)return [el];
+  const beside=part=>{if(!part.some(n=>n.nodeType===3?/[^\s\u200b]/.test(n.data):n.nodeType===1&&n.nodeName!=='BR'&&!n.hasAttribute('data-editor-control')))return [];const box=el.ownerDocument.createElement('div');for(const n of part)box.appendChild(n.cloneNode(true));return [box];};
+  return [...beside(nodes.slice(0,at)),nodes[at],...beside(nodes.slice(at+1))];
+ });
  // The Markdown text of the page: untouched blocks and gaps are the original bytes.
  function serialize(root,model){
   const {text,front,blocks}=model,eol=eolOf(text),bom=text.startsWith(BOM)?BOM:'';
@@ -74,7 +78,7 @@ module.exports=({md,td,write})=>{
   let previous=bom.length;for(const r of regions){gap.set(r,text.slice(previous,r.start));previous=Math.max(previous,r.end);}
   const tail=text.slice(previous),regionOf=el=>{const raw=el.hasAttribute('data-md-front')?'front':el.getAttribute('data-md-block');return raw===null?null:byKey.get(raw==='front'?raw:Number(raw))||null;};
   const present=new Set();for(const el of blocksOf(root)){const r=regionOf(el);if(r)present.add(r);}
-  let out=bom,separate=false,cursor=0,last=null;const placed=new Set();
+  let out=bom,separate=false,cursor=0,last=null,top=false;const placed=new Set();
   const blank=()=>{if(out.length>bom.length)out+=(/\n$/.test(out)?'':eol)+(/\n\r?\n$/.test(out)?'':eol);};
   // Gaps of deleted blocks keep what is not blank (link and footnote definitions).
   const flushAbsent=upTo=>{for(;cursor<upTo;cursor++){const g=gap.get(regions[cursor]);if(present.has(regions[cursor]))continue;if(last)last.loose=true;if(g.trim()){blank();out+=g.trim();separate=true;last=null;}}};
@@ -111,7 +115,8 @@ module.exports=({md,td,write})=>{
    if(!region||placed.has(region)){const fresh=toEol(toMd(wrapped(el)),eol);if(fresh){blank();put('',fresh,el,true);separate=true;}continue;}
    placed.add(region);flushAbsent(order.get(region));cursor=order.get(region)+1;
    let g=gap.get(region);
-   if(separate||out===bom&&order.get(region)){blank();g=g.replace(LEADING_BLANK,'');separate=false;}
+   if(out===bom&&order.get(region))top=true;
+   if(separate||top&&out===bom){blank();g=g.replace(LEADING_BLANK,'');separate=false;}
    if(region.key==='front'){
     out+=g;
     // Return in it makes a <br>, which is a new line of the front matter too.
@@ -127,6 +132,8 @@ module.exports=({md,td,write})=>{
   // Definitions at the end of the file need a blank line when another block now stands before them.
   if(last&&tail.trim()&&last.at!==regions.length-1&&together(last.text,tail))separate=true;
   if(separate&&tail){const rest=tail.replace(LEADING_BLANK,'');if(rest)blank();out+=rest;if(!/\n$/.test(out))out+=eol;}else out+=tail;
+  // Between two rules, `name: words` at the top of the file would be read as front matter once what stood above is gone.
+  if(top&&layout(out).front)out=bom+eol+out.slice(bom.length);
   return out;
  }
  // The editor decorates the page after it is drawn (code language buttons, fold buttons). Taking each block's baseline from the
