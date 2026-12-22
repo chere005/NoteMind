@@ -30,6 +30,7 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  }));
  app.whenReady().then(async()=>{await preferencesReady;await fs.mkdir(preferenceDir,{recursive:true});const watcher=require('node:fs').watch(preferenceDir,(_,file)=>{const key=String(file).replace(/\.json$/,'');if(!preferenceKeys.includes(key))return;readPreference(key).then(value=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('preference-changed',{key,value});}).catch(()=>{});});app.on('will-quit',()=>watcher.close());});
  ipcMain.handle('workspace-list',()=>outputWrite(()=>registry.migrate()));
+ ipcMain.handle('workspace-forgotten',()=>registry.forgotten());
  let folderTimer;const folderWatch=require('./folder-watch.cjs').createFolderWatch({watch:require('node:fs').watch,onChange:()=>{clearTimeout(folderTimer);folderTimer=setTimeout(()=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('folders-changed');},150);}});
  ipcMain.handle('watch-folders',(_,folders,shallow=[])=>{folderWatch.set(folders,shallow);});
  app.on('will-quit',()=>{folderWatch.close();clearTimeout(folderTimer);});
@@ -45,9 +46,18 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
   const {convertedNotes,...stored}=converted,saved=await registry.put(stored,false,owner);
   return convertedNotes?.length?saved.map(item=>item.id===stored.id?{...item,convertedNotes}:item):saved;
  }));
- ipcMain.handle('workspace-save',(_,workspace)=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:(workspace.id==='default'?'Project':workspace.name)+'.nmpr',filters:[{name:'Project',extensions:['nmpr']}]});return result.canceled?null:projectService.saveAs(workspace,result.filePath);}));
- ipcMain.handle('workspace-new',()=>outputWrite(async()=>{const result=await dialog.showSaveDialog(win(),{defaultPath:require('./project-folder.cjs').newProjectPath(app,home),filters:[{name:'Project',extensions:['nmpr']}]});return result.canceled?null:projectService.create(result.filePath);}));
- ipcMain.handle('workspace-rename',(event,workspace,name)=>outputWrite(()=>projectService.rename(workspace,name,{owner:event?.sender?.id})));
+ ipcMain.handle('workspace-save',(_,workspace)=>outputWrite(async()=>{
+  // A protected project's copy is offered a free neutral name; it keeps the password and the name inside.
+  const sealed=typeof workspace.file==='string'&&await require('../archive/nm-seal.cjs').sealedId(workspace.file);
+  const defaultPath=sealed?await require('./protected-project.cjs').freeFile(path.dirname(workspace.file)):(workspace.id==='default'?'Project':workspace.name)+'.nmpr';
+  const result=await dialog.showSaveDialog(win(),{defaultPath,filters:[{name:'Project',extensions:['nmpr']}]});return result.canceled?null:projectService.saveAs(workspace,result.filePath);
+ }));
+ ipcMain.handle('workspace-new',()=>outputWrite(()=>require('./new-project.cjs')({app,projectService})));
+ ipcMain.handle('workspace-rename',(event,workspace,name)=>outputWrite(async()=>{
+  // Renaming a protected project writes inside it: a locked one asks for its password first.
+  if(workspace?.container&&typeof workspace.file==='string')await require('./protect.cjs').open(workspace.file);
+  return projectService.rename(workspace,name,{owner:event?.sender?.id});
+ }));
  ipcMain.handle('workspace-open-path',(_,file)=>outputWrite(()=>projectService.open(file)));
  ipcMain.handle('workspace-reload',(_,workspace)=>outputWrite(()=>projectService.reload(workspace)));
  ipcMain.handle('workspace-recent',async()=>{const all=await recents.read();return Promise.all(all.projects.map(async x=>({path:x.path,name:path.basename(x.path,path.extname(x.path)),exists:await fs.access(x.path).then(()=>true,()=>false)})));});

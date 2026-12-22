@@ -12,6 +12,17 @@
  const keyOf=path=>{const value=windows()?String(path).replace(/\\/g,'/').toLowerCase():String(path);return value.replace(/\/$/,'');};
  const registry=new Map();
  const projectOf=file=>String(file||'').split(/[\\/]/).pop().replace(/\.nmpr$/i,'');
+ // The names inside the protected projects this window has unlocked, by project file. Held here only, never stored.
+ const titles=new Map();
+ // `name` null or empty goes back to the file's name. Returns true when it changed (the caller redraws).
+ function setProject(file,name){
+  if(!file)return false;
+  const key=keyOf(file),old=titles.get(key)||null,next=name||null;
+  if(next)titles.set(key,next);else titles.delete(key);
+  return old!==next;
+ }
+ const projectName=file=>file&&titles.get(keyOf(file))||null;
+ const forgetProjects=()=>titles.clear();
  // Remember what a project calls a note. Returns true when the name or project changed (the caller redraws open tabs).
  function set(path,info){
   if(!isProjectNote(path)||!info)return false;
@@ -21,7 +32,8 @@
  }
  const entry=doc=>{
   const kept=doc?.path?registry.get(keyOf(doc.path)):null,own=doc?.projectNote;
-  return {name:kept?.name||own?.name||doc?.title||'Untitled',project:kept?.project||own?.project||projectOf(isProjectNote(doc?.path)?.file)};
+  const file=isProjectNote(doc?.path)?.file;
+  return {name:kept?.name||own?.name||doc?.title||'Untitled',project:projectName(file)||kept?.project||own?.project||projectOf(file)};
  };
  const fileLabel=path=>String(path).split(/[\\/]/).pop().replace(/\.(nm|wm)$/i,'');
  function name(doc){
@@ -45,5 +57,5 @@
   if(!isProjectNote(path))return String(path).split(/[\\/]/).pop();
   return registry.get(keyOf(path))?.name||'this note';
  }
- window.NoteMindNames={isProjectNote,set,name,tooltip,windowTitle,pathName,has:path=>registry.has(keyOf(path))};
+ window.NoteMindNames={isProjectNote,set,setProject,projectName,forgetProjects,name,tooltip,windowTitle,pathName,has:path=>registry.has(keyOf(path))};
 })();

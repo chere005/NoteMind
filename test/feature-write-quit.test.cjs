@@ -66,6 +66,8 @@ async function holdProjectCheckpoint(t,h,channel,args,checkpoint){
 for(const channel of['workspace-save','workspace-new'])test('accepted '+channel+' keeps the new project publication owned through final quit',async t=>{
  const h=await fixture(t,{projects:true}),file=path.join(h.root,'Project.nmpr'),project=await linking(h.projectService,file);
  const target=path.join(h.root,'image.svg.nmpr'),args=channel==='workspace-save'?[project]:[];
+ // New Project asks in NoteMind's own window (protect.cjs), not in the save dialog.
+ t.mock.method(require('../src/main/protect.cjs'),'newProject',async(info,create)=>create({name:'image.svg',folder:h.root,password:null}));
  const {result}=await holdProjectCheckpoint(t,h,channel,args,target);
  assert.equal(result.file,target);assert.ok(await fs.stat(target));
 });

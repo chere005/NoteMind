@@ -409,9 +409,15 @@ class NmSessions{
   const key=keyOf(file),pending=(this.opening.get(key)||Promise.resolve()).catch(()=>{}).then(()=>this.openNow(file,options));
   this.opening.set(key,pending);return pending.finally(()=>{if(this.opening.get(key)===pending)this.opening.delete(key);});
  }
- async openNow(file,{fresh=false,create=false}={}){
+ // `listing`: read for the library only (notes-ipc.cjs scan). It never closes what a window has open; its own working copy, which
+ // nobody edits, is read again each time.
+ async openNow(file,{fresh=false,create=false,listing=false}={}){
   file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
-  if(existing&&!existing.closed){if(!fresh)return existing;await existing.close({discard:true});}
+  if(existing&&!existing.closed){
+   if(listing&&!existing.listing)throw Error('This file is open.');
+   if(!fresh){existing.listing=false;return existing;}
+   await existing.close({discard:true});
+  }
   await require('./nm-seal.cjs').require(file);
   const exists=fs.existsSync(file);
   if(!exists&&!create)throw Object.assign(Error('The file does not exist.'),{code:'ENOENT'});
@@ -428,7 +434,7 @@ class NmSessions{
   const lock=working.acquireLock(folder);
   if(!lock.acquired){
    // Another process owns the working copy: this one reads the file and cannot edit it.
-   const session=new Session(this,{file,folder,lock:null,manifest,readOnly:true,exists});this.sessions.set(key,session);return session;
+   const session=new Session(this,{file,folder,lock:null,manifest,readOnly:true,exists});session.listing=listing;this.sessions.set(key,session);return session;
   }
   try{
    await fsp.mkdir(folder,{recursive:true});
@@ -437,7 +443,7 @@ class NmSessions{
    const source=exists?await working.takeStamp(file):{path:file,size:null,mtimeMs:null,directory:null};
    await working.writeState(folder,{...working.newState({id:manifest.id,source,now:this.now()}),removed:[]});
   }catch(error){working.releaseLock(folder,lock.record);await fsp.rm(folder,{recursive:true,force:true}).catch(()=>{});throw error;}
-  const session=new Session(this,{file,folder,lock,manifest,exists});
+  const session=new Session(this,{file,folder,lock,manifest,exists});session.listing=listing;
   if(renewed)session.renewed=true;
   session.noteRevision();this.sessions.set(key,session);this.ids.set(manifest.id,{key,file});
   return session;
@@ -454,8 +460,8 @@ class NmSessions{
   await working.setAside(folder);await again();
  }
  // Open the document in the in-memory shape; see Session.document.
- async openDocument(file,{fresh=false,adopt,adoptSidecar}={}){
-  const session=await this.open(file,{fresh}),doc=await session.document({adopt,adoptSidecar});
+ async openDocument(file,{fresh=false,listing=false,adopt,adoptSidecar}={}){
+  const session=await this.open(file,{fresh,listing}),doc=await session.document({adopt,adoptSidecar});
   return {session,doc,revision:session.revision};
  }
  // Apply a document to the file's working copy; `pack` packs now (explicit Save), otherwise the timers do (autosave).

@@ -1,6 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const projects=require('./projectfile.cjs'),nmproject=require('../archive/nm-project.cjs'),seal=require('../archive/nm-seal.cjs');
-const {keyPath,physicalPath:physicalSpelling}=require('./path-key.cjs');
+const {keyPath,physicalPath:physicalSpelling}=require('./path-key.cjs'),{isNeutral,stemOf}=require('./protected-project.cjs');
 const revisionOf=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const freshProjects=new WeakSet();
 const conflict=()=>Error('The project changed outside this window. Reopen it before saving your project changes.');
@@ -60,10 +60,11 @@ function store(root,defaultFile,migrationDir){
   try{return await run(await list());}finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}
  });pending=task;return task;};
 
- const put=(workspace,remove=false,{owner,added}={})=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));return modify(async previous=>{
+ // `replace`: the file is newly written, so an entry another id still has for this path is of a file that is gone from it.
+ const put=(workspace,remove=false,{owner,added,replace=false}={})=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));return modify(async previous=>{
    if(workspace.id==='default')await adopt(previous,null);
    const known=previous.find(x=>x.id===workspace.id);if(!workspace.file&&known?.file&&known.migratedRegistry)workspace={...workspace,file:known.file,migratedRegistry:true};
-   const items=previous.filter(x=>x.id!==workspace.id);
+   const items=previous.filter(x=>x.id!==workspace.id&&!(replace&&sameFile(x.file,workspace.file)));
    if(!remove){
     items.push(workspace);const target=workspace.id==='default'?defaultFile:workspace.file;
     // A container project (docs/NM-FORMAT-v2.md section 8.2) is written by its working copy, never by the registry.
@@ -120,6 +121,17 @@ function store(root,defaultFile,migrationDir){
   if(adopted.moved)await publish(items);
   const known=items.find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
   const project=await readProject(file,known||fallback);
+  // The entry of this project that took a neutral name here while its file was away (projects.cjs retire), now that the file is back:
+  // the one with the id of this path, else one whose own file is missing.
+  let own=null;
+  if(!known&&!fallback&&project.projectId){
+   const away=items.filter(item=>item.projectId===project.projectId&&item.file&&isNeutral(stemOf(item.file))&&sameFile(path.dirname(item.file),path.dirname(project.file)));
+   own=away.find(item=>item.id===project.id);
+   for(const item of away)if(!own&&await fs.lstat(item.file).then(()=>false,error=>error.code==='ENOENT'))own=item;
+  }
+  if(own)for(const key of ['id','order','topOrder'])if(own[key])project[key]=own[key];
+  // The id from this path may be that of a project that was here before and has been renamed.
+  if(!known&&!own&&items.some(x=>x.id===project.id&&x.file&&!sameFile(x.file,file)))project.id=crypto.randomBytes(16).toString('hex');
   if(known?.migratedRegistry)project.migratedRegistry=true;
   if(JSON.stringify(project)!==JSON.stringify(known))await publish([...items.filter(item=>item.id!==project.id),project]);
   return project;
@@ -150,6 +162,34 @@ function store(root,defaultFile,migrationDir){
   }finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}
  });pending=task;return task;};
 
+ // The project file at `from` is now at `to`: its entry keeps its id and sidebar order and is read again from there.
+ const move=(from,to)=>modify(async previous=>{
+  const known=previous.find(x=>sameFile(x.file,from));if(!known)return;
+  const project=await readProject(to,{...known,file:to});
+  await publish([...previous.filter(x=>x.id!==project.id&&!sameFile(x.file,from)&&!sameFile(x.file,to)),project]);
+ });
+
+ // `change(item,items)` for every saved project, under the lock: null forgets the entry, a value replaces it, undefined leaves it.
+ // Resolves to [entry, replacement] of those that changed. The ids of forgotten ones are kept for the windows (shell.js).
+ const gone=path.join(root,'forgotten.json');
+ const forgotten=async()=>{try{const ids=JSON.parse(await fs.readFile(gone,'utf8'));return Array.isArray(ids)?ids:[];}catch{return [];}};
+ const retire=change=>modify(async previous=>{
+  const changed=[];let items=previous;
+  for(const item of previous){
+   if(item.id==='default'||!item.file||!/\.nmpr$/i.test(item.file))continue;
+   const next=await change(item,items);if(next===undefined)continue;
+   items=next?items.map(x=>x===item?next:x):items.filter(x=>x!==item);changed.push([item,next]);
+  }
+  if(!changed.length)return changed;
+  const ids=changed.filter(([,next])=>!next).map(([item])=>item.id);
+  if(ids.length)await fs.writeFile(gone,JSON.stringify([...new Set([...await forgotten(),...ids])].slice(-500)));
+  await publish(items);
+  return changed;
+ });
+
+ // A new project's id: from its path, unless a project renamed away from that path still has it.
+ const newId=async file=>{const id=idFor(file);return (await list()).some(x=>x.id===id&&x.file&&!sameFile(x.file,file))?crypto.randomBytes(16).toString('hex'):id;};
+
  // Rename admission shares this window's accepted save lineage without writing
  // anything; the returned source check is repeated immediately before mutation.
  const prepareRename=(workspace,{owner}={})=>{if(!valid(workspace)||!workspace.file||workspace.id==='default')return Promise.reject(Error('This project cannot be renamed.'));const task=pending.catch(()=>{}).then(async()=>{
@@ -166,7 +206,7 @@ function store(root,defaultFile,migrationDir){
  });pending=task;return task;};
  const byFile=async file=>(await list()).find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
 
- return {list,put,open,byFile,migrate,prepareRename};
+ return {list,put,open,byFile,move,retire,forgotten,newId,migrate,prepareRename};
 
 }
 
@@ -208,7 +248,8 @@ async function readSealedProject(file,known){
 async function readContainerProject(file,known){
  const container=await nmproject.readContainer(file),stat=await fs.stat(file);
  try{
-  const {format,version,id,created,items,external,...extra}=container.project;
+  // `name` is a protected project's real name (section 8.2): it never leaves the encryption, and an unprotected project ignores it.
+  const {format,version,id,created,items,external,name,...extra}=container.project;
   const project={id:known?.id||idFor(file),name:projects.projectName(file),folders:[],files:[],excluded:[],file,version:container.project.version,container:true,projectId:id,extra,readOnly:container.readOnly};
   project.fileRevision={path:keyPath(file),hash:revisionOf(Buffer.from(container.archive.cdHash+':'+stat.size))};
   if(known?.order)project.order=known.order;if(known?.topOrder)project.topOrder=known.topOrder;

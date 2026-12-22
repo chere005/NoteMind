@@ -24,6 +24,8 @@
    if(!fresh||fresh.workspace||fresh.preview||typeof fresh.text!=='string'||!fresh.assets)throw Error('The newer file could not be loaded.');
    if(!tabs.includes(tab)||tab.doc!==document||(tab.editVersion||0)!==edit)return false;
    clean=assertDraftDurable(await api.draft({...fresh,dirty:false,visual:tab.visual}));
+   // What was typed while the draft was written stays in the tab; its own draft is written again.
+   if(!tabs.includes(tab)||tab.doc!==document||(tab.editVersion||0)!==edit){tab.draftStamp=null;return false;}
    tab.doc={...fresh,id:fresh.id||document.id,recoveryId:clean.recoveryId};tab.dirty=false;tab.editVersion=edit+1;tab.placeholder=false;tab.saveError=null;tab.draftStamp=JSON.stringify([tab.editVersion,tab.doc.path,tab.doc.revision,tab.visual]);tab.ignoredExternalRevision=null;
    tab.hadImageAssets=Object.keys(tab.doc.assets||{}).some(name=>NoteMindDocument.mime(name)||/\.pdf$/i.test(name));
    window.NoteMindHistory?.reset?.(tab);

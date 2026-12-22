@@ -90,3 +90,44 @@ test('Save As over a file whose other tab has edits asks first and keeps them if
  assert.equal(other.dirty,true);
  assert.deepEqual(f.events.map(e=>e.kind),['save']);
 });
+
+// Reading a tab's file again, with the text that arrives while each step waits.
+function reloading(steps={}){
+ const reload=source.slice(source.indexOf('async function reloadFromDisk('),source.indexOf('function captureDurable('));
+ const tab={doc:{id:'n',path:'/notes/Shared.nm',text:'old',assets:{},revision:'old',sealed:true},dirty:false,editVersion:1,draftStamp:'as drafted'};
+ const type=()=>{tab.doc.text='typed meanwhile';tab.dirty=true;tab.editVersion++;};
+ const saved=[],status={textContent:''},context={tab,tabs:[tab],activeTab:null,notePathKey:value=>value,serial:fn=>fn(),persist:async()=>{},snapshot:()=>({}),assertDraftDurable:value=>value,updateTitle(){},structuredClone,$:()=>status,
+  api:{draft:async()=>{if(steps.draft)type();return {recoveryId:'r'};}},NoteMindDocument:{mime:()=>null},
+  window:{dispatchEvent(){},NoteMindDocumentSync:null,notemind:{openFreshPath:async()=>{if(steps.read)type();return {id:'n',path:'/notes/Shared.nm',text:'old',assets:{},revision:'new'};}}},CustomEvent:class{},Event:class{}};
+ vm.createContext(context);
+ context.window.NoteMindNotes={reloadFromDisk:vm.runInContext(reload+'\nreloadFromDisk;',context),flush:async()=>{},session:async()=>{},saveTab:async current=>{saved.push({text:current.doc.text,sealed:current.doc.sealed,revision:current.doc.revision});if(steps.refused)throw Error('no');current.dirty=false;}};
+ return {tab,saved,status,context,type};
+}
+test('text typed while a newer file is read, or its draft is written, stays in the tab',async()=>{
+ for(const step of ['read','draft']){
+  const f=reloading({[step]:true});
+  assert.equal(await f.context.window.NoteMindNotes.reloadFromDisk(f.tab,f.tab.doc.path),false);
+  assert.equal(f.tab.doc.text,'typed meanwhile');assert.equal(f.tab.dirty,true);
+  if(step==='draft')assert.equal(f.tab.draftStamp,null,'its own draft is written again');
+ }
+ const f=reloading();assert.equal(await f.context.window.NoteMindNotes.reloadFromDisk(f.tab,f.tab.doc.path),true);assert.equal(f.tab.doc.revision,'new');
+});
+
+// The password command of renderer/protect.js; `result` is what the main process answers.
+function managing(result,steps){
+ const f=reloading(steps),text=fs.readFileSync(require.resolve('../src/renderer/protect.js'),'utf8'),cut=(from,to)=>text.slice(text.indexOf(from),text.indexOf(to));
+ f.context.window.notemind.protection={manage:async()=>{if(steps?.window)f.type();return result;}};
+ return {...f,run:vm.runInContext(cut('const notes=',' // Everything open from the file')+cut('async function manage(','async function note(')+'\nmanage;',f.context)};
+}
+test('text typed while a file is read again after its password was removed is saved into the plain file',async()=>{
+ for(const step of ['window','read','draft']){
+  const f=managing({action:'remove',revision:'told'},{[step]:true});await f.run('/notes/Shared.nm');
+  assert.deepEqual(f.saved,[{text:'typed meanwhile',sealed:false,revision:'told'}],step);assert.equal(f.status.textContent,'Password removed');
+ }
+ const f=managing({action:'remove',revision:'told'},{read:true,refused:true});await f.run('/notes/Shared.nm');
+ assert.equal(f.tab.doc.text,'typed meanwhile');assert.equal(f.status.textContent,'Password removed. The open changes are not saved yet.');
+});
+test('after a failed password change the open Notepad takes the revision and nothing is read again',async()=>{
+ const f=managing({action:null,revision:'told'});let read=0;f.context.window.notemind.openFreshPath=async()=>{read++;};await f.run('/notes/Shared.nm');
+ assert.equal(f.tab.doc.revision,'told');assert.equal(f.tab.doc.sealed,true);assert.deepEqual([read,f.saved.length,f.status.textContent],[0,0,'']);
+});
