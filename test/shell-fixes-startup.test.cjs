@@ -8,7 +8,8 @@ const until = async test => { for (const end = Date.now() + 5000; Date.now() < e
 function fixture(t, {recover, openPath = async () => { throw Error('unexpected open'); }, openDraft}) {
   const timers = new Set(), saved = [], lists = [], elements = {status: element(), source: {value: ''}, toolbar: {}};
   const initial = {doc: {id: 'initial', path: null, text: '', assets: {}, meta: {}}, dirty: false, visual: true, placeholder: true}, no = () => {};
-  const c = {tabs: [initial], activeTab: initial, doc: initial.doc, dirty: false, visual: true, source: elements.source, rich: {parentElement: {before: no}}, structuredClone, Date, console,
+  let shownNotice = null;
+  const c = {tabs: [initial], activeTab: initial, doc: initial.doc, dirty: false, visual: true, source: elements.source, rich: {parentElement: {before: node => { shownNotice = node; }}}, structuredClone, Date, console,
     Event: class { constructor(type) { this.type = type; } }, setTimeout: (run, ms) => { const timer = setTimeout(run, Math.min(ms, 60)); timers.add(timer); return timer; }, clearTimeout,
     $: id => elements[id] || {}, updateTitle: no, refreshEditor: no, currentText: () => c.source.value, rememberCurrent() { if (c.activeTab) { c.activeTab.doc.text = c.source.value; c.activeTab.dirty = c.dirty; } }, render: text => text, action: run => run(),
     NoteMindNames: {name: doc => doc.path || 'Untitled', pathName: file => file.split('/').pop()}, NoteMindDocument: {mime: () => ''}, document: {createElement: element, hasFocus: () => false}};
@@ -17,7 +18,7 @@ function fixture(t, {recover, openPath = async () => { throw Error('unexpected o
   c.window = {notemind: {notes: {recover, openDraft, onIndexProgress: no, draft: async doc => { saved.push(doc); return {...doc, created: 'now'}; }, session: async state => { lists.push(state.tabs.map(tab => tab.id)); }}, openPath, dirty: no}, addEventListener: no, dispatchEvent: no, NoteMindNoteTitle: require('../src/renderer/notes-title.js')};
   t.after(() => { for (const timer of timers) clearTimeout(timer); c.setTimeout = () => 0; });
   vm.runInNewContext(source, c);
-  return {c, notes: c.window.NoteMindNotes, saved, lists, status: () => elements.status.textContent};
+  return {c, notes: c.window.NoteMindNotes, saved, lists, status: () => elements.status.textContent, notice: () => shownNotice};
 }
 const entry = (id, more = {}) => ({id, path: '/notes/' + id + '.nm', text: 'Kept ' + id, assets: {}, meta: {}, dirty: false, ...more});
 const opened = id => ({id, path: '/notes/' + id + '.nm', text: 'File ' + id, assets: {'assets/p.png': 'cA=='}, meta: {}, revision: 'r1', dirty: false});
@@ -94,12 +95,26 @@ test('a protected note keeps its tab and is opened when it is shown', async t =>
   await h.notes.flush();
   assert.deepEqual(Array.from(h.lists.at(-1)), ['a', 'b']);
   await new Promise(resolve => setTimeout(resolve, 300));
-  assert.deepEqual(asked, [], 'no password is asked for a tab that is not shown');
+  assert.deepEqual(asked, [], 'no password is asked by starting the app');
   const [a] = h.c.tabs;
+  assert.match(a.unavailable.message, /password protected/);
   h.c.activateTab(a);
   assert.ok(await until(() => asked.length === 1));
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(asked.length, 1, 'a cancelled password is not asked again by itself');
   h.c.activateTab(h.c.tabs[1]); h.c.activateTab(a);
   assert.ok(await until(() => a.doc.text === 'File a'));
+});
+
+test('a protected note that was the shown one says so and waits', async t => {
+  let asked = 0;
+  const h = fixture(t, {recover: async () => ({tabs: [{id: 'a', path: '/notes/a.nm', visual: true, sealed: true}], active: 'a'}), openPath: async () => { asked++; return opened('a'); }});
+  await h.notes.startup();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(asked, 0);
+  assert.equal(h.notice().children[0].textContent, 'This Notepad is password protected.');
+  assert.equal(h.notice().children[1].textContent, 'Open…');
+  await h.notice().children[1].onclick();
+  assert.equal(h.c.tabs[0].doc.text, 'File a');
+  assert.equal(h.notice().style.display, 'none');
 });

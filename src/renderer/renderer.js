@@ -96,6 +96,7 @@ function addTabOwned(next,{placeholder=false,historyView}={}) {
     rememberCurrent();if(found.dirty)found.doc.path=next.path;else Object.assign(found.doc,next);
     if(found===activeTab){doc=found.doc;refreshEditor();}updateTitle();window.NoteMindNotes?.schedule();
    }
+   if(found===activeTab)window.NoteMindNotes?.tabShown?.();   // opened again while it could not be read
    return show(found);
   }
  }

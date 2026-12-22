@@ -179,7 +179,7 @@
    box.id='unavailableNotice';box.setAttribute('role','status');Object.assign(box.style,{display:'flex',alignItems:'center',gap:'8px',padding:'8px 12px',background:'var(--wm-chrome)',color:'var(--wm-text)',borderBottom:'1px solid var(--wm-rule)',font:'13px/1.4 system-ui,-apple-system,sans-serif'});text.style.flex='1';
    box.append(text,...buttons);rich.parentElement.before(box);
   }
-  if(on){unavailableNotice.firstChild.textContent=held.sealed?held.message:'This Notepad could not be opened. '+held.message+(held.unread?'':' Its last text is shown here, read only.')+' It opens by itself when it can be read.';unavailableNotice.lastChild.hidden=held.unread;}
+  if(on){unavailableNotice.firstChild.textContent=held.sealed?held.message:'This Notepad could not be opened. '+held.message+(held.unread?'':' Its last text is shown here, read only.')+' It opens by itself when it can be read.';unavailableNotice.children[1].textContent=held.sealed?'Open…':'Try Again';unavailableNotice.lastChild.hidden=held.unread;}
   if(on===unavailableShown)return;unavailableShown=on;unavailableNotice.style.display=on?'flex':'none';
   for(const element of [rich,source,$('toolbar')])element.inert=on;
   source.readOnly=on;rich.contentEditable=on?'false':'true';
@@ -204,7 +204,7 @@
   }catch(error){if(tab.unavailable===held){held.message=reason(tab.doc,error);held.sealed||=asksPassword(error);if(tab===activeTab)showUnavailable();}return false;}
   finally{held.trying=null;sync?.releaseDocument?.(next);}})();
  }
- // A protected file is only tried when its tab is shown or on request: that may ask for its password.
+ // A protected file is only tried when the person shows its tab or asks: that may ask for its password.
  function watchUnavailable(wait=2000){clearTimeout(unavailableTimer);const waiting=()=>tabs.filter(tab=>tab.unavailable&&!tab.unavailable.sealed);if(!waiting().length)return;unavailableTimer=setTimeout(async()=>{for(const tab of waiting())await reopenUnavailable(tab);watchUnavailable(Math.min(60000,wait*2));},wait);}
  window.addEventListener('focus',()=>{if(ready&&activeTab?.unavailable&&!activeTab.unavailable.sealed)void reopenUnavailable(activeTab);});
  window.addEventListener('notemind-command',event=>{if(!activeTab?.unavailable||event.detail==='saveAs'||window.NoteMindProtect?.allowed(event.detail))return;event.preventDefault();event.stopImmediatePropagation();$('status').textContent='This Notepad could not be opened yet. '+activeTab.unavailable.message;},true);
@@ -215,7 +215,7 @@
   const patiently=async run=>{for(let wait=250;;wait*=2)try{return await run();}catch(error){if(!passing(error)||Date.now()+wait>until)throw error;await new Promise(resolve=>setTimeout(resolve,wait));}};
   try{const recovered=await api.recover();if(recovered?.tabs?.length){for(const entry of recovered.tabs){
     let next=entry,draft=entry;try{if(!entry||typeof entry!=='object')throw Error('Invalid recovered Notepad.');
-     if(entry.sealed)next=withoutFile(entry,draft=null,Error('This Notepad is password protected.'));   // its password is asked when it is shown
+     if(entry.sealed)next=withoutFile(entry,draft=null,Error('This Notepad is password protected.'));   // its password is asked when the person shows it, not by starting the app
      else{
       if(entry.recoveryError)try{draft=null;draft=next=await patiently(()=>api.openDraft(entry.id));}catch(error){if(!entry.path){if(!passing(error))throw error;unopened.push(reason(entry,error));next=withoutFile(entry,null,error);}}
       if(entry.path)try{next=await patiently(()=>window.notemind.openPath(entry.path));}catch(error){unopened.push(reason(entry,error));next=withoutFile(entry,draft,error);}
@@ -234,7 +234,7 @@
   // The saved list of tabs is there but cannot be read right now: it stays as it is and is read again, never in the middle of writing.
   if(unread){const again=()=>setTimeout(()=>{if(activeTab&&!activeTab.placeholder&&document.hasFocus())return again();void restore(old);},recoverWait);recoverWait=Math.min(30000,recoverWait*2);again();}
   sessionHeld=unread;
-  ensureActiveTab();ready=true;if(tabs.some(tab=>tab?.unavailable)){watchUnavailable();if(activeTab.unavailable)void reopenUnavailable(activeTab);}decorate();window.NoteMindHistory?.initialize(activeTab);schedule();window.dispatchEvent(new Event('notes-ready'));
+  ensureActiveTab();ready=true;if(tabs.some(tab=>tab?.unavailable)){watchUnavailable();if(activeTab.unavailable&&!activeTab.unavailable.sealed)void reopenUnavailable(activeTab);}decorate();window.NoteMindHistory?.initialize(activeTab);schedule();window.dispatchEvent(new Event('notes-ready'));
  }
  function dialog(title,body,buttons=[]){const d=document.createElement('dialog');d.className='shell-dialog notes-dialog';const h=document.createElement('h2');h.textContent=title;d.append(h);if(typeof body==='string'){const div=document.createElement('div');div.className='notes-body';div.innerHTML=body;d.append(div)}else d.append(body);const status=document.createElement('p');status.className='notes-message';status.setAttribute('role','status');d.append(status);const actions=document.createElement('div');actions.className='dialog-actions';for(const item of [...buttons,{label:'Close',run:()=>d.close()}]){const b=document.createElement('button');b.textContent=item.label;b.title=item.title||(item.label==='Close'?'Close '+title:item.label);b.type='button';b.onclick=async()=>{b.disabled=true;try{await item.run(d);}catch(error){status.textContent=error.message;}finally{b.disabled=false;}};actions.append(b);}d.append(actions);d.addEventListener('close',()=>d.remove());document.body.append(d);d.showModal();return d;}
  function command(id){return document.dispatchEvent(new CustomEvent('notemind-command',{detail:id,bubbles:true,cancelable:true}));}
