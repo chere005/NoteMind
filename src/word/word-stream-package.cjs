@@ -347,7 +347,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
     };
     // Word numbers its footnotes in reading order and takes none inside another. A note's text waits until its number is due and
     // every note it names is known; one named only by other notes goes with the first of them.
-    const env = { notemindFootnotes: [] }, notes = [], labels = /* @__PURE__ */ new Map(), contexts = [], noteMedia = /* @__PURE__ */ new Set();
+    const env = { markdownMode: !!options.markdownMode, notemindFootnotes: [] }, notes = [], labels = /* @__PURE__ */ new Map(), contexts = [], noteMedia = /* @__PURE__ */ new Set();
     let note = null, noteLinks = null, footnotes = null, written = 0;
     const target = () => note?.body || output, noteOf = (label) => {
       if (!labels.has(label)) labels.set(label, { label, cites: [] });

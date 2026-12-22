@@ -223,8 +223,9 @@ async function exportWordWithMedia(doc, file, options = {}, services = {}) {
   return require('./word-export-operations.cjs').operations.run(signal=>exportWordOperation(doc,file,{...options,signal},services),options.signal);
 }
 async function exportWordOperation(doc, file, options = {}, services = {}) {
-  const storage = services.storage || require("../archive/archive-codec.cjs"), settings = { ...services, storage, tempRoot: services.tempRoot || os.tmpdir() }, snapshot = graphicsAsPictures(captureWordDocument(doc)), expected = await (services.guard || require("../main/guarded-write.cjs")).fingerprintFile(file);
+  const storage = services.storage || require("../archive/archive-codec.cjs"), settings = { ...services, storage, tempRoot: services.tempRoot || os.tmpdir() }, captured = captureWordDocument(doc), plain = require("../main/documents.cjs").markdownFile(captured), snapshot = plain || graphicsAsPictures(captured), expected = await (services.guard || require("../main/guarded-write.cjs")).fingerprintFile(file);
   check(options.signal);
+  if (plain) options = { ...options, markdownMode: true };
   if (storage.hasRawAssetScope()) return exportInScope(snapshot, file, options, settings, expected);
   const owner = require("node:crypto").randomUUID(), lease = await storage.preflightRawAssets([], { owner });
   let receipt, failure;
