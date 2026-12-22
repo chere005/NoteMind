@@ -172,7 +172,7 @@
   else if(quote.parentElement?.closest('blockquote')){quote.replaceWith(...quote.childNodes);}
   else{const blocks=[...quote.childNodes].some(n=>n.nodeType===1&&/^(P|H[1-6]|UL|OL|PRE|BLOCKQUOTE|TABLE|DIV)$/.test(n.nodeName));if(blocks)quote.replaceWith(...quote.childNodes);else{const p=document.createElement('p');p.append(...quote.childNodes);if(!p.childNodes.length)p.append(document.createElement('br'));quote.replaceWith(p);}}
   if(keep&&rich.contains(keep[0])&&rich.contains(keep[2])){const r=document.createRange();try{r.setStart(keep[0],keep[1]);r.setEnd(keep[2],keep[3]);getSelection().removeAllRanges();getSelection().addRange(r);}catch{}}
-  richChanged=true;markDirty();decorate();}
+  labels();richChanged=true;markDirty();decorate();}
  // Every item the selection touches moves one level, with its own sub-items; what is selected stays selected.
  function indentItems(deeper){
   const live=getSelection(),range=live.getRangeAt(0),all=new Set(range.collapsed?[selectionElement().closest('li')]:parts(tight(range)).map(p=>(p.n.nodeType===1?p.n:p.n.parentElement).closest('li'))),items=[...all].filter(li=>li&&rich.contains(li)&&![...all].some(other=>other&&other!==li&&other.contains(li)));

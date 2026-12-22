@@ -102,4 +102,12 @@ require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, tes
       await pictures(note); if (from === 'buy') await page.times('buy milk', 3); else await select(from, 'start', to, 'end'); await annotate('why'); await page.keeps(saved, JSON.stringify(note));
     }
   });
+
+  await test('taking text out of a callout is one Undo step', async () => {
+    for (const note of ['> [!TIP]\n> one\n>\n> two\n\nend\n', 'before\n\n> [!NOTE]\n> only one\n\nend\n', '> quote\n>\n> > [!NOTE]\n> > one\n\nend\n']) for (const act of [() => page.key('Tab', null, ['shift']), () => page.command('fmtOutdent')]) {
+      await page.open(note); const before = await page.saved(); await page.caret('one'); await act();
+      const after = await page.keeps(); page.ok(after !== before && !after.includes('[!'), 'taken out: ' + after);
+      await page.open(note); await page.caret('one'); await act(); await undo(); page.equal(await page.saved(), before, 'after one Undo ' + JSON.stringify(note));
+    }
+  });
 });
