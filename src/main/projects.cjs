@@ -4,6 +4,8 @@ const fs=require('node:fs/promises'),path=require('node:path'),nmproject=require
 module.exports=function projects(home,root,migrationDir){
  const workspaces=require('./workspaces.cjs'),recents=require('./recents.cjs')(path.join(home,'recent.json'));
  const defaultFile=path.join(home,'Default Workspace.nmpr'),registry=workspaces.store(root,defaultFile,migrationDir);
+ // The library lists a container project's notes under the project file's path: its owner moves those records with the file.
+ let moveRecords=(from,to,move)=>move();
  const isProjectFile=file=>/\.(nmpr|wmpr)$/i.test(file);
  async function isProject(file){
   if(isProjectFile(file))return true;
@@ -75,8 +77,13 @@ module.exports=function projects(home,root,migrationDir){
    if(held?.notes?.size||held?.openFiles?.size)throw Error('Close the open notes of this project before renaming it.');
    if(!workspaces.sameFile(target,project.file)){try{await fs.lstat(target);throw Error('A project named '+name+' already exists.');}catch(error){if(error.code!=='ENOENT')throw error;}}
    if(held)await held.close();
-   if(!workspaces.sameFile(target,project.file))await fs.rename(project.file,target);
-   const next={...await workspaces.readProject(target,project),name},warnings=[];
+   const warnings=[];
+   if(!workspaces.sameFile(target,project.file)){
+    let moved=false;
+    try{await moveRecords(project.file,target,async()=>{await fs.rename(project.file,target);moved=true;});}
+    catch(error){if(!moved)throw error;warnings.push('Notepad library: '+error.message);}
+   }
+   const next={...await workspaces.readProject(target,project),name};
    try{await registry.put(next,false,{owner});}catch(error){warnings.push('Project registry: '+error.message);}
    try{await recents.moved(project.file,target);}catch(error){warnings.push('Recent projects: '+error.message);}
    return {...next,renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})};
@@ -120,5 +127,5 @@ module.exports=function projects(home,root,migrationDir){
   await recents.remember(file,'project');
   return saved;
  }
- return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,saveAs,isProject};
+ return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,saveAs,isProject,onRename:fn=>{moveRecords=fn;}};
 };

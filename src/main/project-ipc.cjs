@@ -7,6 +7,7 @@ const nmproject=require('../archive/nm-project.cjs'),migrate=require('../archive
 
 module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,projectService,notesStore=null,protect=null,run=job=>job()}){
  const sessions=()=>nmFiles.projectSessions();
+ if(notesStore)projectService?.onRename?.((from,to,move)=>notesStore.rename(from,to,{move}));   // the notes' records and version history follow their project
  const checked=file=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid project.');return file;};
  const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};
  const host=()=>{const window=getWin?.();return window&&!window.isDestroyed?.()?window:null;};
