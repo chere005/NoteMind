@@ -234,14 +234,18 @@ test('a picture that could not be read for a moment is in the draft after all',a
  const h=await setup(t),{listed:picture}=await project(h,'Foo'),id=randomUUID();
  await h.store.draft({id,path:null,text:'![p](assets/p.png)',meta:{},assets:{'assets/p.png':picture},dirty:true});
  const kept=await h.store.loadDraft(id);assert.deepEqual(Object.keys(kept.assets),['assets/p.png']);assert.equal(kept.unloadedAssets,undefined);
+ // The same a step earlier, where the window's draft gets its pictures: the first look fails, by the second they can be read again.
+ const {DocumentAssetSessions}=require('../src/document/document-asset-sessions.cjs');let tries=0;
+ const restored=await DocumentAssetSessions.prototype.restoreReadable.call({references:{lazyAsset:()=>picture,restore:async(owner,ids)=>{if(!tries++)throw Object.assign(Error('gone'),{code:'ENOENT',syscall:'open'});return new Map(ids.map(id=>[id,'bytes']));}}},1,['a'],{},true);
+ assert.deepEqual([...restored],[['a','bytes']]);
 });
 test('a draft keeps its pictures beside a drawing that is too large for a saved note',async t=>{
  const h=await setup(t),{file,listed:picture}=await project(h,'Foo');
  const doc={id:randomUUID(),path:null,text:'one\n\n![p](assets/p.png)',meta:{},assets:{'assets/p.png':picture},dirty:true};await h.store.draft(await sent(doc));
  // Such a copy, as the archive writer makes it: a drawing between the two limits.
  const zip=require('../src/archive/nm-zip.cjs'),name='assets/d.svg.json',own=path.join(h.home,'note-recovery',doc.id+'.wm');
- const open=zip.openArchive;t.mock.method(zip,'openArchive',async(input,options)=>{const archive=await open(input,options);if(input===own)zip.enforceLimits([...archive.entries,{name,size:60*1024*1024,csize:60*1024*1024,method:0}],'nm',options);return archive;});
+ const open=zip.openArchive;t.mock.method(zip,'openArchive',async(input,options)=>{const archive=await open(input,options);if(input===own)zip.enforceLimits([...archive.entries,{name,size:60*1024*1024,csize:60*1024*1024,method:0}]);return archive;});
  await fsp.rm(file);await h.store.draft(await sent({...doc,text:'two\n\n![p](assets/p.png)'}));t.mock.restoreAll();
  const kept=await h.store.loadDraft(doc.id);assert.match(kept.text,/^two/);assert.deepEqual(Object.keys(kept.assets),['assets/p.png']);
- for(const [entry,options] of [[{name,size:151*1024*1024,csize:1,method:0},{draft:true}],[{name,size:60*1024*1024,csize:1,method:0},{}],[{name:'assets/p.png',size:60*1024*1024,csize:1,method:0},{draft:true}]])assert.throws(()=>zip.enforceLimits([entry],'nm',options),/too large/);
+ for(const entry of [{name,size:151*1024*1024},{name:'assets/p.png',size:60*1024*1024}])assert.throws(()=>zip.enforceLimits([{...entry,csize:1,method:0}]),/too large/);
 });

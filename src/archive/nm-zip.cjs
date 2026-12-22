@@ -33,7 +33,7 @@ function nameAllowed(name,{legacy=false,project=false}={}){
 // The part of a project entry's name that a .nm would have: notes/<id>/document.md -> document.md.
 const innerName=name=>{const match=NOTE_PREFIX.exec(name);return match?match[2]:name;};
 const noteOf=name=>{const match=NOTE_PREFIX.exec(name);return match?match[1]:null;};
-const limitFor=name=>{name=innerName(name);return name==='project.json'?PROJECT_LIMITS.project:name==='document.md'?LIMITS.document:name==='manifest.json'?LIMITS.manifest:name.startsWith('strokes/')?LIMITS.strokes:LIMITS.asset;};
+const limitFor=name=>{name=innerName(name);return name==='project.json'?PROJECT_LIMITS.project:name==='document.md'?LIMITS.document:name==='manifest.json'?LIMITS.manifest:name.startsWith('strokes/')||/^assets\/.*\.json$/i.test(name)?LIMITS.strokes:LIMITS.asset;};   // a drawing in a version 1 archive or a recovery copy is assets/<name>.json (archive-limits.cjs)
 // ---------- reading ----------
 class FileSource{
  constructor(handle,size){this.handle=handle;this.size=size;}
@@ -117,14 +117,12 @@ async function locateDirectory(source,options){
  }
  throw bad('The file is not a readable NoteMind archive.');
 }
-// `draft`: a recovery copy, whose drawings (assets/*.json) may be as large as archive-limits.cjs says.
-function enforceLimits(entries,profile='nm',{draft=false}={}){
+function enforceLimits(entries,profile='nm'){
  const project=profile==='project';
  if(entries.length>(project?PROJECT_LIMITS.entries:LIMITS.entries))throw bad('The archive has too many entries.');
  let total=0;const notes=new Map();
  for(const entry of entries){
-  const limit=draft&&/^assets\/.*\.json$/i.test(entry.name)?LIMITS.strokes:limitFor(entry.name);
-  if(entry.size>limit||entry.csize>limit+(entry.method===8?entry.size/8+1024:0))throw bad('The archive entry '+entry.name+' is too large.');
+  if(entry.size>limitFor(entry.name)||entry.csize>limitFor(entry.name)+(entry.method===8?entry.size/8+1024:0))throw bad('The archive entry '+entry.name+' is too large.');
   total+=entry.size;
   const note=project?noteOf(entry.name):null;
   if(note){const held=notes.get(note)||{count:0,total:0};held.count++;held.total+=entry.size;notes.set(note,held);if(held.count>LIMITS.entries||held.total>LIMITS.contents)throw bad('A note in the project is too large.');}
@@ -133,7 +131,7 @@ function enforceLimits(entries,profile='nm',{draft=false}={}){
 }
 // Open an archive source (file path or Buffer): its authoritative directory, with limits enforced. `profile` is 'nm', 'project'
 // or 'auto' (a project when the directory lists project.json).
-async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tail=null,draft=false}={}){
+async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tail=null}={}){
  const source=Buffer.isBuffer(input)?new BufferSource(input):await FileSource.open(input);
  try{
   if(source.size<22||source.size>PROJECT_LIMITS.file)throw bad('The file is not a readable NoteMind archive.');
@@ -141,7 +139,7 @@ async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tai
   const directory=await locateDirectory(source,{legacy,profile,lazyLocal});
   if(source.tail){directory.tail=source.tail;source.tail=null;}
   if(source.size>(directory.profile==='project'?PROJECT_LIMITS.file:LIMITS.file))throw bad('The file is not a readable NoteMind archive.');
-  enforceLimits(directory.entries,directory.profile,{draft});
+  enforceLimits(directory.entries,directory.profile);
   return {source,...directory,byName:new Map(directory.entries.map(entry=>[entry.name,entry])),close:()=>source.close()};
  }catch(error){await source.close();throw error;}
 }

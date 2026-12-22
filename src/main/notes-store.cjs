@@ -296,16 +296,13 @@ class NotesStore {
  async draft(doc) {
   // A clean note's pictures are still only in its file. In any other draft a picture is left out only when it cannot be read any more, and the copy
   // written before does not hold it either: the words are kept without it.
-  const lazyAssets=require('../archive/lazy-assets.cjs'),listed=Object.entries(doc.assets||{}).filter(([,value])=>lazyAssets.isLazy(value)),gone=doc.dirty===false&&doc.path?null:await lazyAssets.unreadable(listed.map(([,value])=>value)),now={};
-  // One that could not be read for a moment (its project was just taking another name) is read here.
-  if(gone)for(const [name,value] of listed)if(!gone.has(value))try{now[name]=(await lazyAssets.readAll(value)).toString('base64');}catch{gone.add(value);}
-  if(Object.keys(now).length)doc={...doc,assets:{...doc.assets,...now}};
-  const left=new Set(listed.filter(([,value])=>!gone||gone.has(value)).map(([name])=>name));
+  const lazyAssets=require('../archive/lazy-assets.cjs'),listed=Object.entries(doc.assets||{}).filter(([,value])=>lazyAssets.isLazy(value)),left=new Set(listed.map(([name])=>name)),read={},gone=[],away=new Set();
+  if(doc.dirty!==false||!doc.path)for(const [name,value] of listed)try{if(away.has(value.file))throw Error('away');read[name]=(await lazyAssets.readAll(value)).toString('base64');}catch(error){gone.push([name,value]);if(error.syscall)away.add(value.file);}
   let held=false;const result=await this.transaction(async index=>{held=false;const given=doc.path;doc=this.placed(doc);const from=index.records[doc.id]?.path,registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true,onKept:()=>{held=true;}});
   if(given!==doc.path&&from&&keyPath(from)===keyPath(given))this.ahead.set(registered.id,keyPath(doc.path));
   if(registered.sealed){await this.removeRecovery(registered.id);return {...registered,recoveryId:randomUUID()};}   // its unsaved changes are kept in its own encrypted working copy
   const state={recoveryId:randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle};
-  const before=gone?.size?await this.draftPictures(registered.id,listed.filter(([,value])=>gone.has(value))):{};
+  const before={...read,...(gone.length?await this.draftPictures(registered.id,gone):{})};
   const stored=left.size?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([name])=>!left.has(name)||Object.hasOwn(before,name)).map(([name,value])=>[name,before[name]??value]))}:registered;
   // ... and the draft says which: without its file it is never taken for the whole note (loadDraft, nm-session.cjs withUnloaded).
   const unloaded=[...new Set([...(doc.unloadedAssets||[]),...Object.keys(registered.assets||{})])].filter(name=>!Object.hasOwn(stored.assets||{},name));if(unloaded.length)state.unloadedAssets=unloaded;
@@ -315,10 +312,10 @@ class NotesStore {
  // Those of the listed pictures that this window's recovery copy of the note holds, as base64: {name:value}.
  async draftPictures(id,listed) {
   const zip=require('../archive/nm-zip.cjs'),found={};let archive;
-  try{archive=await zip.openArchive(path.join(this.recoveryRoot,id+'.wm'),{legacy:true,draft:true});}catch{return found;}
+  try{archive=await require('../archive/nm-working.cjs').briefly(()=>zip.openArchive(path.join(this.recoveryRoot,id+'.wm'),{legacy:true}));}catch{return found;}
   try{
-   for(const [name,asset] of listed){const entry=archive.entries.find(entry=>entry.crc===asset.crc&&entry.size===asset.bytes);if(entry)found[name]=(await zip.readEntry(archive,entry)).toString('base64');}
-  }catch{}finally{await archive.close();}
+   for(const [name,asset] of listed){const entry=archive.entries.find(entry=>entry.crc===asset.crc&&entry.size===asset.bytes);if(entry)try{found[name]=(await zip.readEntry(archive,entry)).toString('base64');}catch{}}
+  }finally{await archive.close();}
   return found;
  }
  async recordCommitIntent(doc,file,revision) {
