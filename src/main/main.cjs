@@ -664,9 +664,9 @@ ipcMain.handle('search-folder', async (_, folder, query, skip = []) => {
 
         const raw = stat.size > 10 * 1024 * 1024 ? null : /\.(nm|wm)$/i.test(file) ? await require('../archive/nm-document.cjs').documentText(file) : (await fs.readFile(file)).toString('utf8'); const text = raw != null && /\.(nm|wm)$/i.test(file) ? require('../archive/markdown-metadata.cjs').body(raw) : raw;
 
-        const index = text == null ? -1 : text.toLocaleLowerCase().indexOf(needle);
+        const lower = value => value.toLocaleLowerCase(), { text: shown, at: index } = text == null ? { at: -1 } : /\.(nm|wm|md|markdown)$/i.test(file) ? require('../renderer/notes-title.js').findText(text, needle, { lower }) : { text, at: lower(text).indexOf(needle) };
 
-        if (index >= 0) excerpt = text.slice(Math.max(0, index - 70), Math.min(text.length, index + needle.length + 90)).replace(/\s+/g, ' ').trim();
+        if (index >= 0) excerpt = shown.slice(Math.max(0, index - 70), Math.min(shown.length, index + needle.length + 90)).replace(/\s+/g, ' ').trim();
 
       } catch { /* A single unreadable or invalid file does not stop search. */ }
 

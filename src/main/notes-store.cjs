@@ -23,7 +23,8 @@ const mover=(from,to)=>{
  };
 };
 const digest = data => createHash('sha256').update(data).digest('hex');
-const titleOf = text => String(text || '').split(/\r?\n/).map(s => s.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/<br\s*\/?>/gi, ' ').replace(/[*_`=]/g, '').trim()).find(Boolean)?.slice(0, 100) || 'Untitled';
+const {letters,findText} = require('../renderer/notes-title.js');
+const titleOf = text => String(text || '').split(/\r?\n/).map(s => letters(s.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/<br\s*\/?>/gi, ' ').replace(/[*_`=]/g, '')).trim()).find(Boolean)?.slice(0, 100) || 'Untitled';
 const resolveTitleOf=async text=>(await require('../renderer/notes-title.js').resolveAutomaticTitleInfo(text)).title;
 const metadata = value => ({tags: require('../archive/markdown-metadata.cjs').normalizeTags(value?.tags), pinned: !!value?.pinned, collapsed: Array.isArray(value?.collapsed) ? value.collapsed.filter(x => typeof x === 'string').slice(0, 1000) : [], attachments: value?.attachments && typeof value.attachments==='object' ? value.attachments : {}, graphicsPanes: Object.fromEntries(Object.entries(value?.graphicsPanes||{}).filter(([,pane])=>pane?.version===1).map(([name,pane])=>[name,{version:1,...(typeof pane.ink==='string'&&/^[0-9a-f-]{36}$/i.test(pane.ink)?{ink:pane.ink}:{}),...(pane.inkOnly===true?{inkOnly:true}:{}),...(typeof pane.docked==='boolean'?{docked:pane.docked}:{})}]))});
 const tagCatalogOf=index=>Array.isArray(index.tagCatalog)?index.tagCatalog:['Priority'];
@@ -234,7 +235,7 @@ class NotesStore {
   if(rule.days) list=list.filter(r=>Date.parse(r.modified)>=Date.now()-Number(rule.days)*86400000);
   if(rule.checklists) list=list.filter(r=>/^\s*[-*+]\s+\[[ x]\]/im.test(r.text));
   const query=String(filter.query || rule.query || '').trim().toLowerCase();
-  if(query) list=list.flatMap(r=>{const text=[r.title,r.text,(r.meta?.tags || []).join(' '),r.imageText || ''].join('\n'),at=text.toLowerCase().indexOf(query);return at<0 ? [] : [{...r,excerpt:text.slice(Math.max(0,at-55),at+query.length+100).replace(/\s+/g,' ')}];});
+  if(query) list=list.flatMap(r=>{const {text,at}=findText(r.text || '',query,{whole:body=>[r.title,body,(r.meta?.tags || []).join(' '),r.imageText || ''].join('\n')});return at<0 ? [] : [{...r,excerpt:text.slice(Math.max(0,at-55),at+query.length+100).replace(/\s+/g,' ')}];});
   const sort=filter.sort || index.sort;
   list.sort((a,b)=>Number(!!b.meta?.pinned)-Number(!!a.meta?.pinned) || (sort==='title'?a.title.localeCompare(b.title):sort==='created'?b.created.localeCompare(a.created):b.modified.localeCompare(a.modified)));
   return list.map(({text,imageText,...r})=>r);
