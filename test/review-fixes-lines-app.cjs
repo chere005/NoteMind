@@ -125,4 +125,21 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
       await select('b = ', 'start', to, edge); await table(); await page.type('cell'); await page.keeps(code + '\n\n' + cells + '\n\nEnd', to);
     }
   });
+  await test('text that takes the place of a code block looks as it is saved', async () => {
+    const note = '```js\nlet a=1;\n```\n\nafter words\n';
+    for (const [name, choose] of [['Select All', () => page.key('a', null, ['control'])], ['from the first letter', () => select('let', 'start', 'words', 'end')]]) for (const first of [null, 'Backspace']) {
+      await open(note); await choose(); if (first) await page.key(first); await page.type('one'); page.equal(await count('pre'), 0, name + ' ' + first); await page.keeps('one', name);
+    }
+    await open('```\nabc\n```\n\nafter\n'); await select('abc', 'start', 'abc', 'end'); await page.key('Backspace'); await page.type('z'); await page.keeps('```\nz\n```\n\nafter', 'inside one block');
+  });
+  await test('a callout or code block deleted to its end together with the text before it goes as a whole', async () => {
+    const code = '```\nabc\n```', cells = '| ca | cb |\n| --- | --- |\n| cc | cd |', tip = text => '> [!TIP]\n' + text.split('\n').map(line => '> ' + line).join('\n');
+    for (const [last, block] of [['abc', code], ['abc', tip(code)], ['cd', tip(cells)], ['abc', tip('text\n\n' + code)], ['text', tip('text')]]) for (const keep of ['', 'keep ']) {
+      await open(keep + 'before\n\n' + block + '\n\nafter\n'); const before = await page.saved();
+      await select('before', 'start', last, 'end'); await page.key('Backspace'); page.equal(await count('pre,blockquote,table'), 0, 'frames left of ' + JSON.stringify(block));
+      await undone(before, JSON.stringify(block));
+      await select('before', 'start', last, 'end'); await page.key('Backspace'); await page.type('z'); await page.keeps(keep + 'z\n\nafter', JSON.stringify(block));
+    }
+    await open('before\n\n' + tip('one\n\ntwo') + '\n'); await select('before', 'start', 'one', 'end'); await page.key('Backspace'); await page.keeps('> [!TIP]\n> two', 'a callout with more in it');
+  });
 });

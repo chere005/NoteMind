@@ -216,7 +216,14 @@
   function clearEmpty(){const at=getSelection()?.anchorNode;for(const h of rich.querySelectorAll('h1,h2,h3,h4,h5,h6'))if(!fixed(h)&&!h.contains(at)&&!leaves(h).length)h.remove();}
   // Code is saved as plain characters, so bold and the like cannot be kept in it and are not shown there either.
   function plainCode(){const marks=[...rich.querySelectorAll('pre :is(b,strong,i,em,u,ins,s,del,strike,mark,font)')].filter(n=>!fixed(n));if(!marks.length)return;const ends=grips();for(const n of marks)n.replaceWith(...n.childNodes);if(ends)select(ends);}
-  function tidy(over=false,all=false){clearLook();liftBlocks();plainCode();if(over)clearEmpty();window.NoteMindWriting?.labels(all);}
+  // A selection from the first letter of a code block to a place below it takes the block's <code> along. What is left in the frame is saved
+  // as plain text, so it stands in a paragraph; an empty frame goes.
+  function clearCode(){
+    const frames=[...rich.querySelectorAll('pre')].filter(pre=>!fixed(pre)&&!pre.querySelector(':scope > code'));if(!frames.length)return;const ends=grips();
+    for(const pre of frames){pre.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());if(!shows(pre)&&!pre.contains(getSelection().anchorNode)){pre.remove();continue;}const p=retag(pre,'p');if(!leaves(p).length)p.append(make('br'));}
+    if(ends)select(ends);
+  }
+  function tidy(over=false,all=false,left=null){clearLook();liftBlocks();plainCode();clearCode();if(over)clearEmpty();window.NoteMindWriting?.labels(all,left);}
 
   // `chosen` is the selection a menu was opened on; without one the style goes to the live selection.
   function apply(style,chosen=null){return NoteMindHistory.transaction(()=>applyStyle(style,chosen));}
@@ -236,11 +243,13 @@
   function items(range=null){const key=current(),disabled=inTable();return styles.filter(([id])=>!['ul','ol','task'].includes(id)).map(([id,label])=>({label,checked:key===id,disabled,labelStyle:/^h[1-6]$/.test(id)?{fontWeight:600,fontSize:[0,19,17,15,14,13,12][Number(id[1])],color:'var(--pal-heading-'+Math.min(3,Number(id[1]))+')'}:id==='pre'?{fontFamily:'Consolas, monospace'}:id==='blockquote'?{fontStyle:'italic',color:'color-mix(in srgb,var(--pal-heading-1) 70%,currentColor)'}:undefined,run:()=>apply(id,range)}));}
   button.onclick=()=>{const selection=getSelection(),range=visual&&selection?.rangeCount&&rich.contains(selection.anchorNode)?selection.getRangeAt(0).cloneRange():null,r=button.getBoundingClientRect();window.notemindMenu(items(range),r.left,r.bottom,{trigger:button,label:'Text style'});};
   // Plain typing changes no elements and needs no look at the page.
-  let changed=false,over=false,all=false;const note=records=>{changed||=records.some(r=>r.type==='attributes'||[...r.addedNodes,...r.removedNodes].some(n=>!control(n)));},watch=new MutationObserver(note);
+  let changed=false,over=false,all=false,left=null;const note=records=>{changed||=records.some(r=>r.type==='attributes'||[...r.addedNodes,...r.removedNodes].some(n=>!control(n)));},watch=new MutationObserver(note);
   watch.observe(rich,{childList:true,subtree:true,attributes:true,attributeFilter:['style','color','size','face']});
-  for(const type of ['keydown','beforeinput','cut'])rich.addEventListener(type,()=>{over=!getSelection().isCollapsed;all=over&&!!window.NoteMindTyping?.whole();},true);
+  for(const type of ['keydown','beforeinput','cut'])rich.addEventListener(type,()=>{over=!getSelection().isCollapsed;all=over&&!!window.NoteMindTyping?.whole();left=over?reached():null;},true);
+  // The callout or code block a selection ends in when it starts above it.
+  function reached(){const r=getSelection().getRangeAt(0);let box=null;for(let n=r.endContainer;n&&n!==rich;n=n.parentNode)if(is(n,'blockquote[data-callout],pre')&&!n.contains(r.startContainer))box=n;return box;}
   // First in line, so the other input listeners (saving, undo steps, the footer) see the tidied note.
-  const settle=event=>{if(!visual||event.isComposing)return;note(watch.takeRecords());if(changed)tidy(over,all);changed=over=all=false;watch.takeRecords();};rich.addEventListener('input',settle,true);rich.addEventListener('compositionend',settle);
+  const settle=event=>{if(!visual||event.isComposing)return;note(watch.takeRecords());if(changed)tidy(over,all,left);changed=over=all=false;left=null;watch.takeRecords();};rich.addEventListener('input',settle,true);rich.addEventListener('compositionend',settle);
   document.addEventListener('selectionchange',update);source.addEventListener('select',update);source.addEventListener('keyup',update);source.addEventListener('click',update);rich.addEventListener('input',update);source.addEventListener('input',update);
   window.NoteMindStyles={apply,items,update};update();
 })();

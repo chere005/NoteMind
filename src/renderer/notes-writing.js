@@ -218,10 +218,12 @@
  }
  // The label of a callout shows its kind and is never text: nothing can be typed into it, it stands first in its callout and nowhere else, and
  // an empty callout has a line to type on. A callout deleted together with the text before it leaves a frame without lines, which goes too; `all`
- // says that everything was selected, and then the callout the note started with does not stay behind either.
+ // says that everything was selected, and then the callout the note started with does not stay behind either. `left` is the callout or code
+ // block at the end of a selection that began above it: when nothing is left in it, it goes as well.
  const LABELS={NOTE:'Note',TIP:'Tip',IMPORTANT:'Important',WARNING:'Warning',CAUTION:'Caution'};
  const LINES='p,h1,h2,h3,h4,h5,h6,li,pre,td,th,'+FIXED;
- function labels(all=false){
+ function labels(all=false,left=null){
+  if(left&&rich.contains(left)&&bare(left)){if(left.contains(getSelection().anchorNode)){const p=document.createElement('p');p.append(placeholder());left.replaceWith(p);caretAt(p,0);}else left.remove();}
   for(const label of rich.querySelectorAll('.notemind-callout-label'))if(label.closest('[data-callout]')?.querySelector('.notemind-callout-label')!==label)label.remove();
   for(const box of rich.querySelectorAll('blockquote[data-callout]')){
    if(!box.querySelector(LINES)&&!/\S/.test(box.textContent)&&!box.contains(getSelection().anchorNode)){box.remove();continue;}
@@ -237,8 +239,6 @@
   }
   if(all&&bare(rich)){const p=document.createElement('p');p.append(placeholder());rich.replaceChildren(p);caretAt(p,0);}
  }
- rich.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){if(e.target.checked)e.target.setAttribute('checked','');else e.target.removeAttribute('checked');richChanged=true;markDirty();}});
- rich.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key==='Tab'){const el=selectionElement();if(el?.closest('li')){e.preventDefault();format(e.shiftKey?'outdent':'indent');}
  // Return in a checklist item: the rest of the line goes into a new item with a box of its own; an empty item leaves the list, unless `stay`.
  function splitTask(li,stay=false){
   if(!li?.matches('.task-item'))return false;
@@ -252,6 +252,8 @@
   const range=getSelection().getRangeAt(0),item=n=>(n.nodeType===1?n:n.parentElement).closest('li');if(range.collapsed||item(range.startContainer)===item(range.endContainer))return false;
   return NoteMindHistory.transaction(()=>{document.execCommand('delete');if(!getSelection().isCollapsed)return false;if(!styledLineBreak()&&!splitTask(selectionElement()?.closest('li'),true))document.execCommand('insertParagraph');return true;});
  }
+ rich.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){if(e.target.checked)e.target.setAttribute('checked','');else e.target.removeAttribute('checked');richChanged=true;markDirty();}});
+ rich.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key==='Tab'){const el=selectionElement();if(el?.closest('li')){e.preventDefault();format(e.shiftKey?'outdent':'indent');}
    // Tables and code keep their own Tab. Elsewhere Tab stays in the note: a quote nests or lifts; Body text and headings have no Markdown indent, so nothing changes.
    else if(visual&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement===rich&&el&&rich.contains(el)&&!el.closest('td,th,pre')){e.preventDefault();if(el.closest('blockquote'))indentBlock(!e.shiftKey);}}
   if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&styledLineBreak()){e.preventDefault();return;}
