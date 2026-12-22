@@ -1,6 +1,8 @@
 (() => {
- function fenceState(lines){let open=null;const protectedLines=lines.map(line=>{const before=!!open,match=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);if(match){if(!open&&!(match[1][0]==='`'&&match[2].includes('`')))open=match[1];else if(open&&match[1][0]===open[0]&&match[1].length>=open.length&&!match[2].trim())open=null;}return before||!!open;});return {open,protectedLines};}
+ function fenceState(lines){let open=null;const inside=[],protectedLines=lines.map(line=>{const before=!!open;inside.push(before);const match=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);if(match){if(!open&&!(match[1][0]==='`'&&match[2].includes('`')))open=match[1];else if(open&&match[1][0]===open[0]&&match[1].length>=open.length&&!match[2].trim())open=null;}return before||!!open;});return {open,protectedLines,inside};}
  const insideFence=(text,at)=>!!fenceState(text.slice(0,at).split('\n')).open;
+ // Which lines from a to b start inside a code block: one pass, however many there are.
+ const fencedLines=(text,a,b)=>fenceState(text.slice(0,b).split('\n')).inside.slice(text.slice(0,a).split('\n').length-1);
 
  const selectionElement=()=>{const node=getSelection()?.anchorNode;return node?.nodeType===1?node:node?.parentElement;};
  function ensureEnd(){const last=rich.lastElementChild;if(!last||!(last.matches('table,.graphics-pane,.attachment-card,img[data-asset],.notemind-graphic,.notemind-footnotes')||last.querySelector('.graphics-pane,.attachment-card,img[data-asset]')))return;const line=document.createElement('p');line.dataset.editorTail='';line.append(document.createElement('br'));rich.append(line);}
@@ -169,10 +171,10 @@
 
  // Indent applies to lists, quotes and code; Body text and headings have no indent in Markdown.
  const listLine=/^\s*(?:[-*+]|\d+[.)])\s/,quoteLine=/^\s*>/;
- function indentKind(){if(!visual){const v=source.value,a=v.lastIndexOf('\n',source.selectionStart-1)+1,b=v.indexOf('\n',source.selectionEnd),lines=v.slice(a,b<0?v.length:b).split('\n');let at=a;return lines.some(line=>{const fenced=insideFence(v,at);at+=line.length+1;return fenced||listLine.test(line)||quoteLine.test(line);})?'source':null;}
+ function indentKind(){if(!visual){const v=source.value,a=v.lastIndexOf('\n',source.selectionStart-1)+1,b=v.indexOf('\n',source.selectionEnd),end=b<0?v.length:b;return v.slice(a,end).split('\n').some(line=>listLine.test(line)||quoteLine.test(line))||fencedLines(v,a,end).includes(true)?'source':null;}
   const el=selectionElement();if(!el||!rich.contains(el))return null;return el.closest('li')?'list':el.closest('pre')?'code':el.closest('blockquote')?'quote':null;}
- function indentSource(deeper){const v=source.value,a=v.lastIndexOf('\n',source.selectionStart-1)+1,endIndex=v.indexOf('\n',source.selectionEnd),b=endIndex<0?v.length:endIndex;let at=a;
-  const lines=v.slice(a,b).split('\n').map(line=>{const fenced=insideFence(v,at);at+=line.length+1;
+ function indentSource(deeper){const v=source.value,a=v.lastIndexOf('\n',source.selectionStart-1)+1,endIndex=v.indexOf('\n',source.selectionEnd),b=endIndex<0?v.length:endIndex,inside=fencedLines(v,a,b);
+  const lines=v.slice(a,b).split('\n').map((line,n)=>{const fenced=inside[n];
    if(quoteLine.test(line)&&!fenced)return deeper?line.replace(/^(\s*)(>+)\s?/,(m,lead,q)=>lead+q+'> '):line.replace(/^(\s*)>(>*)\s?/,(m,lead,q)=>q?lead+q+' ':lead);
    if(fenced||listLine.test(line))return deeper?'    '+line:line.replace(/^(?: {1,4}|\t)/,'');
    return line;});

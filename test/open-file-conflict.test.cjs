@@ -20,7 +20,7 @@ async function fixture(t,response){
  await fs.writeFile(file,newer);
  const recovery={id:'stable-note',path:file,text:'unsaved recovery draft',assets:{},revision:digest(old),dirty:true,visual:false};
  const events=[],store={
-  list:async options=>{events.push({kind:'list',options,storedPath:file,requestedPath:options.paths?.[0]});return[{id:recovery.id,path:file}];},
+  at:async requestedPath=>{events.push({kind:'at',storedPath:file,requestedPath});return{id:recovery.id,path:file};},
   loadDraft:async()=>{events.push({kind:'load'});return{...recovery};},
   version:async(doc,label)=>events.push({kind:'version',doc,label}),
   register:async doc=>({...doc,id:recovery.id}),
@@ -40,9 +40,9 @@ async function fixture(t,response){
 test('reopening a recovered file asks before keeping an older draft',async t=>{
  const f=await fixture(t,1);require('../src/main/file-revision-cache.cjs').shared.clear();
  const opened=await f.open(f.file);
- assert.equal(keyPath(f.events.find(event=>event.kind==='list').storedPath),keyPath(f.file));
- assert.equal(keyPath(f.events.find(event=>event.kind==='list').requestedPath),keyPath(f.file));
- assert.deepEqual(f.events.map(event=>event.kind),['list','load','prompt']);
+ assert.equal(keyPath(f.events.find(event=>event.kind==='at').storedPath),keyPath(f.file));
+ assert.equal(keyPath(f.events.find(event=>event.kind==='at').requestedPath),keyPath(f.file));
+ assert.deepEqual(f.events.map(event=>event.kind),['at','load','prompt']);
  assert.equal(opened.text,'unsaved recovery draft');
  assert.equal(opened.externalRevisionKept,digest(f.newer));
  assert.equal(opened.externalCheckHandled,true);
@@ -53,13 +53,13 @@ test('reopening a recovered file asks before keeping an older draft',async t=>{
 test('choosing reload snapshots the recovery draft and adopts the current file',async t=>{
  const f=await fixture(t,0);require('../src/main/file-revision-cache.cjs').shared.clear();
  const opened=await f.open(f.file);
- assert.deepEqual(f.events.map(event=>event.kind),['list','load','prompt','version','draft']);
+ assert.deepEqual(f.events.map(event=>event.kind),['at','load','prompt','version','draft']);
  assert.equal(opened.text,'new shared version');
  assert.equal(opened.revision,digest(f.newer));
  assert.equal(opened.recoveryId,'clean-recovery');
  assert.equal(opened.externalRevisionChecked,digest(f.newer));
  assert.equal(opened.externalRevisionReloaded,true);
- assert.deepEqual(f.events.filter(event=>event.kind!=='prompt').map(event=>event.kind),['list','load','version','draft']);
+ assert.deepEqual(f.events.filter(event=>event.kind!=='prompt').map(event=>event.kind),['at','load','version','draft']);
  assert.equal(f.events.filter(event=>event.kind==='prompt').length,1);
  assert.equal(f.events.find(event=>event.kind==='draft').doc.dirty,false);
 });

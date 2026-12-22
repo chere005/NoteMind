@@ -36,6 +36,14 @@ module.exports=({md,td,write})=>{
  // Markdown mode has no text colour (§8.1): a colour span in a pasted fragment is written as its plain text.
  const toMd=input=>{td.markdownMode=true;try{return write(input).replace(/^\n+|\s+$/g,'');}finally{td.markdownMode=false;}};
  const wrapped=el=>{const box=el.ownerDocument.createElement('div');box.appendChild(el.cloneNode(true));return box;};
+ // The Markdown of a block. While its page is the same to the letter so is the Markdown: a key converts the block typed in, not all of
+ // them. A tick is not part of the HTML, so a block with a checkbox is converted each time.
+ const converted=new WeakMap();
+ const mdOf=el=>{
+  if(el.nodeName==='INPUT'||el.querySelector('input'))return toMd(wrapped(el));
+  const html=el.outerHTML,known=converted.get(el);if(known?.html===html)return known.text;
+  const text=toMd(wrapped(el));converted.set(el,{html,text});return text;
+ };
  function render(text,{assets={},imageUrl,imageSize}={}){
   const {front,bodyStart}=layout(text),body=text.slice(bodyStart),env={assets,meta:{},imageUrl,imageSize,markdownMode:true,keepDefinitions:true,notemindFootnotes:[]};
   const tokens=md.parse(body,env),starts=[0],ends=[];
@@ -113,7 +121,7 @@ module.exports=({md,td,write})=>{
   }
   for(const el of blocksOf(root)){
    const region=regionOf(el);
-   if(!region||placed.has(region)){const fresh=toEol(toMd(wrapped(el)),eol);if(fresh){blank();put('',fresh,el,true);separate=true;}continue;}
+   if(!region||placed.has(region)){const fresh=toEol(mdOf(el),eol);if(fresh){blank();put('',fresh,el,true);separate=true;}continue;}
    placed.add(region);flushAbsent(order.get(region));cursor=order.get(region)+1;
    let g=gap.get(region);
    if(out===bom&&order.get(region))top=true;
@@ -125,7 +133,7 @@ module.exports=({md,td,write})=>{
     const now=norm(lines.textContent).replace(/\n$/,''),was=norm(text.slice(region.start,region.end));
     out+=now===was?text.slice(region.start,region.end):toEol(now,eol);continue;
    }
-   const block=blocks[region.key],current=toMd(wrapped(el));
+   const block=blocks[region.key],current=mdOf(el);
    if(model.base[region.key]===undefined){const box=el.ownerDocument.createElement('div');box.innerHTML=block.html;model.base[region.key]=toMd(box);}
    const edited=current!==model.base[region.key];put(g,edited?toEol(current,eol):text.slice(block.start,block.end),el,edited,order.get(region));
   }
@@ -141,7 +149,7 @@ module.exports=({md,td,write})=>{
  // decorated page, before anything is typed, keeps decoration from ever counting as an edit.
  function baseline(root,model){
   const seen=new Set();
-  for(const el of blocksOf(root)){const raw=el.getAttribute('data-md-block');if(raw===null||seen.has(raw))continue;seen.add(raw);const index=Number(raw);if(model.blocks[index]&&model.base[index]===undefined)model.base[index]=toMd(wrapped(el));}
+  for(const el of blocksOf(root)){const raw=el.getAttribute('data-md-block');if(raw===null||seen.has(raw))continue;seen.add(raw);const index=Number(raw);if(model.blocks[index]&&model.base[index]===undefined)model.base[index]=mdOf(el);}
  }
  return {render,serialize,baseline,layout,viewOf,fromView,eolOf,isMarkdownPath,norm,BOM};
 };

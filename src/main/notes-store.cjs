@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {randomUUID, createHash} = require('node:crypto');
 const archiveCodec = require('../archive/archive-codec.cjs');
-const {keyPath,physicalPath}=require('./path-key.cjs');
+const {keyPath,pathText,physicalPath}=require('./path-key.cjs');
 const seal=require('../archive/nm-seal.cjs');
 const projects=()=>require('../archive/nm-project.cjs');
 const PERMANENT='permanently-deleted';
@@ -84,6 +84,9 @@ async function atomicArchive(file,doc,options){
  catch(error){failure=error;throw error;}
  finally{try{await prepared.cleanup();}catch(error){if(failure)failure.archiveCleanupError=error.message;else{if(committed)error.notemindFileCommitted=true;throw error;}}}
 }
+// Records hold real paths, so the text tells which one stands for a file. Only when none does is each looked up on disk (another spelling of
+// the path): that asks the system once for every note in the library.
+const recordAt=(records,key)=>records.find(r=>pathText(r.path)===key)||records.find(r=>keyPath(r.path)===key);
 class NotesStore {
  constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); this.restoredKeys = new Set(); }
  async readIndexState() {
@@ -106,12 +109,8 @@ class NotesStore {
    const adopted=options.adoptDraft===true&&doc.id&&index.records[doc.id];
    if(adopted?.deleted)throw Error(adopted.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('editing'));
    const key=doc.path&&keyPath(doc.path);
-   let existing;
-   if(key)for(const record of Object.values(index.records)){
-    if(!record.path||record.replaced||keyPath(record.path)!==key)continue;
-    if(!record.deleted){existing=record;break;}
-    existing??=record;
-   }
+   const named=key?Object.values(index.records).filter(record=>record.path&&!record.replaced):[];
+   let existing=recordAt(named.filter(record=>!record.deleted),key)||recordAt(named.filter(record=>record.deleted),key);
    // A note in Recently Deleted does not keep its name taken. What is saved there now is another note; a file found there is the deleted
    // one put back from the Recycle Bin (its record returns with it) or a different one. The entry in Recently Deleted stays either way.
    if(existing?.deleted&&(options.adoptDraft===true||await this.present(doc.path))){
@@ -240,12 +239,14 @@ class NotesStore {
   if(kept?.dirty)await this.version(kept,'Unsaved changes before deletion');
   return opened;
  }
+ // The library's entry for one file, or nothing.
+ async at(file) { return recordAt(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted),keyPath(file)); }
  async list(filter={}) {
   const index=await this.readIndex(); let list=Object.values(index.records).filter(r=>!r.deleted);
   // Records of project notes are private to their project: only an explicit request (or their exact path) lists them.
-  const projectNote=require('../archive/nm-project.cjs').parseNotePath;
-  list=list.filter(r=>!r.path||!projectNote(r.path)||filter.projectNotes===true||(filter.paths||[]).some(p=>keyPath(r.path)===keyPath(p)));
-  if(filter.paths) list=list.filter(r=>!r.path || filter.paths.some(p=>keyPath(r.path)===keyPath(p) || keyPath(r.path).startsWith(keyPath(p)+path.sep)));
+  const projectNote=require('../archive/nm-project.cjs').parseNotePath,wanted=(filter.paths||[]).map(p=>keyPath(p));
+  list=list.filter(r=>!r.path||!projectNote(r.path)||filter.projectNotes===true||wanted.includes(keyPath(r.path)));
+  if(filter.paths) list=list.filter(r=>{if(!r.path)return true;const key=keyPath(r.path);return wanted.some(p=>key===p||key.startsWith(p+path.sep));});
   const rule=filter.smartId ? index.smartFolders.find(f=>f.id===filter.smartId) || {} : filter;
   if(rule.pinned) list=list.filter(r=>r.meta?.pinned);
   if(rule.tags?.length) list=list.filter(r=>rule.tags.every(t=>r.meta?.tags.some(v=>v.toLowerCase()===t.toLowerCase())));
@@ -259,7 +260,8 @@ class NotesStore {
   // `blank`: a draft nobody wrote in, named, tagged or put a picture in. Once its tab is closed the sidebar has no row for it.
   const blank=r=>!r.path&&!String(r.text||'').trim()&&!r.attachments?.length&&(!r.title||r.title==='Untitled')&&!r.meta?.tags?.length&&!r.meta?.pinned;
   const elsewhere=await this.openElsewhere(list);
-  return list.map(({text,imageText,...r})=>({...r,...(blank({...r,text})?{blank:true}:{}),...(!r.path&&elsewhere.has(r.id)?{openElsewhere:true}:{})}));
+  // The version history and what was read in pictures stay here: they grow with every autosave, and the window asks for a history by itself.
+  return list.map(({text,imageText,versions,ocr,...r})=>({...r,...(blank({...r,text})?{blank:true}:{}),...(!r.path&&elsewhere.has(r.id)?{openElsewhere:true}:{})}));
  }
  async settings(patch) {
   if(!patch)return librarySettings(await this.readIndex());
@@ -273,7 +275,7 @@ class NotesStore {
  // A note takes a name that was free. A record still there is of a file renamed or deleted behind NoteMind's back, which the next clean-up
  // would drop: it goes now, or its version history would be shown as this note's. `own` picks the records that are the note's.
  async takeName(file,own=()=>false) {
-  const base=keyPath(file),at=record=>process.platform==='win32'?record.path.toLowerCase():record.path;   // records hold real paths
+  const base=keyPath(file),at=record=>pathText(record.path);
   return this.dropRecords(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&!r.replaced&&(at(r)===base||at(r).startsWith(base+path.sep))&&!own(r)).map(r=>({id:r.id,path:r.path})));
  }
  // A note in Recently Deleted keeps the path it is restored to. `move` renames the file itself while the library is held, so a clean-up never finds the old path gone with the records still on it.

@@ -1,6 +1,6 @@
 const {app,ipcMain:mainIPC,dialog,BrowserWindow} = require('electron');
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
-const {keyPath}=require('./path-key.cjs');
+const {keyPath,pathText}=require('./path-key.cjs');
 const {digest,atomic}=require('./notes-store.cjs');
 const {mime}=require('../document/document-renderer.cjs');
 const appState=require('./app-state.cjs');
@@ -67,6 +67,8 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
   while(scanning)await scanning.catch(()=>{});
   scanning=(async()=>{
    await store.pruneStale({keep:file=>closed||isOpenFile(file)}).catch(()=>{});
+   // What the library knows of each file, read once: a file that has not changed since costs no more than a look at its date.
+   const listed=new Map();for(const record of await store.list({projectNotes:true}))if(record.path&&!listed.has(pathText(record.path)))listed.set(pathText(record.path),record.fileMtime);
    let seen=0;
    const pending=[...new Set(roots)],excluded=new Set(skip),result=[],aliases=[];
    while(pending.length&&seen<5000&&!closed){   // quitting waits for the file being read, not for the rest
@@ -85,7 +87,8 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
     try{
      const actual=await fs.realpath(p),key=keyPath(actual);
      if(includeAliases&&actual!==p)aliases.push([p,actual]);
-     const existing=(await store.list({paths:[actual]})).find(record=>record.path&&keyPath(record.path)===key);
+     if(listed.get(key)===stat.mtimeMs)continue;
+     const existing=await store.at(actual);
      if(existing?.fileMtime===stat.mtimeMs)continue;
      // A password protected file is listed by name; scanning never asks for passwords or reads inside.
      const doc=/\.(nm|wm)$/i.test(actual)&&await seal.sealedId(actual)?await store.register({path:actual,text:'',assets:{}}):large?await listLarge(actual):await openPath(actual,false,true);

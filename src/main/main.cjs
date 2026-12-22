@@ -516,7 +516,7 @@ async function openPath(file, recover = true, library = false) {
   if(ext==='.nm'||ext==='.wm')await require('./protect.cjs').open(file);
   let recoveryToReload=null;
   if(recover&&['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext)){
-    const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));
+    const known=await notesStore.at(file);
     if(known){
       // A recovery copy that is there but cannot be read right now may hold unsaved text, which opening the file would write over.
       let kept;for(let attempt=0;;attempt++)try{kept=await notesStore.loadDraft(known.id);break;}catch(error){if(!/^(EBUSY|EPERM|EACCES|EMFILE|ENFILE)$/.test(error?.code||''))break;if(attempt>1)throw error;await new Promise(resolve=>setTimeout(resolve,200));}

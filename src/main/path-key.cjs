@@ -13,4 +13,6 @@ function physicalPath(file){
  return resolved;
 }
 function keyPath(file,platform=process.platform){const resolved=physicalPath(file);return platform==='win32'?resolved.toLowerCase():resolved;}
-module.exports={keyPath,physicalPath};
+// The key of a path known to be the real one, without asking the disk.
+function pathText(file,platform=process.platform){return platform==='win32'?file.toLowerCase():file;}
+module.exports={keyPath,pathText,physicalPath};
