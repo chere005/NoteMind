@@ -188,18 +188,21 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   if(move)await require('./move-entry.cjs').moveEntry(source,target);else await fs.cp(source,target,{recursive:true,force:false,errorOnExist:true});return;
  }
  return withFileLock(source,async()=>{
-  const {briefly}=require('./nm-working.cjs'),{copyChecked,setAside,remove}=require('./move-entry.cjs'),sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await briefly(()=>fs.readFile(source));
+  const {briefly}=require('./nm-working.cjs'),{copyChecked,setAside,remove,byName}=require('./move-entry.cjs'),sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await briefly(()=>fs.readFile(source));
   const sameSource=stat=>stat.dev===sourceIdentity.dev&&stat.ino===sourceIdentity.ino&&stat.size===sourceIdentity.size&&stat.mtimeNs===sourceIdentity.mtimeNs&&stat.ctimeNs===sourceIdentity.ctimeNs;
   const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await fs.readFile(source))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
   // Markdown mode: the bytes move as they are. A <name>.assets folder beside the file follows it, and only the links into it are repointed.
   await absent(target);let publication,out=bytes,companion=null;
   {const from=path.join(path.dirname(source),modeFolder(source)),to=path.join(path.dirname(target),modeFolder(target));
    if(from!==to&&await fs.stat(from).then(x=>x.isDirectory(),()=>false)&&await fs.stat(to).then(()=>false,()=>true)){
-    // The file may have been renamed in upper and lower case only: a link that spells the folder as it was still leads into it.
-    const own=modeFolder(source)+'/',{keyPath}=require('../main/path-key.cjs'),inside=url=>url.startsWith(own)||url.slice(0,own.length).toLowerCase()===own.toLowerCase()&&keyPath(path.join(path.dirname(source),url.slice(0,own.length)))===keyPath(from);
-    const text=bytes.toString('utf8'),mapping={};for(const url of references(text)){let decoded=url;try{decoded=decodeURIComponent(url);}catch{}const here=/^(?:\.\/)*/.exec(decoded)[0],link=decoded.slice(here.length);if(inside(link))mapping[url]=encodeURI(here+modeFolder(target)+link.slice(own.length-1));}   // other editors begin such a link with ./
+    // The file may have been renamed in upper and lower case only, and exFAT and HFS+ list its name decomposed: a link that spells the
+    // folder another way still leads into it. It is rewritten only when the folder's name changes by more than the Unicode form.
+    const own=modeFolder(source)+'/',{keyPath}=require('../main/path-key.cjs'),plain=name=>name.normalize('NFC').toLowerCase(),renamed=modeFolder(source).normalize('NFC')!==modeFolder(target).normalize('NFC');
+    const inside=url=>{if(url.startsWith(own))return true;const at=url.indexOf('/'),first=url.slice(0,at);return at>0&&plain(first)===plain(modeFolder(source))&&(renamed||first.normalize('NFC')!==modeFolder(source).normalize('NFC'))&&keyPath(path.join(path.dirname(source),first))===keyPath(from);};
+    const text=bytes.toString('utf8'),mapping={};for(const url of references(text)){let decoded=url;try{decoded=decodeURIComponent(url);}catch{}const here=/^(?:\.\/)*/.exec(decoded)[0],link=decoded.slice(here.length);if(inside(link))mapping[url]=encodeURI(here+(link.startsWith(own)?modeFolder(target):modeFolder(target).normalize('NFC'))+link.slice(link.indexOf('/')));}   // other editors begin such a link with ./
     out=Buffer.from(Object.keys(mapping).length?rewriteAll(text,mapping):text);companion={from,to};}}
-  const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&stat.ino===publication.ino&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
+  // exFAT and FAT32 give an empty file a new number at its new name; one empty file is as good as another.
+  const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&(!publication.bytes||stat.ino===publication.ino)&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   await checkSource();
   if(companion)companion.stamps=await copyChecked(companion.from,companion.to);
   try{await replaceIfUnchanged(target,out,null,{afterCommit:async receipt=>{publication=receipt;if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');}});}
@@ -209,8 +212,8 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   try{
    await checkSource();if(!await targetOwned())throw Error('The move destination changed outside NoteMind. Both files remain in place.');
    if(companion)pictures=await setAside(companion.from,companion.stamps);   // a picture in use stops the move while both are whole
-   await briefly(async()=>{await checkSource();await fs.unlink(source);});
-  }catch(error){try{await pictures?.back();if(companion)await fs.lstat(companion.from);if(await targetOwned()){await fs.unlink(target);if(companion)await remove(companion.to);}}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}
+   await briefly(async()=>{await checkSource();await byName(source,file=>fs.unlink(file));});
+  }catch(error){try{await pictures?.back();if(companion)await fs.lstat(companion.from);if(await targetOwned()){await byName(target,file=>fs.unlink(file));if(companion)await remove(companion.to);}}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}
   await pictures?.drop().catch(()=>pictures.back()).catch(()=>{});
  });
 }

@@ -90,8 +90,18 @@ async function claimLock(lock,{io,wait=20,busy}){
     }
     await sleep(wait);continue;
    }
-   try{try{stat=await handle.stat({bigint:true});await handle.writeFile(owner);}finally{await handle.close();}}
-   catch(error){if(stat)await removeLock(lock,{stat,io});throw error;}
+   // Without hard links (exFAT, FAT32) macOS numbers an empty file only for now: the number to let go by is read after the write.
+   // A write that failed may or may not have changed it, so it is asked of the handle, which is still this file.
+   try{
+    try{stat=await handle.stat({bigint:true});await handle.writeFile(owner);stat=await handle.stat({bigint:true});}
+    catch(error){if(stat)stat=await handle.stat({bigint:true}).catch(()=>stat);throw error;}
+    finally{await handle.close();}
+   }catch(error){
+    // What is removed must hold nothing but a beginning of this record: somebody else's lock stays.
+    const left=stat&&await io.readFile(lock,'utf8').catch(()=>undefined);
+    if(stat&&(left===undefined||owner.startsWith(left)))await removeLock(lock,{stat,contents:left,io});
+    throw error;
+   }
    return ()=>removeLock(lock,{stat,contents:owner,io});
   }
   throw refused||Error(busy);
