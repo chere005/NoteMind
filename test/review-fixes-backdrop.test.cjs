@@ -66,3 +66,28 @@ test('with its last drawing gone, the photo is an unused image', async t => {
   assert.deepEqual(await photos(file), []);
   assert.equal((await nmdoc.read(file, {assets: 'inline'})).assets['assets/p.png'], picture(3));
 });
+
+test('Save As into new files, one after the other, keeps one copy of the photo under a drawing', async t => {
+  const {dir, file, sessions} = await setup(t, drawn(PLAIN, 'assets/d.svg', 9));
+  let from = file;
+  for (const name of ['Two.nm', 'Three.nm', 'Four.nm']) {
+    const {doc} = await sessions.openDocument(from, LISTED), to = path.join(dir, name);
+    assert.ok(Object.keys(doc.assets).some(asset => asset.startsWith('assets/backdrop-')));
+    await sessions.save({...doc, text: doc.text + '\nMore.\n'}, to, {pack: true});
+    await sessions.save({...doc, text: doc.text + '\nAnd more.\n'}, to, {pack: true});
+    await sessions.closeAll();
+    assert.equal((await photos(to)).length, 1, name);
+    assert.equal(await under(to, 'assets/d.svg'), photo(9));
+    from = to;
+  }
+});
+
+test('the photo stays a picture of its own where the text shows it too', async t => {
+  const {dir, file, sessions} = await setup(t, drawn(PLAIN, 'assets/d.svg', 9)), {doc} = await sessions.openDocument(file, LISTED), to = path.join(dir, 'Two.nm');
+  const name = Object.keys(doc.assets).find(asset => asset.startsWith('assets/backdrop-'));
+  await sessions.save({...doc, text: doc.text + '\n![Photo](' + name + ')\n'}, to, {pack: true});
+  await sessions.closeAll();
+  const read = await nmdoc.read(to, {assets: 'inline'}), shown = /!\[Photo\]\(([^)]+)\)/.exec(read.text)[1];
+  assert.equal(read.assets[shown], picture(9));
+  assert.equal(await under(to, 'assets/d.svg'), photo(9));
+});
