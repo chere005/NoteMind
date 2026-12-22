@@ -20,15 +20,15 @@ const releaseAfterSaveAs=async(oldPath,newPath)=>{
 // or a project's, gets its final pack (no questions asked) and is closed, so the file on disk holds everything typed and no session stays
 // keyed to a path that is about to disappear. Nothing is closed unless every pack succeeded; a failure names the file and nothing moves.
 // `leaveMissing`: a working copy whose file is already gone is left alone (recovery offers it at the next start). `reopen`: reopenMoved
-// follows, so what only the working copy has (pictures Undo can bring back, a project's files open in other programs) waits for it.
-// Returns the files settled.
-const waiting=new Map();   // settled file -> {aside, open}
+// follows, so the pictures Undo can bring back wait for it, and a project with files open in other programs is packed but stays open: those
+// programs go on saving into its working folder. Returns the files settled.
+const waiting=new Map();   // settled file -> the folder that stepped aside
 const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
  if(typeof source!=='string'||!source)return [];
  const base=keyOf(source),inside=file=>{const key=keyOf(file);return key===base||key.startsWith(base+path.sep);};
  let live=[...sessions().list(),...projectSessions().list()].filter(session=>inside(session.file));
  if(leaveMissing)live=live.filter(session=>fs.existsSync(session.file));
- // A program that has one of a project's files open goes on writing into the working folder, which is about to be deleted.
+ // A program that has one of a project's files open goes on writing into the working folder, which is deleted unless the project stays open.
  for(const session of live)for(const {shown} of session.openFiles?.values()||[])if(await working.inUse(shown))throw Error('"'+path.basename(shown)+'" from the project "'+path.basename(session.file,path.extname(session.file))+'" is open in another program. Close it there first. Nothing was moved.');
  for(const session of live){
   if(session.readOnly)continue;
@@ -37,8 +37,8 @@ const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
  }
  const settled=[];
  for(const session of live){
-  const open=[...session.openFiles?.keys()||[]];
-  try{const {aside=null}=await session.close({interactive:false,handOver:reopen});if(reopen)waiting.set(keyOf(session.file),{aside,open});}
+  if(reopen&&!session.readOnly&&session.openFiles?.size){settled.push(session.file);continue;}
+  try{const {aside=null}=await session.close({interactive:false,handOver:reopen});if(reopen)waiting.set(keyOf(session.file),aside);}
   catch(error){await reopenMoved(settled,source,source);throw Error('"'+path.basename(session.file)+'" could not be saved before this change: '+(error?.message||error)+'. Nothing was moved.');}
   settled.push(session.file);
  }
@@ -49,11 +49,11 @@ const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
 const reopenMoved=async(settled,source,target)=>{
  const from=path.resolve(source);
  for(const file of settled||[]){
-  const relative=path.relative(from,path.resolve(file)),moved=relative?path.join(target,relative):target,{aside=null,open=[]}=waiting.get(keyOf(file))||{};waiting.delete(keyOf(file));
+  const relative=path.relative(from,path.resolve(file)),moved=relative?path.join(target,relative):target,aside=waiting.get(keyOf(file));waiting.delete(keyOf(file));
   try{
-   await seal.adopt(moved);const session=await (/\.nmpr$/i.test(moved)?projectSessions():sessions()).open(moved);
+   await seal.adopt(moved);await projectSessions().get(file)?.movedTo(moved);   // it stayed open
+   const session=await (/\.nmpr$/i.test(moved)?projectSessions():sessions()).open(moved);
    if(aside)await session.takeKept(aside);
-   for(const ref of open)await session.openFile(ref).catch(()=>{});
   }catch{}
   if(aside)await working.removeFolder(aside);
  }

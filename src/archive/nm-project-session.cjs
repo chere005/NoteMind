@@ -310,6 +310,18 @@ class ProjectSession extends Session{
   const data=await this.withContainer(async container=>{const entry=container.archive.byName.get('files/'+ref);if(!entry)throw Error('That file is not in the project.');return zip.readEntry(container.archive,entry);});
   await imports.writeReplacing(target,data);return target;
  }
+ // The project file has a new name or place. The working folder stays as it is: programs that have files of the project open go on saving there.
+ movedTo(file){
+  return this.enqueue(async()=>{
+   file=path.resolve(file);const {manager}=this,key=keyOf(file);if(this.closed||file===this.file)return;
+   const other=manager.get(file);if(other&&other!==this)await other.close({interactive:false}).catch(()=>{});   // left from a file that was there before
+   manager.forget(this);Object.assign(this,{file,key});for(const note of this.notes.values())Object.assign(note,{file,key});
+   manager.sessions.set(key,this);manager.ids.set(this.manifest.id,{key,file});
+   const state=this.state,same=!state.packing&&await working.matchesStamp(file,state.source);
+   await working.writeState(this.folder,{...state,source:same?await working.takeStamp(file):{...state.source,path:file}});
+   this.noteRevision();
+  });
+ }
  // ----- closing -----
  close(options){
   for(const note of this.notes.values())note.closed=true;
