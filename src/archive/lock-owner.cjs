@@ -32,13 +32,14 @@ function processOf(pid){
 const self=()=>{if(own===undefined)own=processOf(process.pid);return own;};
 // The owner fields of a lock this process writes. Older versions read `pid` and `host` and ignore the rest.
 const ownerRecord=()=>({pid:process.pid,host:os.hostname(),...(self()?{born:self().id}:{})});
-const EARLIER_MS=60*1000,NOTEMIND=/note\s?mind|electron/i;
+const EARLIER_MS=60*1000,ELSEWHERE_MS=2*60*1000,NOTEMIND=/note\s?mind|electron/i;
 let answered={key:null,at:0};
 // `lock` is the parsed lock file, `written` when it was written if it does not say. What cannot be told apart counts as running: a real
 // second NoteMind is never pushed aside.
-function ownerRunning(lock,written=NaN){
+function ownerRunning(lock,written=NaN,now=Date.now()){
+ // Another computer's numbers and times mean nothing here. Its lock counts until it is older than any save takes.
+ if(typeof lock.host==='string'&&lock.host!==os.hostname())return !(now-written>ELSEWHERE_MS);
  try{process.kill(lock.pid,0);}catch(error){if(error.code==='ESRCH')return false;}
- if(typeof lock.host==='string'&&lock.host!==os.hostname())return true;   // another computer's numbers and times mean nothing here
  const mine=lock.pid===process.pid,since=Date.parse(lock.started)||(mine?NaN:written);
  if(typeof lock.born!=='string'&&!Number.isFinite(since))return true;
  const key=lock.pid+' '+(lock.born??since);if(key===answered.key&&Date.now()-answered.at<1000)return true;   // asked again while waiting
@@ -66,7 +67,7 @@ async function claimLock(lock,{io,wait=20,busy}){
  try{
   // A complete owner record is published in one step, also when the app ends during it.
   await io.writeFile(candidate,owner,{flag:'wx'});
-  const made=await io.stat(candidate,{bigint:true});
+  const made=await io.stat(candidate,{bigint:true}),ahead=Number(made.mtimeMs)-Date.now();   // a shared drive has a clock of its own: a lock's age is told by that one
   for(let n=0;n<250;n++){
    let handle,stat;
    try{
@@ -82,8 +83,8 @@ async function claimLock(lock,{io,wait=20,busy}){
      const contents=stat&&await io.readFile(lock,'utf8').catch(()=>null);
      if(contents!=null){
       let running;
-      try{const record=JSON.parse(contents);if(!Number.isInteger(record.pid)||record.pid<=0)throw Error('Invalid owner');running=ownerRunning(record,Number(stat.mtimeMs));}
-      catch{running=Date.now()-Number(stat.mtimeMs)<=1000;}
+      try{const record=JSON.parse(contents);if(!Number.isInteger(record.pid)||record.pid<=0)throw Error('Invalid owner');running=ownerRunning(record,Number(stat.mtimeMs),Date.now()+ahead);}
+      catch{running=Date.now()+ahead-Number(stat.mtimeMs)<=1000;}
       if(!running)await removeLock(lock,{stat,contents,io,tries:1});
      }
     }
