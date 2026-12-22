@@ -42,7 +42,7 @@ async function exportWorkingCopy({folder,state,target,removed=[]}){
   if(source)await pack.keepKnownEntries({folder:temp,target:source,state,removedNames:new Set(removed),sourceGone:true});
   let file=target;
   for(let n=2;fs.existsSync(file);n++){const ext=path.extname(target);file=target.slice(0,target.length-ext.length)+' '+n+ext;}
-  seal.coverLike(file,temp);
+  if(!seal.coverLike(file,temp))seal.uncover(file);
   await working.writeState(temp,{...working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}}),changed:new Date().toISOString()});
   await fsp.mkdir(path.dirname(file),{recursive:true});
   await pack.pack({folder:temp,target:file});
@@ -65,7 +65,7 @@ async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
   project.id=id;await fsp.writeFile(path.join(temp,'project.json'),JSON.stringify(project,null,2));
   let file=target;
   for(let n=2;fs.existsSync(file);n++){const ext=path.extname(target);file=target.slice(0,target.length-ext.length)+' '+n+ext;}
-  seal.coverLike(file,temp);
+  if(!seal.coverLike(file,temp))seal.uncover(file);
   await working.writeState(temp,{...working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}}),profile:'project',changed:new Date().toISOString()});
   await fsp.mkdir(path.dirname(file),{recursive:true});
   await pack.pack({folder:temp,target:file,profile:'project'});

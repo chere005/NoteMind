@@ -289,6 +289,9 @@ async function adopt(file,now=Date.now()){
  if(!isUnlocked(salt,now))return 'locked';
  cover(file,salt);return 'unlocked';
 }
+// Another document takes the name `file`. The cover of a protected file outlives it there (deleted, renamed, moved), for text that is still
+// open from it; the new document does not get that password.
+async function vacate(file){if(!await sealedId(file))uncover(file);}
 // Before a working copy of `file` is made: a protected file is covered while its password holds, and refused otherwise. A cover
 // already set on a file that is still plain stays (the file is about to be written protected).
 async function requireKey(file,now=Date.now()){
@@ -296,4 +299,4 @@ async function requireKey(file,now=Date.now()){
  if(!isUnlocked(salt,now))throw locked();
  cover(file,salt);
 }
-module.exports={require:requireKey,containerOf,isProtected,adopt,fs,fsp,SealError,MAGIC,TTL_MS,BLOCK,create,unlock,isUnlocked,sealedId,rewrite,cover,uncover,coverLike,coverOf,pathsOf,expired,expiresAt,anyKeys,forget,forgetAll,exportState,importState,padded};
+module.exports={require:requireKey,containerOf,isProtected,adopt,vacate,fs,fsp,SealError,MAGIC,TTL_MS,BLOCK,create,unlock,isUnlocked,sealedId,rewrite,cover,uncover,coverLike,coverOf,pathsOf,expired,expiresAt,anyKeys,forget,forgetAll,exportState,importState,padded};
