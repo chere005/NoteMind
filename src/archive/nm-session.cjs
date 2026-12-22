@@ -257,7 +257,7 @@ class Session{
   // The picture under a drawing goes only when the drawing goes, whoever asked for it (an earlier version may have moved it to assets/).
   const pictures=[...removed].filter(name=>BACKDROP.test(name.replace(/^assets\//,'img/')));
   if(pictures.length){const used=await this.backdropsOf(inks,plan.databases);for(const name of pictures)if(!used||used.has(name.replace(/^assets\//,'img/')))removed.delete(name);}
-  for(const name of removed)if(!this.removed.has(name)){const local=path.join(folder,...name.split('/'));if(fs.existsSync(local)&&!this.exists)await unlinkQuiet(local);}
+  for(const name of removed)if(!this.removed.has(name))await unlinkQuiet(path.join(folder,...name.split('/')));   // left in the folder it would be packed again
   // remember what the document now is, so the next save writes only what differs
   for(const name of Object.keys(assets)){if(plan.names.has(name)||plan.consumed.has(name))this.served.set(name,fingerprint(assets[name]));}
   for(const name of [...this.served.keys()])if(!(name in assets))this.served.delete(name);
