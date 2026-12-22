@@ -18,7 +18,7 @@ test('a refused undo works on the next try once its obstacle is gone',async t=>{
  await h.run('create-folder',h.notes,'Ideas');await fs.writeFile(path.join(section,'x.txt'),'x');
  await assert.rejects(undo(h),/is not empty/);await fs.unlink(path.join(section,'x.txt'));
  assert.equal((await undo(h)).label,'New Section');assert.equal(await h.exists(section),false);
- await fs.mkdir(section);await assert.rejects(redo(h),/^Error: Could not redo "New Section": .*Redo again to skip it\.$/);
+ await fs.mkdir(section);await assert.rejects(redo(h),/^Error: Could not redo "New Section": "Ideas" already exists\. Redo again to skip it\.$/);
  assert.equal(await redo(h),null);assert.deepEqual(h.fileActions.status(),{undo:null,redo:null});
 });
 

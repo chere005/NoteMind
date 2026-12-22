@@ -6,10 +6,11 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
  const reason=error=>{
   const item=error.path&&'"'+path.basename(error.path)+'"',code=item&&error.code;
   if(code==='ENOTEMPTY')return item+' is not empty';
+  if(code==='EEXIST')return item+' already exists';
   if(code==='ENOENT'||code==='ENOTDIR')return item+' is no longer there';
   if(code==='EBUSY')return item+' is in use by another app';
   if(code==='EPERM'||code==='EACCES')return 'NoteMind is not allowed to change '+item;
-  return String(error.message).replace(/\.$/,'');
+  return code?item+' could not be changed ('+code+')':String(error.message).replace(/\.$/,'');
  };
  // A snapshot of the project from before a step that was left out does not know what that step had added: it stays listed while it is on disk.
  const listed=async(step,project)=>{
