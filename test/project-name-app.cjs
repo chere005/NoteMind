@@ -78,6 +78,10 @@ app.once('browser-window-created', (_, win) => {
       await until('the new note', () => js("/\\.nmpr[\\\\/]notes[\\\\/]/.test(doc.path||'')"));
       await js(`rich.focus();document.execCommand('insertText',false,${JSON.stringify(text)});true`);
     };
+    const newNote0 = async text => {
+      await js(`rich.focus();document.execCommand('insertText',false,${JSON.stringify(text)});true`);
+    };
+    const passwordWindows = () => BrowserWindow.getAllWindows().filter(w => !w.isDestroyed() && /password\.html/.test(w.webContents.getURL()));
     try {
       await until('the window', () => js('!!window.NoteMindNotes?.ready'));
       if (phase === 'create') {
@@ -109,6 +113,23 @@ app.once('browser-window-created', (_, win) => {
         ask.press('cancel');
         await until('the window to close', () => !BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && /password\.html/.test(w.webContents.getURL())));
         check(!spawned.length, 'Cancel makes nothing');
+        // Undo in that window is its own, and the command again does not open a second one.
+        await newNote0('Words behind');
+        command('projectNew');
+        ask = await prompt();
+        await ask.run("document.execCommand('insertText',false,'Typed over');true");
+        const item = label => Menu.getApplicationMenu().items.find(i => i.label === 'Edit').submenu.items.find(i => i.label === label);
+        item('Undo').click({}, ask.window);
+        await until('the name field to undo', () => ask.run("document.getElementById('name').value==='Project'"), 3000);
+        item('Redo').click({}, ask.window);
+        await until('the name field to redo', () => ask.run("document.getElementById('name').value==='Typed over'"), 3000);
+        await pause(500);
+        check(await js("rich.innerText.includes('Words behind')"), 'the note behind keeps its text');
+        command('projectNew');
+        await pause(1500);
+        check(BrowserWindow.getAllWindows().filter(w => !w.isDestroyed() && /password\.html/.test(w.webContents.getURL())).length === 1, 'there is one New Project window');
+        ask.press('cancel');
+        await until('the window to close', () => !BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && /password\.html/.test(w.webContents.getURL())));
         command('projectNew');
         ask = await prompt();
         const folder = await ask.run("document.getElementById('folder').textContent");
@@ -142,7 +163,7 @@ app.once('browser-window-created', (_, win) => {
         await until('the tab tooltip', () => js(`document.querySelector('#documentTabs .tab.selected .name').title===${JSON.stringify(MARK + ' › Field Report')}`));
         check(await js(`document.title.includes(${JSON.stringify(MARK)})`), 'window title and tab tooltip name it');
         await shot(win, 'unlocked');
-        await js(`window.__asked=[];window.notemindPrompt=async(title,value)=>{__asked.push(value);return ${JSON.stringify(NEXT)};};true`);
+        await js(`window.__asked=[];window.__prompt=window.notemindPrompt;window.notemindPrompt=async(title,value)=>{__asked.push(value);return ${JSON.stringify(NEXT)};};true`);
         command('projectRename');
         await until('the new name', async () => await label() === NEXT && await js(`document.title.includes(${JSON.stringify(NEXT)})`));
         check(await js(`__asked[0]===${JSON.stringify(MARK)}`), 'Rename offers the real name');
@@ -160,11 +181,20 @@ app.once('browser-window-created', (_, win) => {
         check(suggested === path.join(data, 'NoteMind', 'Protected Project 2.nmpr'), 'Save Project As suggests a free neutral name');
         await pause(1500);
         for (const [what, value] of [['localStorage', await stored()], ['the menus', named()]]) check(!value.includes(MARK) && !value.includes(NEXT), 'no name in ' + what);
+        // The dialogs that show the name are open when the project locks.
+        await js("window.notemindPrompt=__prompt;true");
+        command('projectRename');
+        await until('the Rename dialog', () => js(`document.querySelector('dialog.modal input')?.value===${JSON.stringify(NEXT)}`));
+        command('projectPassword');
+        const open = await prompt();
+        check(await open.title() === 'Password for “' + NEXT + '”', 'the password window is open over it');
         const real = Date.now;
         Date.now = () => real() + 8 * 3600 * 1000 + 1000;
         powerMonitor.emit('resume');
         await until('the neutral name after locking', async () => await label() === 'Protected Project' && await js("/Password protected/.test($('sidebarTree').innerText)"));
         check(await js(`!document.title.includes(${JSON.stringify(NEXT)})&&!document.body.innerHTML.includes(${JSON.stringify(NEXT)})&&!document.body.innerHTML.includes(${JSON.stringify(MARK)})`), 'after eight hours no name is left in the window');
+        check(!await js("!!document.querySelector('dialog.modal')"), 'the Rename dialog closed');
+        await until('the password window to close', () => !passwordWindows().length, 5000);
         await shot(win, 'locked');
         // Unlocking again brings the name back, and locking it takes it away before quitting.
         await js("[...$('sidebarTree').querySelectorAll('button')].find(b=>b.textContent==='Unlock').click();true");
@@ -188,6 +218,8 @@ app.once('browser-window-created', (_, win) => {
         await shot(ask.window, 'set');
         await ask.fill({password: PASSWORD, confirm: PASSWORD});
         ask.press('ok');
+        await pause(60);
+        ask.window.close();
         await until('the password to be set', async () => /Password set/.test(await status()));
         check(fs.existsSync(hidden) && !fs.existsSync(file), 'the file took the neutral name');
         check(await label() === 'Ordinary plans', 'the window that set it still names it');
@@ -206,6 +238,37 @@ app.once('browser-window-created', (_, win) => {
         check(fs.existsSync(file) && !fs.existsSync(hidden), 'the file has its name again');
         await until('the note back', () => js(`doc.path.startsWith(${JSON.stringify(file)})&&rich.innerText.includes('then more')&&rich.innerText.includes('and unsaved ones')`));
         check(await label() === 'Ordinary plans' && !await js('document.querySelector("#projectMenu .lock-mark")'), 'no lock is left');
+
+        const index = path.join(process.env.NOTEMIND_WORKSPACES, 'index.json'), listed = JSON.parse(fs.readFileSync(index, 'utf8'));
+        const menu = async () => { await js("$('projectMenu').click();true"); await pause(800); await js("document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));true"); };
+        const kept = () => js("JSON.parse(localStorage.getItem('notemind.workspaces')).items.some(w=>w.name==='Passing project')");
+        fs.writeFileSync(index, JSON.stringify([...listed, {id: 'passing', name: 'Passing project', folders: [], file: path.join(documents, 'Passing project.nmpr')}]));
+        await menu();
+        check(await kept(), 'a listed project is stored by the window');
+        fs.writeFileSync(index, JSON.stringify(listed));
+        await menu();
+        check(!await kept(), 'and forgotten once it is no longer listed');
+
+        const working = require('../src/archive/nm-working.cjs'), rename = working.renameWithRetry;
+        working.renameWithRetry = async (from, to) => { if (path.basename(to).startsWith('Protected Project')) throw Object.assign(Error('EBUSY'), {code: 'EBUSY'}); return rename(from, to); };
+        command('projectPassword');
+        ask = await prompt();
+        await ask.fill({password: PASSWORD, confirm: PASSWORD});
+        ask.press('ok');
+        await until('the warning', async () => /Password set\. The file keeps its name/.test(await status()));
+        // A file that still shows its name is renamed with its notes closed.
+        command('closeTab');
+        await until('the note to close', () => js(`!/\\.nmpr[\\\\/]notes[\\\\/]/.test(doc.path||'')`));
+        await pause(1500);
+        await js("$('status').textContent='';window.notemindPrompt=async()=>'Renamed plans';true");
+        command('projectRename');
+        // Closing its note locked it in place, so the password is asked again.
+        ask = await prompt();
+        await ask.fill({password: PASSWORD});
+        ask.press('ok');
+        await until('the new name', async () => await label() === 'Renamed plans');
+        check(/The file keeps its name/.test(await status()), 'Rename says the file kept its name');
+        working.renameWithRetry = rename;
       }
       await finish();
     } catch (error) {

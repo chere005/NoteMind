@@ -62,6 +62,13 @@ module.exports=function projects(home,root,migrationDir){
   const known=await registry.byFile(from).catch(()=>null);
   try{await registry.move(from,to);}catch(error){warnings.push('Project registry: '+error.message);}
   try{await recents.forget(to);await recents.moved(from,to);}catch(error){warnings.push('Recent projects: '+error.message);}
+  // A project that takes a neutral name leaves no entry under its old one, such as where it was before it was moved in Finder.
+  if(hidden.isNeutral(hidden.stemOf(to)))try{
+   const names=[hidden.stemOf(from),known?.name].filter(name=>name&&!hidden.isNeutral(name));
+   const gone=await registry.prune(item=>!workspaces.sameFile(item.file,to)&&(!!known?.projectId&&item.projectId===known.projectId||names.some(name=>hidden.sameName(name,item.name)||hidden.sameName(name,hidden.stemOf(item.file)))));
+   for(const item of gone)await recents.forget(item.file);
+   await recents.pruneMissing();
+  }catch(error){warnings.push('Project registry: '+error.message);}
   // A project window starts from workspace.json in its profile.
   for(const folder of [home,...(known?[path.join(root,known.id)]:[])]){
    try{
@@ -76,7 +83,7 @@ module.exports=function projects(home,root,migrationDir){
  }
  async function added(file){
   const project=await workspaces.readProject(file,{id:await registry.newId(file)});
-  await registry.put(project);
+  await registry.put(project,false,{replace:true});
   await recents.remember(file,'project');
   return project;
  }
@@ -163,9 +170,9 @@ module.exports=function projects(home,root,migrationDir){
    }
    saved=await workspaces.readProject(file,{id});
   }
-  await registry.put(saved);
+  await registry.put(saved,false,{replace:!!project.container});
   await recents.remember(file,'project');
   return saved;
  }
- return {home,root,registry,recents,defaultFile,open,windowState,reload,create,createProtected,rename,saveAs,moved,onMoved:listener=>{listeners.push(listener);},isProject};
+ return {home,root,registry,recents,defaultFile,open,windowState,reload,create,createProtected,rename,saveAs,moved,prune:()=>registry.prune(),onMoved:listener=>{listeners.push(listener);},isProject};
 };

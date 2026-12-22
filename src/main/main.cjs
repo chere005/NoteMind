@@ -301,6 +301,10 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
     if(!focused||focused===win)command('selectAll')();
     else focused.webContents.selectAll();
   };
+  const textHistory=(id,method)=>(_item,focused)=>{
+    if(!focused||focused===win||focused.webContents===padController.contents())command(id)();
+    else focused.webContents[method]();
+  };
   const formatMenu=require('./keys.cjs').menu(command);
   globalShortcut.register('CommandOrControl+Alt+N',()=>{if(win.isMinimized())win.restore();win.show();win.focus();win.webContents.send('menu:command','quickNote');});
 
@@ -348,7 +352,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       ...documentProjects.map(project=>({label:project.label,sublabel:project.folder,click:()=>openProjectRequest(project.path).catch(projectOpenError)})),
       {type:'separator'},{label:'Save Project As…',click:command('projectSaveAs')},{label:'Rename Project…',click:command('projectRename')},{label:'Project Password…',click:command('projectPassword')},{label:'Open Project in New Window',click:command('workspaceWindow')},{type:'separator'},{label:'Add Folder…',accelerator:'CmdOrCtrl+Shift+A',click:command('chooseFolder')},{label:'Add Files…',click:command('projectAddFiles')}]},
 
-    { label: 'Edit', submenu: [{label:'Undo',accelerator:'CmdOrCtrl+Z',click:command('undoText')}, {label:'Redo',accelerator:process.platform==='darwin'?'CmdOrCtrl+Shift+Z':'Ctrl+Y',click:command('redoText')},{label:'Undo File Action',click:command('undoFile')},{label:'Redo File Action',click:command('redoFile')}, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: paste }, { label:'Select All',accelerator:'CmdOrCtrl+A',click:selectAll },{type:'separator'},{label:'Find in Notepad',accelerator:'CmdOrCtrl+F',click:command('findNote')},{label:'Find and Replace…',accelerator:process.platform==='darwin'?'Alt+Cmd+F':'Ctrl+H',click:command('findReplace')},{label:'Find Next',accelerator:'F3',click:command('findNext')},{label:'Find Previous',accelerator:'Shift+F3',click:command('findPrevious')},{label:'Use Selection for Find',accelerator:'CmdOrCtrl+E',click:command('findSelection')},{label:'Search Notepads',accelerator:'CmdOrCtrl+Shift+F',click:command('searchNotepads')}] },
+    { label: 'Edit', submenu: [{label:'Undo',accelerator:'CmdOrCtrl+Z',click:textHistory('undoText','undo')}, {label:'Redo',accelerator:process.platform==='darwin'?'CmdOrCtrl+Shift+Z':'Ctrl+Y',click:textHistory('redoText','redo')},{label:'Undo File Action',click:command('undoFile')},{label:'Redo File Action',click:command('redoFile')}, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { label: 'Paste', accelerator: 'CmdOrCtrl+V', click: paste }, { label:'Select All',accelerator:'CmdOrCtrl+A',click:selectAll },{type:'separator'},{label:'Find in Notepad',accelerator:'CmdOrCtrl+F',click:command('findNote')},{label:'Find and Replace…',accelerator:process.platform==='darwin'?'Alt+Cmd+F':'Ctrl+H',click:command('findReplace')},{label:'Find Next',accelerator:'F3',click:command('findNext')},{label:'Find Previous',accelerator:'Shift+F3',click:command('findPrevious')},{label:'Use Selection for Find',accelerator:'CmdOrCtrl+E',click:command('findSelection')},{label:'Search Notepads',accelerator:'CmdOrCtrl+Shift+F',click:command('searchNotepads')}] },
 
     { label: 'Format', submenu: formatMenu },
     {label:'View',submenu:[
@@ -395,6 +399,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   setTimeout(()=>{void (async()=>{
     const open=file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}};
     const removed=await notesStore.pruneStale({keep:open}),recent=await projectService.recents.pruneMissing();
+    await projectService.prune();
     if(removed.length||recent)log('library: dropped '+removed.length+' stale records and '+recent+' recent entries');
     if(removed.length)for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.webContents.send('library:changed');
   })().catch(error=>log('library cleanup failed: '+error.message));},2500).unref?.();

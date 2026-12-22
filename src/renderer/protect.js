@@ -104,6 +104,8 @@
   try{
    for(const file of files)NoteMindNames.setProject(file,null);
    retitle();
+   const locking=new Set(files.map(low));
+   for(const dialog of document.querySelectorAll('dialog[data-project]'))if(locking.has(low(dialog.dataset.project)))dialog.close();
    const open=tabsOf(files);
    if(open.length){
     for(const tab of open)if(tab.dirty)await notes().saveTab(tab).catch(()=>{});   // the working copy keeps what a failed save leaves

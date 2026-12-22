@@ -50,13 +50,23 @@ async function freeFile(folder,stem=NEUTRAL){
 }
 // Move the project file to the first free of `stem`, `stem 2`, ... beside it and return where it is. An empty file created
 // exclusively takes the name, so nothing is ever replaced, and the rename over it is one step: there is one project file at any time.
+// A rename can fail after it took effect (a network share that loses the reply): only the empty file made here is ever removed.
 async function moveFree(file,stem){
  for(let n=1;;n++){
   const target=candidate(path.dirname(file),stem,n);
   if(sameName(target,file))return file;
-  try{await (await fs.open(target,'wx')).close();}catch(error){if(error.code==='EEXIST')continue;throw error;}
-  try{await working.renameWithRetry(file,target);}catch(error){await fs.rm(target,{force:true}).catch(()=>{});throw error;}
+  let made;
+  try{const handle=await fs.open(target,'wx');try{made=await handle.stat({bigint:true});}finally{await handle.close();}}
+  catch(error){if(error.code==='EEXIST')continue;throw error;}
+  try{await working.renameWithRetry(file,target);}
+  catch(error){
+   const at=path=>fs.lstat(path,{bigint:true}).catch(failed=>{if(failed.code==='ENOENT')return null;throw failed;});
+   const source=await at(file),named=await at(target);
+   if(!source&&named?.size)return target;
+   if(source&&named&&!named.size&&named.dev===made.dev&&named.ino===made.ino)await fs.rm(target,{force:true}).catch(()=>{});
+   throw error;
+  }
   return target;
  }
 }
-module.exports={NEUTRAL,stemOf,isNeutral,shows,checkName,stemFor,innerName,writeName,freeFile,moveFree};
+module.exports={NEUTRAL,sameName,stemOf,isNeutral,shows,checkName,stemFor,innerName,writeName,freeFile,moveFree};

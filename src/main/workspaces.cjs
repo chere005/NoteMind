@@ -60,10 +60,11 @@ function store(root,defaultFile,migrationDir){
   try{return await run(await list());}finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}
  });pending=task;return task;};
 
- const put=(workspace,remove=false,{owner,added}={})=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));return modify(async previous=>{
+ // `replace`: the file is newly written, so an entry another id still has for this path is of a file that is gone from it.
+ const put=(workspace,remove=false,{owner,added,replace=false}={})=>{if(!valid(workspace))return Promise.reject(Error('Invalid workspace'));return modify(async previous=>{
    if(workspace.id==='default')await adopt(previous,null);
    const known=previous.find(x=>x.id===workspace.id);if(!workspace.file&&known?.file&&known.migratedRegistry)workspace={...workspace,file:known.file,migratedRegistry:true};
-   const items=previous.filter(x=>x.id!==workspace.id);
+   const items=previous.filter(x=>x.id!==workspace.id&&!(replace&&sameFile(x.file,workspace.file)));
    if(!remove){
     items.push(workspace);const target=workspace.id==='default'?defaultFile:workspace.file;
     // A container project (docs/NM-FORMAT-v2.md section 8.2) is written by its working copy, never by the registry.
@@ -159,6 +160,25 @@ function store(root,defaultFile,migrationDir){
   await publish([...previous.filter(x=>x.id!==project.id&&!sameFile(x.file,from)&&!sameFile(x.file,to)),project]);
  });
 
+ // Forget projects whose file is gone, with the window seed of each, and resolve to the entries dropped. Without `match` only a
+ // `.nmpr` missing from a folder that is there counts (not one on an unmounted volume or waiting in the cloud).
+ const missing=file=>fs.lstat(file).then(()=>false,error=>error.code==='ENOENT');
+ const prune=match=>modify(async previous=>{
+  const gone=[];
+  for(const item of previous){
+   if(item.id==='default'||!item.file||!/\.nmpr$/i.test(item.file)||match&&!match(item)||!await missing(item.file))continue;
+   if(!match){
+    const folder=path.dirname(item.file);
+    if(!await fs.stat(folder).then(stat=>stat.isDirectory(),()=>false)||!await missing(path.join(folder,'.'+path.basename(item.file)+'.icloud')))continue;
+   }
+   gone.push(item);
+  }
+  if(!gone.length)return gone;
+  await publish(previous.filter(item=>!gone.includes(item)));
+  for(const item of gone)await fs.rm(path.join(root,item.id,'workspace.json'),{force:true}).catch(()=>{});
+  return gone;
+ });
+
  // A new project's id: from its path, unless a project renamed away from that path still has it.
  const newId=async file=>{const id=idFor(file);return (await list()).some(x=>x.id===id&&x.file&&!sameFile(x.file,file))?crypto.randomBytes(16).toString('hex'):id;};
 
@@ -178,7 +198,7 @@ function store(root,defaultFile,migrationDir){
  });pending=task;return task;};
  const byFile=async file=>(await list()).find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
 
- return {list,put,open,byFile,move,newId,migrate,prepareRename};
+ return {list,put,open,byFile,move,prune,newId,migrate,prepareRename};
 
 }
 

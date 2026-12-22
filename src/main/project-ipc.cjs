@@ -11,7 +11,7 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
  const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};
  const host=()=>{const window=getWin?.();return window&&!window.isDestroyed?.()?window:null;};
  const ask=options=>{const window=host();return window?dialog.showMessageBox(window,options):dialog.showMessageBox(options);};
- const open=async file=>{checked(file);await protect?.open(file,{ask:false,held:true});return sessions().open(file);};
+ const open=async file=>{checked(file);await protect?.idle?.(file);await protect?.open(file,{ask:false,held:true});return sessions().open(file);};
  const handle=(name,job)=>ipcMain.handle(name,(event,...args)=>run(()=>job(event,...args)));
 
  // A locked project asks for its password the first time it is listed; after that the sidebar offers Unlock.

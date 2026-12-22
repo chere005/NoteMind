@@ -228,3 +228,94 @@ test('a new project does not take the id of one renamed away from its path',asyn
  assert.equal(second.file,first.file);assert.notEqual(second.id,first.id);
  assert.equal((await h.service.registry.byFile(moved)).id,first.id);
 });
+
+const hiddenProject=h=>path.join(h.folder,'Protected Project.nmpr');
+const stored=async h=>(JSON.parse(await fsp.readFile(path.join(h.home,'workspaces','index.json'),'utf8')));
+
+test('hiding a name forgets the entry left where the project was before it was moved in Finder',async t=>{
+ const h=await setup(t),first=await plain(h),old=await h.service.registry.byFile(first);
+ const elsewhere=path.join(h.dir,'Elsewhere');await fsp.mkdir(elsewhere);
+ const file=path.join(elsewhere,MARK+'.nmpr');await fsp.rename(first,file);await h.service.open(file);
+ const seed=path.join(h.home,'workspaces',old.id,'workspace.json');
+ await fsp.mkdir(path.dirname(seed),{recursive:true});await fsp.writeFile(seed,JSON.stringify(old));
+ h.answers=[set];await h.protect.manage(file);
+ assert.deepEqual((await stored(h)).map(item=>item.name),['Protected Project']);
+ assert.deepEqual(holds(h.dir,MARK),[]);
+});
+
+test('start-up forgets projects whose file is gone from a folder that is there',async t=>{
+ const h=await setup(t),gone=await plain(h,'Gone'),kept=await plain(h,'Kept');
+ const away=path.join(h.dir,'Away');await fsp.mkdir(away);const unmounted=path.join(away,'Unmounted.nmpr');await fsp.rename(await plain(h,'Unmounted'),unmounted);await h.service.open(unmounted);
+ const seed=path.join(h.home,'workspaces',(await h.service.registry.byFile(gone)).id,'workspace.json');
+ await fsp.mkdir(path.dirname(seed),{recursive:true});await fsp.writeFile(seed,'{}');
+ await fsp.rm(gone);await fsp.rm(away,{recursive:true});
+ await h.service.prune();
+ assert.deepEqual((await stored(h)).map(item=>item.file).sort(),[unmounted,kept].sort());
+ assert.equal(fs.existsSync(seed),false);
+});
+
+test('a project that takes a neutral name used before has one registry entry',async t=>{
+ const h=await setup(t),first=await plain(h);
+ h.answers=[set];await h.protect.manage(first);
+ await fsp.rm(hiddenProject(h));
+ const made=await h.service.createProtected(h.folder,NEXT,'pw');
+ assert.equal(made.file,hiddenProject(h));
+ assert.equal((await h.service.open(made.file)).id,made.id);
+ assert.equal((await stored(h)).filter(item=>item.file===made.file).length,1);
+});
+
+for(const [label,late] of [['its name was taken',false],['the rename took effect',true]])test('a rename that fails after '+label+' removes no project',async t=>{
+ const h=await setup(t),file=await plain(h),working=require('../src/archive/nm-working.cjs'),rename=working.renameWithRetry;
+ t.mock.method(working,'renameWithRetry',async(from,to)=>{
+  if(path.basename(to)!=='Protected Project.nmpr')return rename(from,to);
+  if(late)await fsp.rename(from,to);else{await fsp.rm(to);await fsp.writeFile(to,'the other machine');}
+  throw Object.assign(Error('ETIMEDOUT'),{code:'ETIMEDOUT'});
+ });
+ h.answers=[set];const done=await h.protect.manage(file);
+ t.mock.restoreAll();
+ if(late){assert.deepEqual(done,{action:'set',file:hiddenProject(h)});assert.equal((await state(h)).inner,MARK);}
+ else{assert.match(done.warning,/keeps its name/);assert.ok(await seal.sealedId(file));assert.equal(await fsp.readFile(hiddenProject(h),'utf8'),'the other machine');}
+});
+
+// What the sidebar does when the folder watcher fires while the password is being derived.
+const listMeanwhile=(t,file)=>{const create=seal.create;t.mock.method(seal,'create',async(...args)=>{await nmFiles.projectSessions().open(file);return create(...args);});};
+test('a listing made while a password is set leaves no plain working copy',async t=>{
+ const h=await setup(t),file=await plain(h);
+ h.answers=[set];listMeanwhile(t,file);await h.protect.manage(file);
+ assert.deepEqual(nmFiles.projectSessions().list(),[]);
+ assert.deepEqual(holds(h.dir,MARK),[]);
+});
+test('a listing made while a password is changed leaves nothing that cannot be saved',async t=>{
+ const h=await setup(t),file=await legacy(h);
+ h.answers=[change];listMeanwhile(t,file);await h.protect.manage(file);
+ assert.deepEqual(nmFiles.projectSessions().list(),[]);
+ assert.deepEqual(holds(h.dir,MARK),[]);
+});
+
+test('the sidebar waits to list a project until its password is set',async t=>{
+ const h=await setup(t),file=await plain(h),handlers={};
+ require('../src/main/project-ipc.cjs')({ipcMain:{handle:(name,job)=>{handlers[name]=job;}},dialog:{},getWin:()=>null,nmFiles,projectService:h.service,protect:h.protect});
+ const create=seal.create;let settled=false,listing;
+ t.mock.method(seal,'create',async(...args)=>{
+  listing=handlers['project-tree'](null,file).catch(()=>{}).finally(()=>{settled=true;});
+  await new Promise(resolve=>setTimeout(resolve,200));assert.equal(settled,false,'the listing waits');
+  return create(...args);
+ });
+ h.answers=[set];const done=await h.protect.manage(file);
+ assert.equal(done.action,'set');assert.deepEqual(h.errors,[]);
+ await listing;assert.deepEqual((await state(h)).inner,MARK);
+});
+
+test('a copy without the name that arrives before encryption gets the name again',async t=>{
+ const h=await setup(t),file=await plain(h),synced=await fsp.readFile(file),create=seal.create;
+ t.mock.method(seal,'create',async(...args)=>{await fsp.writeFile(file,synced);return create(...args);});
+ h.answers=[set];const done=await h.protect.manage(file);
+ assert.equal(done.action,'set');assert.equal((await state(h)).inner,MARK);
+});
+
+test('a protected file whose key was dropped is not rewritten',async t=>{
+ const h=await setup(t),file=await legacy(h),bytes=await fsp.readFile(file);
+ seal.forgetAll();
+ for(const salt of [null,await seal.create('next')])await assert.rejects(seal.rewrite(file,salt),{code:'SEAL_LOCKED'});
+ assert.deepEqual(await fsp.readFile(file),bytes);
+});

@@ -262,6 +262,8 @@ async function unlock(file,password,{now=Date.now()}={}){
 async function rewrite(file,salt){
  const temp=file+'.'+crypto.randomBytes(4).toString('hex')+'.tmp';
  let source,target;
+ // A protected file whose key is gone would be copied as it is stored: encrypted twice, or "removed" while still protected.
+ const held=await sealedId(file);if(held&&(!coverOf(file)||!keys.has(held)))throw locked();
  try{
   source=await openSealed(file,'r');
   if(salt){const entry=keys.get(salt);if(!entry)throw locked();const header=makeHeader(entry);target=new SealWriter(await nodeFsp.open(temp,'wx',0o600),header,fileKey(entry.master,header));}
