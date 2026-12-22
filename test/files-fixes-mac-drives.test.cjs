@@ -129,7 +129,7 @@ test('links to folders that lead back are moved as links, and the move ends',{ti
  execFileSync(process.execPath,['-e',`const fs=require('node:fs/promises'),path=require('node:path'),[src,from,to]=process.argv.slice(1),rename=fs.rename;
   fs.rename=async(a,b)=>{if(path.basename(a)==='Loops'&&path.dirname(b)===to)throw Object.assign(Error('EXDEV'),{code:'EXDEV'});return rename(a,b);};
   (async()=>{await require(src+'/move-entry.cjs').moveEntry(path.join(from,'Loops'),path.join(to,'Loops'));await require(src+'/markdown-files.cjs').copy(path.join(from,'Pics.md'),path.join(to,'Pics.md'),{move:true});})();`,
-  path.join(__dirname,'../src/archive'),from,to],{timeout:30000,killSignal:'SIGKILL',stdio:'pipe'});
+  path.join(__dirname,'../src/archive'),from,to],{timeout:30000,killSignal:'SIGKILL',stdio:'pipe',windowsHide:true});
  assert.deepEqual(await tree(to),before);assert.deepEqual(await fs.readdir(from),[]);
 });
 test('a .md in another encoding moves and is renamed with every byte but its links as it was',async t=>{
@@ -167,9 +167,9 @@ test('a link follows a rename whichever way its slash is written, and to the oth
 });
 test('a file that cannot be deleted ends a move at once, however deep it is',{skip:process.platform!=='darwin'&&'needs the lock of the Finder'},async t=>{
  const {c,d}=await drives(t),deep=path.join(c,'Top','a','b'),file=path.join(deep,'locked.md');await fs.mkdir(deep,{recursive:true});await fs.writeFile(file,'keep');
- execFileSync('/usr/bin/chflags',['uchg',file]);t.after(()=>{try{execFileSync('/usr/bin/chflags',['-R','nouchg',c]);}catch{}});const before=await tree(c),start=Date.now();
+ execFileSync('/usr/bin/chflags',['uchg',file],{windowsHide:true});t.after(()=>{try{execFileSync('/usr/bin/chflags',['-R','nouchg',c],{windowsHide:true});}catch{}});const before=await tree(c),start=Date.now();
  await assert.rejects(moveEntry(path.join(c,'Top'),path.join(d,'Top')));
- execFileSync('/usr/bin/chflags',['-R','nouchg',c]);
+ execFileSync('/usr/bin/chflags',['-R','nouchg',c],{windowsHide:true});
  assert.ok(Date.now()-start<5000,'took '+(Date.now()-start)+' ms');assert.deepEqual(await tree(c),before);assert.deepEqual(await fs.readdir(d),[]);
 });
 test('read-only folders move to another drive with their permissions, and a failed move leaves them',{skip:process.platform==='win32'&&'no folder permissions'},async t=>{
@@ -190,7 +190,7 @@ test('outside a Mac a ._ file is a file like any other',async t=>{
 test('a real exFAT drive: pictures and folders move there and back, and a file is saved three times',{skip:process.platform!=='darwin'&&'needs macOS',timeout:180000},async t=>{
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'notemind-exfat-'))),image=path.join(root,'image.dmg'),drive=path.join(root,'drive'),here=path.join(root,'here');
  let attached=false;
- const hdiutil=(...args)=>execFileSync('/usr/bin/hdiutil',args,{stdio:'pipe',timeout:60000});
+ const hdiutil=(...args)=>execFileSync('/usr/bin/hdiutil',args,{stdio:'pipe',timeout:60000,windowsHide:true});
  t.after(async()=>{if(attached)try{hdiutil('detach',drive);}catch{hdiutil('detach',drive,'-force');}await fs.rm(root,{recursive:true,force:true});});
  await fs.mkdir(drive);await fs.mkdir(here);
  try{hdiutil('create','-size','20m','-fs','ExFAT','-volname','NMTEST',image);hdiutil('attach',image,'-nobrowse','-mountpoint',drive);attached=true;}
