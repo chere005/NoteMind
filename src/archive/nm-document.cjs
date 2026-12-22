@@ -181,11 +181,12 @@ async function heldFilesOnly(folder,state,target){
  return stamp&&names.every(name=>String(stamp.entries[name])===String(known[name]))?stamp:null;
 }
 // Section 7.4: every working folder left behind (a crash, or a close that could not finish), classified. Folders whose lock is held
-// by a live process are skipped. status: clean | newer (the file is as this copy last saw it; pack it) | both (the file changed
+// by a live process are skipped, and so is all but `only` when it is given. status: clean | newer (the file is as this copy last saw it; pack it) | both (the file changed
 // as well; the user chooses) | orphan (the file is gone) | unreadable.
-async function scan(workRoot=defaultWorkRoot(),{alive}={}){
+async function scan(workRoot=defaultWorkRoot(),{alive,only=null}={}){
  const found=[];
  for(const item of working.listWorking(workRoot)){
+  if(only&&item.folder!==only)continue;
   const owner=working.lockOwner(item.folder,alive?{alive}:{});
   if(owner&&(owner.live||owner.self))continue;
   let state=item.state;
@@ -201,7 +202,9 @@ async function scan(workRoot=defaultWorkRoot(),{alive}={}){
 }
 // Settle one scanned folder: 'pack' writes the unsaved changes into the file (overwriting a changed file when status is both), 'discard' deletes the folder.
 async function settle(entry,action,{hooks={}}={}){
- if(action==='discard'||entry.status==='clean'){await working.removeFolder(entry.folder);return {action:'discard'};}
+ if(action==='discard'||entry.status==='clean'){
+  const owner=working.lockOwner(entry.folder);if(owner?.live&&!owner.self)throw Error('This document is open.');   // another window took it over while this one asked
+  await working.removeFolder(entry.folder);return {action:'discard'};}
  if(action!=='pack'||entry.status==='unreadable')throw Error('Choose Pack or Discard.');
  const lock=working.acquireLock(entry.folder);if(!lock.acquired)throw Error('This document is open.');
  try{

@@ -117,12 +117,14 @@ async function locateDirectory(source,options){
  }
  throw bad('The file is not a readable NoteMind archive.');
 }
-function enforceLimits(entries,profile='nm'){
+// `draft`: a recovery copy, whose drawings (assets/*.json) may be as large as archive-limits.cjs says.
+function enforceLimits(entries,profile='nm',{draft=false}={}){
  const project=profile==='project';
  if(entries.length>(project?PROJECT_LIMITS.entries:LIMITS.entries))throw bad('The archive has too many entries.');
  let total=0;const notes=new Map();
  for(const entry of entries){
-  if(entry.size>limitFor(entry.name)||entry.csize>limitFor(entry.name)+(entry.method===8?entry.size/8+1024:0))throw bad('The archive entry '+entry.name+' is too large.');
+  const limit=draft&&/^assets\/.*\.json$/i.test(entry.name)?LIMITS.strokes:limitFor(entry.name);
+  if(entry.size>limit||entry.csize>limit+(entry.method===8?entry.size/8+1024:0))throw bad('The archive entry '+entry.name+' is too large.');
   total+=entry.size;
   const note=project?noteOf(entry.name):null;
   if(note){const held=notes.get(note)||{count:0,total:0};held.count++;held.total+=entry.size;notes.set(note,held);if(held.count>LIMITS.entries||held.total>LIMITS.contents)throw bad('A note in the project is too large.');}
@@ -131,7 +133,7 @@ function enforceLimits(entries,profile='nm'){
 }
 // Open an archive source (file path or Buffer): its authoritative directory, with limits enforced. `profile` is 'nm', 'project'
 // or 'auto' (a project when the directory lists project.json).
-async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tail=null}={}){
+async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tail=null,draft=false}={}){
  const source=Buffer.isBuffer(input)?new BufferSource(input):await FileSource.open(input);
  try{
   if(source.size<22||source.size>PROJECT_LIMITS.file)throw bad('The file is not a readable NoteMind archive.');
@@ -139,7 +141,7 @@ async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tai
   const directory=await locateDirectory(source,{legacy,profile,lazyLocal});
   if(source.tail){directory.tail=source.tail;source.tail=null;}
   if(source.size>(directory.profile==='project'?PROJECT_LIMITS.file:LIMITS.file))throw bad('The file is not a readable NoteMind archive.');
-  enforceLimits(directory.entries,directory.profile);
+  enforceLimits(directory.entries,directory.profile,{draft});
   return {source,...directory,byName:new Map(directory.entries.map(entry=>[entry.name,entry])),close:()=>source.close()};
  }catch(error){await source.close();throw error;}
 }

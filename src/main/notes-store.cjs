@@ -85,7 +85,7 @@ async function atomicArchive(file,doc,options){
  finally{try{await prepared.cleanup();}catch(error){if(failure)failure.archiveCleanupError=error.message;else{if(committed)error.notemindFileCommitted=true;throw error;}}}
 }
 class NotesStore {
- constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); this.restoredKeys = new Set(); }
+ constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.versionPending = new Map(); this.restoredKeys = new Set(); this.ahead = new Map(); }   // ahead: records a draft took to a project's new path before `rename` did
  async readIndexState() {
   let encoded;try{encoded=await fs.readFile(path.join(this.root,'index.json'));}catch(error){if(error.code!=='ENOENT')throw error;return{index:{records:Object.create(null),smartFolders:[],deleted:[],sort:'manual'},encoded:null};}
   try{const index=await archiveCodec.runOutsideRawScope(()=>archiveCodec.parseJson(encoded));if(!index||typeof index!=='object'||Array.isArray(index)||!index.records||typeof index.records!=='object'||Array.isArray(index.records))throw Error('The Notepad library index is damaged.');Object.setPrototypeOf(index.records,null);return{index,encoded};}catch(error){require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(encoded);throw error;}
@@ -131,8 +131,8 @@ class NotesStore {
    if(seal.isProtected(doc.path)){
     // A scan lists the file before its own id is known; the id takes over when it is first opened.
     if(existing?.stub&&doc.id&&doc.id!==id&&/^[\w-]{1,80}$/.test(doc.id)&&!index.records[doc.id]){delete index.records[id];id=doc.id;}
-    const file=seal.containerOf(doc.path),entry={...(doc.id?{}:existing?existing.stub?{stub:true}:{}:{stub:true}),id,path:doc.path,title:path.basename(file,path.extname(file)),text:'',meta:metadata({pinned:previous.meta?.pinned}),created:previous.created||now,modified:options.modified||previous.modified||now,attachments:[],sealed:true,...(previous.fileMtime?{fileMtime:previous.fileMtime}:{})};
-    index.records[id]=entry;
+    const file=seal.containerOf(doc.path),entry={...(doc.id?{}:existing?existing.stub?{stub:true}:{}:{stub:true}),id,path:doc.path,title:path.basename(file,path.extname(file)),text:'',meta:metadata({pinned:previous.meta?.pinned}),created:previous.created||now,modified:options.modified||previous.modified||now,attachments:[],sealed:true,...(previous.fileMtime?{fileMtime:previous.fileMtime}:{}),...(previous.id&&(!previous.sealed||previous.versions)?{versions:previous.versions||[]}:{})};   // `versions`: what the library kept of the text still has to go
+    index.records[id]=entry;if(entry.versions)options.onKept?.();
     return {...doc,id,sealed:true,title:doc.title||(doc.text?await resolveTitleOf(doc.text):entry.title),meta:require('../archive/markdown-metadata.cjs').withDefaults({...(options.meta??doc.meta??{})}),created:doc.created||entry.created};
    }
    const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(/\.(md|markdown)$/i.test(doc.path||'')?doc.text.slice(require('../shared/markdown-mode-model.cjs').layout(doc.text).bodyStart):doc.text);
@@ -195,7 +195,10 @@ class NotesStore {
    }));
    await new Promise(resolve=>setImmediate(resolve));
   }
-  return this.dropRecords(gone);
+  if(!gone.length)return [];
+  // A project on its way to another name takes its records along when the library is free (projects.cjs).
+  const leaving=new Set((await this.leaving?.()||[]).map(file=>keyPath(file)));
+  return this.dropRecords(gone.filter(item=>!leaving.has(keyPath(seal.containerOf(item.path)))));
  }
  // Remove library records ({id,path}) with their version files. Returns the ones removed.
  async dropRecords(gone) {
@@ -235,10 +238,11 @@ class NotesStore {
   return this.dropRecords(Object.values(index.records).filter(r=>r.path&&!r.deleted&&!r.replaced&&keys.has(keyPath(r.path))).map(r=>({id:r.id,path:r.path})));
  }
  async register(doc, options={}) {
-  let returned=null;const opened=await this.transaction(index=>this.registerInIndex(index,doc,{...options,onReturned:id=>{returned=id;}}));
+  let returned=null,held=false;const opened=await this.transaction(index=>{held=false;return this.registerInIndex(index,doc,{...options,onReturned:id=>{returned=id;},onKept:()=>{held=true;}});});
   // The note went to the Recycle Bin with typing that was never saved: the file opens as it is, the typing joins its version history.
   const kept=returned&&!opened.sealed?await this.loadDraft(returned).catch(()=>null):null;
   if(kept?.dirty)await this.version(kept,'Unsaved changes before deletion');
+  if(held)await this.seal(seal.containerOf(opened.path)).catch(()=>{});   // the library was busy when the file got its password (protect.cjs), or the app ended before
   return opened;
  }
  async list(filter={}) {
@@ -279,7 +283,8 @@ class NotesStore {
  }
  // A note in Recently Deleted keeps the path it is restored to. `move` renames the file itself while the library is held, so a clean-up never finds the old path gone with the records still on it.
  // `late`: the project moved a while ago and may have been used at `to` since (projects.cjs), so of the records there only one in the place of a record that still comes is dropped.
- async rename(from,to,{move,late=false}={}) { const moved=mover(from,to),coming=late?new Set(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&moved(r.path)).map(r=>keyPath(moved(r.path)))):null;await this.takeName(to,record=>!!moved(record.path)||!!coming&&!coming.has(keyPath(record.path)));return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){if(!r.path&&r.savedOver)r.savedOver=moved(r.savedOver)||r.savedOver;const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
+ async rename(from,to,{move,late=false}={}) { const moved=mover(from,to),coming=late?new Set(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&moved(r.path)).map(r=>keyPath(moved(r.path)))):null;await this.takeName(to,record=>!!moved(record.path)||this.ahead.get(record.id)===keyPath(record.path)||!!coming&&!coming.has(keyPath(record.path)));let open=false;await this.transaction(async index=>{open=false;await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){if(!r.path&&r.savedOver)r.savedOver=moved(r.savedOver)||r.savedOver;const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}else open=true;}});this.ahead.clear();
+  if(open&&/\.(nm|wm|nmpr)$/i.test(to)&&await seal.sealedId(to))await this.seal(to); }   // a protected file is listed by its file name, so its title follows, and nothing of its text is kept
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
   const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta,history:false});check();
@@ -291,19 +296,26 @@ class NotesStore {
  async draft(doc) {
   // A clean note's pictures are still only in its file. In any other draft a picture is left out only when it cannot be read any more, and the copy
   // written before does not hold it either: the words are kept without it.
-  const lazyAssets=require('../archive/lazy-assets.cjs'),listed=Object.entries(doc.assets||{}).filter(([,value])=>lazyAssets.isLazy(value)),gone=doc.dirty===false&&doc.path?null:await lazyAssets.unreadable(listed.map(([,value])=>value)),left=new Set(listed.filter(([,value])=>!gone||gone.has(value)).map(([name])=>name));
-  return this.transaction(async index=>{doc=this.placed(doc);const registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true});
+  const lazyAssets=require('../archive/lazy-assets.cjs'),listed=Object.entries(doc.assets||{}).filter(([,value])=>lazyAssets.isLazy(value)),gone=doc.dirty===false&&doc.path?null:await lazyAssets.unreadable(listed.map(([,value])=>value)),now={};
+  // One that could not be read for a moment (its project was just taking another name) is read here.
+  if(gone)for(const [name,value] of listed)if(!gone.has(value))try{now[name]=(await lazyAssets.readAll(value)).toString('base64');}catch{gone.add(value);}
+  if(Object.keys(now).length)doc={...doc,assets:{...doc.assets,...now}};
+  const left=new Set(listed.filter(([,value])=>!gone||gone.has(value)).map(([name])=>name));
+  let held=false;const result=await this.transaction(async index=>{held=false;const given=doc.path;doc=this.placed(doc);const from=index.records[doc.id]?.path,registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true,onKept:()=>{held=true;}});
+  if(given!==doc.path&&from&&keyPath(from)===keyPath(given))this.ahead.set(registered.id,keyPath(doc.path));
   if(registered.sealed){await this.removeRecovery(registered.id);return {...registered,recoveryId:randomUUID()};}   // its unsaved changes are kept in its own encrypted working copy
   const state={recoveryId:randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle};
   const before=gone?.size?await this.draftPictures(registered.id,listed.filter(([,value])=>gone.has(value))):{};
   const stored=left.size?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([name])=>!left.has(name)||Object.hasOwn(before,name)).map(([name,value])=>[name,before[name]??value]))}:registered;
   // ... and the draft says which: without its file it is never taken for the whole note (loadDraft, nm-session.cjs withUnloaded).
   const unloaded=[...new Set([...(doc.unloadedAssets||[]),...Object.keys(registered.assets||{})])].filter(name=>!Object.hasOwn(stored.assets||{},name));if(unloaded.length)state.unloadedAssets=unloaded;
-  await atomicArchive(path.join(this.recoveryRoot, registered.id+'.wm'), await require('../archive/markdown-files.cjs').canonicalAsync(stored),{extra:{'recovery.json':state}}); await atomic(path.join(this.recoveryRoot, registered.id+'.json'),JSON.stringify(state));index.records[registered.id].recoveryRoot=this.recoveryRoot;return {...registered,recoveryId:state.recoveryId};}); }
+  await atomicArchive(path.join(this.recoveryRoot, registered.id+'.wm'), await require('../archive/markdown-files.cjs').canonicalAsync(stored),{extra:{'recovery.json':state}}); await atomic(path.join(this.recoveryRoot, registered.id+'.json'),JSON.stringify(state));index.records[registered.id].recoveryRoot=this.recoveryRoot;return {...registered,recoveryId:state.recoveryId};});
+  if(held)await this.seal(seal.containerOf(result.path)).catch(()=>{});
+  return result; }
  // Those of the listed pictures that this window's recovery copy of the note holds, as base64: {name:value}.
  async draftPictures(id,listed) {
   const zip=require('../archive/nm-zip.cjs'),found={};let archive;
-  try{archive=await zip.openArchive(path.join(this.recoveryRoot,id+'.wm'),{legacy:true});}catch{return found;}
+  try{archive=await zip.openArchive(path.join(this.recoveryRoot,id+'.wm'),{legacy:true,draft:true});}catch{return found;}
   try{
    for(const [name,asset] of listed){const entry=archive.entries.find(entry=>entry.crc===asset.crc&&entry.size===asset.bytes);if(entry)found[name]=(await zip.readEntry(archive,entry)).toString('base64');}
   }catch{}finally{await archive.close();}

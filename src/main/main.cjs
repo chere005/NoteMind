@@ -82,6 +82,7 @@ const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openP
 // The library records of a project's notes follow its file (virtual paths under it).
 projectService.onMoved((from,to,{late}={})=>notesStore.rename(from,to,{late}));
 notesStore.placed=doc=>placedNow(doc);
+notesStore.leaving=()=>projectService.leaving();
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 // Container projects (docs/NM-FORMAT-v2.md section 8.2): tree, edits, import and export, and the first-save conversion.
