@@ -300,12 +300,6 @@ class NotesStore {
   if(doc.dirty!==false||!doc.path)for(const [name,value] of listed)try{if(away.has(value.file))throw Error('away');read[name]=(await lazyAssets.readAll(value)).toString('base64');}catch(error){gone.push([name,value]);if(error.syscall)away.add(value.file);}
   let held=false;const result=await this.transaction(async index=>{held=false;const given=doc.path;doc=this.placed(doc);const from=index.records[doc.id]?.path,registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true,onKept:()=>{held=true;}});
   if(given!==doc.path&&from&&keyPath(from)===keyPath(given))this.ahead.set(registered.id,keyPath(doc.path));
-  if(registered.sealed&&doc.dirty){
-   // Typing goes on in a file that got its password elsewhere (a sync program put it there): nothing here can encrypt that text, so it is
-   // kept nowhere, and the window has to say so (notes-core.js).
-   const container=seal.containerOf(registered.path),held=seal.coverOf(container),on=await seal.sealedId(container).catch(()=>held);
-   if(!held||on&&on!==held)throw Error('"'+path.basename(container,path.extname(container))+'" has a password now, set outside this window. Save to enter it, or use Save As to keep your changes in another file.');
-  }
   if(registered.sealed){await this.removeRecovery(registered.id);return {...registered,recoveryId:randomUUID()};}   // its unsaved changes are kept in its own encrypted working copy
   const state={recoveryId:randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle};
   const before={...read,...(gone.length?await this.draftPictures(registered.id,gone):{})};
@@ -504,7 +498,8 @@ class NotesStore {
   for(const id of copies)await this.purgeDraft(id);   // the draft that was saved over the file holds the same words
   const snapshots=require('./snapshot-store.cjs'),dropped=new Set(),deleted=new Set(),references=async version=>{
    if(version.storage!=='snapshot-v1'||!validId(version.id))return [];
-   try{return (await archiveCodec.readSnapshot(this.root,version.id,{referencesOnly:true})).knownHashes;}catch{return [];}
+   try{return (await archiveCodec.readSnapshot(this.root,version.id,{referencesOnly:true})).knownHashes;}
+   catch(error){if(/^(EBUSY|EPERM|EACCES|EMFILE|ENFILE)$/.test(error?.code||''))throw error;return [];}   // held for a moment: it may name a picture another note still needs
   };
   let failed=null;
   for(const item of gone){
@@ -532,7 +527,11 @@ class NotesStore {
   for(const folder of await this.recoveryFolders?.()||[]){
    if(keyPath(folder)===keyPath(this.recoveryRoot))continue;
    const file=path.join(folder,id);
-   try{if(JSON.parse(await fs.readFile(file+'.json','utf8')).dirty!==false)continue;}catch{continue;}
+   // What the copy itself says counts, as in recoveryState: it is written before the file beside it.
+   try{
+    const {state:own}=await archiveCodec.readRecoveryState(file+'.wm'),beside=await fs.readFile(file+'.json','utf8').then(JSON.parse).catch(()=>null);
+    if((beside&&(!own||beside.recoveryId===own.recoveryId)?{...own,...beside}:own)?.dirty!==false)continue;
+   }catch{continue;}
    for(const extension of ['.wm','.json'])await fs.rm(file+extension,{force:true});
   }
  }
