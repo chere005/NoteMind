@@ -103,7 +103,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
  // The first window's folder and the project's own.
  const foldersOf=id=>[home,...(id?[path.join(root,id)]:[])];
  // Where each window there can be keeps its working copies: also one whose project was taken off the list, which gets its folder back.
- const workFolders=async()=>[home,...(await namesIn(root)).map(name=>path.join(root,name))].map(folder=>path.join(folder,'open'));
+ const windowFolders=async name=>[home,...(await namesIn(root)).map(id=>path.join(root,id))].map(folder=>path.join(folder,name)),workFolders=()=>windowFolders('open'),recoveryFolders=()=>windowFolders('note-recovery');
  const followWindows=async(id,from,to)=>{const warnings=[];for(const folder of foldersOf(id))warnings.push(...await followWindow(folder,from,to));return warnings;};
  // A project that takes a neutral name leaves no entry under its old one, such as where it was before it was moved in Finder.
  // An entry of the same project whose file is missing follows the name in its own folder, so it links up again if the file returns
@@ -194,10 +194,11 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
   if(to!==from){if(isBusy(await follow(to)))again(journal,written);else await fs.rm(journal,{force:true}).catch(()=>{});}
   return to;
  }
- // The paths of project files whose move is written down and not finished: their library records still wait to follow (notes-store.cjs pruneStale).
+ // The paths of project files whose move is written down and not finished: their library records still wait to follow (notes-store.cjs pruneStale),
+ // while the file is where it went.
  async function leaving(){
   const names=(await namesIn(root)).filter(name=>/^moving-[^.]+(\.\d+)?\.json$/i.test(name));
-  return (await Promise.all(names.map(name=>fs.readFile(path.join(root,name),'utf8').then(JSON.parse).catch(()=>null)))).map(value=>value?.from).filter(file=>typeof file==='string');
+  return (await Promise.all(names.map(name=>fs.readFile(path.join(root,name),'utf8').then(JSON.parse).then(async value=>await stat(value.to)?value.from:null).catch(()=>null)))).filter(file=>typeof file==='string');
  }
  const alive=pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}};
  // At start-up: finish or undo what a process that is gone had written down. Several processes may start at once: one takes each.
@@ -322,5 +323,5 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
   await remember(file);
   return saved;
  }
- return {home,root,workFolders,registry,recents,defaultFile,open,windowState,reload,create,createProtected,rename,saveAs,moved,relocate,recover,leaving,onMoved:listener=>{listeners.push(listener);},isProject,onRename:fn=>{moveRecords=fn;},onCopy:fn=>{copyRecords=fn;}};
+ return {home,root,workFolders,recoveryFolders,registry,recents,defaultFile,open,windowState,reload,create,createProtected,rename,saveAs,moved,relocate,recover,leaving,onMoved:listener=>{listeners.push(listener);},isProject,onRename:fn=>{moveRecords=fn;},onCopy:fn=>{copyRecords=fn;}};
 };

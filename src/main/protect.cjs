@@ -113,12 +113,32 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // Everything unsaved goes into the file and its working copy is closed before the file is rewritten.
  async function release(file,sessions){
   await settle(file);
-  await nmFiles.recoverer().beforeOpen(file);
+  recovered(file,await nmFiles.recoverer().beforeOpen(file));
   const open=sessions.get(file),session=open||await sessions.open(file);
   if(session.readOnly){if(!open)await session.close();throw Error('This file is open in another window or cannot be changed here. Close it there first.');}
   const result=await session.close({interactive:true});
   if(result?.kept||result?.discarded)throw Error('The unsaved changes of this file could not be written. Nothing was changed.');
   await leftovers(file,sessions.workRoot);
+ }
+ // Text from a crash that a password change put into the file, or beside it. The open tabs show the file from before: they read it again,
+ // also when the change itself fails afterwards (renderer/protect.js).
+ const texts=new Map();   // lower-cased path -> {into, beside}
+ function recovered(file,results){
+  const held=texts.get(pathKey(file))||{into:false,beside:[]};
+  for(const result of results||[]){if(result?.action==='pack')held.into=true;if(result?.file)held.beside.push(result.file);}
+  if(held.into||held.beside.length)texts.set(pathKey(file),held);
+ }
+ const documentId=async file=>{
+  if(/\.nmpr$/i.test(file)){const {archive,project}=await require('../archive/nm-project.cjs').readContainer(file);await archive.close();return project.id;}
+  const archive=await zip.openArchive(file,{legacy:false});try{return JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8')).id;}finally{await archive.close();}
+ };
+ // Whether text left for a file at another path is this file's: it is that very document, as the text last saw it, and it was moved from
+ // there. A copy shares the password and perhaps the id, so nothing is taken while the file is still at that path or its drive is away.
+ async function movedFrom(state,file,salt,probe){
+  const from=state.source.path;
+  if((state.profile==='project')!==/\.nmpr$/i.test(file)||state.source.size===null||state.id!==await documentId(file).catch(()=>null)||!await working.matchesStamp(file,state.source,{packing:state.packing}))return false;
+  const there=await probe(from);if(there)return there==='gone';
+  return await seal.sealedId(from)!==salt||await documentId(from).then(id=>id!==state.id,()=>false);
  }
  // What still waits in a working folder, this window's or another's (a process of its own), is encrypted with the old password: once that
  // is gone, nobody could read or offer it. What a crash left in another window's folder is offered here: that window may never open again.
@@ -133,16 +153,15 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
    try{
     const state=plain||borrowed&&working.readState(folder);if(!state)continue;
     const here=pathKey(state.source.path)===key;
-    if(!here){
-     // The same password at a path where nothing is any more: this file was moved from there, and its text comes along.
-     if(!salt||lock?.live||seal.coverOf(folder)!==salt||await probe(state.source.path)!=='gone')continue;
-     await working.writeState(folder,{...state,source:{...state.source,path:file}});
-    }
+    if(!here&&(lock?.live||!await movedFrom(state,file,salt,probe)))continue;
     const [name]=Object.values(await working.openElsewhere(folder));
     if(name)throw Error('"'+name+'" from the project "'+nameOf(file)+'" is open in another program. Close it there first. Nothing was changed.');
     if(lock?.live&&!lock.self){if(unsaved(folder))refuse('in another NoteMind window. Save it there first.');continue;}
     // This window's own were offered before the file was opened.
-    if(at!==own||!here)for(const entry of await nmDocument.scan(root,{only:folder}))await nmFiles.recoverer().act(entry);
+    if(at!==own||!here)for(const entry of await nmDocument.scan(root,{only:folder})){
+     if(!here){if(entry.status==='clean')continue;Object.assign(entry,{held:false,target:file,status:'newer',state:{...entry.state,source:{...entry.state.source,path:file}}});}
+     recovered(file,[await nmFiles.recoverer().act(entry)]);
+    }
     if(unsaved(folder))refuse('from before NoteMind last closed. Recover or discard them first.');
    }finally{if(borrowed)seal.uncover(folder);}
   }
@@ -172,7 +191,8 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // Until it works or the app ends: the library then does it when it lists the file again (notes-store.cjs register).
  function sealLater(file){
   setTimeout(async()=>{
-   try{const at=await idle(file);if(await seal.sealedId(at))await notesStore.seal(at);}
+   // A project's records may still be at the path it had: its move waits for the library too (projects.cjs).
+   try{const at=await idle(file);if(await seal.sealedId(at)){await notesStore.seal(at);if(at!==file)await notesStore.seal(file);}}
    catch(error){log('protect: '+error.message);sealLater(file);}
   },retryMs).unref?.();
  }
@@ -220,6 +240,8 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
    try{target.file=await move(target.file,hidden.NEUTRAL);}
    catch(error){warning='The file keeps its name: '+error.message;}
   }
+  // Keep Both and Save As made a file of its own, as the file was then.
+  if(password!==null)for(const file of texts.get(pathKey(target.started))?.beside||[])if(!await seal.sealedId(file)&&nodeFs.existsSync(file))warning=[warning,'"'+nameOf(file)+'" has no password.'].filter(Boolean).join(' ');
   if(password!==null)await remember(target.file).then(()=>dropCopies(copies.get(seal.coverOf(target.file))));
   for(const listener of changes)try{listener(target.file);}catch{}
   return warning;
@@ -235,7 +257,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // when only the name or the revision did.
  async function manage(file){
   if(typeof file!=='string'||!path.isAbsolute(file)||!/\.(nm|wm|nmpr)$/i.test(file))throw Error('Save this as a .nm file or a project first.');
-  const asked=file,target={file:await nodeFsp.realpath(file)};
+  const asked=file,target={file:await nodeFsp.realpath(file)};target.started=target.file;
   const project=/\.nmpr$/i.test(target.file),sessions=project?nmFiles.projectSessions():nmFiles.sessions(),old=await seal.sealedId(target.file);
   const started=target.file;
   // A Notepad held open here when the change begins may save over what the change wrote, but not over a version it never saw. The
@@ -261,12 +283,13 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
     for(const move of moves.values())if(id&&move.id===id&&pathKey(move.file)===pathKey(from))Object.assign(move,{file:target.file,id:now});
     for(const key of keys){changing.delete(key);if(target.file!==started)moves.set(key,{file:target.file,id:now});}
    }
+   texts.delete(pathKey(started));
    return {value:{action,...(target.file!==started?{file:target.file}:{}),...(warning?{warning}:{}),...(revision?{revision}:{})}};
   };
   const after=async result=>{
    if(result)return result;
-   const revision=await told();
-   return target.file!==started||revision?{action:null,...(target.file!==started?{file:target.file}:{}),...(revision?{revision}:{})}:null;
+   const revision=await told(),into=!!texts.get(pathKey(started))?.into;texts.delete(pathKey(started));
+   return target.file!==started||revision||into?{action:null,...(into?{recovered:true}:{}),...(target.file!==started?{file:target.file}:{}),...(revision?{revision}:{})}:null;
   };
   if(!old){
    const ready=project?await require('../archive/nm-project.cjs').sniff(target.file)==='container':await require('../archive/nm-document.cjs').kind(target.file)==='v2';

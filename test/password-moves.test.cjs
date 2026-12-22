@@ -24,7 +24,7 @@ async function setup(t,options){
   moved:(from,to)=>service.moved(from,to),relocate:(...args)=>service.relocate(...args),workFolders:()=>service.workFolders(),userData:()=>home,
  });
  service.onMoved((from,to,{late}={})=>store.rename(from,to,{late}));
- store.leaving=()=>service.leaving();
+ store.leaving=()=>service.leaving();store.recoveryFolders=()=>service.recoveryFolders();
  store.placed=doc=>{const at=doc.path&&nmproject.parseNotePath(doc.path);return at?{...doc,path:nmproject.notePath(h.protect.where(at.file),at.id)}:doc;};
  h.answer=async(file,answer)=>{h.answers=[answer];const done=await h.protect.manage(file);assert.deepEqual(h.errors,[]);return done?.file||file;};
  t.after(async()=>{t.mock.restoreAll();await nmFiles.projectSessions().closeAll().catch(()=>{});await nmFiles.sessions().closeAll().catch(()=>{});seal.forgetAll();await fsp.rm(dir,{recursive:true,force:true});});
@@ -185,7 +185,61 @@ for(const [action,answer] of Object.entries({change,remove}))test(action+': text
  await fsp.mkdir(path.dirname(to));await fsp.rename(file,to);h.choice='Recover';
  await h.answer(to,answer);assert.equal(h.asked.length,1);assert.equal(await text(to),'typed before the crash');assert.equal(fs.existsSync(folder),false);
 });
+test('text from a crash stays with its own Notepad when another one has the same password',async t=>{
+ const h=await setup(t),{file,folder,text}=await crashed(h,'Notepad','change'),diary=path.join(h.folder,'Diary.nm'),away=path.join(h.folder,'Away.nm');
+ // As Duplicate and Save As make it: the same password, an id of its own.
+ const bytes=await nmdoc.duplicateBytes(file);seal.coverLike(diary,file);await seal.fsp.writeFile(diary,bytes);assert.equal(await seal.sealedId(diary),await seal.sealedId(file));
+ await fsp.rename(file,away);h.choice='Discard Changes';await h.answer(diary,change);assert.deepEqual(h.asked,[]);assert.equal(await text(diary),'body');assert.ok(fs.existsSync(folder));
+ h.choice='Recover';await h.answer(away,change);assert.equal(h.asked.length,1);assert.equal(await text(away),'typed before the crash');
+});
+test('text from a crash follows its file also when another one with the same password took the old name',async t=>{
+ const h=await setup(t),{file,text}=await crashed(h,'Notepad','change'),to=path.join(h.folder,'Moved.nm');h.choice='Recover';
+ await fsp.rename(file,to);await nmdoc.write({id:randomUUID(),text:'other',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});
+ assert.equal(await seal.sealedId(file),await seal.sealedId(to));
+ await h.answer(to,change);assert.equal(h.asked.length,1);assert.equal(await text(to),'typed before the crash');assert.equal(await text(file),'other');
+});
+test('text from a crash of a Notepad that was moved is offered before it gets a password',async t=>{
+ const h=await setup(t),{file,folder,text}=await crashed(h,'Notepad','set'),to=path.join(h.folder,'Moved.nm');h.choice='Recover';
+ await fsp.rename(file,to);await h.answer(to,set);assert.equal(h.asked.length,1);assert.equal(await text(to),'typed before the crash');assert.equal(fs.existsSync(folder),false);
+});
+// The file changed since that crash: both texts are there.
+async function changedSince(h,file){await nmFiles.sessions().save({id:randomUUID(),text:'saved since',meta:{},assets:{}},file,{pack:true});await nmFiles.sessions().closeAll();}
+test('a password forgotten while the question waits costs no text',async t=>{
+ const h=await setup(t),{file,folder}=await crashed(h,'Notepad','change');await changedSince(h,file);
+ h.choice='Keep Both';h.meanwhile=()=>seal.forgetAll();h.answers=[change];await h.protect.manage(file);
+ assert.match(h.errors.join(),/password of "Single\.nm" is needed again/);assert.ok(fs.existsSync(path.join(folder,'document.md')));assert.deepEqual(fs.readdirSync(h.folder).filter(name=>/recovered/.test(name)),[]);
+});
+test('a file made by Keep Both while a password is set is named, because it has none',async t=>{
+ const h=await setup(t),{file}=await crashed(h,'Notepad','set');await changedSince(h,file);h.choice='Keep Both';
+ h.answers=[set];const done=await h.protect.manage(file);assert.deepEqual(h.errors,[]);assert.match(done.warning,/"Single \(recovered\)" has no password\./);
+ assert.equal((await nmdoc.read(path.join(h.folder,'Single (recovered).nm'))).text,'typed before the crash');
+});
+test('a window is told to read its tabs again when text went into the file and the change then failed',async t=>{
+ const h=await setup(t),{file,text}=await crashed(h,'Notepad','set');h.choice='Recover';
+ t.mock.method(seal,'rewrite',async()=>{throw Object.assign(Error('EBUSY: resource busy or locked'),{code:'EBUSY'});});
+ h.answers=[set];const done=await h.protect.manage(file);assert.match(h.errors.join(),/EBUSY/);assert.equal(done.action,null);assert.equal(done.recovered,true);assert.equal(await text(file),'typed before the crash');
+ t.mock.restoreAll();h.errors=[];h.answers=[set];const again=await h.protect.manage(file);assert.equal(again.action,'set');assert.equal(again.recovered,undefined);
+ assert.match(fs.readFileSync(require.resolve('../src/renderer/protect.js'),'utf8'),/if\(!tab\.dirty&&\(result\.action\|\|result\.file\|\|result\.recovered\)\)await notes\(\)\.reloadFromDisk/);
+});
+test('a password set in one window leaves no text in the recovery folder of another, but never takes unsaved text from it',async t=>{
+ const h=await setup(t),{elsewhere}=await crashed(h,'Notepad','set'),other=new NotesStore(path.join(h.home,'notes-library'),path.join(h.home,'workspaces',elsewhere.id,'note-recovery'));
+ const files=[];for(const [name,dirty] of [['Clean',false],['Typed',true]]){
+  const file=path.join(h.folder,name+'.nm'),id=randomUUID();await nmdoc.write({id,text:'quetzal',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});
+  await other.draft({id,path:file,text:'quetzal',meta:{},assets:{},dirty});files.push(id);await h.answer(file,set);
+ }
+ assert.deepEqual(fs.readdirSync(other.recoveryRoot).sort(),[files[1]+'.json',files[1]+'.wm']);
+});
 
+test('typing in a file that got its password elsewhere is never called recovered while it is kept nowhere',async t=>{
+ const h=await setup(t),file=path.join(h.folder,'Shared.nm'),id=randomUUID(),doc={id,path:file,text:'typed after',meta:{},assets:{},dirty:true};
+ await nmdoc.write({id,text:'body',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});await h.store.draft({...doc,text:'body',dirty:false});
+ // The other computer: the same file with a password this one never heard.
+ const salt=await seal.create('elsewhere');await seal.rewrite(file,salt);seal.forgetAll();assert.ok(await seal.sealedId(file));
+ await assert.rejects(h.store.draft(doc),/"Shared" has a password now, set outside this window\. Save to enter it, or use Save As/);
+ await h.store.draft({...doc,text:'body',dirty:false});
+ // Once the password is entered its encrypted working copy holds what is typed.
+ assert.ok(await seal.unlock(file,'elsewhere'));await seal.adopt(file);const kept=await h.store.draft(doc);assert.equal(kept.sealed,true);
+});
 // The library is held by another window for `times` transactions from the moment `when()` says so.
 function busyLibrary(t,store,when,times=1){
  const original=store.transaction;let left=times;
@@ -248,4 +302,26 @@ test('a draft keeps its pictures beside a drawing that is too large for a saved 
  await fsp.rm(file);await h.store.draft(await sent({...doc,text:'two\n\n![p](assets/p.png)'}));t.mock.restoreAll();
  const kept=await h.store.loadDraft(doc.id);assert.match(kept.text,/^two/);assert.deepEqual(Object.keys(kept.assets),['assets/p.png']);
  for(const entry of [{name,size:151*1024*1024},{name:'assets/p.png',size:60*1024*1024}])assert.throws(()=>zip.enforceLimits([{...entry,csize:1,method:0}]),/too large/);
+});
+test('when the project file is gone before its records could follow, what the library kept of it goes',async t=>{
+ const h=await setup(t,{retryMs:60000}),{file,id}=await project(h,'Zyzzyva-marker');await used(h,file,id);
+ const library=path.join(h.home,'notes-library'),rewrite=seal.rewrite;let armed=false;t.mock.method(seal,'rewrite',async(...args)=>{const result=await rewrite(...args);armed=true;return result;});
+ busyLibrary(t,h.store,()=>armed,Infinity);const at=await h.answer(file,set);assert.equal(journals(h).length,1);t.mock.restoreAll();
+ await fsp.rename(at,path.join(h.dir,'elsewhere.nmpr'));assert.equal((await h.store.pruneStale()).length,1);assert.deepEqual(holds(library,'Zyzzyva'),[]);assert.deepEqual(everyFile(path.join(library,'versions')),[]);
+});
+test('the text of a project goes as soon as the library is free, before its records follow the new name',async t=>{
+ const h=await setup(t,{retryMs:60000}),{file,id}=await project(h,'Foo'),record=await used(h,file,id);
+ const library=path.join(h.home,'notes-library'),rewrite=seal.rewrite;let armed=false;t.mock.method(seal,'rewrite',async(...args)=>{const result=await rewrite(...args);armed=true;return result;});
+ busyLibrary(t,h.store,()=>armed,3);await h.answer(file,set);
+ await until(()=>!everyFile(path.join(library,'versions')).length);const found=(await h.store.readIndex()).records[record];assert.equal(found.text,'');assert.equal(found.sealed,true);assert.equal(found.meta.pinned,true);
+});
+test('a version file another program holds while a password is set is deleted afterwards',async t=>{
+ const h=await setup(t),file=path.join(h.folder,'Single.nm'),id=randomUUID(),doc={id,path:file,text:'quetzal one',meta:{},assets:{}};
+ await nmdoc.write({id,text:'quetzal one',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});const {id:record}=await h.store.register(doc);
+ for(const text of ['quetzal two','quetzal three','quetzal four'])await h.store.version({...doc,id:record,text},'Saved');
+ const library=path.join(h.home,'notes-library'),versions=path.join(library,'versions'),held=everyFile(versions)[0],rm=fsp.rm;assert.equal(everyFile(versions).length,3);let busy=true;
+ t.mock.method(fsp,'rm',async(target,...rest)=>{if(busy&&target===held)throw Object.assign(Error('EBUSY: resource busy or locked'),{code:'EBUSY'});return rm(target,...rest);});
+ h.answers=[set];const done=await h.protect.manage(file);assert.equal(done.action,'set');assert.match(done.warning,/library was busy/);
+ assert.deepEqual(everyFile(versions),[held]);assert.equal((await h.store.readIndex()).records[record].versions.length,1);
+ busy=false;await until(()=>!everyFile(versions).length);assert.deepEqual(holds(library,'quetzal'),[]);await until(async()=>!(await h.store.readIndex()).records[record].versions);assert.equal((await h.store.readIndex()).records[record].versions,undefined);
 });

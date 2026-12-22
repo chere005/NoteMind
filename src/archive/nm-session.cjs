@@ -24,8 +24,16 @@ const copyOwned=async(source,target)=>{await fsp.mkdir(path.dirname(target),{rec
 
 // ---------- a working copy that is exported as a document of its own (keep both, save-as after a conflict, orphans) ----------
 // The folder's entries plus every other live entry of the source .nm (when it still exists), under a new identity.
-async function exportWorkingCopy({folder,state,target,removed=[]}){
- if(state?.profile==='project')return exportProjectWorkingCopy({folder,state,target,removed});
+async function exportWorkingCopy(options){
+ const {folder,state}=options,run=state?.profile==='project'?exportProjectWorkingCopy:exportNoteWorkingCopy;
+ // The password can be forgotten while a dialog waits or this runs (protect.cjs lock): what is read then is encrypted, and no copy of the text.
+ const readable=()=>{if(fs.existsSync(path.join(folder,working.STATE_NAME))&&!working.readState(folder))throw Error('The password of "'+path.basename(state?.source?.path||folder)+'" is needed again. Open the file to go on.');};
+ readable();
+ const file=await run(options);
+ try{readable();}catch(error){await fsp.rm(file,{force:true}).catch(()=>{});throw error;}
+ return file;
+}
+async function exportNoteWorkingCopy({folder,state,target,removed=[]}){
  const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
  if(state?.source?.path){seal.coverLike(temp,state.source.path);seal.coverLike(target,state.source.path);}
  try{

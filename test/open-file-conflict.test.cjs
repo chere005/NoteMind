@@ -34,7 +34,7 @@ async function fixture(t,response){
  const checkStart=mainSource.indexOf('async function checkExternalFile('),openStart=mainSource.indexOf('async function openPath('),openEnd=mainSource.indexOf("ipcMain.handle('open',",openStart);
  vm.runInContext(mainSource.slice(checkStart,openStart),context);
  const open=vm.runInContext('('+mainSource.slice(openStart,openEnd).trim()+')',context);
- return{file,old,newer,events,store,open};
+ return{file,old,newer,events,store,open,check:(...args)=>context.checkExternalFile(...args)};
 }
 
 test('reopening a recovered file asks before keeping an older draft',async t=>{
@@ -62,4 +62,13 @@ test('choosing reload snapshots the recovery draft and adopts the current file',
  assert.deepEqual(f.events.filter(event=>event.kind!=='prompt').map(event=>event.kind),['list','load','version','draft']);
  assert.equal(f.events.filter(event=>event.kind==='prompt').length,1);
  assert.equal(f.events.find(event=>event.kind==='draft').doc.dirty,false);
+});
+
+test('reloading a file with a password says that the changes made here are lost, because no version of them is kept',async t=>{
+ const f=await fixture(t,1),seal=require('../src/archive/nm-seal.cjs'),plain=path.join(path.dirname(f.file),'Plain.nm'),locked=path.join(path.dirname(f.file),'Locked.nm');
+ await fs.writeFile(plain,'newer');await fs.writeFile(locked,Buffer.concat([seal.MAGIC,Buffer.alloc(200)]));
+ for(const [file,detail,defaultId] of [[plain,/saves a snapshot of your current draft first/,0],[locked,/not in it are lost, because NoteMind keeps no earlier versions/,1]]){
+  f.events.length=0;assert.equal((await f.check(file,digest('older'),null,null)).action,'keep');
+  const options=f.events.find(event=>event.kind==='prompt').args.at(-1);assert.match(options.detail,detail);assert.equal(options.defaultId,defaultId);
+ }
 });
