@@ -231,7 +231,8 @@ module.exports=({md,td,colourName})=>{
   });
  }
  // Emphasis opens and closes only beside the right characters (CommonMark's flanking rules). Where the text beside a run breaks them, the
- // letter next to it is written as a character reference: `**Note:**&#116;ext` is bold "Note:" and then "text".
+ // letter next to it is written as a character reference: `**Note:**&#116;ext` is bold "Note:" and then "text". No reference stands for a
+ // control character (it would read back as U+FFFD): that one stays as it is, and the marks beside it are text.
  const emphasis=new RegExp(markOf('oc')+'(\\*\\*|\\*|~~)','g'),utils=md.utils;
  const charClass=code=>utils.isWhiteSpace(code)?'space':utils.isMdAsciiPunct(code)||utils.isPunctChar(String.fromCodePoint(code))?'sign':'word';
  function finishEmphasis(text){
@@ -278,7 +279,7 @@ module.exports=({md,td,colourName})=>{
  function spell(source,start,end,items){
   const runs=[];for(const item of items){const last=runs.at(-1);if(last&&last.end===item.at&&last.sign===item.sign){last.end+=item.size;last.opens||=item.open;last.closes||=!item.open;last.count++;}else runs.push({at:item.at,end:item.at+item.size,sign:item.sign,opens:item.open,closes:!item.open,count:1});}
   const written=new Map(),codeBefore=at=>{const low=source.charCodeAt(at-1);return low>=0xdc00&&low<=0xdfff&&at>1?source.codePointAt(at-2):low;};
-  const width=code=>code>0xffff?2:1,refer=(at,code)=>{if(code===10||at<start||at>=end||written.has(at))return false;written.set(at,code);return true;};
+  const width=code=>code>0xffff?2:1,refer=(at,code)=>{if(code===10||at<start||at>=end||written.has(at)||!utils.isValidEntityCode(code))return false;written.set(at,code);return true;};
   let plain=runs.every(run=>run.count===1);
   for(let changed=true;changed;){
    changed=false;
