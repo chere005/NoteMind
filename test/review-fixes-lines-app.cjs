@@ -32,4 +32,23 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
     await open('Top\n\n![P](img/a.png)\n\nEnd\n'); await select('Top', 'start', 'End', 'end'); await style('task');
     await saves('- [ ] Top\n- [ ] ![P](img/a.png)\n- [ ] End', 'made a checklist');
   });
+
+  // part: hidden
+  const hidden = '[//]: # (hidden)', address = '[r]: https://example.com/r';
+  await test('moving a section keeps the hidden lines of the note', async () => {
+    const parts = ['Top\n\n' + address, '# A\n\none\n\n' + hidden, '# B\n\ntwo'];
+    await open(parts.join('\n\n') + '\n'); const before = await page.saved();
+    await select('one', 'end'); await page.command('moveSectionDown'); await saves([parts[0], parts[2], parts[1]].join('\n\n'), 'down');
+    await open(parts.join('\n\n') + '\n'); await select('two', 'end'); await page.command('moveSectionUp');
+    page.equal(await page.saved(), [parts[0], parts[2], parts[1]].join('\n\n'), 'up'); await undone(before, 'up');
+  });
+  await test('a style over lines with a hidden line between them makes one block', async () => {
+    for (const [id, block] of [['blockquote', '> one\n>\n> two'], ['pre', '```\none\ntwo\n```'], ['ul', '- one\n- two'], ['ol', '1. one\n2. two'], ['task', '- [ ] one\n- [ ] two']]) {
+      await open('one\n\n' + hidden + '\n\ntwo\n\nEnd\n'); const before = await page.saved();
+      await select('one', 'start', 'two', 'end'); await style(id); await saves(block + '\n\n' + hidden + '\n\nEnd', id);
+      await open('one\n\n' + hidden + '\n\ntwo\n\nEnd\n'); await select('one', 'start', 'two', 'end'); await style(id); await undone(before, id);
+    }
+    // A list that was there before stays apart from one made below the hidden line.
+    await open('- one\n\n' + hidden + '\n\ntwo\n'); await select('two', 'end'); await style('ul'); await saves('- one\n\n' + hidden + '\n\n- two', 'a list above');
+  });
 });

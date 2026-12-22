@@ -37,7 +37,7 @@
   const LINE='h1,h2,h3,h4,h5,h6,p',BLOCK=LINE+',ul,ol,li,blockquote,pre,table,hr,div,section',ATOM='br,hr,img,input,table,[contenteditable=false]';
   const is=(n,names)=>n?.nodeType===1&&n.matches(names),near=(n,names)=>{const el=(n.nodeType===1?n:n.parentElement)?.closest(names);return el&&el!==rich&&rich.contains(el)?el:null;};
   const fixed=el=>!!el.closest('[contenteditable=false]'),control=n=>is(n,'[data-editor-control]:not([data-editor-control=image-gap])'),checkbox=n=>is(n,'input[type=checkbox]'),make=tag=>document.createElement(tag);
-  const space=n=>n.nodeType===3&&!/[^ \t\r\n]/.test(n.nodeValue),beyond=(n,side)=>{do n=n[side];while(n&&space(n));return n;},gap=n=>space(n)&&!near(n,LINE+',pre')&&['previousSibling','nextSibling'].every(side=>{const x=beyond(n,side);return !x||is(x,BLOCK);});
+  const space=n=>n.nodeType===3&&!/[^ \t\r\n]/.test(n.nodeValue),beyond=(n,side)=>{do n=n[side];while(n&&(space(n)||n.nodeType===8));return n;},gap=n=>space(n)&&!near(n,LINE+',pre')&&['previousSibling','nextSibling'].every(side=>{const x=beyond(n,side);return !x||is(x,BLOCK);});
   // Text, breaks, pictures and fixed parts, in order. The break that holds open an unused line beside a picture (image-gap) counts as that line's own.
   function leaves(root,found=[]){
     if(root.nodeType===3?root.length&&!gap(root):is(root,ATOM)&&!control(root))found.push(root);
@@ -82,8 +82,8 @@
     if(label){el.querySelector('.notemind-callout-label')?.remove();for(const part of [box,rest])if(part.isConnected&&!part.querySelector('.notemind-callout-label'))(part.querySelector(LINE)||part).prepend(label.cloneNode(true));}
     return rest;
   }
-  // Neighbouring lists of one kind are one list, as they are in the saved note.
-  function join(list){for(const side of ['nextElementSibling','previousElementSibling']){const other=list[side];if(!other||other.nodeName!==list.nodeName||!is(list,'ul,ol'))continue;const [a,b]=side==='nextElementSibling'?[list,other]:[other,list];let n=a.nextSibling;while(n!==b&&gap(n))n=n.nextSibling;if(n!==b)continue;a.append(...b.childNodes);b.remove();list=a;}return list;}
+  // Neighbouring lists of one kind are one list, as they are in the saved note. Hidden lines between them only end up below when both were `made` now.
+  function join(list,made){for(const side of ['nextElementSibling','previousElementSibling']){const other=list[side];if(!other||other.nodeName!==list.nodeName||!is(list,'ul,ol'))continue;const [a,b]=side==='nextElementSibling'?[list,other]:[other,list];let n=a.nextSibling;while(n!==b&&(gap(n)||n.nodeType===8&&made?.has(other)))n=n.nextSibling;if(n!==b)continue;a.append(...b.childNodes);b.remove();list=a;}return list;}
   // Takes a line out of its list items and, when the whole selection is in one quote, out of that quote.
   function free(el,quote){
     let after=[];const flush=()=>{el.after(...after);for(const list of after.reverse())if(is(list,'ul,ol')&&list.isConnected){const next=list.nextElementSibling;if(next?.nodeName===list.nodeName){list.append(...next.childNodes);next.remove();}}after=[];};
@@ -134,22 +134,23 @@
     if(on){const check=make('input');check.type='checkbox';check.checked=done;if(done)check.setAttribute('checked','');check.contentEditable='false';check.setAttribute('aria-label','Complete task');li.prepend(check,document.createTextNode(' '));}
   }
   function setList(style,picked,lines){
-    const tag=style==='ol'?'ol':'ul',items=new Set(picked.map(n=>near(n,'li')).filter(Boolean));
+    const tag=style==='ol'?'ol':'ul',made=new Set(),items=new Set(picked.map(n=>near(n,'li')).filter(Boolean));
     for(const {own} of lines(picked.filter(n=>!near(n,'li')))){
       const each=[];for(let left=own;left;){const cut=isolate(left,0,0);each.push(cut.own);left=cut.rest[0];}
       const list=make(tag),wanted=each.filter(line=>each.length===1||leaves(line).some(n=>shown(n)&&n.nodeName!=='BR'));region(own,list);each[0].before(list);
       for(const line of each)if(wanted.includes(line)){const li=make('li');li.append(...line.childNodes);list.append(li);items.add(li);line.remove();}else line.remove();
-      join(list);
+      made.add(list);made.add(join(list,made));
     }
     for(const li of items){
       if(li.parentElement.nodeName!==tag.toUpperCase()){out(li);const list=make(tag);region(li,list);li.removeAttribute('data-md-block');li.before(list);list.append(li);join(list);}
       setTask(li,style==='task');
     }
   }
-  // Neighbouring blocks that hold the picked lines; a drawing, a rule or a table between them ends a run.
+  // Neighbouring blocks that hold the picked lines; a drawing, a rule or a table between them ends a run. A hidden line does not: nothing
+  // of it is seen, and it stands below the new block afterwards.
   function runs(picked,page){
     const box=!page&&picked.every(n=>n.parentNode===picked[0].parentNode)?picked[0].parentNode:rich,tops=new Set(picked.map(n=>{while(n.parentNode!==box)n=n.parentNode;return n;})),all=[];let run=null;
-    for(let n=box.firstChild;n;n=n.nextSibling){if(gap(n))continue;if(tops.has(n)&&is(n,LINE+',ul,ol,blockquote,pre')&&!is(n,'[data-md-front]')){if(!run)all.push(run=[]);run.push(n);}else run=null;}
+    for(let n=box.firstChild;n;n=n.nextSibling){if(gap(n)||n.nodeType===8)continue;if(tops.has(n)&&is(n,LINE+',ul,ol,blockquote,pre')&&!is(n,'[data-md-front]')){if(!run)all.push(run=[]);run.push(n);}else run=null;}
     return all;
   }
   function setBlocks(style,ends){

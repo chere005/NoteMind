@@ -22,8 +22,9 @@
    if(!move)return;const at=reorderSource(lines,move);source.value=lines.join('\n')+(trailing?'\n':'');
    const offset=lines.slice(0,at).reduce((n,line)=>n+line.length+1,0);source.setSelectionRange(offset,offset);markDirty();return;
   }
-  const blocks=[...rich.children],selection=getSelection();let node=selection.anchorNode;while(node&&node.parentElement!==rich)node=node.parentElement;
-  const caret=Math.max(0,blocks.indexOf(node)),move=plan(blocks.map(el=>/^H[1-6]$/.test(el.tagName)?Number(el.tagName[1]):0),caret,direction);
+  // The hidden lines of a note (definitions, comments) stand between its blocks as comment nodes and move with their section.
+  const blocks=[...rich.childNodes].filter(n=>n.nodeType!==3||/\S/.test(n.data)),selection=getSelection();let node=selection.anchorNode;while(node&&node.parentNode!==rich)node=node.parentNode;
+  const caret=Math.max(0,blocks.indexOf(node)),move=plan(blocks.map(n=>/^H[1-6]$/.test(n.nodeName)?Number(n.nodeName[1]):0),caret,direction);
   if(!move)return;const heading=blocks[move.start];reorder(blocks,move);
   NoteMindHistory.transaction(()=>{rich.replaceChildren(...blocks);richChanged=true;markDirty();});
   const range=document.createRange();range.selectNodeContents(heading);range.collapse(true);selection.removeAllRanges();selection.addRange(range);heading.scrollIntoView({block:'nearest'});
