@@ -61,7 +61,7 @@
   if(on)coverText.textContent='“'+NoteMindNames.name(activeTab.doc)+'” is locked.';
   if(on===coverOn)return;coverOn=on;
   document.body.classList.toggle('protect-locked',on);
-  for(const element of [editorWrap,$('toolbar'),$('pane'),$('output')])if(element)element.inert=on;
+  for(const element of [editorWrap,$('toolbar'),$('pane'),$('output')])if(element)element.inert=on||element===$('toolbar')&&!!activeTab?.unavailable;   // a Notepad that could not be opened has no tools either
   cover.hidden=!on;if(on){place();if(document.hasFocus())unlock.focus({preventScroll:true});}
  }
  async function ask(tab){
