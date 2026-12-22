@@ -168,6 +168,15 @@
   const li=closest(rootEl,caret&&caret.node,'LI');if(!li||!itemEmpty(li)||Array.from(li.childNodes).some(n=>/^(UL|OL)$/.test(n.nodeName)))return null;
   return outdent(li)||itemToParagraph(li);
  }
+ // No text stands before the caret in `block`, and nothing else that Backspace is for: the line break Return made below a picture or drawing, and in
+ // a callout a picture right before the caret.
+ function atStart(block,caret){
+  if(plain(textBefore(block,caret)).trim())return false;
+  const {node,offset}=caret,kids=Array.from(node.childNodes),before=n=>node.contains(n)?n!==node&&kids.findIndex(k=>k.contains(n))<offset:(node.compareDocumentPosition(n)&10)===2;
+  const written=Array.from(block.querySelectorAll('img,.missing-image,br')).filter(before),last=written[written.length-1];if(!last)return true;
+  if(last.nodeName==='BR')return written.every(n=>n.nodeName==='BR');
+  return last.nodeName!=='IMG'||!!last.closest('.graphics-pane')||!Array.from(block.childNodes).some(isLabel);
+ }
  // Backspace with the caret at the very start of a list item, quote or heading.
  function backspaceAtStart(rootEl,caret){
   const node=caret&&caret.node;if(!within(rootEl,node)||closest(rootEl,node,'PRE,TD,TH'))return null;
@@ -175,13 +184,13 @@
   const li=closest(rootEl,node,'LI');
   if(li){const lead=plain(textBefore(li,caret));if(lead.trim())return null;if(li.classList.contains('task-item')&&!Array.from(li.childNodes).some(n=>n.nodeName==='INPUT'))return null;return outdent(li)||itemToParagraph(li);}
   const heading=closest(rootEl,node,'H1,H2,H3,H4,H5,H6');
-  if(heading){if(plain(textBefore(heading,caret)).trim())return null;const p=doc.createElement('p');moveContent(heading,p);for(const c of Array.from(p.querySelectorAll('[data-editor-control]')))c.parentNode.removeChild(c);fill(p);heading.parentNode.replaceChild(p,heading);return caretStart(p);}
+  if(heading){if(!atStart(heading,caret))return null;const p=doc.createElement('p');moveContent(heading,p);for(const c of Array.from(p.querySelectorAll('[data-editor-control]')))c.parentNode.removeChild(c);fill(p);heading.parentNode.replaceChild(p,heading);return caretStart(p);}
   const quote=closest(rootEl,node,'BLOCKQUOTE');
   if(quote){
    const first=Array.from(quote.childNodes).find(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim()));
    const inner=closest(quote,node,'P');
-   if(inner&&first===inner){if(plain(textBefore(inner,caret)).trim())return null;const label=Array.from(inner.childNodes).find(isLabel);if(label)return leaveCallout(quote,inner,label);quote.parentNode.insertBefore(inner,quote);if(!Array.from(quote.childNodes).some(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim())))quote.parentNode.removeChild(quote);return caretStart(inner);}
-   if(!quote.querySelector('p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote')){if(plain(textBefore(quote,caret)).trim())return null;const p=doc.createElement('p');moveContent(quote,p);fill(p);quote.parentNode.replaceChild(p,quote);return caretStart(p);}
+   if(inner&&first===inner){if(!atStart(inner,caret))return null;const label=Array.from(inner.childNodes).find(isLabel);if(label)return leaveCallout(quote,inner,label);quote.parentNode.insertBefore(inner,quote);if(!Array.from(quote.childNodes).some(n=>!isControl(n)&&!(n.nodeType===3&&!n.data.trim())))quote.parentNode.removeChild(quote);return caretStart(inner);}
+   if(!quote.querySelector('p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote')){if(!atStart(quote,caret))return null;const p=doc.createElement('p');moveContent(quote,p);fill(p);quote.parentNode.replaceChild(p,quote);return caretStart(p);}
   }
   return null;
  }

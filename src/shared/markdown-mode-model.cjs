@@ -119,8 +119,8 @@ module.exports=({md,td,write})=>{
    if(separate||top&&out===bom){blank();g=g.replace(LEADING_BLANK,'');separate=false;}
    if(region.key==='front'){
     out+=g;
-    // Return in it makes a <br>, which is a new line of the front matter too.
-    const lines=el.cloneNode(true);for(const br of Array.from(lines.querySelectorAll('br')))br.parentNode.replaceChild(el.ownerDocument.createTextNode('\n'),br);
+    // Return in it makes a <br>, which is a new line of the front matter too. A heading joined to it brings its fold button along.
+    const lines=el.cloneNode(true);for(const n of Array.from(lines.querySelectorAll('[data-editor-control]')))n.parentNode.removeChild(n);for(const br of Array.from(lines.querySelectorAll('br')))br.parentNode.replaceChild(el.ownerDocument.createTextNode('\n'),br);
     const now=norm(lines.textContent).replace(/\n$/,''),was=norm(text.slice(region.start,region.end));
     out+=now===was?text.slice(region.start,region.end):toEol(now,eol);continue;
    }
@@ -132,8 +132,8 @@ module.exports=({md,td,write})=>{
   // Definitions at the end of the file need a blank line when another block now stands before them.
   if(last&&tail.trim()&&last.at!==regions.length-1&&together(last.text,tail))separate=true;
   if(separate&&tail){const rest=tail.replace(LEADING_BLANK,'');if(rest)blank();out+=rest;if(!/\n$/.test(out))out+=eol;}else out+=tail;
-  // Between two rules, `name: words` at the top of the file would be read as front matter once what stood above is gone.
-  if(top&&layout(out).front)out=bom+eol+out.slice(bom.length);
+  // Between two rules, `name: words` or nothing at the top of the file would be read as front matter: once what stood above is gone, or typed in a file without any.
+  if((top||!front)&&layout(out).front)out=bom+eol+out.slice(bom.length);
   return out;
  }
  // The editor decorates the page after it is drawn (code language buttons, fold buttons). Taking each block's baseline from the

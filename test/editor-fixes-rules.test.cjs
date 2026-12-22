@@ -48,6 +48,23 @@ test('== in code written without spaces marks nothing', () => {
   for (const text of ['==x==', 'see ==x y==', '(==x==', '\u65e5\u672c==\u8a9e==']) assert.ok(typed(text).point, text);
 });
 
+test('Backspace below a picture takes the line break Return made there, and leaves the callout, quote or heading', () => {
+  const back = (text, breaks, drawn = false) => {
+    const p = page(text), gone = p.root.querySelector('.missing-image'), line = gone.parentNode, image = p.document.createElement('img'); line.replaceChild(image, gone);
+    let last = image; for (let n = 0; n < breaks; n++) { const br = p.document.createElement('br'); line.insertBefore(br, last.nextSibling); last = br; }
+    if (drawn) { const box = p.document.createElement('span'); box.className = 'graphics-pane'; line.replaceChild(box, image); box.appendChild(image); if (last === image) last = box; }
+    const was = p.root.innerHTML, point = rules.backspaceAtStart(p.root, {node: line, offset: Array.from(line.childNodes).indexOf(last) + 1});
+    return point ? 'left' : p.root.innerHTML === was ? 'browser' : 'changed';
+  };
+  const picture = '![p](https://x.y/a.png)';
+  for (const text of ['> [!NOTE]\n> @\n', '> [!NOTE]\n> @\n>\n> more\n', '> @\n', '> > @\n', '## @\n']) for (const drawn of [false, true]) assert.equal(back(text.replace('@', picture), 1, drawn), 'browser', text + (drawn ? ' drawing' : ''));
+  // Right behind the picture nothing changes for a quote or heading; in a callout Backspace takes the picture.
+  assert.equal(back('> [!NOTE]\n> ' + picture + '\n', 0), 'browser'); assert.equal(back('> [!NOTE]\n> ' + picture + '\n', 0, true), 'left');
+  assert.equal(back('> ' + picture + '\n', 0), 'left'); assert.equal(back('## ' + picture + '\n', 0), 'left');
+  // An empty line of a quote or heading still leaves it.
+  for (const text of ['> x\n', '> [!NOTE]\n> x\n', '## x\n']) { const p = page(text), line = p.at('x').node.parentNode; line.replaceChild(p.document.createElement('br'), p.at('x').node); assert.ok(rules.backspaceAtStart(p.root, {node: line, offset: line.childNodes.length}), text); }
+});
+
 test('Delete behind a drawing takes the checkbox of the item below, and no letter with it', () => {
   for (const drawn of [true, false]) {
     const p = page('- [ ] one\n- [ ] bravo\n'), li = p.root.querySelector('li');

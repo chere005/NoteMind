@@ -18,6 +18,13 @@ test('text between two rules does not become front matter when what stands above
   const again=show(out);assert.equal(again.save(),out);
  }
  const plain=show(eol('# Title\n\n---\n\nText\n\n---\n\nMore\n'));plain.root.removeChild(plain.root.firstElementChild);assert.equal(plain.save(),eol('---\n\nText\n\n---\n\nMore\n'));
+ // A file that begins with a rule: the text below it typed over, or deleted.
+ const rules=eol('---\n\nText\n\n---\n\nMore\n'),typed=show(rules);assert.equal(typed.save(),rules);typed.root.querySelector('p').textContent='Author: me';assert.equal(typed.save(),eol('\n---\n\nAuthor: me\n\n---\n\nMore\n'));same(typed,typed.save());
+ const gone=show(rules);gone.root.removeChild(gone.root.querySelector('p'));assert.equal(M.layout(gone.save()).front,null);same(gone,gone.save());
+}));
+test('a heading joined to the front matter leaves its fold button out of the file',()=>both(eol=>{
+ const view=show(eol('---\na: 1\n---\n\n# Title\n\nEnd\n')),front=view.root.querySelector('[data-md-front]'),fold=page.createElement('button');fold.setAttribute('data-editor-control','fold');fold.textContent='\u25be';
+ front.textContent='Title';front.appendChild(fold);view.root.removeChild(view.root.querySelector('h1'));assert.equal(view.save(),eol('Title\n\nEnd\n'));assert.equal(front.lastChild,fold,'the page itself is not changed');
 }));
 test('definitions around a moved section still define',()=>both(eol=>{
  const view=show(eol('See [it][r].\n\n# A\n[r]: https://x.y\n')),blocks=Array.from(view.root.children);

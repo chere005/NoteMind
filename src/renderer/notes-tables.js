@@ -86,8 +86,18 @@
     }
     insert(text ? textValues(text,2) : [['',''],['','']]);
   }
+  // Only the table goes: text typed or joined beside it in its scroll box stays, in a paragraph of its own.
+  function replace(table,node) {
+    const wrap=table.closest('.notepad-table-scroll')||table,kids=[...wrap.childNodes],at=kids.indexOf(table); if (wrap===table||at<0) { wrap.replaceWith(node); return; }
+    const beside=part=>{
+      if (!part.some(n=>n.nodeType===3?/[^\s\u200b]/.test(n.data):n.nodeType===1&&n.nodeName!=='BR'&&!n.hasAttribute('data-editor-control'))) return [];
+      if (part.some(n=>n.nodeType===1&&n.matches('p,div,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote,table,hr'))) return part;
+      const p=document.createElement('p'); p.append(...part); return [p];
+    };
+    wrap.replaceWith(...beside(kids.slice(0,at)),node,...beside(kids.slice(at+1)));
+  }
   function remove(table) {
-    const wrap=table.closest('.notepad-table-scroll')||table,p=document.createElement('p'); p.innerHTML='<br>'; wrap.replaceWith(p);
+    const p=document.createElement('p'); p.innerHTML='<br>'; replace(table,p);
     clearSelection(); active=null; rich.focus(); const r=document.createRange(); r.selectNodeContents(p); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r);
   }
   function action(command,entry) {
@@ -107,7 +117,7 @@
         // At the ends of a line there is no text to keep apart, and saving drops it.
         for (const side of ['firstChild','lastChild']) while (p[side]?.nodeType===3&&p[side].data===GAP) p[side].remove();
         if (!p.childNodes.length) p.append(document.createElement('br')); fragment.append(p); }
-      const first=fragment.firstChild; (table.closest('.notepad-table-scroll')||table).replaceWith(fragment); active=null;
+      const first=fragment.firstChild; replace(table,fragment); active=null;
       rich.focus();const range=document.createRange();range.selectNodeContents(first);range.collapse(true);getSelection().removeAllRanges();getSelection().addRange(range);
     }
     else return;
