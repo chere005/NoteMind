@@ -118,4 +118,13 @@ require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, tes
       page.ok(/Target(?:src|see) !\[pic\]\(assets\/[^)]+\) (?:more|it|x)/.test(await page.saved()), await page.saved()); await page.keeps();
     }
   });
+
+  await test('Return in a checklist item that holds only a picture keeps the picture', async () => {
+    await pictures('- [ ] ![](img/a.png)\n- [ ] two\n'); const before = await page.js('richChanged=true;currentText().trim()');
+    await page.js(`(()=>{const li=rich.querySelector('li');rich.focus();getSelection().collapse(li,li.childNodes.length);})()`); await page.enter(); await page.type('x');
+    for (const read of ['saved', 'redrawn']) page.equal((await page[read]()).replace(/ +/g, ' '), '- [ ] ![](img/a.png)\n- [ ] x\n- [ ] two', read);
+    await undo(); await undo(); page.equal((await page.saved()).replace(/ +/g, ' '), before.replace(/ +/g, ' '), 'undone');
+    await page.open('- [ ] one\n- [ ] \n'); await page.js(`(()=>{const li=rich.querySelectorAll('li')[1];rich.focus();getSelection().collapse(li,li.childNodes.length);})()`); await page.enter(); await page.type('x');
+    page.equal((await page.saved()).replace(/ +/g, ' '), '- [ ] one\n\nx', 'an empty item still ends the list');
+  });
 });
