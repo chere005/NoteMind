@@ -1,7 +1,7 @@
 // Word-only semantic Markdown stream reuses rules with a compact block ledger.
 const { md, mime, resolveAssetName } = require("../document/document-renderer.cjs");
 const {parseInline, linkifyTokens, joinText, releaseInline} = require("./word-inline.cjs");
-const {APP_TEXT_BYTES}=require('../document/document-text-limit.cjs');
+const {APP_TEXT_BYTES}=require('../document/document-text-limit.cjs'), palette = require("../shared/palette-data.cjs");
 const PAGE = 8192, MAX_TEXT = 16 * 1024 * 1024;
 class BlockSink {
   constructor(check) {
@@ -73,13 +73,23 @@ function streamMarkdown(text, onToken, { check = () => {
   md.block.tokenize(state, 0, state.lineMax);
   sink.flush();
   check();
+  // The renderer's callout rule reads a whole quote; here it gets the quote's first text, which decides whether it is one.
+  const callouts = active("notemind_callouts"); let unread = 0;
+  const readCallout = (token) => {
+    const quote = new core.Token("blockquote_open", "blockquote", 1), end = new core.Token("blockquote_close", "blockquote", -1), scope = new md.core.State("", md, env);
+    scope.tokens = [quote, token, end];
+    callouts?.(scope);
+  };
   const inlineRules = coreRules.filter((rule) => rule.enabled && !["normalize", "block", "strip_references", "inline", "tasks"].includes(rule.name));
   sink.reset((token, previous) => {
     if (token.type === "reference_definition") return;
+    if (token.type === "blockquote_open") unread++;
+    else if (token.type === "blockquote_close" && unread) unread--;
     try {
     if (token.type === "inline") {
       if (token.content.length >= inlineThreshold) token.children = parseInline(token.content, md, env, {check});
       else { token.children = []; md.inline.parse(token.content, md, env, token.children); }
+      if (unread) { unread = 0; readCallout(token); }
       if (previous[previous.length - 1] === "paragraph_open" && previous[previous.length - 2] === "list_item_open") {
         const first = token.children[0];
         if (first?.type === "text" && /^\[[ xX]\] /.test(first.content)) {
@@ -119,6 +129,14 @@ function imageNamesAtLimit(doc, options, maximumTextBytes) {
   }, {...options, maximumTextBytes, consumeInline: true});
   return [...names];
 }
+// A callout's first paragraph holds its title, then the text that starts at `from` (none when the marker stands alone).
+function calloutTitle(children) {
+  if (children[0]?.type !== "notemind_callout_label") return null;
+  const title = children[0].meta.text, colour = /^(Warning|Caution)$/.test(title) ? palette.colors.red : palette.roles.accent;
+  let from = 1;
+  while (from < children.length && (["softbreak", "hardbreak"].includes(children[from].type) || children[from].type === "text" && !children[from].content)) from++;
+  return { title, colour: colour.light.slice(1).toUpperCase(), from, alone: from === children.length };
+}
 // A picture Word cannot take (a web address, a missing or damaged file) leaves its description and address. Nothing is ever fetched.
 function missingPicture(token) {
   const source = String(token.attrGet("src") || ""), address = /^data:/i.test(source) ? source.slice(0, source.search(/[;,]|$/)) : md.normalizeLinkText(source);
@@ -126,4 +144,4 @@ function missingPicture(token) {
 }
 function imageNames(doc, options) { return imageNamesAtLimit(doc, options, MAX_TEXT); }
 function appImageNames(doc, options) { return imageNamesAtLimit(doc, options, APP_TEXT_BYTES); }
-module.exports = { streamMarkdown, missingPicture, imageNames, appImageNames, BlockSink };
+module.exports = { streamMarkdown, calloutTitle, missingPicture, imageNames, appImageNames, BlockSink };

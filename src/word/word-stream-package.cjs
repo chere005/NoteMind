@@ -2,7 +2,7 @@
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path"), { createHash } = require("node:crypto");
 const {resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
 const {wordLayout,listIndent}=require("./word-layout.cjs");
-const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, missingPicture } = require("./word-markdown.cjs");
+const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, calloutTitle, missingPicture } = require("./word-markdown.cjs");
 const CHUNK = 65536, MAX = 4294967295, identity = (s) => ["dev", "ino"].map((k) => String(s[k])).join(":"), stamp = (s) => ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((k) => String(s[k])).join(":");
 class XMLSpool {
   constructor(owner, name) {
@@ -206,21 +206,22 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
     if (failure) throw failure;
   };
   try {
-    let paragraph2 = function(writer, { code = false } = {}) {
+    let paragraph2 = function(writer, { code = false, title = false } = {}) {
       writer.write("<w:p>");
       let props = "";
       if (cell) {
         if (alignment) props += '<w:jc w:val="' + alignment + '"/>';
       } else {
-        if (!code && heading) props += '<w:pStyle w:val="Heading' + heading + '"/><w:keepNext/><w:keepLines/>';
+        if (!code && !title && heading) props += '<w:pStyle w:val="Heading' + heading + '"/><w:keepNext/><w:keepLines/>';
         else if (!code && lists.length) props += '<w:pStyle w:val="ListParagraph"/>';
+        if (title) props += "<w:keepNext/>";
         // Only an item's first paragraph takes the marker; what follows lines up under its text.
-        const list = code ? null : lists.at(-1), left = list?.marked ? listIndent(list.quote, lists.length, quote) : quote * 480;
+        const quote = quotes.length, list = code ? null : lists.at(-1), left = list?.marked ? listIndent(list.quote, lists.length, quote) : quote * 480;
         if (list && !list.marked) {
           props += '<w:numPr><w:ilvl w:val="' + Math.min(8, lists.length - 1) + '"/><w:numId w:val="' + list.id + '"/></w:numPr>';
           list.marked = true;
         }
-        if (!code && quote) props += '<w:pBdr><w:left w:val="single" w:color="A0A0A0" w:sz="12" w:space="12"/></w:pBdr>';
+        if (!code && quote) props += '<w:pBdr><w:left w:val="single" w:color="' + quotes.at(-1) + '" w:sz="12" w:space="12"/></w:pBdr>';
         if (!code && left) props += '<w:ind w:left="' + left + '"/>';
         if (code) props += '<w:shd w:fill="F3F3F3" w:color="auto"/>';
         props += '<w:spacing w:after="' + (code ? 0 : 120) + '"/>';
@@ -252,10 +253,11 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       }
       writer.write("</w:r>");
       if (link) writer.write("</w:hyperlink>");
-    }, inline2 = function(writer, tokens) {
-      let style = {}, link = null;
+    }, inline2 = function(writer, tokens, from = 0) {
+      let style = {}, link = null, at = 0;
       const stack = [];
       for (const token of tokens || []) {
+        if (at++ < from) continue;
         check();
         const type = token.type;
         if (type === "nm_color_open") { stack.push(style); style = { ...style, color: textColour.lightHex(token.meta?.name).slice(1).toUpperCase() }; }
@@ -329,26 +331,34 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       }
       media.set(name, { ...item, info: image3 });
     }
-    let heading = 0, quote = 0, cell = false, alignment = "", table = null;
-    const lists = [];
+    let heading = 0, cell = false, alignment = "", table = null;
+    const lists = [], quotes = []; // A quote is the colour of its edge.
     let paragraphs = 0;
     streamMarkdown(doc.text, (token) => {
       const type = token.type, writer = table?.first || output;
       if (type === "heading_open") heading = Number(token.tag.slice(1));
       else if (type === "heading_close") heading = 0;
-      else if (type === "blockquote_open") quote++;
-      else if (type === "blockquote_close") quote = Math.max(0, quote - 1);
+      else if (type === "blockquote_open") quotes.push("A0A0A0");
+      else if (type === "blockquote_close") quotes.pop();
       else if (type === "list_item_open") lists.at(-1).marked = false;
-      else if (type === "bullet_list_open") lists.push({ id: 1, quote });
+      else if (type === "bullet_list_open") lists.push({ id: 1, quote: quotes.length });
       else if (type === "ordered_list_open") {
         const id = ++ordered, level = Math.min(8, lists.length), start = token.attrGet("start") === null ? 1 : Number(token.attrGet("start"));
         abstracts.write('<w:abstractNum w:abstractNumId="' + id + '" w15:restartNumberingAfterBreak="0"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="' + level + '"><w:start w:val="' + start + '"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%' + (level + 1) + '."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="' + 720 * (level + 1) + '" w:hanging="260"/></w:pPr></w:lvl></w:abstractNum>');
         numbers.write('<w:num w:numId="' + id + '"><w:abstractNumId w:val="' + id + '"/><w:lvlOverride w:ilvl="' + level + '"><w:startOverride w:val="' + start + '"/></w:lvlOverride></w:num>');
-        lists.push({ id, quote });
+        lists.push({ id, quote: quotes.length });
       } else if (type === "bullet_list_close" || type === "ordered_list_close") lists.pop();
       else if (type === "inline") {
+        const callout = calloutTitle(token.children);
+        if (callout) {
+          quotes[quotes.length - 1] = callout.colour;
+          paragraph2(writer, { title: true });
+          run2(writer, { bold: true, color: callout.colour }, callout.title, null);
+          writer.write("</w:p>");
+          if (callout.alone) return;
+        }
         paragraph2(writer);
-        inline2(writer, token.children);
+        inline2(writer, token.children, callout?.from);
         writer.write("</w:p>");
       } else if (type === "fence" || type === "code_block") {
         let code = token.content.trimEnd(), at = 0;

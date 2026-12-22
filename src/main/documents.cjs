@@ -16,21 +16,24 @@ function inline(tokens,assets,layout,style={}){
 }
 async function exportWord(doc,images={},options={}){
  D ||= require('docx');const {md}=renderer(),{wordLayout,listIndent}=require('../word/word-layout.cjs'),layout=wordLayout(options.pageSize);
- images={...images,__attachments:doc.meta?.attachments||{},__imageWidths:doc.meta?.imageWidths||{}};const tokens=md.parse(doc.text,{}),children=[],lists=[],numbering=[];let heading,quote=0,listInstance=0;
+ images={...images,__attachments:doc.meta?.attachments||{},__imageWidths:doc.meta?.imageWidths||{}};const tokens=md.parse(doc.text,{}),children=[],lists=[],quotes=[],numbering=[];let heading,listInstance=0;
  for(let i=0;i<tokens.length;i++){const t=tokens[i];
   if(t.type==='heading_open')heading=Number(t.tag.slice(1));
   else if(t.type==='heading_close')heading=null;
-  else if(t.type==='blockquote_open')quote++;
-  else if(t.type==='blockquote_close')quote=Math.max(0,quote-1);
+  else if(t.type==='blockquote_open')quotes.push('A0A0A0');
+  else if(t.type==='blockquote_close')quotes.pop();
   else if(t.type==='list_item_open')lists.at(-1).marked=false;
-  else if(t.type==='bullet_list_open')lists.push({kind:'bullet',quote});
-  else if(t.type==='ordered_list_open'){const reference='ordered-'+(++listInstance),level=Math.min(8,lists.length),start=t.attrGet('start')===null?1:Number(t.attrGet('start'));numbering.push({reference,levels:Array.from({length:9},(_,index)=>({level:index,start:index===level?start:1,format:D.LevelFormat.DECIMAL,text:'%'+(index+1)+'.',alignment:D.AlignmentType.START,style:{paragraph:{indent:{left:720*(index+1),hanging:260}}}}))});lists.push({kind:'number',reference,quote});}
+  else if(t.type==='bullet_list_open')lists.push({kind:'bullet',quote:quotes.length});
+  else if(t.type==='ordered_list_open'){const reference='ordered-'+(++listInstance),level=Math.min(8,lists.length),start=t.attrGet('start')===null?1:Number(t.attrGet('start'));numbering.push({reference,levels:Array.from({length:9},(_,index)=>({level:index,start:index===level?start:1,format:D.LevelFormat.DECIMAL,text:'%'+(index+1)+'.',alignment:D.AlignmentType.START,style:{paragraph:{indent:{left:720*(index+1),hanging:260}}}}))});lists.push({kind:'number',reference,quote:quotes.length});}
   else if(t.type==='bullet_list_close'||t.type==='ordered_list_close')lists.pop();
   else if(t.type==='inline'){
    // Only an item's first paragraph takes the marker; what follows lines up under its text.
-   const list=lists.at(-1),level=Math.min(8,lists.length-1),left=list?.marked?listIndent(list.quote,lists.length,quote):480*quote;
-   children.push(new D.Paragraph({children:inline(t.children,images,layout),...(heading?{heading:D.HeadingLevel['HEADING_'+heading],keepNext:true,keepLines:true}:{}),...(left?{indent:{left}}:{}),...(quote?{border:{left:{color:'A0A0A0',size:12,style:D.BorderStyle.SINGLE,space:12}}}:{}),...(!list?{}:list.marked?heading?{}:{style:'ListParagraph'}:list.kind==='bullet'?{bullet:{level}}:{numbering:{reference:list.reference,instance:1,level}}),spacing:{after:120}}));
-   if(list)list.marked=true;
+   const paragraph=(content,heading,extra)=>{const list=lists.at(-1),level=Math.min(8,lists.length-1),left=list?.marked?listIndent(list.quote,lists.length,quotes.length):480*quotes.length;
+    children.push(new D.Paragraph({children:content,...(heading?{heading:D.HeadingLevel['HEADING_'+heading],keepNext:true,keepLines:true}:{}),...(left?{indent:{left}}:{}),...(quotes.length?{border:{left:{color:quotes.at(-1),size:12,style:D.BorderStyle.SINGLE,space:12}}}:{}),...(!list?{}:list.marked?heading?{}:{style:'ListParagraph'}:list.kind==='bullet'?{bullet:{level}}:{numbering:{reference:list.reference,instance:1,level}}),spacing:{after:120},...extra}));
+    if(list)list.marked=true;};
+   const callout=require('../word/word-markdown.cjs').calloutTitle(t.children);
+   if(callout){quotes[quotes.length-1]=callout.colour;paragraph([new D.TextRun({text:callout.title,bold:true,color:callout.colour})],null,{keepNext:true});if(callout.alone)continue;}
+   paragraph(inline(callout?t.children.slice(callout.from):t.children,images,layout),heading);
   }
   else if(t.type==='fence'||t.type==='code_block')for(const line of t.content.trimEnd().split('\n'))children.push(new D.Paragraph({children:[new D.TextRun({text:line,font:'Consolas',size:20})],shading:{fill:'F3F3F3'},spacing:{after:0}}));
   else if(t.type==='notemind_page_break')children.push(new D.Paragraph({children:[new D.PageBreak()]}));
