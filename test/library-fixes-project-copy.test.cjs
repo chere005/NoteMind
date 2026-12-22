@@ -60,3 +60,12 @@ test('saving a project note as a file of its own leaves the note in the project 
  assert.notEqual(alone.id,doc.id);assert.deepEqual(last(await h.history(alone.id)),['one','two','alone']);
  assert.equal((await h.store.record(doc.id)).path,virtual);assert.deepEqual(await h.history(doc.id),before);
 });
+
+test('a record is kept while the other project cannot be read, and never goes to one protected since',async t=>{
+ for(const [code,kept] of [['EBUSY',true],['SEAL_LOCKED',false],['ENOENT',false]]){
+  const h=await library(t),p=await pair(h);await takenOver(h,p);
+  h.store.knownProjects.notes=async()=>{throw Object.assign(Error('not now'),{code});};
+  await remove(h,p.copy);
+  assert.equal((await h.store.readIndex()).records[p.doc.id]?.path,kept?p.first:undefined,code);assert.equal((await h.history(p.doc.id)).length>0,kept,code);
+ }
+});
