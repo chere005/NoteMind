@@ -1,65 +1,14 @@
-const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),{beside}=require('../archive/short-names.cjs');
 
 async function withFileLock(file,run){
  return require('../archive/native-file-lock.cjs').runWithNativeLock(file,()=>withPortableFileLock(file,run));
 }
 
-async function removeOwnedLock(lock,stat,contents){
- const current=await fs.lstat(lock,{bigint:true}).catch(()=>null);
- if(!current?.isFile()||current.ino!==stat.ino||current.dev!==stat.dev)return;
- // Virtual drives can reuse file IDs. Check the owner token too when there is no hard link.
- if(contents!==undefined&&await fs.readFile(lock,'utf8').catch(()=>null)!==contents)return;
- await fs.unlink(lock).catch(()=>{});
-}
-
 async function withPortableFileLock(file,run){
- const lock=file+'.notemind-lock',token=randomUUID(),candidate=lock+'-'+token;
- const owner=JSON.stringify({pid:process.pid,token});
- let acquired=false,ownerStat,exclusive=false,contents;
  await fs.mkdir(path.dirname(file),{recursive:true});
- await fs.writeFile(candidate,owner,{flag:'wx'});
- try{
-  ownerStat=await fs.stat(candidate,{bigint:true});
-  for(let n=0;n<250;n++){
-   try{
-    if(!exclusive){
-     try{await fs.link(candidate,lock);acquired=true;break;}
-     catch(error){
-      // Some Windows cloud drives report EISDIR for a hard link between two files.
-      if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
-      exclusive=true;
-     }
-    }
-    // Claim the same path as older versions. Never overwrite a competing lock.
-    const handle=await fs.open(lock,'wx');
-    acquired=true;
-    try{ownerStat=await handle.stat({bigint:true});await handle.writeFile(owner);contents=owner;}
-    finally{await handle.close();}
-    break;
-   }
-   catch(error){
-    if(acquired||error.code!=='EEXIST')throw error;
-    const stat=await fs.lstat(lock,{bigint:true}).catch(()=>null);
-    if(stat&&!stat.isFile())throw error;
-    const previous=stat&&await fs.readFile(lock,'utf8').catch(()=>null);
-    if(previous!=null){
-     let dead=false;
-     try{
-      const {pid}=JSON.parse(previous);
-      if(!Number.isInteger(pid)||pid<=0)throw Error('Invalid owner');
-      try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')dead=true;}
-     }catch{dead=Date.now()-Number(stat.mtimeMs)>1000;}
-     if(dead)await removeOwnedLock(lock,stat,previous);
-    }
-    await new Promise(resolve=>setTimeout(resolve,20));
-   }
-  }
-  if(!acquired)throw Error('This file is being saved in another window. Your draft is safe.');
-  return await run();
- }finally{
-  await fs.unlink(candidate).catch(()=>{});
-  if(acquired)await removeOwnedLock(lock,ownerStat,contents);
- }
+ // The lock has the same name as in older versions, so both respect each other.
+ const release=await require('../archive/lock-owner.cjs').claimLock(beside(file,'.notemind-lock'),{io:fs,busy:'This file is being saved in another window. Your draft is safe.'});
+ try{return await run();}finally{await release();}
 }
 
 async function readExisting(file){try{return await fs.readFile(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}}
@@ -85,15 +34,17 @@ async function fingerprintFile(file){
 
 // Prepare the replacement first, then compare again immediately before its atomic commit.
 async function replaceIfUnchanged(file,bytes,expected,{beforeCommit,afterCommit}={}){
- const temp=file+'.'+randomUUID()+'.tmp';let committed=false,publication;await fs.mkdir(path.dirname(file),{recursive:true});
+ const temp=beside(file,'.'+randomUUID()+'.tmp');let committed=false,publication;await fs.mkdir(path.dirname(file),{recursive:true});
  try{
   const handle=await fs.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();if(afterCommit){const owned=await handle.stat({bigint:true});publication={dev:owned.dev,ino:owned.ino,bytes:Number(owned.size),sha256:createHash('sha256').update(bytes).digest('hex')};}}finally{await handle.close();}
   await withFileLock(file,async()=>{
-   if(!await matchesExisting(file,expected))throw Error('The file changed while it was being saved. Your draft is safe. Reopen it or use Save As to keep both.');
-   // The final cancellation fence is synchronous; verification remains the
-   // last asynchronous operation before the atomic publication.
-   beforeCommit?.();
-   await fs.rename(temp,file);
+   // Another program can hold the file for a moment. Every try compares it again.
+   await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs,before:async()=>{
+    if(!await matchesExisting(file,expected))throw Error('The file changed while it was being saved. Your draft is safe. Reopen it or use Save As to keep both.');
+    // The final cancellation fence is synchronous; verification remains the
+    // last asynchronous operation before the atomic publication.
+    beforeCommit?.();
+   }});
    committed=true;
    const failures=[];try{await afterCommit?.(publication);}catch(error){failures.push(error);}try{await require('./fs-durability.cjs').syncDirectory(path.dirname(file));}catch(error){failures.push(error);}if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'The file was saved, but final durability or metadata work could not finish.');
   });

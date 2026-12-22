@@ -4,7 +4,7 @@
 // `fs` and `fsp` exported here: a path that is "covered" by an unlocked key (the file itself, its temporary siblings, its working
 // folder) is encrypted when written and decrypted when read, so no plaintext copy is made by the archive layer. Every other path
 // goes straight to node:fs. Keys live only in this process's memory.
-const nodeFs=require('node:fs'),nodeFsp=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto'),{promisify}=require('node:util');
+const nodeFs=require('node:fs'),nodeFsp=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto'),{promisify}=require('node:util'),{beside,shortName}=require('./short-names.cjs');
 const MAGIC=Buffer.from([0x4e,0x4d,0x53,0x45,0x41,0x4c,0,1]);   // "NMSEAL" 0 1
 const HEADER=48,BLOCK=64*1024,TAG=16,KDF=Object.freeze({logN:17,r:8,p:1}),TTL_MS=8*60*60*1000;
 const scrypt=promisify(crypto.scrypt);
@@ -16,7 +16,7 @@ const damaged=()=>new SealError('The protected file is damaged.','SEAL_DAMAGED')
 const keys=new Map();    // salt (hex) -> {master, salt, logN, r, p, expires}
 const covers=new Map();  // normalised path -> salt (hex)
 const norm=file=>{const resolved=path.resolve(file);return process.platform==='win32'||process.platform==='darwin'?resolved.toLowerCase():resolved;};
-const TEMP_TAIL=/^\.[0-9a-f-]{8,36}\.(tmp|part)$/,SHOWN=/[\\/]files[\\/][^\\/]+[\\/]open[\\/]/;
+const TEMP_TAIL=/^\.[0-9a-f-]{8,36}\.(tmp|part)$/,SHORT=/^\.nm-[0-9a-f]{32}\.[0-9a-f-]{8,36}\.(tmp|part)$/,SHOWN=/[\\/]files[\\/][^\\/]+[\\/]open[\\/]/;
 // The salt of the key that covers `file`, or null. A project's copy of a file for another application (files/<id>/open/) is plain.
 function coverOf(file){
  if(!covers.size||typeof file!=='string')return null;
@@ -25,7 +25,7 @@ function coverOf(file){
  for(const [base,salt] of covers){
   if(wanted.startsWith(base+path.sep))return SHOWN.test(wanted.slice(base.length))?null:salt;
   if(wanted.startsWith(base)){const rest=wanted.slice(base.length);if(TEMP_TAIL.test(rest)||rest.startsWith('.aside-'))return salt;continue;}
-  if(path.dirname(wanted)===path.dirname(base)){const name=path.basename(wanted),held='.'+path.basename(base);if(name.startsWith(held)&&TEMP_TAIL.test(name.slice(held.length)))return salt;}
+  if(path.dirname(wanted)===path.dirname(base)){const name=path.basename(wanted),held='.'+path.basename(base);if(name.startsWith(held)&&TEMP_TAIL.test(name.slice(held.length)))return salt;if(SHORT.test(name)&&name.startsWith(shortName(path.basename(base))))return salt;}
  }
  return null;
 }
@@ -260,7 +260,7 @@ async function unlock(file,password,{now=Date.now()}={}){
 // Rewrite `file` through a temporary sibling: decrypted with its cover when it has one, encrypted with `salt` when given.
 // The original is replaced only after the new file is complete and on disk. Resolves to nothing.
 async function rewrite(file,salt){
- const temp=file+'.'+crypto.randomBytes(4).toString('hex')+'.tmp';
+ const temp=beside(file,'.'+crypto.randomBytes(4).toString('hex')+'.tmp');
  let source,target;
  try{
   source=await openSealed(file,'r');

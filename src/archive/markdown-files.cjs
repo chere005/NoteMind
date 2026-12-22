@@ -44,16 +44,16 @@ async function matchesAsset(target,data){
  }finally{await handle.close();}
 }
 async function writeAsset(target,data){
- const temp=target+'.notemind-'+process.pid+'-'+crypto.randomUUID()+'.tmp';let handle;
+ const temp=require('./short-names.cjs').beside(target,'.notemind-'+process.pid+'-'+crypto.randomUUID()+'.tmp');let handle;
  try{
   handle=await fs.open(temp,'wx');let position=0;
   await visitAsset(data,async bytes=>{let offset=0;while(offset<bytes.length){const written=await handle.write(bytes,offset,bytes.length-offset,position+offset);if(!written.bytesWritten)throw Error('Attachment write stopped.');offset+=written.bytesWritten;}position+=bytes.length;});
   await handle.sync();await handle.close();handle=null;
   try{await fs.link(temp,target);}catch(error){
    // No hard links (Windows cloud drives report EISDIR): move the finished file into place unless one is already there.
-   const unlinkable=['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code);
+   const unlinkable=['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EBUSY','EACCES'].includes(error.code),there=()=>fs.lstat(target).then(()=>true,missing=>{if(missing.code!=='ENOENT')throw missing;return false;});
    if(error.code!=='EEXIST'&&!unlinkable)throw error;
-   if(unlinkable&&!await fs.lstat(target).then(()=>true,missing=>{if(missing.code!=='ENOENT')throw missing;return false;}))await fs.rename(temp,target);
+   if(unlinkable&&!await there())await require('./nm-working.cjs').renameWithRetry(temp,target,{io:fs,before:async()=>{if(await there())throw Error('An attachment with this filename already exists.');}});
    else await matchesAsset(target,data);
   }
   await require('../main/snapshot-store.cjs').syncHierarchy(path.dirname(target),path.dirname(target));
@@ -168,18 +168,27 @@ async function scopedAssets(run){
  finally{try{await lease.release();await codec.releaseRawAssets(owner);}catch(error){if(!failed&&!['ARCHIVE_RAW_LEASE_LOST','ARCHIVE_RAW_ASSET_MISSING'].includes(error.code))throw error;}}
 }
 async function absent(file){if(await readExisting(file)!==null)throw Object.assign(Error('An item already exists at '+file),{code:'EEXIST'});}
+// A duplicate of a password protected note has the same password: it is encrypted from its first byte, the temporary file too.
+async function duplicateSealed(source,target,salt){
+ const seal=require('./nm-seal.cjs');await seal.require(source);
+ const bytes=await require('./nm-document.cjs').duplicateBytes(source,{id:crypto.randomUUID()});
+ await absent(target);seal.cover(target,salt);
+ try{await require('./nm-project-import.cjs').writeNew(target,bytes);}
+ catch(error){if(await fs.lstat(target).then(()=>false,()=>true))seal.uncover(target);else await seal.adopt(target);throw error;}
+}
 async function copyInScope(source,target,{duplicate=false,move=false}={}){
  if(duplicate&&/\.(nm|wm)$/i.test(source)&&/\.(nm|wm)$/i.test(target)){
+  const salt=await require('./nm-seal.cjs').sealedId(source);if(salt)return duplicateSealed(source,target,salt);
   if(await require('./nm-document.cjs').kind(source)==='v2'){await replaceIfUnchanged(target,await require('./nm-document.cjs').duplicateBytes(source,{id:crypto.randomUUID()}),null);return;}   // docs/NM-FORMAT-v2.md
   const bytes=await require('../main/read-limited.cjs').readLimited(source,200*1024*1024,'The Notepad is too large to duplicate.'),input=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength?bytes:Uint8Array.from(bytes),duplicated=await require('./archive-codec.cjs').duplicateArchiveOwned(input,{id:crypto.randomUUID()});
   await replaceIfUnchanged(target,duplicated,null);
   return;
  }
  if(!markdown(source)||!markdown(target)||(await fs.stat(source)).isDirectory()){
-  if(move){await absent(target);await fs.rename(source,target);}else await fs.cp(source,target,{recursive:true,force:false,errorOnExist:true});return;
+  if(move)await require('./move-entry.cjs').moveEntry(source,target);else await fs.cp(source,target,{recursive:true,force:false,errorOnExist:true});return;
  }
  return withFileLock(source,async()=>{
-  const sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await fs.readFile(source);
+  const {briefly}=require('./nm-working.cjs'),{copyChecked,setAside,remove}=require('./move-entry.cjs'),sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await briefly(()=>fs.readFile(source));
   const sameSource=stat=>stat.dev===sourceIdentity.dev&&stat.ino===sourceIdentity.ino&&stat.size===sourceIdentity.size&&stat.mtimeNs===sourceIdentity.mtimeNs&&stat.ctimeNs===sourceIdentity.ctimeNs;
   const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await fs.readFile(source))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
   // Markdown mode: the bytes move as they are. A <name>.assets folder beside the file follows it, and only the links into it are repointed.
@@ -190,9 +199,17 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
     out=Buffer.from(Object.keys(mapping).length?rewriteAll(text,mapping):text);companion={from,to};}}
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&stat.ino===publication.ino&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   await checkSource();
-  if(companion)await fs.cp(companion.from,companion.to,{recursive:true,force:false,errorOnExist:true});
-  await replaceIfUnchanged(target,out,null,{afterCommit:async receipt=>{publication=receipt;if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');}});
-  if(move){try{await checkSource();if(!await targetOwned())throw Error('The move destination changed outside NoteMind. Both files remain in place.');await checkSource();await fs.unlink(source);if(companion)await fs.rm(companion.from,{recursive:true,force:true});}catch(error){try{if(await targetOwned())await fs.unlink(target);}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}}
+  if(companion)companion.stamps=await copyChecked(companion.from,companion.to);
+  try{await replaceIfUnchanged(target,out,null,{afterCommit:async receipt=>{publication=receipt;if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');}});}
+  catch(error){if(companion&&!error.notemindFileCommitted)await remove(companion.to).catch(cleanup=>{error.moveCleanupError=cleanup.message;});throw error;}
+  if(!move)return;
+  let pictures=null;
+  try{
+   await checkSource();if(!await targetOwned())throw Error('The move destination changed outside NoteMind. Both files remain in place.');
+   if(companion)pictures=await setAside(companion.from,companion.stamps);   // a picture in use stops the move while both are whole
+   await briefly(async()=>{await checkSource();await fs.unlink(source);});
+  }catch(error){try{await pictures?.back();if(companion)await fs.lstat(companion.from);if(await targetOwned()){await fs.unlink(target);if(companion)await remove(companion.to);}}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}
+  await pictures?.drop().catch(()=>pictures.back()).catch(()=>{});
  });
 }
 // A raw copy remains compatible with old snapshots; the adjacent Notepad preserves editable assets.

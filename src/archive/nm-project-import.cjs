@@ -138,20 +138,22 @@ async function exportNoteBytes(archive,id){
 // Replace (or create) `target` atomically: the bytes go to a temporary file beside it, which is renamed over it. The old file stays
 // whole if anything fails before the rename.
 async function writeReplacing(target,bytes){
- const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
+ const temp=require('./short-names.cjs').beside(target,'.'+randomUUID().slice(0,8)+'.tmp','.');
  await fsp.mkdir(path.dirname(target),{recursive:true});
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
-  await fsp.rename(temp,target);
+  await require('./nm-working.cjs').renameWithRetry(temp,target);
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
 async function writeNew(target,bytes){
- const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
+ const temp=require('./short-names.cjs').beside(target,'.'+randomUUID().slice(0,8)+'.tmp','.');
  await fsp.mkdir(path.dirname(target),{recursive:true});
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
-  try{await fsp.link(temp,target);}catch(error){if(error.code==='EEXIST')throw Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});
-   if(['EISDIR','ENOTSUP','EOPNOTSUPP','EPERM','EXDEV','ENOSYS'].includes(error.code)){if(fs.existsSync(target))throw Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});await fsp.rename(temp,target);}else throw error;}
+  const taken=()=>Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});
+  try{await fsp.link(temp,target);}catch(error){if(error.code==='EEXIST')throw taken();
+   if(!['EISDIR','ENOTSUP','EOPNOTSUPP','EPERM','EXDEV','ENOSYS','EBUSY','EACCES'].includes(error.code))throw error;
+   await require('./nm-working.cjs').renameWithRetry(temp,target,{before:async()=>{if(fs.existsSync(target))throw taken();}});}
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
 // Files to take in, from paths (files and folders): [{path, groups:[folder names], note:boolean}] with folders walked in name order;

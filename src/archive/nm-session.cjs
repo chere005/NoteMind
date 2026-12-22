@@ -273,7 +273,7 @@ class Session{
   try{
    result=await this.manager.packImpl({folder:this.folder,target:this.file,...await this.packOptions(),overwrite,hooks:this.manager.hooks});
   }catch(error){
-   if(error.code!=='TARGET_CHANGED')throw error;
+   if(error.code!=='TARGET_CHANGED')throw this.lastError=await this.refused(error);
    this.blocked=true;this.lastError=error;
    if(!interactive||!this.manager.resolveConflict)throw error;
    const choice=await (this.asking||=Promise.resolve(this.manager.resolveConflict(this,error)).finally(()=>{this.asking=null;}));
@@ -282,10 +282,13 @@ class Session{
    if(choice?.action==='discard'){await this.discardNow();return {mode:'discarded',discarded:true};}
    error.decidedLater=true;throw error;   // 'wait': the folder stays and nothing is written; the user already answered the dialog
   }
-  this.blocked=false;await this.afterPacked();
+  this.blocked=false;this.lastError=null;await this.afterPacked();
   this.noteRevision();this.manager.packed(this,result);
   return result;
  }
+ // A .nm that may not be changed, or whose folder takes no new file, is said to be read only. The working copy goes on taking changes.
+ async refused(error){return this.exists&&['EPERM','EACCES','EROFS'].includes(error.code)&&(error.syscall==='open'||await working.readOnlyFile(this.file))?Object.assign(working.readOnlyError(this.file),{cause:error}):error;}
+ async fileReadOnly(){return this.exists&&(this.lastError?.code==='FILE_READ_ONLY'||await working.readOnlyFile(this.file));}
  // What a pack of this working folder is told: the entries removed and the ones known to have changed.
  async packOptions(){return {removedNames:this.removed,dirty:this.dirty};}
  async afterPacked(){
@@ -299,7 +302,7 @@ class Session{
   try{const index=pack.readIndex(this.folder);for(const name of Object.keys(index))if(!['manifest.json','document.md'].includes(name))delete index[name];await pack.writeIndex(this.folder,index);}catch{}
  }
  // A read-only session (another process owns the folder) never touches the folder or its lock.
- async discardNow(){this.clearTimers();lazyAssets.cancelFill(this.file,this.prefix);this.closed=true;if(!this.readOnly){working.releaseLock(this.folder,this.lock?.record);await fsp.rm(this.folder,{recursive:true,force:true}).catch(()=>{});}this.manager.forget(this);}
+ async discardNow(){this.clearTimers();lazyAssets.cancelFill(this.file,this.prefix);this.closed=true;if(!this.readOnly){working.releaseLock(this.folder,this.lock?.record);await working.removeFolder(this.folder);}this.manager.forget(this);}
  // ----- closing -----
  // Final pack, then the folder is deleted. If the pack cannot finish the error is raised and the folder is KEPT for recovery.
  close({discard=false,interactive=true}={}){
@@ -313,7 +316,7 @@ class Session{
     this.closed=true;lazyAssets.cancelFill(this.file,this.prefix);
     if(this.keepFolder)return {closed:true,kept:true,reason:'The quit deadline passed.'};
     working.releaseLock(this.folder,this.lock?.record);
-    await fsp.rm(this.folder,{recursive:true,force:true});
+    await working.removeFolder(this.folder);
     this.manager.forget(this);
     return {closed:true,...result};
    }catch(error){
@@ -379,12 +382,12 @@ class NmSessions{
  // moved aside (never deleted) so that recovery can still offer it.
  async settleLeftover(folder,file){
   const state=working.readState(folder);
-  if(!state){const names=fs.readdirSync(folder);if(names.length){await fsp.rename(folder,folder+'.aside-'+Date.now());await fsp.mkdir(folder,{recursive:true});}return;}
+  if(!state){const names=fs.readdirSync(folder);if(names.length){await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});}return;}
   const owner=working.lockOwner(folder);if(owner&&(owner.live&&!owner.self))return;   // a live owner: acquireLock decides
   const exists=fs.existsSync(file);let matches=false;if(exists&&state.source.size!==null)matches=await working.matchesStamp(file,state.source,{packing:state.packing});
   const status=working.classify({state,matches,exists});
-  if(status==='clean'){await fsp.rm(folder,{recursive:true,force:true});await fsp.mkdir(folder,{recursive:true});return;}
-  await fsp.rename(folder,folder+'.aside-'+Date.now());await fsp.mkdir(folder,{recursive:true});
+  if(status==='clean'){if(!await working.removeFolder(folder))await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});return;}
+  await working.setAside(folder);await fsp.mkdir(folder,{recursive:true});
  }
  // Open the document in the in-memory shape; see Session.document.
  async openDocument(file,{fresh=false,adopt,adoptSidecar}={}){
@@ -415,7 +418,7 @@ class NmSessions{
   if(!sessions.length)return report;
   let timer;const expired=new Promise(resolve=>{timer=this.setTimer(()=>resolve('deadline'),deadlineMs);timer?.unref?.();});
   const finished=new Set();
-  const jobs=sessions.map(session=>session.close({interactive:false}).then(result=>{finished.add(session);if(result?.kept)report.kept.push({file:session.file,folder:session.folder,error:result.reason});else report.closed.push(session.file);},error=>{finished.add(session);report.kept.push({file:session.file,folder:session.folder,error:error.message||String(error)});}));
+  const jobs=sessions.map(session=>session.close({interactive:false}).then(result=>{finished.add(session);if(result?.kept)report.kept.push({file:session.file,folder:session.folder,error:result.reason});else report.closed.push(session.file);},error=>{finished.add(session);report.kept.push({file:session.file,folder:session.folder,error:error.message||String(error),code:error.code,failed:true});}));
   const outcome=await Promise.race([Promise.all(jobs).then(()=>'done'),expired]);
   this.clearTimer(timer);
   if(outcome==='deadline')for(const session of sessions)if(!finished.has(session)){session.keepFolder=true;session.clearTimers();report.kept.push({file:session.file,folder:session.folder,error:'Saving did not finish in time; the working copy was kept.'});}

@@ -89,7 +89,7 @@ async function readFromArchive(target,name){
 }
 async function manifestOf(archive){
  const entry=archive.byName.get(archive.profile==='project'?'project.json':'manifest.json');if(!entry)return null;
- try{return JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));}catch{return null;}
+ try{return JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));}catch(error){if(error.syscall)throw error;return null;}
 }
 // A project's own version: 3 is the one this pack writes; a higher one is never written.
 const currentOf=(profile,manifest)=>!!manifest&&(profile==='project'?manifest.version===3&&manifest.format==='notemind-project':manifest.version===2);
@@ -115,7 +115,8 @@ async function pack(options){
   // An interrupted append left bytes after `from`: they are discarded before anything else (section 7.3, step 4). matchesStamp
   // has already refused a tail that ends in a directory of its own (a later writer's generation): that is an external change.
   if(exists&&state.packing&&!overwrite&&Number.isSafeInteger(state.packing.from)&&fileLength>state.packing.from){await truncateTo(target,state.packing.from);fileLength=state.packing.from;}
-  if(exists){try{archive=await zip.openArchive(target);}catch{archive=null;}}
+  // A file that cannot be read now is not an empty one: replacing it would drop every picture that was never unpacked.
+  if(exists){try{archive=await working.briefly(()=>zip.openArchive(target));}catch(error){if(error.syscall)throw error;archive=null;}}
   // The directory this pack builds on must be the generation the working copy was stamped with: a reader that lists from the
   // directory alone and the full reader here could otherwise settle on different generations of a damaged file (section 2.7).
   if(archive&&!overwrite&&state.source?.directory&&archive.cdHash!==state.source.directory)throw new PackConflict('The file was changed by something else.',{reason:'changed'});
@@ -182,7 +183,7 @@ async function crcOfFile(file){
  return crc;
 }
 async function cleanup(dir){await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});}
-async function truncateTo(file,length){const handle=await fsp.open(file,'r+');try{await handle.truncate(length);await handle.sync();}finally{await handle.close();}}
+async function truncateTo(file,length){const handle=await working.briefly(()=>fsp.open(file,'r+'));try{await handle.truncate(length);await handle.sync();}finally{await handle.close();}}
 // What an append would produce: the new entries after the old end, then the directory and EOCD.
 function planAppend(archive,changed,current,removed,fileLength){
  const encoded=[],directory=[];let offset=fileLength;
@@ -199,7 +200,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
  await working.writeState(folder,{...state,packing:{from,directory:createHash('sha256').update(Buffer.concat(plan.dir.parts)).digest('hex')}});
  let handle;
  try{
-  handle=await fsp.open(target,'r+');await hooks.after('packing');
+  handle=await working.briefly(()=>fsp.open(target,'r+'));await hooks.after('packing');
   // 5. New and changed entries, starting right after the old EOCD.
   let at=from;
   for(const entry of plan.encoded){const parts=entry.read?[...entry.parts,await entry.read()]:entry.parts;for(const part of parts){await writeAll(handle,part,at);at+=part.length;}}
@@ -225,7 +226,7 @@ const rawNames=[...changed].filter(([,value])=>value.read).map(([name])=>name);
  if(names.length>limits.entries)throw Error('The document has too many entries.');
  if(!required.every(name=>names.includes(name)))throw Error('The working copy is incomplete.');
  await fsp.mkdir(path.dirname(target),{recursive:true});
- const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
+ const temp=require('./short-names.cjs').beside(target,'.'+randomUUID().slice(0,8)+'.tmp','.');
  let handle,total=0;
  try{
   handle=await fsp.open(temp,'wx');let at=0;const directory=[];

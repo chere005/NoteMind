@@ -24,7 +24,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
  const sameEntry=async(from,to)=>{try{const [a,b]=await Promise.all([fs.lstat(from),fs.lstat(to)]);return a.ino===b.ino&&a.dev===b.dev&&a.ino!==0;}catch{return false;}};
  const move=async(from,to)=>{
   if(from!==to&&await sameEntry(from,to)){
-   const temp=path.join(path.dirname(to),'.'+path.basename(to)+'.'+crypto.randomUUID().slice(0,8)+'.rename');
+   const temp=require('../archive/short-names.cjs').beside(to,'.'+crypto.randomUUID().slice(0,8)+'.rename','.');
    await require('../archive/markdown-files.cjs').copy(from,temp,{move:true});
    try{await require('../archive/markdown-files.cjs').copy(temp,to,{move:true});}
    catch(error){await require('../archive/markdown-files.cjs').copy(temp,from,{move:true}).catch(()=>{});throw error;}

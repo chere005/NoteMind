@@ -82,7 +82,7 @@ module.exports=function projects(home,root,migrationDir){
    const warnings=[];
    if(!workspaces.sameFile(target,project.file)){
     let moved=false;
-    try{await moveRecords(project.file,target,async()=>{await fs.rename(project.file,target);moved=true;});}
+    try{await moveRecords(project.file,target,async()=>{await require('../archive/move-entry.cjs').moveEntry(project.file,target);moved=true;});}
     catch(error){if(!moved)throw error;warnings.push('Notepad library: '+error.message);}
    }
    const next={...await workspaces.readProject(target,project),name};
@@ -102,7 +102,7 @@ module.exports=function projects(home,root,migrationDir){
      const handle=await fs.open(target,'wx');try{owned=await handle.stat({bigint:true});prepared=true;const bytes=await fs.readFile(source.file);if(hash(bytes)!==source.revision.hash)throw Error('This project changed outside NoteMind. Reopen it before renaming.');await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
     }
     const named=await fs.lstat(target,{bigint:true});if(!sameOwner(named)||hash(await fs.readFile(target))!==source.revision.hash||!sameOwner(await fs.lstat(target,{bigint:true})))throw Error('The rename destination changed outside NoteMind. Try again.');
-    await source.check();await fs.unlink(source.file);renamed=true;
+    await require('../archive/nm-working.cjs').briefly(async()=>{await source.check();await fs.unlink(source.file);});renamed=true;
    }catch(error){if(prepared)try{const named=await fs.lstat(target,{bigint:true});if(sameOwner(named))await fs.unlink(target);}catch(cleanup){if(cleanup.code!=='ENOENT')error.renameCleanupError=cleanup.message;}throw error;}
   }
   const next={...project,...source.project,name,file:target,fileRevision:{path:require('./path-key.cjs').keyPath(target),hash:source.revision.hash}},warnings=[];
@@ -120,8 +120,8 @@ module.exports=function projects(home,root,migrationDir){
    const source=project.id==='default'?defaultFile:project.file;
    if(!workspaces.sameFile(file,source)){
     await require('../archive/nm-open-files.cjs').projectSessions().get(source)?.pack();
-    const temp=file+'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp';
-    try{await fs.copyFile(source,temp);await fs.rename(temp,file);}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
+    const temp=require('../archive/short-names.cjs').beside(file,'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp');
+    try{await fs.copyFile(source,temp);await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
    }
    saved=await workspaces.readProject(file,{id});
   }

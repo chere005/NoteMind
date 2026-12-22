@@ -12,4 +12,4 @@ if(seal)require('./nm-seal.cjs').importState(seal);
 const hooks={};for(const name of hookNames)hooks[name]=argument=>call(name,argument);
 const options={...rest,dirty:new Set(rest.dirty||[]),removedNames:new Set(rest.removedNames||[]),hooks};
 if(hooks.before)hooks.before=()=>call('before',[...options.dirty]);
-pack.pack(options).then(result=>parentPort.postMessage({type:'done',result}),error=>parentPort.postMessage({type:'error',error:{message:error.message,name:error.name,code:error.code,details:{reason:error.reason},stack:error.stack}}));
+pack.pack(options).then(result=>parentPort.postMessage({type:'done',result}),error=>parentPort.postMessage({type:'error',error:{message:error.message,name:error.name,code:error.code,details:{reason:error.reason,syscall:error.syscall},stack:error.stack}}));

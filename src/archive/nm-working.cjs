@@ -2,14 +2,15 @@
 // Working copies of .nm files (docs/NM-FORMAT-v2.md section 7): folder allocation, working.json, the lock file, the
 // source stamp, and crash-recovery classification. Packing itself lives in nm-pack.cjs.
 const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),os=require('node:os'),{randomUUID}=require('node:crypto');
-const seal=require('./nm-seal.cjs');
+const seal=require('./nm-seal.cjs'),{ownerRunning,ownerRecord}=require('./lock-owner.cjs');
 const WORKING_FORMAT='notemind-working',LOCK_NAME='working.lock',STATE_NAME='working.json';
 const TRANSIENT=new Set(['EPERM','EBUSY','EACCES']);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // Windows: antivirus and indexers hold files briefly, so a rename can fail with EPERM/EBUSY/EACCES. Bounded retry (as ScrollMind).
-async function renameWithRetry(from,to,{attempts=10,io=fsp,platform=process.platform}={}){
+// `before` repeats the checks a rename depends on ahead of every try (a free name, a file nobody changed).
+async function renameWithRetry(from,to,{attempts=10,io=fsp,platform=process.platform,before=null}={}){
  for(let attempt=0;;attempt++){
-  try{return await io.rename(from,to);}
+  try{await before?.();return await io.rename(from,to);}
   catch(error){
    if(platform!=='win32'||!TRANSIENT.has(error.code)||attempt>=attempts)throw error;
    const target=await io.stat(to).catch(()=>null);
@@ -18,6 +19,14 @@ async function renameWithRetry(from,to,{attempts=10,io=fsp,platform=process.plat
   }
  }
 }
+// The same for any other single step.
+async function briefly(run,{attempts=10,platform=process.platform}={}){
+ for(let attempt=0;;attempt++)try{return await run();}catch(error){if(platform!=='win32'||!TRANSIENT.has(error.code)||attempt>=attempts)throw error;await sleep(20*(attempt+1));}
+}
+// Whether this user may not change `file` (its read-only mark, its permissions, a read-only drive), as opposed to a file in use now.
+// Opening it for writing is the only sure test on Windows; nothing is written.
+async function readOnlyFile(file){try{await (await fsp.open(file,'r+')).close();return false;}catch(error){return ['EPERM','EACCES','EROFS'].includes(error.code);}}
+const readOnlyError=file=>Object.assign(Error('"'+path.basename(file)+'" is read only. Your changes are kept in NoteMind but are not in the file. Use Save As to save them as another file.'),{code:'FILE_READ_ONLY'});
 async function syncFile(file){const handle=await fsp.open(file,'r+');try{await handle.sync();}finally{await handle.close();}}
 // Write a small file by temp + fsync + rename inside its own folder.
 async function atomicWrite(file,data){
@@ -30,7 +39,7 @@ const zip=require('./nm-zip.cjs');
 // entries it must carry over and whether a changed file still holds them unchanged (nm-pack keepKnownEntries).
 const catalogOf=entries=>Object.fromEntries(entries.map(entry=>[entry.name,[entry.crc,entry.size]]));
 async function takeStamp(file){
- const stat=await fsp.stat(file),archive=await zip.openArchiveCached(file);
+ const stat=await fsp.stat(file),archive=await briefly(()=>zip.openArchiveCached(file));
  try{return {path:file,size:stat.size,mtimeMs:Math.floor(stat.mtimeMs),directory:archive.cdHash,entries:catalogOf(archive.entries)};}finally{await archive.close();}
 }
 // Whether bytes after `from` end in a complete central directory of their own: then a writer appended a whole generation after an
@@ -57,19 +66,21 @@ async function matchesStamp(file,stamp,{packing=null}={}){
  }
  if(stat.size!==stamp.size)return false;
  if(Math.floor(stat.mtimeMs)===stamp.mtimeMs&&path.resolve(file).toLowerCase()===path.resolve(stamp.path).toLowerCase())return true;
- try{const archive=await zip.openArchiveCached(file);try{return archive.cdHash===stamp.directory;}finally{await archive.close();}}catch{return false;}
+ try{const archive=await briefly(()=>zip.openArchiveCached(file));try{return archive.cdHash===stamp.directory;}finally{await archive.close();}}catch{return false;}
 }
 // ---------- lock file ----------
-const processAlive=pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code==='EPERM';}};
+const processAlive=(pid,lock)=>ownerRunning(lock);
 function readLock(folder){try{return JSON.parse(fs.readFileSync(path.join(folder,LOCK_NAME),'utf8'));}catch{return null;}}
 function lockOwner(folder,{pid=process.pid,alive=processAlive}={}){
  const lock=readLock(folder);
  if(!lock||typeof lock.pid!=='number')return null;
- if(lock.pid===pid&&lock.host===os.hostname())return {...lock,self:true,live:true};
- return {...lock,self:false,live:lock.host===os.hostname()&&alive(lock.pid)};
+ const here=lock.host===os.hostname();
+ // This process may have been given the number of the one that crashed.
+ if(lock.pid===pid&&here&&(pid!==process.pid||ownerRunning(lock)))return {...lock,self:true,live:true};
+ return {...lock,self:false,live:here&&alive(lock.pid,lock)};
 }
 function acquireLock(folder,{pid=process.pid,alive=processAlive}={}){
- const file=path.join(folder,LOCK_NAME),record={pid,host:os.hostname(),token:randomUUID(),started:new Date().toISOString()};
+ const file=path.join(folder,LOCK_NAME),record={...(pid===process.pid?ownerRecord():{pid,host:os.hostname()}),token:randomUUID(),started:new Date().toISOString()};
  for(let attempt=0;attempt<2;attempt++){
   try{fs.writeFileSync(file,JSON.stringify(record),{flag:'wx'});return {acquired:true,record};}
   catch(error){
@@ -81,7 +92,8 @@ function acquireLock(folder,{pid=process.pid,alive=processAlive}={}){
  }
  return {acquired:false,owner:lockOwner(folder,{pid,alive})};
 }
-const releaseLock=(folder,record)=>{const lock=readLock(folder);if(lock&&(!record||lock.token===record.token))fs.rmSync(path.join(folder,LOCK_NAME),{force:true});};
+// A lock that is refused for now goes with its folder, or is a dead owner's once this process ends.
+const releaseLock=(folder,record)=>{const lock=readLock(folder);if(lock&&(!record||lock.token===record.token))try{fs.rmSync(path.join(folder,LOCK_NAME),{force:true});}catch(error){if(!TRANSIENT.has(error.code))throw error;}};
 // ---------- working.json ----------
 const validState=state=>state&&state.format===WORKING_FORMAT&&state.version===1&&typeof state.id==='string'&&state.source&&typeof state.source.path==='string'&&(state.source.size===null||Number.isFinite(state.source.size));
 function readState(folder){try{const state=JSON.parse(fs.readFileSync(path.join(folder,STATE_NAME),'utf8'));return validState(state)?state:null;}catch{return null;}}
@@ -106,6 +118,13 @@ function allocateFolder(root,id,sourcePath){
 }
 // A leftover folder that must not be reused or deleted: renamed beside itself, where recovery (listWorking) still finds it.
 async function setAside(folder){const target=folder+'.aside-'+Date.now()+'-'+randomUUID().slice(0,6);await renameWithRetry(folder,target);return target;}
+// Delete a working folder that is no longer needed. Failing to is no failure of the save, close or open it follows: what another program
+// still holds is marked clean, so nothing offers it as unsaved work and the next start deletes it.
+async function removeFolder(folder){
+ const state=readState(folder);
+ try{await fsp.rm(folder,{recursive:true,force:true,maxRetries:5,retryDelay:40});return true;}
+ catch{if(state)await writeState(folder,{...state,changed:null,packing:undefined}).catch(()=>{});return false;}
+}
 // Every working folder under root: {folder,state,lock} (state null = unreadable).
 function listWorking(root){
  let names=[];try{names=fs.readdirSync(root);}catch{return [];}
@@ -135,4 +154,4 @@ async function foldOpenFiles(folder){
  }
  return folded;
 }
-module.exports={readOpenFiles,writeOpenFiles,foldOpenFiles,setAside,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,renameWithRetry,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+module.exports={readOpenFiles,writeOpenFiles,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};

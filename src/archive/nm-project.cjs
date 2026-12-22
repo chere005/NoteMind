@@ -234,7 +234,7 @@ function parseNotePath(value){const match=typeof value==='string'?PATH.exec(valu
 async function writeNew(file,project=newProject()){
  const entry=zip.encodeEntry('project.json',printProject(project)),directory=zip.encodeDirectory([{name:entry.name,method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,offset:0}]);
  const bytes=Buffer.concat([...entry.parts,...directory.parts,zip.encodeEocd(1,directory.size,entry.length)]);
- const temp=file+'.'+randomUUID().slice(0,8)+'.tmp';
+ const temp=require('./short-names.cjs').beside(file,'.'+randomUUID().slice(0,8)+'.tmp');
  await fsp.mkdir(path.dirname(file),{recursive:true});
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
@@ -243,8 +243,8 @@ async function writeNew(file,project=newProject()){
   catch(error){
    if(error.code==='EEXIST')throw exists();
    // A volume without hard links (exFAT, some network shares; Windows cloud drives report EISDIR): create the file exclusively and write it in place.
-   if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
-   let handle;try{handle=await fsp.open(file,'wx');}catch(open){throw open.code==='EEXIST'?exists():open;}
+   if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EBUSY','EACCES'].includes(error.code))throw error;
+   let handle;try{handle=await require('./nm-working.cjs').briefly(()=>fsp.open(file,'wx'));}catch(open){throw open.code==='EEXIST'?exists():open;}
    try{await handle.writeFile(bytes);await handle.sync();}catch(write){await handle.close().catch(()=>{});handle=null;await fsp.rm(file,{force:true}).catch(()=>{});throw write;}finally{await handle?.close().catch(()=>{});}
   }
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
