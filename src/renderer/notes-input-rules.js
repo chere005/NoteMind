@@ -46,6 +46,17 @@
  const BLOCK_RULES=[
   [/^(?:[-*+]) $/,'ul'],[/^(\d{1,9})[.)] $/,'ol'],[/^(?:[-*+] )?\[([ xX])\] $/,'task'],[/^(#{1,6}) $/,'h'],[/^> $/,'quote'],[/^```$/,'fence']
  ];
+ // Code holds only characters, so a line becomes a code block only when nothing but the typed marker is in it: no text, picture or attachment.
+ function onlyMarker(block,marker){
+  let text='',object=false;
+  const visit=node=>{
+   if(node.nodeType===3)text+=node.data;
+   if(node.nodeType!==1||isControl(node))return;
+   if(/^(IMG|INPUT|CANVAS|SVG)$/i.test(node.nodeName)||node.getAttribute('contenteditable')==='false')object=true;
+   for(const child of Array.from(node.childNodes))visit(child);
+  };
+  visit(block);return !object&&plain(text).trim()===marker.trim();
+ }
  // A marker typed at the start of a plain paragraph (or a task marker at the start of a list item) becomes its block.
  function blockRule(rootEl,caret){
   const node=caret&&caret.node;if(!within(rootEl,node)||closest(rootEl,node,'PRE,TD,TH,H1,H2,H3,H4,H5,H6')||closest(rootEl,node,'CODE'))return null;
@@ -56,6 +67,7 @@
    const match=pattern.exec(typed);if(!match)continue;
    if(block.nodeName==='LI'&&kind!=='task')continue;
    if(block.nodeName==='LI'&&!/^\[/.test(typed))continue;
+   if(kind==='fence'&&!onlyMarker(block,typed))continue;
    const doc=block.ownerDocument;
    stripLeading(block,textBefore(block,caret).length);
    // The first line of a callout holds its label, which stays behind in a paragraph of its own.
@@ -86,7 +98,7 @@
   const node=caret&&caret.node;if(!within(rootEl,node))return null;
   const block=closest(rootEl,node,'P');if(!block||closest(rootEl,node,'PRE,TD,TH,LI,BLOCKQUOTE,H1,H2,H3,H4,H5,H6'))return null;
   const before=plain(textBefore(block,caret)),whole=plain(Array.from(block.childNodes).filter(n=>!isControl(n)).map(n=>n.textContent).join(''));
-  if(before!==whole)return null;
+  if(before!==whole||!onlyMarker(block,whole))return null;
   const code=/^```([^\s`]*)\s*$/.exec(whole);if(code)return fence(block,code[1]);
   if(/^(?:-{3,}|\*{3,}|_{3,})\s*$/.test(whole)){const doc=block.ownerDocument,hr=doc.createElement('hr'),p=newParagraph(doc);block.parentNode.replaceChild(hr,block);hr.parentNode.insertBefore(p,hr.nextSibling);return startOf(p);}
   return null;

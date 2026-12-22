@@ -184,4 +184,12 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
     // Text still joins the code, and bold text that takes the place of the whole block stays bold.
     await open(note); await select('code one', 'start', 'Alpha', 'end'); await page.type('Q'); page.equal((await page.keeps()).replace(/\u00a0/g, ' '), 'Q ' + rest + '\n\nEnd', 'typed over the whole block');
   });
+  await test('``` typed in front of text or a picture deletes nothing', async () => {
+    const line = 'Alpha ![p](img/a.png) [Spec](assets/s.txt) beta', signs = '\\`\\`\\`';
+    for (const [note, wanted] of [[line + '\n\nEnd', signs + line + '\n\nEnd'], ['> [!NOTE]\n> ' + line + '\n>\n> second', '> [!NOTE]\n> ' + signs + line + '\n>\n> second']]) {
+      await open(note + '\n'); await select('Alpha', 'start'); await page.type('```'); await page.keeps(wanted, JSON.stringify(note));
+    }
+    await open('> [!NOTE]\n> Alpha\n>\n> second\n'); await select('Alpha', 'start', 'Alpha', 'end'); await page.key('Backspace'); await page.type('```'); await page.type('q');
+    await page.keeps('> [!NOTE]\n> ```\n> q\n> ```\n>\n> second', 'an empty line still becomes code');
+  });
 });
