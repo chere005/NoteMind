@@ -1,10 +1,10 @@
-// A project's file that another program has open while the project is renamed or moved: what that program saves is in the project, and
-// nothing waits for the program. Runs the app's own code. The programs are real: a file handle
+// A project's file that another program has open while the project is renamed, moved, trashed or closed: what that program saves is in the
+// project, or offered at the next start, and nothing waits for the program. Runs the app's own code. The programs are real: a file handle
 // that lets others delete the file (as on macOS), and SQLite, which on Windows does not.
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{DatabaseSync}=require('node:sqlite');
+const {test}=require('node:test'),assert=require('node:assert/strict'),raw=require('node:fs'),fs=require('node:fs/promises'),path=require('node:path'),{DatabaseSync}=require('node:sqlite');
 const {library}=require('./library-fixes-main.cjs');
-const nmproject=require('../src/archive/nm-project.cjs'),zip=require('../src/archive/nm-zip.cjs');
-const soon=ms=>assert.ok(ms<5000,'took '+ms+' ms');
+const nmproject=require('../src/archive/nm-project.cjs'),zip=require('../src/archive/nm-zip.cjs'),working=require('../src/archive/nm-working.cjs'),{createRecovery}=require('../src/archive/nm-recovery.cjs');
+const windows=process.platform==='win32'?{timeout:20000}:{skip:'only Windows keeps an open file from being deleted'},soon=ms=>assert.ok(ms<5000,'took '+ms+' ms');
 // Notes/Work/Field.nmpr with a note that is open and a file that was opened from it.
 async function field(t,name='Data.csv',make=file=>fs.writeFile(file,'one')){
  const h=await library(t),folder=path.join(h.notes,'Work'),from=path.join(h.root,name);await fs.mkdir(folder);await fs.mkdir(path.join(h.notes,'Else'));await make(from);
@@ -12,6 +12,8 @@ async function field(t,name='Data.csv',make=file=>fs.writeFile(file,'one')){
  const {files:[ref]}=await projects.get(file).importPaths([from]),shown=await h.run('project-open-file',file,ref),id=nmproject.parseNotePath(made.path).id;
  const entry=async(at,name)=>{const {archive}=await nmproject.readContainer(at);try{return await zip.readEntry(archive,archive.byName.get(name));}finally{await archive.close();}};
  h.fileIn=at=>entry(at,'files/'+ref);h.noteIn=async at=>(await entry(at,'notes/'+id+'/document.md')).toString();
+ // The next start of NoteMind, answering `answer` to what it asks.
+ h.nextStart=async answer=>{const asked=[];await createRecovery({workRoot:projects.workRoot,alive:()=>false,dialog:{showMessageBox:async(...args)=>{const options=args.at(-1);asked.push(options.message);return {response:options.buttons.indexOf(answer)};}}}).startup();return asked;};
  return {h,folder,file,projects,doc,id,ref,shown};
 }
 const database=file=>{const db=new DatabaseSync(file);db.exec('create table if not exists t(a)');db.close();};
@@ -44,4 +46,26 @@ test('a folder is renamed at once while a database in its project is open, and t
  const at=path.join(await h.run('rename-entry',folder,'Jobs'),'Field.nmpr');soon(Date.now()-started);
  db.exec('insert into t values (\'after the rename\')');db.close();
  await projects.closeAll();assert.deepEqual(await rows(t,h,at),['after the rename']);assert.equal(await h.noteIn(at),'typed before');
+});
+test('a folder whose project has a database open is not trashed, and that is said at once',windows,async t=>{
+ const {h,folder,file,projects,shown}=await field(t,'Data.db',database),session=projects.get(file),db=tool(t,shown),started=Date.now();
+ await assert.rejects(h.run('trash-entry',folder),/"Data\.db" from the project "Field" is open in another program\. Close it there first\. Nothing was moved\./);soon(Date.now()-started);
+ assert.equal(projects.get(file),session);db.exec('insert into t values (\'still saved\')');db.close();
+ await projects.closeAll();assert.deepEqual(await rows(t,h,file),['still saved']);
+});
+test('closing NoteMind does not wait for a program that has a project\'s file open, and what it saves later is offered',windows,async t=>{
+ const {h,file,projects,shown}=await field(t,'Data.db',database),db=tool(t,shown),started=Date.now();
+ assert.deepEqual((await projects.closeAll()).kept,[]);soon(Date.now()-started);
+ const [left]=await fs.readdir(projects.workRoot);assert.deepEqual((await fs.readdir(path.join(projects.workRoot,left))).sort(),['files','open.json','working.json']);   // no text of a note stays behind
+ // The next start, with the program still running: nothing to ask, and the project opens in a folder of its own.
+ assert.deepEqual(await h.nextStart('Recover'),[]);await projects.open(file);soon(Date.now()-started);await projects.closeAll();
+ db.exec('insert into t values (\'saved after NoteMind closed\')');db.close();
+ assert.deepEqual(await h.nextStart('Recover'),['NoteMind found unsaved changes to "Field".']);
+ assert.deepEqual(await rows(t,h,file),['saved after NoteMind closed']);assert.equal(await h.noteIn(file),'typed before');
+ assert.deepEqual(await h.nextStart('Recover'),[]);assert.deepEqual(await fs.readdir(projects.workRoot),[]);
+});
+test('a working folder that cannot be deleted is given up on within seconds',windows,async t=>{
+ const {h}=await field(t),folder=path.join(h.root,'held'),file=path.join(folder,'notes','a','strokes','b.db');await fs.mkdir(path.dirname(file),{recursive:true});database(file);
+ const db=tool(t,file),started=Date.now();assert.equal(await working.removeFolder(folder),false);soon(Date.now()-started);
+ db.close();assert.equal(await working.removeFolder(folder),true);assert.equal(raw.existsSync(folder),false);
 });

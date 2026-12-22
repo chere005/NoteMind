@@ -29,7 +29,7 @@ const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
  let live=[...sessions().list(),...projectSessions().list()].filter(session=>inside(session.file));
  if(leaveMissing)live=live.filter(session=>fs.existsSync(session.file));
  // A program that has one of a project's files open goes on writing into the working folder, which is deleted unless the project stays open.
- for(const session of live)for(const {shown} of session.openFiles?.values()||[])if(await working.inUse(shown))throw Error('"'+path.basename(shown)+'" from the project "'+path.basename(session.file,path.extname(session.file))+'" is open in another program. Close it there first. Nothing was moved.');
+ for(const session of live)for(const {shown} of session.openFiles?.values()||[])if(await working.inUse(shown,{remove:!reopen}))throw Error('"'+path.basename(shown)+'" from the project "'+path.basename(session.file,path.extname(session.file))+'" is open in another program. Close it there first. Nothing was moved.');
  for(const session of live){
   if(session.readOnly)continue;
   try{await session.pack({reason:'save',interactive:false});}

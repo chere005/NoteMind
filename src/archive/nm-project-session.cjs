@@ -344,7 +344,9 @@ class ProjectSessions extends NmSessions{
   // Section 2.3: a copy of a project made outside NoteMind keeps its id; the copy opened later gets a new one at its next pack.
   const first=this.ids.get(project.id);let renewed=false;
   if(first&&first.key!==key&&fs.existsSync(first.file)){project={...project,id:randomUUID()};renewed=true;}
-  const {folder,fresh:isFresh}=working.allocateFolder(this.workRoot,project.id,file);
+  // A folder left behind that another program still has a file of open can be neither deleted nor set aside: it waits for the next start.
+  const taken=new Set();let folder,isFresh;
+  while(({folder,fresh:isFresh}=working.allocateFolder(this.workRoot,project.id,file,{not:taken})),!isFresh&&!working.lockOwner(folder)?.live&&Object.keys(await working.openElsewhere(folder)).length)taken.add(folder);
   if(!isFresh)await this.settleLeftover(folder,file);
   if(newer){const session=new ProjectSession(this,{file,folder,lock:null,project,readOnly:true,newer:true});this.sessions.set(key,session);return session;}
   const lock=working.acquireLock(folder);

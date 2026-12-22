@@ -26,8 +26,9 @@ async function briefly(run,{attempts=10,platform=process.platform}={}){
 // Whether this user may not change `file` (its read-only mark, its permissions, a read-only drive), as opposed to a file in use now.
 // Opening it for writing is the only sure test on Windows; nothing is written.
 async function readOnlyFile(file){try{await (await fsp.open(file,'r+')).close();return false;}catch(error){return ['EPERM','EACCES','EROFS'].includes(error.code);}}
-// Whether another program has `file` open in a way that keeps it from being written (Windows; elsewhere nothing does).
-async function inUse(file){try{await (await fsp.open(file,'r+')).close();return false;}catch(error){return error.code==='EBUSY';}}
+// Whether another program has `file` open in a way that keeps it from being written, or with `remove` from being deleted (Windows;
+// elsewhere nothing does). Giving a file the name it has asks Windows for the same right as deleting it, and changes nothing.
+async function inUse(file,{remove=false}={}){try{await (await fsp.open(file,'r+')).close();if(remove)await fsp.rename(file,file);return false;}catch(error){return error.code==='EBUSY';}}
 const readOnlyError=file=>Object.assign(Error('"'+path.basename(file)+'" is read only. Your changes are kept in NoteMind but are not in the file. Use Save As to save them as another file.'),{code:'FILE_READ_ONLY'});
 async function syncFile(file){const handle=await fsp.open(file,'r+');try{await handle.sync();}finally{await handle.close();}}
 // Write a small file by temp + fsync + rename inside its own folder.
@@ -105,10 +106,11 @@ const later=(a,b)=>a!==null&&a!==undefined&&(b===null||b===undefined||Date.parse
 // ---------- folder allocation ----------
 const safeId=id=>String(id).replace(/[^\w-]/g,'_').slice(0,100)||'document';
 // <root>/<manifest id>, with a numeric suffix when that name is held by a working copy of a different file.
-function allocateFolder(root,id,sourcePath){
+// `not`: folders that must be left alone.
+function allocateFolder(root,id,sourcePath,{not=new Set()}={}){
  const base=safeId(id);
  for(let n=0;n<1000;n++){
-  const folder=path.join(root,n?base+'-'+(n+1):base);
+  const folder=path.join(root,n?base+'-'+(n+1):base);if(not.has(folder))continue;
   const covered=seal.coverLike(folder,sourcePath);   // a protected file's working copy is encrypted with its key
   if(!fs.existsSync(folder)){fs.mkdirSync(folder,{recursive:true});return {folder,fresh:true};}
   const state=readState(folder);
@@ -121,11 +123,17 @@ function allocateFolder(root,id,sourcePath){
 // A leftover folder that must not be reused or deleted: renamed beside itself, where recovery (listWorking) still finds it.
 async function setAside(folder){const target=folder+'.aside-'+Date.now()+'-'+randomUUID().slice(0,6);await renameWithRetry(folder,target);return target;}
 // Delete a working folder that is no longer needed. Failing to is no failure of the save, close or open it follows: what another program
-// still holds is marked clean, so nothing offers it as unsaved work and the next start deletes it.
+// still holds is marked clean, so nothing offers it as unsaved work and the next start deletes it. The whole call is repeated for about a
+// second: the retries of fs.rm itself (maxRetries) multiply with every folder level, to a quarter of an hour for a project's file.
 async function removeFolder(folder){
  const state=readState(folder);
- try{await fsp.rm(folder,{recursive:true,force:true,maxRetries:5,retryDelay:40});return true;}
- catch{if(state)await writeState(folder,{...state,changed:null,packing:undefined}).catch(()=>{});return false;}
+ // That program can still save into a project's file it has open. Such files stay, so the next start finds and offers what it saved.
+ if(state&&!later(state.changed,state.packed)&&!state.packing&&await keepOpenElsewhere(folder))return false;
+ for(let attempt=0;;attempt++)try{await fsp.rm(folder,{recursive:true,force:true});return true;}
+ catch(error){
+  if(attempt<10&&(TRANSIENT.has(error.code)||error.code==='ENOTEMPTY')){await sleep(20*(attempt+1));continue;}
+  if(state)await writeState(folder,{...state,changed:null,packing:undefined}).catch(()=>{});return false;
+ }
 }
 // Every working folder under root: {folder,state,lock} (state null = unreadable).
 function listWorking(root){
@@ -144,16 +152,30 @@ function classify({state,matches,exists}){
 const OPEN_NAME='open.json';
 function readOpenFiles(folder){try{const value=JSON.parse(fs.readFileSync(path.join(folder,OPEN_NAME),'utf8'));return value&&typeof value==='object'&&!Array.isArray(value)?value:{};}catch{return {};}}
 async function writeOpenFiles(folder,map){if(!Object.keys(map).length){await fsp.rm(path.join(folder,OPEN_NAME),{force:true});return;}await atomicWrite(path.join(folder,OPEN_NAME),JSON.stringify(map));}
+// The recorded open files: {ref, shown: the copy the other application has, held: the entry it belongs to}.
+function openCopies(folder){
+ return Object.entries(readOpenFiles(folder)).flatMap(([ref,name])=>{
+  if(typeof name!=='string'||!/^[^/\\]+\/[^/\\]+$/.test(ref)||ref.split('/').some(part=>part==='..'||part==='.')||/[\\/]/.test(name)||name==='..'||name==='.')return [];
+  const [id,segment]=ref.split('/');return [{ref,shown:path.join(folder,'files',id,'open',name),held:path.join(folder,'files',id,segment)}];
+ });
+}
+// The ones another program still has open, so that the folder cannot be deleted: {ref:name}.
+async function openElsewhere(folder){const map={};for(const {ref,shown} of openCopies(folder))if(await inUse(shown,{remove:true}))map[ref]=path.basename(shown);return map;}
+// Leave nothing in the folder but those files and what foldOpenFiles compares them with. false: there are none.
+async function keepOpenElsewhere(folder){
+ const map=await openElsewhere(folder),ids=Object.keys(map).map(ref=>ref.split('/')[0]);if(!ids.length)return false;
+ const clear=async(dir,keep)=>{for(const name of await fsp.readdir(dir).catch(()=>[]))if(!keep.includes(name))await fsp.rm(path.join(dir,name),{recursive:true,force:true}).catch(()=>{});};
+ await writeOpenFiles(folder,map).catch(()=>{});await clear(folder,[STATE_NAME,OPEN_NAME,'files']);await clear(path.join(folder,'files'),ids);
+ return true;
+}
 // Copy every recorded open file whose copy differs from the held entry back over it.
 async function foldOpenFiles(folder){
  const folded=[];
- for(const [ref,name] of Object.entries(readOpenFiles(folder))){
-  if(typeof name!=='string'||!/^[^/\\]+\/[^/\\]+$/.test(ref)||ref.split('/').some(part=>part==='..'||part==='.')||/[\\/]/.test(name)||name==='..'||name==='.')continue;
-  const [id,segment]=ref.split('/'),shown=path.join(folder,'files',id,'open',name),held=path.join(folder,'files',id,segment);
+ for(const {ref,shown,held} of openCopies(folder)){
   let bytes;try{bytes=await fsp.readFile(shown);}catch{continue;}
   let same=false;try{same=bytes.equals(await fsp.readFile(held));}catch{}
   if(!same){await fsp.mkdir(path.dirname(held),{recursive:true});await fsp.writeFile(held,bytes);folded.push(ref);}
  }
  return folded;
 }
-module.exports={readOpenFiles,writeOpenFiles,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+module.exports={readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
