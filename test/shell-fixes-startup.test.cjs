@@ -118,3 +118,31 @@ test('a protected note that was the shown one says so and waits', async t => {
   assert.equal(h.c.tabs[0].doc.text, 'File a');
   assert.equal(h.notice().style.display, 'none');
 });
+
+test('Save As over the note\'s own file, readable again by then, opens that file with its pictures', async t => {
+  let there = false; const dispatched = [];
+  const h = fixture(t, {recover: async () => ({tabs: [entry('a', {unloadedAssets: ['assets/p.png']})], active: 'a'}), openPath: async () => { if (!there) throw Error('"a.nm" is no longer there.'); return opened('a'); }});
+  await h.notes.startup();
+  const [a] = h.c.tabs;
+  h.c.CustomEvent = class { constructor(type) { dispatched.push(type); } };
+  h.c.window.notemind.save = async doc => { there = true; return {...doc, revision: 'r2', recoverySaved: true}; };   // the file stays as it is: main still names the pictures the window never got
+  assert.equal(await h.notes.saveTab(a, true), true);
+  assert.equal(a.unavailable, null);
+  assert.equal(a.doc.text, 'File a');
+  assert.deepEqual(Object.keys(a.doc.assets), ['assets/p.png']);
+  assert.equal(a.doc.unloadedAssets, undefined, 'so a picture deleted from now on leaves the file');
+  assert.equal(h.status(), 'Saved');
+});
+
+test('Save As to another file makes the tab an ordinary one, without the pictures that could not be read', async t => {
+  const h = fixture(t, {recover: async () => ({tabs: [entry('a', {unloadedAssets: ['assets/p.png']})], active: 'a'}), openPath: async () => { throw Error('"a.nm" is no longer there.'); }});
+  await h.notes.startup();
+  const [a] = h.c.tabs;
+  h.c.CustomEvent = class {};
+  h.c.window.notemind.save = async ({unloadedAssets, ...doc}) => ({...doc, path: '/notes/b.nm', revision: 'r1', recoverySaved: true, saveWarnings: ['1 picture or attachment is only in "a.nm", which could not be read']});
+  assert.equal(await h.notes.saveTab(a, true), true);
+  assert.equal(a.unavailable, null);
+  assert.equal(a.doc.path, '/notes/b.nm');
+  assert.equal(a.doc.unloadedAssets, undefined);
+  assert.match(h.status(), /^Saved · 1 picture/);
+});
