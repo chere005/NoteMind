@@ -2,7 +2,7 @@
 // Password protection in the app (docs/NM-FORMAT-v2.md section 11): opening a protected .nm or .nmpr, setting, changing and
 // removing its password, asking again for a Notepad that lost focus, and locking it eight hours after the password was given.
 const path=require('node:path'),nodeFs=require('node:fs'),nodeFsp=require('node:fs/promises'),{createHash}=require('node:crypto');
-const seal=require('../archive/nm-seal.cjs'),zip=require('../archive/nm-zip.cjs');
+const seal=require('../archive/nm-seal.cjs'),zip=require('../archive/nm-zip.cjs'),working=require('../archive/nm-working.cjs');
 
 const SWEEP_MS=15000,ACK_MS=20000,BLUR_MS=150;
 const nameOf=file=>path.basename(file,path.extname(file));
@@ -99,6 +99,13 @@ function createProtect({ask,tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,no
   if(session.readOnly){if(!open)await session.close();throw Error('This file is open in another window or cannot be changed here. Close it there first.');}
   const result=await session.close({interactive:true});
   if(result?.kept||result?.discarded)throw Error('The unsaved changes of this file could not be written. Nothing was changed.');
+  // What is still waiting in a working folder is encrypted with the old password: once that is gone, nobody could read or offer it.
+  for(const {folder,state} of working.listWorking(sessions.workRoot)){
+   if(!state||path.resolve(state.source.path).toLowerCase()!==file.toLowerCase())continue;
+   const [name]=Object.values(await working.openElsewhere(folder));
+   if(name)throw Error('"'+name+'" from the project "'+nameOf(file)+'" is open in another program. Close it there first. Nothing was changed.');
+   if(working.later(state.changed,state.packed)||state.packing)throw Error('"'+nameOf(file)+'" has unsaved changes from before NoteMind last closed. Recover or discard them first. Nothing was changed.');
+  }
  }
  // Told after a password was set, changed or removed (the Open Recent menus show which files are protected).
  const changes=[];

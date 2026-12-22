@@ -45,3 +45,10 @@ test('the pictures of a Markdown file stay with it when it is renamed after a re
  await h.run('file-history','undo');assert.equal(await read(upper),'the picture');await h.run('file-history','redo');assert.equal(await read(next),'the picture');
  const copy=await h.run('duplicate-entry',next);assert.equal(await read(copy),'the picture');
 });
+test('the pictures of a Markdown file stay with it when it is renamed and its links begin with ./',async t=>{
+ const h=await library(t),pictures=path.join(h.notes,'Mark.assets');await fs.mkdir(pictures);await fs.writeFile(path.join(pictures,'m.png'),'the picture');
+ await fs.writeFile(path.join(h.notes,'Mark.md'),'![M](./Mark.assets/m.png) ![O](./Mark.assets2/m.png) ![U](../Mark.assets/m.png)\n');
+ const next=await h.run('rename-entry',path.join(h.notes,'Mark.md'),'My Next.md');
+ assert.equal(await fs.readFile(next,'utf8'),'![M](./My%20Next.assets/m.png) ![O](./Mark.assets2/m.png) ![U](../Mark.assets/m.png)\n');
+ assert.equal(await fs.readFile(path.join(h.notes,'My Next.assets','m.png'),'utf8'),'the picture');
+});

@@ -9,7 +9,7 @@ const holds=(dir,needle)=>everyFile(dir).filter(file=>fs.readFileSync(file).incl
 async function setup(t){
  const dir=await fsp.mkdtemp(path.join(os.tmpdir(),'nm-protect-'));
  const work=path.join(dir,'work'),data=path.join(dir,'data'),options={workRoot:work,setTimer:()=>null,clearTimer:()=>{},tempDirectory:dir};
- const sessions=new NmSessions(options),projects=new ProjectSessions(options),recovery=createRecovery({workRoot:work,dialog:{showMessageBox:async()=>({response:0})}});
+ const sessions=new NmSessions(options),projects=new ProjectSessions(options),recovery=createRecovery({workRoot:work,dialog:{showMessageBox:async(...args)=>({response:h.recovery?args.at(-1).buttons.indexOf(h.recovery):0})}});
  const store=new NotesStore(path.join(data,'notes-library'),path.join(data,'note-recovery'));
  const h={dir,data,sessions,projects,store,time:Date.now(),answers:[],asked:[],told:[]};
  h.protect=createProtect({
@@ -83,6 +83,43 @@ test('text typed after the password of a renamed note was removed is recovered a
  const [name,...others]=await fsp.readdir(work);assert.deepEqual(others,[]);await fsp.writeFile(path.join(work,name,'working.lock'),JSON.stringify({pid:999999,host:os.hostname(),token:'gone'}));seal.forgetAll();
  const [left]=await require('../src/archive/nm-document.cjs').scan(work);
  assert.equal(left.status,'newer');assert.match(fs.readFileSync(path.join(left.folder,'document.md'),'utf8'),/typed since/);
+});
+
+// The lock names a process that is gone, and nothing of this run is known any more.
+async function crash(h,sessions){for(const session of sessions.list()){session.clearTimers();session.closed=true;sessions.forget(session);await fsp.writeFile(path.join(session.folder,'working.lock'),JSON.stringify({pid:999999,host:os.hostname(),token:'gone'}));}}
+for(const action of ['change','remove'])test('a password is not '+action+'d while text from before a crash still waits for it',async t=>{
+ const h=await setup(t),file=await note(h);h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);
+ const {doc}=await h.sessions.openDocument(file);await h.sessions.save({...doc,text:'typed before'},file);await crash(h,h.sessions);
+ const answer={action,current:'pw',password:'next',confirm:'next'};h.recovery='Later';h.answers=[answer];
+ await assert.rejects(h.protect.manage(file),/"Note" has unsaved changes from before NoteMind last closed\. Recover or discard them first\. Nothing was changed\./);
+ h.recovery='Recover';h.answers=[answer];assert.deepEqual(await h.protect.manage(file),{action});
+ assert.equal((await h.sessions.openDocument(file)).doc.text,'typed before');
+});
+for(const action of ['set','change','remove'])test('a password is not '+action+(action==='set'?'':'d')+' while a program has a file of the project open',process.platform==='win32'?{}:{skip:'only Windows keeps an open file from being deleted'},async t=>{
+ const {DatabaseSync}=require('node:sqlite'),h=await setup(t),dir=await fsp.realpath(h.dir),file=path.join(dir,'P.nmpr'),from=path.join(dir,'Data.db');
+ await require('../src/archive/nm-project.cjs').writeNew(file);new DatabaseSync(from).close();
+ if(action!=='set'){h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);}
+ const session=await h.projects.open(file),{files:[ref]}=await session.importPaths([from]),shown=await session.openFile(ref),db=new DatabaseSync(shown);db.exec('create table t(a)');
+ const before=fs.readFileSync(file).subarray(0,8),answer={action,current:'pw',password:'next',confirm:'next'};
+ try{h.answers=[answer];await assert.rejects(h.protect.manage(file),/"Data\.db" from the project "P" is open in another program\. Close it there first\. Nothing was changed\./);db.exec('insert into t values (1)');}finally{db.close();}
+ assert.deepEqual(fs.readFileSync(file).subarray(0,8),before);
+ h.recovery='Recover';h.answers=[answer];assert.deepEqual(await h.protect.manage(file),{action});
+ const again=await h.projects.open(file),copy=new DatabaseSync(await again.openFile(ref),{readOnly:true});try{assert.equal(copy.prepare('select a from t').get().a,1);}finally{copy.close();}
+});
+test('a protected note that is open stays encrypted when its file is renamed outside NoteMind and opened there',async t=>{
+ const h=await setup(t),file=await note(h),renamed=path.join(path.dirname(file),'Renamed.nm');h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);
+ const {session,doc}=await h.sessions.openDocument(file);await fsp.rename(file,renamed);await h.protect.open(renamed);await h.sessions.openDocument(renamed);
+ await h.sessions.save({...doc,text:SECRET+' typed'},file);
+ assert.deepEqual(holds(h.dir,SECRET),[]);assert.equal(fs.readFileSync(path.join(session.folder,'document.md')).subarray(0,6).toString(),'NMSEAL');assert.match(await session.readText(),/typed/);
+});
+test('text typed after a password was removed is recovered although the old working folder could not be deleted then',async t=>{
+ const h=await setup(t),file=await note(h);h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);
+ // A duplicate has the same password, so the key stays in memory.
+ await require('../src/archive/markdown-files.cjs').copy(file,path.join(path.dirname(file),'Copy.nm'),{duplicate:true});
+ const {folder}=await h.sessions.open(file),{rm}=fsp;t.mock.method(fsp,'rm',async(at,...options)=>{if(at===folder)throw Object.assign(Error('EBUSY'),{code:'EBUSY'});return rm(at,...options);});
+ h.answers=[{action:'remove',current:'pw'}];assert.deepEqual(await h.protect.manage(file),{action:'remove'});t.mock.restoreAll();assert.ok(seal.coverOf(folder));
+ const {doc}=await h.sessions.openDocument(file);await h.sessions.save({...doc,text:'typed since'},file);await crash(h,h.sessions);seal.forgetAll();
+ const [left]=await require('../src/archive/nm-document.cjs').scan(path.join(h.dir,'work'));assert.equal(left.status,'newer');assert.match(fs.readFileSync(path.join(left.folder,'document.md'),'utf8'),/typed since/);
 });
 
 test('a project takes one password for everything in it',async t=>{
