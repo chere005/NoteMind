@@ -27,6 +27,8 @@ function definition(state,startLine,endLine,silent){
  state.md.block.tokenize(state,startLine,endLine,true);
  state.parentType=oldParent;state.blkIndent-=4;
  state.tShift[startLine]=oldTShift;state.sCount[startLine]=oldSCount;state.bMarks[startLine]=oldBMark;
+ // The definition as written, for a page that is saved back.
+ open.meta.source=state.getLines(startLine,state.line,state.blkIndent,false).trim();open.map=[startLine,startLine+open.meta.source.split('\n').length];
  const close=new state.Token('footnote_reference_close','',-1);close.level=--state.level;state.tokens.push(close);
  return true;
 }
@@ -51,9 +53,9 @@ function reference(state,silent){
 }
 function tail(state){
  const notes=state.env.footnotes;if(!notes)return;
- let inside=false,current,label;const bodies={};
+ let inside=false,current,label;const bodies={},sources={};
  state.tokens=state.tokens.filter(token=>{
-  if(token.type==='footnote_reference_open'){inside=true;current=[];label=token.meta.label;return false;}
+  if(token.type==='footnote_reference_open'){inside=true;current=[];label=token.meta.label;sources[':'+label]??=token.meta.source;return false;}
   if(token.type==='footnote_reference_close'){inside=false;if(bodies[':'+label]===undefined)bodies[':'+label]=current;return false;}
   if(inside)current.push(token);
   return !inside;
@@ -61,7 +63,7 @@ function tail(state){
  if(!notes.list?.length)return;
  state.tokens.push(new state.Token('footnote_block_open','',1));
  notes.list.forEach((note,id)=>{
-  const open=new state.Token('footnote_open','',1);open.meta={id,label:note.label};state.tokens.push(open);
+  const open=new state.Token('footnote_open','',1);open.meta={id,label:note.label,source:sources[':'+note.label]};state.tokens.push(open);
   state.tokens=state.tokens.concat(bodies[':'+note.label]||[]);
   const last=state.tokens.at(-1)?.type==='paragraph_close'?state.tokens.pop():null;
   for(let sub=0;sub<Math.max(1,note.count);sub++){const anchor=new state.Token('footnote_anchor','',0);anchor.meta={id,subId:sub,label:note.label};state.tokens.push(anchor);}
@@ -79,7 +81,7 @@ function footnotes(md){
  rules.footnote_ref=(tokens,index)=>{const {id,subId,label}=tokens[index].meta;return '<sup class="footnote-ref" data-footnote-label="'+escape(label)+'" contenteditable="false"><a href="#fn'+number(id)+'" id="fnref'+number(id)+suffix(subId)+'">['+number(id)+']</a></sup>';};
  rules.footnote_block_open=()=>'<section class="footnotes" data-generated-footnotes contenteditable="false" role="doc-endnotes"><hr class="footnotes-sep"><ol class="footnotes-list">\n';
  rules.footnote_block_close=()=>'</ol></section>\n';
- rules.footnote_open=(tokens,index)=>'<li id="fn'+number(tokens[index].meta.id)+'" class="footnote-item" data-footnote-label="'+escape(tokens[index].meta.label)+'">';
+ rules.footnote_open=(tokens,index,options,env)=>{const {id,label,source}=tokens[index].meta;return '<li id="fn'+number(id)+'" class="footnote-item" data-footnote-label="'+escape(label)+'"'+(env?.keepDefinitions&&source?' data-footnote-source="'+escape(source)+'"':'')+'>';};
  rules.footnote_close=()=>'</li>\n';
  rules.footnote_anchor=(tokens,index)=>{const {id,subId}=tokens[index].meta;return ' <a href="#fnref'+number(id)+suffix(subId)+'" class="footnote-backref">↩︎</a>';};
 }
