@@ -127,4 +127,12 @@ require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, tes
     await page.open('- [ ] one\n- [ ] \n'); await page.js(`(()=>{const li=rich.querySelectorAll('li')[1];rich.focus();getSelection().collapse(li,li.childNodes.length);})()`); await page.enter(); await page.type('x');
     page.equal((await page.saved()).replace(/ +/g, ' '), '- [ ] one\n\nx', 'an empty item still ends the list');
   });
+
+  await test('callouts and marks cost no time in the rest of a long note', async () => {
+    const line = n => `Paragraph ${n} with **bold** words and a [link](https://example.com/${n}) and some more plain text to fill the line up to a usual length.`;
+    await page.open(Array.from({length: 2300}, (_, n) => line(n) + (n % 115 === 5 ? '\n\n> [!NOTE]\n> A remark number ' + n : '')).join('\n\n') + '\n'); await page.pause(400); await select('Paragraph 1150', 'start', 'Paragraph 1150', 'end');
+    // On the reviewed source this took 1.5 to 4 seconds each on a fast PC, and now it takes a few milliseconds.
+    const [labels, parts] = await page.js(`(()=>{const time=run=>{const from=performance.now();run();return Math.round(performance.now()-from);},range=getSelection().getRangeAt(0);return [time(()=>NoteMindWriting.labels()),time(()=>{for(let n=0;n<20;n++)NoteMindWriting.parts(range);})];})()`);
+    page.ok(labels < 400, 'the labels took ' + labels + ' ms'); page.ok(parts < 400, 'the selection took ' + parts + ' ms');
+  });
 });

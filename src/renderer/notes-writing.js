@@ -13,12 +13,16 @@
  // Its parts in order: text with the selected stretch of it, and what else stands in a line (a picture, a break, a fixed part).
  const FIXED='[contenteditable=false],img,br,hr,input,textarea,svg',BLOCK='p,h1,h2,h3,h4,h5,h6,li,ul,ol,td,th,tr,tbody,table,blockquote,pre,div,section';
  const written=n=>/\S/.test(n.data),blockOf=n=>{const el=(n.nodeType===1?n:n.parentElement).closest(BLOCK);return el&&rich.contains(el)?el:rich;};
+ // Only what lies between the ends of the range is looked at, so it takes no longer in a long note.
  function parts(range){
-  const found=[];(function look(root){for(const n of root.childNodes){
-   if(!range.intersectsNode(n))continue;
-   if(n.nodeType===3){const from=n===range.startContainer?range.startOffset:0,to=n===range.endContainer?range.endOffset:n.length;if(to>from)found.push({n,from,to});}
-   else if(n.nodeType===1&&!n.matches('[data-editor-control],.notemind-callout-label')){if(n.matches(FIXED))found.push({n});else look(n);}
-  }})(rich);
+  const {startContainer:start,startOffset,endContainer:end,endOffset}=range,way=n=>{const on=new Map();if(rich.contains(n))for(;n!==rich;n=n.parentNode)on.set(n.parentNode,n);return on;},down=way(start),up=way(end),found=[];
+  (function look(root){
+   const stop=root===end?root.childNodes[endOffset]:up.get(root)?.nextSibling;
+   for(let n=root===start?root.childNodes[startOffset]:down.get(root)||root.firstChild;n&&n!==stop;n=n.nextSibling){
+    if(n.nodeType===3){const from=n===start?startOffset:0,to=n===end?endOffset:n.length;if(to>from)found.push({n,from,to});}
+    else if(n.nodeType===1&&!n.matches('[data-editor-control],.notemind-callout-label')){if(n.matches(FIXED))found.push({n});else look(n);}
+   }
+  })(rich);
   return found;
  }
  // The selection without the blocks it only touches: a triple click ends at the start of the next one, which is not meant.
@@ -229,7 +233,7 @@
    }
    if(label.textContent!==LABELS[box.dataset.callout]&&LABELS[box.dataset.callout])label.textContent=LABELS[box.dataset.callout];
    if(label.contentEditable!=='false')label.contentEditable='false';
-   if(!line.nextElementSibling&&bare(line)&&!line.querySelector('br'))line.append(placeholder());
+   if(!line.nextElementSibling&&!line.querySelector('br')&&bare(line))line.append(placeholder());
   }
   if(all&&bare(rich)){const p=document.createElement('p');p.append(placeholder());rich.replaceChildren(p);caretAt(p,0);}
  }
