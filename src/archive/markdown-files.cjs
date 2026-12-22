@@ -186,22 +186,29 @@ function textCodec(bytes){
  for(const codec of [mark,{encode:text=>Buffer.from(text,'utf8'),decode:()=>bytes.toString('utf8')}])if(codec){const text=codec.decode();if(codec.encode(text).equals(bytes))return {text,encode:codec.encode};}
  return {text:bytes.toString('latin1'),encode:text=>Buffer.from(text,'latin1'),bytewise:true};
 }
-// The links in `text` that lead into the pictures folder of `source` and need another folder name, each as a change to the link as it
-// is written: the folder is replaced and everything after it stays, escapes, query and fragment too.
-function repointed(text,source,target,bytewise){
+// The pictures folder of `source` as a link may spell it, and the name it has at `target`: null where the link leads elsewhere or may stay.
+function folderChange(source,target,bytewise){
  // The file may have been renamed in upper and lower case only, and exFAT and HFS+ list its name decomposed: a link that spells the
  // folder another way still leads into it. One that already spells the new name, but for the Unicode form, stays as it is.
  const own=modeFolder(source),next=modeFolder(target),from=path.join(path.dirname(source),own),{keyPath}=require('../main/path-key.cjs'),nfc=name=>name.normalize('NFC'),same=process.platform==='darwin'?nfc:name=>name;
- const decode=url=>{try{return decodeURIComponent(url);}catch{return url;}},leads=name=>name===own||nfc(name).toLowerCase()===nfc(own).toLowerCase()&&keyPath(path.join(path.dirname(source),name))===keyPath(from);
- const mapping={};
- for(const url of references(text)){
-  const slash=process.platform==='win32'?/[\\/]/:'/',parts=decode(url).split(slash);let at=0;while(parts[at]==='.')at++;   // other editors begin such a link with ./
-  let name=parts[at];if(at>=parts.length-1)continue;
+ const leads=name=>name===own||nfc(name).toLowerCase()===nfc(own).toLowerCase()&&keyPath(path.join(path.dirname(source),name))===keyPath(from);
+ return name=>{
   // Read a byte a character, a UTF-8 name in the link comes apart, and one in Windows-1252 has other dashes and quotes.
   if(bytewise&&!leads(name)&&!/[^\x00-\xff]/.test(name)){const raw=Buffer.from(name,'latin1');name=[raw.toString('utf8'),new TextDecoder('windows-1252').decode(raw)].find(leads)??name;}
   // On a Mac the two Unicode forms are one name; elsewhere a link in the old form would lead nowhere.
-  if(!leads(name)||(name===own?own===next:same(name)===same(next)))continue;
-  const through=parts.slice(0,at+1).join('/'),folder=destination(name===own?next:same(next));
+  return !leads(name)||(name===own?own===next:same(name)===same(next))?null:name===own?next:same(next);
+ };
+}
+// The links in `text` that lead into the pictures folder of `source` and need another folder name, each as a change to the link as it
+// is written: the folder is replaced and everything after it stays, escapes, query and fragment too.
+function repointed(text,source,target,bytewise){
+ const decode=url=>{try{return decodeURIComponent(url);}catch{return url;}},change=folderChange(source,target,bytewise);
+ const mapping={};
+ for(const url of references(text)){
+  const slash=process.platform==='win32'?/[\\/]/:'/',parts=decode(url).split(slash);let at=0;while(parts[at]==='.')at++;   // other editors begin such a link with ./
+  if(at>=parts.length-1)continue;
+  const moved=change(parts[at]);if(moved===null)continue;
+  const through=parts.slice(0,at+1).join('/'),folder=destination(moved);
   mapping[url]=written=>{
    for(const {index:end} of written.matchAll(/\/|%2f|\\\/|&(?:#0*47|#x0*2f|sol);|\\|%5c|&(?:#0*92|#x0*5c|bsol);/gi))if(decode(md.normalizeLink(md.utils.unescapeAll(written.slice(0,end)))).split(slash).join('/')===through)return written.slice(0,end).replace(/[^/]*$/,()=>folder)+written.slice(end);
    // None of its slashes ends the folder as it is written: the link is written anew.
@@ -210,6 +217,68 @@ function repointed(text,source,target,bytewise){
  }
  return mapping;
 }
+// NoteMind shows <img src="Name.assets/…"> as text, but other programs show the picture: the src of each such tag in `text`, as
+// {start,end,quote} around its value. A tag in code, in a comment or in a script is none, and one that cannot be placed for sure is left out.
+const HTML_MEDIA=/<(?:img|video|audio|source)(?![\w-])/gi;
+function htmlTag(text,at){
+ const tag=/<[a-z]+/iy;tag.lastIndex=at;if(!tag.test(text))return null;
+ const part=/\s*(?:(\/?>)|\/|([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?)/y;let src=null;
+ for(part.lastIndex=tag.lastIndex;;){
+  const from=part.lastIndex,found=part.exec(text);if(!found||part.lastIndex===from)return null;
+  if(found[1])return {end:part.lastIndex,src};
+  const value=found[3]??found[4]??found[5];
+  if(found[2].toLowerCase()==='src'&&value!==undefined&&!src)src={start:part.lastIndex-value.length-(found[5]===undefined?1:0),end:part.lastIndex-(found[5]===undefined?1:0),quote:found[3]!==undefined?'"':found[4]!==undefined?"'":''};
+ }
+}
+// Where a tag begins in `text` -> what the parser makes of it there: with `html` the tag where it is one, without it true where it
+// is plain text, else null (code, a comment, the text in place of a picture). A block whose tags cannot be counted off against the text is left out.
+function htmlPlaces(text,html){
+ const parser=Object.create(md);parser.options={...md.options,html};
+ const places=new Map(),tokens=parser.parse(text.replace(/\0/g,'\ufffd'),{}),count=content=>[...String(content||'').matchAll(HTML_MEDIA)].length;
+ const inline=(children,out,dead)=>{for(const child of children){
+  if(child.children?.length)inline(child.children,out,dead||child.type==='image');
+  else if(!dead&&html&&child.type==='html_inline'&&count(child.content)===1&&child.content.search(HTML_MEDIA)===0)out.push(child.content);
+  else for(let i=count(child.content);i>0;i--)out.push(!dead&&!html&&child.type==='text'||null);
+ }};
+ const block=(content,out)=>{const dead=[...content.matchAll(/<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|xmp|plaintext)(?![\w-])[\s\S]*?(?:<\/\1\s*>|$)/gi)].map(found=>[found.index,found.index+found[0].length]);
+  for(const found of content.matchAll(HTML_MEDIA)){const tag=dead.some(([from,to])=>found.index>=from&&found.index<to)?null:htmlTag(content,found.index);out.push(tag&&content.slice(found.index,tag.end));}};
+ const starts=[0];for(const found of text.matchAll(/\r\n?|\n/g))starts.push(found.index+found[0].length);starts.push(text.length);
+ for(let i=0;i<tokens.length;i++){
+  const first=tokens[i];if(first.level!==0||!first.map)continue;
+  let last=i;if(first.nesting===1)for(let depth=1;depth&&++last<tokens.length;)depth+=tokens[last].nesting;
+  const expected=[];for(const token of tokens.slice(i,last+1)){if(token.type==='inline')inline(token.children||[],expected);else if(token.type==='html_block')block(token.content,expected);else if(!token.children)for(let n=count(token.content)+count(token.info);n>0;n--)expected.push(null);}
+  i=last;
+  const from=starts[first.map[0]],to=starts[Math.min(first.map[1],starts.length-1)],found=[...text.slice(from,to).matchAll(HTML_MEDIA)];
+  if(found.length===expected.length)found.forEach((tag,n)=>places.set(from+tag.index,expected[n]));
+ }
+ return places;
+}
+function htmlSources(text){
+ if(!/<(?:img|video|audio|source)/i.test(text))return [];
+ const sources=[],plain=text=>text.replace(/\r\n?/g,'\n');
+ try{
+  // Both readings must agree: a tag for a program that knows HTML, and no code for one that does not.
+  const shown=htmlPlaces(text,false);
+  for(const [at,written] of htmlPlaces(text,true)){const tag=written&&shown.get(at)&&htmlTag(text,at);if(tag?.src&&plain(text.slice(at,tag.end))===written)sources.push(tag.src);}
+ }catch{return [];}
+ return sources;
+}
+// `text` with the pictures folder of `source` renamed to that of `target` in its <img> tags.
+function repointHtml(text,source,target,bytewise){
+ const change=folderChange(source,target,bytewise),entities=value=>value.includes('&')?md.utils.unescapeAll(value.replace(/\\/g,'\\\\')):value;
+ for(const {start,end,quote} of htmlSources(text).reverse()){
+  const written=text.slice(start,end),found=/^((?:\.(?:\/|\\))*)([^\/\\]+)(?=[\/\\].)/.exec(process.platform==='win32'?written:written.replace(/\\/g,'\0'));if(!found)continue;
+  const name=written.slice(found[1].length,found[0].length);let plain=entities(name);try{plain=decodeURIComponent(plain);}catch{}
+  const moved=change(plain);if(moved===null)continue;
+  // Written as the old name was: with %20 where it had them, and always so where no quotes hold a space or the encoding of the file is not known.
+  const coded=bytewise||!quote||/%[0-9a-f]{2}/i.test(written)&&!/\s/.test(written),escaped={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+  const folder=(coded?encodeURIComponent(moved):moved.replace(/[%#?]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())).replace(quote==='"'?/[&<>"]/g:quote?/[&<>']/g:/[&<>"']/g,c=>escaped[c]);
+  text=text.slice(0,start+found[1].length)+folder+text.slice(start+found[0].length);
+ }
+ return text;
+}
+// `text` with every link into the pictures folder of `source` leading into that of `target`; the same text when none does.
+function repoint(text,source,target,bytewise){const mapping=repointed(text,source,target,bytewise);return repointHtml(Object.keys(mapping).length?rewriteAll(text,mapping):text,source,target,bytewise);}
 const fold=name=>name.normalize('NFC').toLowerCase();
 // `name` as the folder that lists `listed` has it: a drive that finds a name in another case or Unicode form lists it in its own.
 const asListed=(name,listed)=>listed.includes(name)?name:listed.find(other=>fold(other)===fold(name));
@@ -272,13 +341,13 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null}=
    // With its pictures in another folder, one of its name that it does not name is not its own: it stays where it is. A move back takes its own if it came along.
    if(holds&&(linked||naming(own,listed)(text)||(took?took.includes(from):!strays.length||codec.bytewise||await taken(path.join(from,'notemind.json'))))){
     const there=await taken(to);
-    if(!there||await same(from,to)){const mapping=repointed(text,source,target,codec.bytewise);if(Object.keys(mapping).length)out=codec.encode(rewriteAll(text,mapping));if(!there)companions.push({from,to});}
+    if(!there||await same(from,to)){const next=repoint(text,source,target,codec.bytewise);if(next!==text)out=codec.encode(next);if(!there)companions.push({from,to});}
     // In another folder its links would lead into the pictures that are there already, and its own would stay behind.
-    else if(away&&Object.keys(repointed(text,source,from+'.md',codec.bytewise)).length){
+    else if(away&&repoint(text,source,from+'.md',codec.bytewise)!==text){
      if(!took)throw refused(to);
      // A move back never fails for that: its own gets a free name beside the other.
      let free,i=2;do free=path.join(path.dirname(target),modeStem(target)+' '+i++ +path.extname(target));while(await taken(free)||await taken(path.join(path.dirname(free),modeFolder(free)))||strays.some(name=>fold(name)===fold(modeFolder(free))));
-     out=codec.encode(rewriteAll(text,repointed(text,source,free,codec.bytewise)));companions.push({from,to:path.join(path.dirname(free),modeFolder(free))});
+     out=codec.encode(repoint(text,source,free,codec.bytewise));companions.push({from,to:path.join(path.dirname(free),modeFolder(free))});
     }}
    if(move&&away)for(const name of strays){
     const stray={from:path.join(path.dirname(source),name),to:path.join(path.dirname(target),name)};
