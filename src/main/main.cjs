@@ -405,9 +405,9 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   // Off the start-up path: forget library records and recent entries whose file is gone or lives in a copy or bundle.
   setTimeout(()=>{void (async()=>{
     const open=file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}};
-    const removed=await notesStore.pruneStale({keep:open}),recent=await projectService.recents.pruneMissing();
+    const marked=await notesStore.markSavedOver(),removed=await notesStore.pruneStale({keep:open}),recent=await projectService.recents.pruneMissing();
     if(removed.length||recent)logLine('library: dropped '+removed.length+' stale records and '+recent+' recent entries');
-    if(removed.length)for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.webContents.send('library:changed');
+    if(marked||removed.length)for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.webContents.send('library:changed');
   })().catch(error=>logLine('library cleanup failed: '+error.message));},2500).unref?.();
 
   win.webContents.on('console-message', (...args) => logLine(`renderer: ${JSON.stringify(args.slice(1).map(value=>typeof value==='string'?startupLog.scrub(value):value))}`));

@@ -174,7 +174,8 @@ module.exports=({md,td,colourName})=>{
    }
   }
  }
- function prepare(root){footnotes(root);formats(root);lists(root);lineBreaks(root);neighbours(root);}
+ // The caret's own place after a typing shortcut is not part of the page: what stands on both sides of it are neighbours.
+ function prepare(root){for(const n of Array.from(root.querySelectorAll('[data-editor-control="caret"]')))remove(n);footnotes(root);formats(root);lists(root);lineBreaks(root);neighbours(root);}
  // Turndown adds one block after another to the text so far and copies all of it every time. A long page is written in parts, and every mark is
  // settled within its part, so what is copied stays short and holds no marks.
  function parts(root){

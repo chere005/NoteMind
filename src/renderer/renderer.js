@@ -189,8 +189,14 @@ function sourceCaret(tab=activeTab){const caret=sourceCarets.get(tab),owner=tab=
 function rememberSourceCaret(){if(activeTab)sourceCarets.set(activeTab,{document:new WeakRef(doc),text:doc.text,start:source.selectionStart,end:source.selectionEnd,direction:source.selectionDirection});}
 function refreshEditor({contentChanged=true}={}){
  // The inactive view is disposable; currentText() and doc.text own the text.
- const caret=sourceCaret(),sourceWasHidden=source.hidden;if(rich.hidden!==!visual)rich.hidden=!visual;if(source.hidden!==visual)source.hidden=visual;
- if(visual){if(source.textLength!==0)source.value='';if(contentChanged){rich.innerHTML=typeof renderRich==="function"?renderRich():render(doc.text);const model=rich.__mdModel;if(model)(window.requestIdleCallback||setTimeout)(()=>{if(rich.__mdModel===model&&!richChanged)NoteMindDocument.markdownMode.baseline(rich,model);});}}
+ const caret=sourceCaret(),sourceWasHidden=source.hidden;let html=null;
+ // A page that cannot be drawn is shown as Markdown. The one of the note before it never stays: it would be saved as this note's text.
+ if(visual&&contentChanged)try{html=typeof renderRich==="function"?renderRich():render(doc.text);}catch(error){
+  console.error('This Notepad could not be drawn: '+(error?.stack||error));visual=false;if(activeTab)activeTab.visual=false;
+  setTimeout(()=>{$('status').textContent='This Notepad is shown as Markdown because its visual view could not be drawn.';});
+ }
+ if(rich.hidden!==!visual)rich.hidden=!visual;if(source.hidden!==visual)source.hidden=visual;
+ if(visual){if(source.textLength!==0)source.value='';if(contentChanged){rich.innerHTML=html;const model=rich.__mdModel;if(model)(window.requestIdleCallback||setTimeout)(()=>{if(rich.__mdModel===model&&!richChanged)NoteMindDocument.markdownMode.baseline(rich,model);});}}
  else{if(rich.firstChild)rich.innerHTML='';if(contentChanged){showSource();if(sourceWasHidden&&caret)source.setSelectionRange(caret.start,caret.end,caret.direction);}}
  richChanged=false;if(contentChanged)window.NoteMindFooter?.update();
 }
