@@ -111,19 +111,21 @@ async function verifiedLinked(file,identity,hash){let handle;try{
  const named=await fs.lstat(file),current=await handle.stat();if(!named.isFile()||named.isSymbolicLink()||!sameStat(stat,current)||!sameStat(stat,named))throw Error('Version publication ownership changed.');await require('./fs-durability.cjs').syncReadOnlyHandle(handle);return stat;
  }finally{await handle?.close();}}
 
-// The publishing process may remove its temporary hard link while another process verifies the object.
-function retiredObjectLink(before,after){
- return before.nlink===2&&after.nlink===1&&after.isFile()&&['dev','ino','size','mtimeMs'].every(key=>before[key]===after[key]);
-}
-async function verifiedObject(root,ref,cache,expected){
+// Another publisher of the same asset (a second note with the same picture, or another process) links it and removes its temporary
+// link while this one verifies it. That changes the link count and the change time, on Windows sometimes the time alone and a moment
+// later. The content decides: it is read again, and it counts once nothing about the file changes around that reading.
+const relinked=(before,after)=>after.isFile()&&after.nlink<=before.nlink&&['dev','ino','size','mtimeMs'].every(key=>before[key]===after[key]);
+async function verifiedObject(root,ref,cache,{reread=false,tries=20}={}){
  const file=objectFile(root,ref.hash);let handle;try{
   try{handle=await fs.open(file,raw.constants.O_RDONLY|(raw.constants.O_NOFOLLOW||0));}catch(error){if(error.code==='ENOENT')throw Object.assign(Error('A version asset is missing.'),{code:'SNAPSHOT_OBJECT_MISSING',hash:ref.hash});throw error;}
-  const stat=await handle.stat();if(!stat.isFile()||stat.size!==ref.bytes||expected&&(!sameStat(expected,stat)||stat.nlink!==1))throw Error('A version asset is damaged.');
-  if((expected||!sameStat(cache.get(ref.hash),stat))&&await digestHandle(handle,ref.bytes)!==ref.hash)throw Error('A version asset is damaged.');
+  const stat=await handle.stat();if(!stat.isFile()||stat.size!==ref.bytes)throw Error('A version asset is damaged.');
+  if((reread||!sameStat(cache.get(ref.hash),stat))&&await digestHandle(handle,ref.bytes)!==ref.hash)throw Error('A version asset is damaged.');
   const named=await fs.lstat(file),current=await handle.stat();
   if(!named.isFile()||named.isSymbolicLink())throw Error('A version asset is damaged.');
-  if(retiredObjectLink(stat,current)&&(sameStat(stat,named)||sameStat(current,named)))return await verifiedObject(root,ref,cache,current);
-  if(!sameStat(stat,current)||!sameStat(stat,named))throw Error('A version asset is damaged.');
+  if(!sameStat(stat,current)||!sameStat(stat,named)){
+   if(!tries||!relinked(stat,current)||!relinked(stat,named))throw Error('A version asset is damaged.');
+   return await verifiedObject(root,ref,cache,{reread:true,tries:tries-1});
+  }
   await require('./fs-durability.cjs').syncReadOnlyHandle(handle);remember(cache,ref.hash,stat);return stat;
  }finally{await handle?.close();}
 }
@@ -131,7 +133,7 @@ async function confirmObject(root,ref,cache,verified){
  const file=objectFile(root,ref.hash);
  await syncHierarchy(root,path.dirname(file));
  const named=await fs.lstat(file);
- if(retiredObjectLink(verified,named)){await verifiedObject(root,ref,cache,named);return;}
+ if(!sameStat(verified,named)&&!named.isSymbolicLink()&&relinked(verified,named)){await verifiedObject(root,ref,cache,{reread:true});return;}
  if(!named.isFile()||named.isSymbolicLink()||!sameStat(verified,named))throw Error('Version object ownership changed.');
  remember(cache,ref.hash,verified);
 }

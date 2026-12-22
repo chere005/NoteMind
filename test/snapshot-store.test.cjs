@@ -30,6 +30,22 @@ test('snapshot object publication survives concurrent publishers without replaci
  await Promise.all([snapshots.publishSnapshot(root,'one',prepared),snapshots.publishSnapshot(root,'two',prepared)]);assert.equal((await objectFiles(root)).length,1);assert.deepEqual(await snapshots.readSnapshot(root,'one'),doc);assert.deepEqual(await snapshots.readSnapshot(root,'two'),doc);
  await assert.rejects(snapshots.publishSnapshot(root,'one',snapshots.prepareSnapshot({...doc,text:'overwrite'})),{code:'EEXIST'});assert.equal((await snapshots.readSnapshot(root,'one')).text,doc.text);
 });
+test('only the change time of a stored asset moves while it is checked: its content is read again and decides',async t=>{
+ for(const at of [1,2])for(const damaged of [false,true]){
+  const root=await fixture(t),bytes=Buffer.from('shared version asset'),doc=document({'assets/a.bin':bytes.toString('base64')}),first=snapshots.prepareSnapshot(doc);
+  await snapshots.publishSnapshot(root,'first',first);
+  const ref=first.manifest.assets['assets/a.bin'],file=snapshots.objectFile(root,ref.hash),time=new Date('2026-01-02T03:04:05Z');await fs.utimes(file,time,time);
+  const readStat=fs.lstat;let checks=0;
+  const mocked=t.mock.method(fs,'lstat',async(name,...args)=>{
+   // A second publisher links the asset and removes the link again. Damaged: other content of the same length, with the old file time.
+   if(name===file&&++checks===at){const before=await readStat(file);await new Promise(done=>setTimeout(done,20));if(damaged)await fs.writeFile(file,Buffer.from(bytes).fill(120),{flag:'r+'});await fs.link(file,file+'.other.tmp');await fs.unlink(file+'.other.tmp');await fs.utimes(file,time,time);const after=await readStat(file);assert.equal(after.mtimeMs,before.mtimeMs);assert.notEqual(after.ctimeMs,before.ctimeMs);}
+   return readStat(name,...args);
+  });
+  const next={...doc,text:'Version reusing the shared asset'},published=snapshots.publishSnapshot(root,'next',snapshots.prepareSnapshot(next,{knownHashes:[ref.hash]}));
+  if(damaged)await assert.rejects(published,/A version asset is damaged/);else{await published;assert.deepEqual(await snapshots.readSnapshot(root,'next'),next);}
+  assert.ok(checks>=at);mocked.mock.restore();
+ }
+});
 test('snapshot publication rechecks an asset when a concurrent publisher retires its link',async t=>{
  for(const retirementCheck of [1,2]){
   const root=await fixture(t),doc=document({'assets/a.bin':Buffer.from('shared version asset').toString('base64')}),first=snapshots.prepareSnapshot(doc);
