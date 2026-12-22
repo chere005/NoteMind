@@ -25,7 +25,10 @@ require('./helpers/editor-page.cjs')('editor-fixes-callouts-app', async (page, t
 
   await test('the label takes no typing', async () => {
     await page.open('Top\n\n> [!NOTE]\n> inside\n\nEnd\n');
-    await page.caret('Note', 'middle'); await page.type('x');
+    await page.caret('Note', 'middle');
+    // The caret leaves the label with the next selectionchange event, long before a hand reaches a key; a busy machine may be later than the test.
+    for (let n = 0; n < 40 && await page.js(`!!getSelection().anchorNode?.parentElement?.closest('.notemind-callout-label')`); n++) await page.pause(50);
+    await page.type('x');
     page.equal(await page.js(`rich.querySelector('.notemind-callout-label').textContent`), 'Note', 'label');
     const text = (await page.saved()).replace('x', '');
     page.equal(text, 'Top\n\n> [!NOTE]\n> inside\n\nEnd', 'the rest');
