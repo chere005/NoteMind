@@ -114,7 +114,9 @@ module.exports=({md,td,write})=>{
    if(separate||out===bom&&order.get(region)){blank();g=g.replace(LEADING_BLANK,'');separate=false;}
    if(region.key==='front'){
     out+=g;
-    const now=norm(el.textContent).replace(/\n$/,''),was=norm(text.slice(region.start,region.end));
+    // Return in it makes a <br>, which is a new line of the front matter too.
+    const lines=el.cloneNode(true);for(const br of Array.from(lines.querySelectorAll('br')))br.parentNode.replaceChild(el.ownerDocument.createTextNode('\n'),br);
+    const now=norm(lines.textContent).replace(/\n$/,''),was=norm(text.slice(region.start,region.end));
     out+=now===was?text.slice(region.start,region.end):toEol(now,eol);continue;
    }
    const block=blocks[region.key],current=toMd(wrapped(el));

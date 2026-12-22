@@ -217,9 +217,9 @@
   // Code is saved as plain characters, so bold and the like cannot be kept in it and are not shown there either.
   function plainCode(){const marks=[...rich.querySelectorAll('pre :is(b,strong,i,em,u,ins,s,del,strike,mark,font)')].filter(n=>!fixed(n));if(!marks.length)return;const ends=grips();for(const n of marks)n.replaceWith(...n.childNodes);if(ends)select(ends);}
   // A selection from the first letter of a code block to a place below it takes the block's <code> along. What is left in the frame is saved
-  // as plain text, so it stands in a paragraph; an empty frame goes.
+  // as plain text, so it stands in a paragraph; an empty frame goes. The front matter of a .md file never has a <code> and stays as it is.
   function clearCode(){
-    const frames=[...rich.querySelectorAll('pre')].filter(pre=>!fixed(pre)&&!pre.querySelector(':scope > code'));if(!frames.length)return;const ends=grips();
+    const frames=[...rich.querySelectorAll('pre:not([data-md-front])')].filter(pre=>!fixed(pre)&&!pre.querySelector(':scope > code'));if(!frames.length)return;const ends=grips();
     for(const pre of frames){pre.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());if(!shows(pre)&&!pre.contains(getSelection().anchorNode)){pre.remove();continue;}const p=retag(pre,'p');if(!leaves(p).length)p.append(make('br'));}
     if(ends)select(ends);
   }

@@ -1,10 +1,12 @@
 // Found in the second review of the editor fixes: items that hold only a picture, hidden lines of a note, the place before a checkbox, and
-// what is left of code blocks and callouts after a deletion. Run: electron test/hidden-runner.cjs review-fixes-lines-app
+// what is left of code blocks and callouts after a deletion; and in the third: the front matter of a .md file, and what stands behind a
+// selection or a typed ```. Run: electron test/hidden-runner.cjs review-fixes-lines-app
+const fs = require('node:fs'), path = require('node:path');
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
 require('electron').app.commandLine.appendSwitch('disable-frame-rate-limit');
 require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test) => {
   const open = async text => {
-    await page.js(`addTab({path:null,text:${JSON.stringify(text)},assets:${JSON.stringify({'img/a.png': PNG})},meta:{}});switchMode(true);rich.focus();void 0`);
+    await page.js(`addTab({path:null,text:${JSON.stringify(text)},assets:${JSON.stringify({'img/a.png': PNG, 'assets/s.txt': 'c3BlYw=='})},meta:{}});switchMode(true);rich.focus();void 0`);
     await page.pause(100);
   };
   // From one place in the text to another, in either direction; one place alone puts the caret there.
@@ -141,5 +143,25 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
       await select('before', 'start', last, 'end'); await page.key('Backspace'); await page.type('z'); await page.keeps(keep + 'z\n\nafter', JSON.stringify(block));
     }
     await open('before\n\n' + tip('one\n\ntwo') + '\n'); await select('before', 'start', 'one', 'end'); await page.key('Backspace'); await page.keeps('> [!TIP]\n> two', 'a callout with more in it');
+  });
+
+  // part: front matter
+  await test('the front matter of a .md file stays as it is while the text below it is edited', async () => {
+    const front = '---\r\ntitle: My post\r\ntags: [one, two]\r\ndraft: false\r\n---\r\n', body = '\r\n# Head\r\n\r\nAlpha beta\r\n\r\n- item\r\n';
+    let n = 0;
+    for (const [name, act, wanted] of [
+      ['a letter', async () => { await select('beta', 'end'); await page.type('x'); }, body.replace('beta', 'betax')],
+      ['Return', async () => { await select('beta', 'end'); await page.enter(); await page.type('new'); }, body.replace('beta', 'beta\r\n\r\nnew')],
+      ['Bold', async () => { await select('beta', 'start', 'beta', 'end'); await page.command('fmtBold'); }, body.replace('beta', '**beta**')],
+      ['a heading style', async () => { await select('beta', 'end'); await style('h2'); }, body.replace('Alpha', '## Alpha')],
+      ['Backspace between two blocks', async () => { await select('Alpha', 'start'); await page.key('Backspace'); }, '\r\n# HeadAlpha beta\r\n\r\n- item\r\n'],
+      ['Return in the front matter', async () => { await select('My post', 'end'); await page.enter(); await page.type('date: 1'); }, body],
+    ]) {
+      const file = path.join(page.report.root, 'post' + ++n + '.md').replace(/\\/g, '/'); fs.writeFileSync(file, front + body);
+      await page.js(`(async()=>{await addTab(await window.notemind.openPath(${JSON.stringify(file)}));switchMode(true);})()`); await page.pause(200);
+      await act(); page.equal(await count('pre[data-md-front]'), 1, 'front matter on the page, ' + name);
+      await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 40 && fs.readFileSync(file, 'utf8') === front + body; n++) await page.pause(50);
+      page.equal(fs.readFileSync(file, 'utf8'), (name === 'Return in the front matter' ? front.replace('My post', 'My post\r\ndate: 1') : front) + wanted, name);
+    }
   });
 });
