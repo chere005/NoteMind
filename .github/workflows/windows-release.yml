@@ -236,7 +236,7 @@ jobs:
     timeout-minutes: 15
     continue-on-error: true
     permissions:
-      contents: read
+      contents: write # reads only, but a token without write access is not shown draft releases, so every file would seem missing
       actions: write
     env:
       GH_TOKEN: ${{ github.token }}
