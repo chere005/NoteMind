@@ -21,7 +21,7 @@ const releaseAfterSaveAs=async(oldPath,newPath)=>{
 // keyed to a path that is about to disappear. Nothing is closed unless every pack succeeded; a failure names the file and nothing moves.
 // `leaveMissing`: a working copy whose file is already gone is left alone (recovery offers it at the next start). `reopen`: reopenMoved
 // follows, so the pictures Undo can bring back wait for it, and a project with files open in other programs is packed but stays open: those
-// programs go on saving into its working folder. Returns the files settled.
+// programs go on saving into its working folder. Returns the files settled that a window has open.
 const waiting=new Map();   // settled file -> the folder that stepped aside
 const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
  if(typeof source!=='string'||!source)return [];
@@ -38,9 +38,10 @@ const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
  const settled=[];
  for(const session of live){
   if(reopen&&!session.readOnly&&session.openFiles?.size){settled.push(session.file);continue;}
-  try{const {aside=null}=await session.close({interactive:false,handOver:reopen});if(reopen)waiting.set(keyOf(session.file),aside);}
+  const open=!session.listing;
+  try{const {aside=null}=await session.close({interactive:false,handOver:reopen&&open});if(reopen&&open)waiting.set(keyOf(session.file),aside);}
   catch(error){await reopenMoved(settled,source,source);throw Error('"'+path.basename(session.file)+'" could not be saved before this change: '+(error?.message||error)+'. Nothing was moved.');}
-  settled.push(session.file);
+  if(open)settled.push(session.file);
  }
  return settled;
 };

@@ -63,6 +63,15 @@ test('a password is asked for once, then again eight hours later',async t=>{
  assert.match((await h.sessions.openDocument(file)).doc.text,/typed/);
 });
 
+test('opening a protected file leaves the key of a working folder that is being made for another one',async t=>{
+ const h=await setup(t),files=['A.nm','B.nm'].map(name=>path.join(h.dir,name)),work=path.join(h.dir,'work');
+ for(const file of files){await h.sessions.save({id:require('node:crypto').randomUUID(),text:'x',meta:{},assets:{}},file,{pack:true});await h.sessions.closeAll();await seal.rewrite(file,await seal.create('pw'));}
+ const folder=path.join(work,'made'),left=path.join(work,'left');for(const at of [folder,left])await fsp.mkdir(at,{recursive:true});
+ seal.coverLike(folder,files[0]);
+ await createRecovery({workRoot:work,dialog:{showMessageBox:async()=>({response:0})}}).beforeOpen(files[1]);
+ assert.equal(seal.coverOf(folder),await seal.sealedId(files[0]));assert.equal(seal.coverOf(left),null);
+});
+
 test('changing and removing need the current password',async t=>{
  const h=await setup(t),file=await note(h);
  h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);
@@ -96,14 +105,14 @@ for(const action of ['change','remove'])test('a password is not '+action+'d whil
  assert.equal((await h.sessions.openDocument(file)).doc.text,'typed before');
 });
 for(const action of ['set','change','remove'])test('a password is not '+action+(action==='set'?'':'d')+' while a program has a file of the project open',process.platform==='win32'?{}:{skip:'only Windows keeps an open file from being deleted'},async t=>{
- const {DatabaseSync}=require('node:sqlite'),h=await setup(t),dir=await fsp.realpath(h.dir),file=path.join(dir,'P.nmpr'),from=path.join(dir,'Data.db');
+ const {DatabaseSync}=require('node:sqlite'),h=await setup(t),dir=await fsp.realpath(h.dir),from=path.join(dir,'Data.db');let file=path.join(dir,'P.nmpr');   // a protected project takes a neutral file name
  await require('../src/archive/nm-project.cjs').writeNew(file);new DatabaseSync(from).close();
- if(action!=='set'){h.answers=[{password:'pw',confirm:'pw'}];await h.protect.manage(file);}
+ if(action!=='set'){h.answers=[{password:'pw',confirm:'pw'}];({file}=await h.protect.manage(file));}
  const session=await h.projects.open(file),{files:[ref]}=await session.importPaths([from]),shown=await session.openFile(ref),db=new DatabaseSync(shown);db.exec('create table t(a)');
  const before=fs.readFileSync(file).subarray(0,8),answer={action,current:'pw',password:'next',confirm:'next'};
- try{h.answers=[answer];await assert.rejects(h.protect.manage(file),/"Data\.db" from the project "P" is open in another program\. Close it there first\. Nothing was changed\./);db.exec('insert into t values (1)');}finally{db.close();}
+ try{h.answers=[answer];await assert.rejects(h.protect.manage(file),{message:'"Data.db" from the project "'+path.basename(file,'.nmpr')+'" is open in another program. Close it there first. Nothing was changed.'});db.exec('insert into t values (1)');}finally{db.close();}
  assert.deepEqual(fs.readFileSync(file).subarray(0,8),before);
- h.recovery='Recover';h.answers=[answer];assert.deepEqual(await h.protect.manage(file),{action});
+ h.recovery='Recover';h.answers=[answer];const done=await h.protect.manage(file);assert.equal(done.action,action);file=done.file||file;
  const again=await h.projects.open(file),copy=new DatabaseSync(await again.openFile(ref),{readOnly:true});try{assert.equal(copy.prepare('select a from t').get().a,1);}finally{copy.close();}
 });
 test('a protected note that is open stays encrypted when its file is renamed outside NoteMind and opened there',async t=>{
@@ -117,16 +126,29 @@ test('text typed after a password was removed is recovered although the old work
  // A duplicate has the same password, so the key stays in memory.
  await require('../src/archive/markdown-files.cjs').copy(file,path.join(path.dirname(file),'Copy.nm'),{duplicate:true});
  const {folder}=await h.sessions.open(file),{rm}=fsp;t.mock.method(fsp,'rm',async(at,...options)=>{if(at===folder)throw Object.assign(Error('EBUSY'),{code:'EBUSY'});return rm(at,...options);});
- h.answers=[{action:'remove',current:'pw'}];assert.deepEqual(await h.protect.manage(file),{action:'remove'});t.mock.restoreAll();assert.ok(seal.coverOf(folder));
+ h.answers=[{action:'remove',current:'pw'}];assert.equal((await h.protect.manage(file)).action,'remove');t.mock.restoreAll();assert.ok(seal.coverOf(folder));
  const {doc}=await h.sessions.openDocument(file);await h.sessions.save({...doc,text:'typed since'},file);await crash(h,h.sessions);seal.forgetAll();
  const [left]=await require('../src/archive/nm-document.cjs').scan(path.join(h.dir,'work'));assert.equal(left.status,'newer');assert.match(fs.readFileSync(path.join(left.folder,'document.md'),'utf8'),/typed since/);
 });
+for(const how of ['renamed','copied'])test('after a protected Notepad was '+how+' its password can be removed and what is typed then is saved',async t=>{
+ const h=await setup(t),file=await note(h),next=path.join(path.dirname(file),'Second.nm');
+ h.answers=[{password:'one',confirm:'one'}];await h.protect.manage(file);
+ // Its working copy is closed and one is made for the other file, with the same id: Rename in the sidebar, or a copy made in Finder.
+ await h.sessions.open(file);await h.sessions.closeAll();await fsp[how==='renamed'?'rename':'copyFile'](file,next);
+ await seal.adopt(next);await h.sessions.open(next);
+ h.answers=[{action:'remove',current:'one'}];assert.equal((await h.protect.manage(next)).action,'remove');
+ await h.sessions.save({id:ID,text:'typed afterwards',meta:{},assets:{}},next,{pack:true});await h.sessions.closeAll();
+ assert.equal(await seal.sealedId(next),null);
+ assert.equal((await h.sessions.openDocument(next)).doc.text.trim(),'typed afterwards');
+ if(how==='copied')assert.match((await h.sessions.openDocument(file)).doc.text,new RegExp(SECRET),'the original keeps its key');
+});
 
 test('a project takes one password for everything in it',async t=>{
- const h=await setup(t),file=path.join(await fsp.realpath(h.dir),'P.nmpr');
+ const h=await setup(t);let file=path.join(await fsp.realpath(h.dir),'P.nmpr');
  await require('../src/archive/nm-project.cjs').writeNew(file);
  const project=await h.projects.open(file),id=await project.createNote({name:TITLE});await (await project.openNote(id)).applyDocument({id,text:SECRET,meta:{},assets:{}});await h.projects.closeAll();
- h.answers=[{password:'pw',confirm:'pw'}];assert.deepEqual(await h.protect.manage(file),{action:'set'});
+ h.answers=[{password:'pw',confirm:'pw'}];const hidden=path.join(path.dirname(file),'Protected Project.nmpr');assert.deepEqual(await h.protect.manage(file),{action:'set',file:hidden});
+ file=hidden;
  assert.deepEqual(holds(h.dir,SECRET),[]);assert.deepEqual(holds(h.dir,TITLE),[]);
  seal.forgetAll();await assert.rejects(h.projects.open(file));
  h.answers=[{password:'pw'}];await h.protect.open(path.join(file,'notes',id+'.nm'));

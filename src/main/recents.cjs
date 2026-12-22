@@ -32,7 +32,8 @@ function recents(file){
   return gone.size;
  };
  // A file or project that was renamed or moved keeps its place in the list, and so does a file inside a renamed or moved folder.
- const moved=(from,to)=>update(all=>{const inside=keyPath(from)+path.sep,follow=list=>list.map(x=>same(x.path,from)?{...x,path:to}:keyPath(x.path).startsWith(inside)?{...x,path:to+x.path.slice(from.length)}:x);return {...all,files:follow(all.files),projects:follow(all.projects)};});
+ // Another entry that had the new name goes: its file is gone from there.
+ const moved=(from,to)=>update(all=>{const inside=keyPath(from)+path.sep,follow=list=>list.filter(x=>same(x.path,from)||!same(x.path,to)||!list.some(y=>same(y.path,from))).map(x=>same(x.path,from)?{...x,path:to}:keyPath(x.path).startsWith(inside)?{...x,path:to+x.path.slice(from.length)}:x);return {...all,files:follow(all.files),projects:follow(all.projects)};});
  const clear=()=>update(()=>({version:1,files:[],projects:[]}));
  return {read,remember,forget,moved,clear,pruneMissing,onChange:fn=>listeners.push(fn),LIMIT};
 }

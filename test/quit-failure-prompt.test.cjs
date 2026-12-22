@@ -4,7 +4,7 @@ assert.ok(start>0&&end>start);
 function harness({windows=[],choice=0}={}){
  const app=new EventEmitter(),dialogs=[],calls=[],logged=[],queue=[];
  app.getPath=()=>'/profile';app.exit=code=>calls.push(['exit',code]);app.quit=()=>calls.push(['quit']);
- const scope={app,BrowserWindow:{getAllWindows:()=>windows},dialog:{showMessageBoxSync:options=>{dialogs.push(options);return choice;}},appendFileSync:(file,text)=>{logged.push([file,text]);},path:require('node:path'),setImmediate:fn=>queue.push(fn),String,Date};
+ const scope={app,BrowserWindow:{getAllWindows:()=>windows},dialog:{showMessageBoxSync:options=>{dialogs.push(options);return choice;}},startupLog:{writeSync:(folder,message)=>{logged.push([folder,message]);}},setImmediate:fn=>queue.push(fn),String,Date};
  vm.runInNewContext(main.slice(start,end),scope);
  return{app,dialogs,calls,logged,flush(){while(queue.length)queue.shift()();}};
 }

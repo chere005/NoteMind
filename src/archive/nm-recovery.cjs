@@ -73,7 +73,8 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
   beforeOpen:file=>serial(async()=>{
    const key=keyOf(file),results=[];
    if(seal.coverOf(file))for(const item of working.listWorking(workRoot)){
-    if(item.state||!seal.coverLike(item.folder,file))continue;
+    // One that has a key is being made for another file right now (its state is not written yet): it keeps that key.
+    if(item.state||seal.coverOf(item.folder)||!seal.coverLike(item.folder,file))continue;
     const state=working.readState(item.folder);if(!state||keyOf(state.source.path)!==key)seal.uncover(item.folder);
    }
    for(const entry of await scan())if(entry.state?.source?.path&&keyOf(entry.state.source.path)===key)results.push(await act(entry));

@@ -245,6 +245,12 @@ async function sealedId(file){
  catch(error){await handle?.close().catch(()=>{});return ['ENOENT','ENOTDIR'].includes(error.code)?null:coverOf(file);}
  try{return head.subarray(0,8).equals(MAGIC)?parseHeader(head)?.id??null:null;}finally{await handle.close();}
 }
+// What tells a file from another one at the same path: the salt of its password (each save writes a protected file anew), else the
+// file itself. Null when it is not there.
+function identity(file){
+ let fd;try{fd=nodeFs.openSync(file,'r');const {dev,ino}=nodeFs.fstatSync(fd,{bigint:true});return parseHeader(readFullySync(fd,0,HEADER))?.id||dev+':'+ino;}
+ catch{return null;}finally{if(fd!==undefined)nodeFs.closeSync(fd);}
+}
 const isUnlocked=(salt,now=Date.now())=>!!keys.get(salt)&&keys.get(salt).expires>now;
 // Check a password against a protected file. On success the key is held for 8 hours from now and the file is covered.
 async function unlock(file,password,{now=Date.now()}={}){
@@ -266,6 +272,8 @@ async function rewrite(file,salt){
  const facts=async()=>{const {size,mtimeNs}=await nodeFsp.stat(file,{bigint:true});return size+':'+mtimeNs;},before=await facts();
  const temp=beside(file,'.'+crypto.randomBytes(4).toString('hex')+'.tmp');
  let source,target;
+ // A protected file whose key is gone would be copied as it is stored: encrypted twice, or "removed" while still protected.
+ const held=await sealedId(file);if(held&&(!coverOf(file)||!keys.has(held)))throw locked();
  try{
   source=await openSealed(file,'r');
   if(salt){const entry=keys.get(salt);if(!entry)throw locked();const header=makeHeader(entry);target=new SealWriter(await nodeFsp.open(temp,'wx',0o600),header,fileKey(entry.master,header));}
@@ -303,4 +311,4 @@ async function requireKey(file,now=Date.now()){
  if(!isUnlocked(salt,now))throw locked();
  cover(file,salt);
 }
-module.exports={require:requireKey,containerOf,isProtected,adopt,vacate,fs,fsp,SealError,MAGIC,TTL_MS,BLOCK,create,unlock,isUnlocked,sealedId,rewrite,cover,uncover,coverLike,coverOf,pathsOf,expired,expiresAt,anyKeys,forget,forgetAll,exportState,importState,padded};
+module.exports={require:requireKey,containerOf,isProtected,identity,adopt,vacate,fs,fsp,SealError,MAGIC,TTL_MS,BLOCK,create,unlock,isUnlocked,sealedId,rewrite,cover,uncover,coverLike,coverOf,pathsOf,expired,expiresAt,anyKeys,forget,forgetAll,exportState,importState,padded};
