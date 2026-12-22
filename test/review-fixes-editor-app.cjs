@@ -110,4 +110,12 @@ require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, tes
       await page.open(note); await page.caret('one'); await act(); await undo(); page.equal(await page.saved(), before, 'after one Undo ' + JSON.stringify(note));
     }
   });
+
+  await test('a pasted line with a picture shows the picture', async () => {
+    for (const [note, from, to] of [['src ![pic](img/a.png) more\n\nTarget\n', 'src', 'more'], ['- see ![pic](img/a.png) it\n\nTarget\n', 'see', 'it'], ['| see ![pic](img/a.png) x | b |\n| --- | --- |\n| c | d |\n\nTarget\n', 'see', 'x']]) {
+      await pictures(note); await select(from, 'start', to, 'end'); await clipboard('copy'); await select('Target', 'end'); await clipboard('paste', '__clip');
+      page.equal(await page.js(`[rich.querySelectorAll('img[data-asset]').length,rich.querySelectorAll('.missing-image').length,[...rich.querySelectorAll('p')].find(p=>p.textContent.includes('Target')).querySelectorAll('img[data-asset]').length]`), [2, 0, 1], JSON.stringify(note));
+      page.ok(/Target(?:src|see) !\[pic\]\(assets\/[^)]+\) (?:more|it|x)/.test(await page.saved()), await page.saved()); await page.keeps();
+    }
+  });
 });
