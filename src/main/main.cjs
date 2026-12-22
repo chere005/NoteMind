@@ -940,6 +940,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   // recovered draft) is compared with that digest. The before-save copy of a version 1 file is checked against that digest.
   let full=null;const wholeFile=async()=>full||(full=await require('../archive/nm-revision.cjs').fullRevision(file));
   if(!saveAs&&!held&&doc.revision&&(!expected||expected.sha256!==doc.revision)&&!(expected?.version===1&&(await wholeFile())?.sha256===doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
+  if(saveAs&&!expected)await notesStore.takeName(file,record=>record.id===doc.id);
   const originalId=doc.id;doc=await notesStore.register({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(originalId&&doc.id!==originalId){delete doc.recoveryId;doc=require('../pdf/pdf-reference-reconcile.cjs').remapOwner(doc,originalId);}
   if(expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected.version===1?await wholeFile():expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(isMd){if(wasNote)doc={...doc,text:require('../archive/markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};doc=await require('../archive/markdown-files.cjs').prepareMode(doc,file);}

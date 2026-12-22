@@ -261,8 +261,14 @@ class NotesStore {
  }); }
  async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...(r.sealed?{pinned:meta?.pinned??r.meta?.pinned}:meta)});return r;}); }
  async record(id) { const r=(await this.readIndex()).records[id]; if(!r || r.deleted) throw Error(r?.deleted===PERMANENT?'This draft was permanently deleted.':'This Notepad could not be found. Restore it from Recently Deleted if needed.'); return r; }
+ // A note takes a name that was free. A record still there is of a file renamed or deleted behind NoteMind's back, which the next clean-up
+ // would drop: it goes now, or its version history would be shown as this note's. `own` picks the records that are the note's.
+ async takeName(file,own=()=>false) {
+  const base=keyPath(file),at=record=>process.platform==='win32'?record.path.toLowerCase():record.path;   // records hold real paths
+  return this.dropRecords(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&!r.replaced&&(at(r)===base||at(r).startsWith(base+path.sep))&&!own(r)).map(r=>({id:r.id,path:r.path})));
+ }
  // A note in Recently Deleted keeps the path it is restored to. `move` renames the file itself while the library is held, so a clean-up never finds the old path gone with the records still on it.
- async rename(from,to,{move}={}) { return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
+ async rename(from,to,{move}={}) { const moved=mover(from,to);await this.takeName(to,record=>!!moved(record.path));return this.transaction(async index=>{await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
   const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta,history:false});check();
@@ -431,7 +437,7 @@ class NotesStore {
   return this.retireDeleted(item=>id===undefined||item.id===id,{onRetired});
  }
  async replaceDeletedAtPath(file,onRetired) {
-  const replacement=keyPath(file);
+  const replacement=keyPath(file);await this.takeName(file);
   return this.retireDeleted(item=>item.path&&keyPath(item.path)===replacement,{replacement,onRetired});
  }
  async retireDeleted(select,{replacement,onRetired}) {
