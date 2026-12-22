@@ -68,7 +68,7 @@ async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
   const id=randomUUID(),found=await pack.scanFolder(folder,'project');
   for(const [name,item] of found)await copyOwned(item.file,path.join(temp,...name.split('/')));
   const source=state?.source?.path;
-  if(source)await pack.keepKnownEntries({folder:temp,target:source,state,removedNames:new Set(removed),sourceGone:true});
+  if(source)await pack.keepKnownEntries({folder:temp,target:source,state,removedNames:new Set(removed),sourceGone:true,newest:true});
   let project;try{project=JSON.parse(fs.readFileSync(path.join(temp,'project.json'),'utf8'));}catch{project=require('./nm-project.cjs').newProject();}
   project.id=id;await fsp.writeFile(path.join(temp,'project.json'),JSON.stringify(project,null,2));
   let file=target;

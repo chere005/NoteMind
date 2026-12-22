@@ -524,7 +524,7 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
 
 async function openPath(file, recover = true, library = false) {
   let inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject){const at=await require('./protect.cjs').idle(inProject.file);if(at!==inProject.file)inProject={...inProject,file:at};}
-  if(inProject)await require('./protect.cjs').open(inProject.file);if(inProject)return require('./project-note.cjs').openNote(inProject,{notesStore,nmFiles:require('../archive/nm-open-files.cjs')});   // a note of a container project (section 8.2)
+  if(inProject)await require('./protect.cjs').open(inProject.file);if(inProject)return require('./project-note.cjs').openNote(inProject,{notesStore,nmFiles:require('../archive/nm-open-files.cjs'),recover:recover&&!library});   // a note of a container project (section 8.2)
   try{file=await fs.realpath(file);}catch(error){if(error.code!=='ENOENT')throw error;file=path.resolve(file);}
   const ext = path.extname(file).toLowerCase();
   if(ext==='.nm'||ext==='.wm'){await require('./protect.cjs').idle(file);await require('./protect.cjs').open(file);}
@@ -923,6 +923,7 @@ async function saveProjectNote(doc,{file,id},automatic){
  // Only when there is something to wait for or follow, so that saves keep their order.
  const protection=require('./protect.cjs');
  if(protection.changeOf(file)||protection.where(file)!==file){const at=await protection.idle(file);if(at!==file){file=at;virtual=notePath(file,id);key=keyPath(virtual);}}
+ if(!automatic)await protection.open(file,{held:true});   // it may have got a password outside NoteMind
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 // Where Save As starts. A note of a project has no file: it starts in the project file's folder, named after the note.

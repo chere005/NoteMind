@@ -55,8 +55,9 @@ async function materialize(target,folder,name){
 // generation it last saw that is not in the folder and was not deleted is unpacked into `folder`: the replacement must hold the
 // whole document, and the changed file is not that generation. Each entry comes from that generation, still inside the file when
 // the change was an append, or from the changed file when it holds the entry with the same CRC-32 and size. If any cannot be found
-// nothing is written (code ENTRIES_UNAVAILABLE). `sourceGone` accepts a file that no longer exists (its entries are lost anyway).
-async function keepKnownEntries({folder,target,state,removedNames=new Set(),sourceGone=false}){
+// nothing is written (code ENTRIES_UNAVAILABLE). `newest` (a project saved beside its file): a note the folder has no part of, and that the
+// file no longer holds as it was, is taken as the file has it now, or left out when it was deleted there. `sourceGone` accepts a file that no longer exists (its entries are lost anyway).
+async function keepKnownEntries({folder,target,state,removedNames=new Set(),sourceGone=false,newest=false}){
  const profile=profileOf(state);
  const stamp=state?.source;if(!stamp||stamp.size===null||stamp.size===undefined)return [];   // nothing came from a file: the folder is the document
  const present=await scanFolder(folder,profile),skip=name=>present.has(name)||removedNames.has(name)||(profile==='nm'&&EAGER.includes(name));
@@ -71,12 +72,20 @@ async function keepKnownEntries({folder,target,state,removedNames=new Set(),sour
   }
   const catalog=stamp.entries||(old?working.catalogOf(old.entries):null),missing=[],kept=[];
   if(!catalog)throw Object.assign(Error('The file changed outside NoteMind and this working copy cannot tell which pictures, attachments and drawings belong to it, so nothing was written. Your changes are kept.'),{code:'ENTRIES_UNAVAILABLE',missing:[]});
+  const at=name=>path.join(folder,...name.split('/')),put=async(name,data)=>{await fsp.mkdir(path.dirname(at(name)),{recursive:true});await fsp.writeFile(at(name),data);kept.push(name);};
+  const noteOf=name=>/^notes\/[^/]+\//.exec(name)?.[0]||name,edited=new Set([...present.keys()].map(noteOf)),changed=new Set();
   for(const [name,[crc,size]] of Object.entries(catalog)){
-   if(skip(name))continue;
+   if(skip(name)||changed.has(noteOf(name)))continue;
    let data=null;
    for(const archive of [old,current]){const entry=archive?.byName.get(name);if(!entry||entry.crc!==crc||entry.size!==size)continue;try{data=await zip.readEntry(archive,entry);break;}catch{}}
-   if(!data){missing.push(name);continue;}
-   const local=path.join(folder,...name.split('/'));await fsp.mkdir(path.dirname(local),{recursive:true});await fsp.writeFile(local,data);kept.push(name);
+   if(data)await put(name,data);
+   else if(newest&&current&&!edited.has(noteOf(name)))changed.add(noteOf(name));
+   else if(newest&&current?.byName.has(name))await put(name,await zip.readEntry(current,current.byName.get(name)));
+   else missing.push(name);
+  }
+  for(const note of changed){
+   for(const name of kept.filter(name=>noteOf(name)===note)){await fsp.rm(at(name),{force:true});kept.splice(kept.indexOf(name),1);}
+   for(const entry of current.entries)if(noteOf(entry.name)===note&&!removedNames.has(entry.name))await put(entry.name,await zip.readEntry(current,entry));
   }
   if(missing.length)throw Object.assign(Error('The file changed outside NoteMind and no longer holds '+missing.join(', ')+', so it was not replaced: that would lose '+(missing.length===1?'it':'them')+'. Your changes are kept.'),{code:'ENTRIES_UNAVAILABLE',missing});
   return kept;

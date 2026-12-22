@@ -9,13 +9,17 @@ async function noteName(project,id){
   return walk(listing.rows||[]).find(row=>row.type==='note'&&row.id===id)?.name||null;
  }catch{return null;}
 }
-async function openNote({file,id},{notesStore,nmFiles}){
+async function openNote({file,id},{notesStore,nmFiles,recover=false}){
  const project=await nmFiles.projectSessions().open(file),note=await project.openNote(id);
  const codec=require('../archive/archive-codec.cjs'),scoped=typeof codec.hasRawAssetScope==='function'&&codec.hasRawAssetScope();
  const adopt=scoped?async({bytes,describe})=>bytes>0?describe():'':null;
  const parsed=await note.document({adopt}),revision=note.revision,virtual=nmproject.notePath(project.file,id);
+ // Looked at before the library takes the note as it is in the project. A copy that is held for a moment is asked for again.
+ let unsaved=null;
+ if(recover&&!note.readOnly)for(let attempt=0;;attempt++)try{unsaved=await notesStore.unsavedNote({...parsed,path:virtual,revision});break;}
+ catch(error){if(!/^(EBUSY|EPERM|EACCES|EMFILE|ENFILE)$/.test(error?.code||''))break;if(attempt>1)throw error;await new Promise(resolve=>setTimeout(resolve,200));}
  const name=await noteName(project,id),opened=await notesStore.register({path:virtual,...(name?{title:name}:{}),text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision});
  opened.externalRevisionChecked=revision;opened.projectNote={file:project.file,id,readOnly:!!note.readOnly,name:name||opened.title||'Untitled',project:path.basename(project.file,path.extname(project.file))};
- return opened;
+ return unsaved?{...opened,...unsaved}:opened;
 }
 module.exports={openNote,noteName};

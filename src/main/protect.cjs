@@ -58,7 +58,8 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // has passed its eight hours but is not forgotten yet, for writing what is already open.
  async function open(file,{ask:prompt=true,held=false}={}){
   const target=seal.containerOf(file);
-  if(held&&seal.coverOf(target))return;
+  // A save that may ask does so when the file got another password outside NoteMind.
+  if(held&&seal.coverOf(target)&&(!prompt||[null,seal.coverOf(target)].includes(await seal.sealedId(target))))return;
   const salt=away.size?await seal.sealedId(target):null;
   if(salt&&away.has(salt)&&seal.isUnlocked(salt,now())){
    if(!prompt||!await again(target,salt))throw lockedError(target);
@@ -133,19 +134,20 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   const archive=await zip.openArchive(file,{legacy:false});try{return JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8')).id;}finally{await archive.close();}
  };
  // Whether text left for a file at another path is this file's: it is that very document, and it was moved from there. 'newer' when the file
- // is as the text last saw it, 'both' when it changed since, else null. A copy shares the password and perhaps the id, so nothing is taken
+ // is that document as the text last saw it, 'both' when only one of the two can be said, else null. A copy shares the password and perhaps the id, so nothing is taken
  // while the document is still at that path, or while nobody can tell (its drive is away, another program holds it).
  async function movedFrom(state,file,salt,probe){
   const from=state.source.path,asLeft=at=>state.source.size===null?false:working.matchesStamp(at,state.source,{packing:state.packing}).catch(()=>false),idOf=at=>documentId(at).catch(()=>null);
   if((state.profile==='project')!==/\.nmpr$/i.test(file))return null;
-  const same=await asLeft(file);if(!same&&state.id!==await idOf(file))return null;
+  const same=await asLeft(file),own=state.id===await idOf(file);if(!same&&!own)return null;
   const there=await probe(from);
   if(there?there!=='gone':!seal.identity(from))return null;
-  if(!there&&await seal.sealedId(from)===salt){
-   const borrowed=!!salt&&!seal.coverOf(from);if(borrowed)seal.cover(from,salt);   // read with this password, for this look only
+  if(!there){
+   const lock=await seal.sealedId(from);if(lock&&lock!==salt&&!seal.isUnlocked(lock,now()))return null;   // it has another password by now, so nobody can tell
+   const borrowed=!!lock&&!seal.coverOf(from);if(borrowed)seal.cover(from,lock);   // read with its password, for this look only
    try{const id=await idOf(from);if(!id||id===state.id||await asLeft(from))return null;}finally{if(borrowed){zip.dropCached(from);seal.uncover(from);}}
   }
-  return same?'newer':'both';
+  return same&&own?'newer':'both';
  }
  // What still waits in a working folder, this window's or another's (a process of its own), is encrypted with the old password: once that
  // is gone, nobody could read or offer it. What a crash left in another window's folder is offered here: that window may never open again.
@@ -167,7 +169,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
     if(lock?.live&&!lock.self){if(unsaved(folder))refuse('in another NoteMind window. Save it there first.');continue;}
     // This window's own were offered before the file was opened.
     if(at!==own||!here)for(const entry of await nmDocument.scan(root,{only:folder})){
-     if(!here&&entry.status!=='clean')Object.assign(entry,{held:false,target:file,status:moved,state:{...entry.state,source:{...entry.state.source,path:file}}});
+     if(!here&&entry.status!=='clean')Object.assign(entry,{held:false,target:file,status:moved,from:entry.state.source.path,state:{...entry.state,source:{...entry.state.source,path:file}}});
      recovered(file,[await nmFiles.recoverer().act(entry)]);
     }
     if(unsaved(folder))refuse('from before NoteMind last closed. Recover or discard them first.');
@@ -190,7 +192,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   let warning=null;
   if(salt){
    // The file is protected by now, so a library that is held does not end the change: what it kept of the file goes as soon as it can.
-   try{await notesStore?.seal(file);}
+   try{const kept=await notesStore?.seal(file);if(kept?.length)warning=kept.map(title=>'"'+title+'"').join(' and ')+(kept.length>1?' were':' was')+' left from an earlier session and never saved. '+(kept.length>1?'They are unsaved Notepads':'It is an unsaved Notepad')+' without a password.';}
    catch(error){log('protect: '+error.message);sealLater(file);warning='The Notepad library was busy: the old versions it keeps of this file are deleted in a moment.';}
    await nodeFsp.rm(pictures(),{recursive:true,force:true}).catch(()=>{});
   }

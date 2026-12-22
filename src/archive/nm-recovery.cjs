@@ -48,6 +48,8 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
   if(choice===1){await nmdoc.settle(entry,'discard');return {action:'discard'};}
   const saved=await saveAs(entry);return saved?{action:'saved',file:saved}:{action:'later'};
  }
+ // The text may have been typed while the file was somewhere else (protect.cjs), and a copy of it can be there as well.
+ const typedIn=entry=>entry.from?' They were typed in "'+entry.from+'".':'';
  async function act(entry){
   if(entry.status==='clean'){await nmdoc.settle(entry,'discard');return {action:'discard',status:entry.status};}
   if(entry.status==='unreadable'){log('Recovery: '+entry.folder+' could not be read and was left in place.');return {action:'kept',status:entry.status};}
@@ -55,13 +57,13 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
   const name=nameOf(entry);
   if(entry.status==='newer'){
    if(await working.readOnlyFile(entry.target))return {status:entry.status,...await elsewhere(entry,'The file is read only, or NoteMind may not change it.')};
-   const choice=await box({type:'question',title:'Recover Unsaved Changes',message:'NoteMind found unsaved changes to "'+name+'".',detail:'They were made before NoteMind last closed without finishing. Recover them into the file?',buttons:['Recover','Discard Changes','Later'],defaultId:0,cancelId:2,noLink:true});
+   const choice=await box({type:'question',title:'Recover Unsaved Changes',message:'NoteMind found unsaved changes to "'+name+'".',detail:'They were made before NoteMind last closed without finishing.'+typedIn(entry)+' Recover them into the file?',buttons:['Recover','Discard Changes','Later'],defaultId:0,cancelId:2,noLink:true});
    if(choice===2)return {action:'later',status:entry.status};
    if(choice===1){await nmdoc.settle(entry,'discard');return {action:'discard',status:entry.status};}
    return {status:entry.status,...await intoFile(entry,()=>nmdoc.settle(entry,'pack'))};
   }
   // both changed: neither is thrown away without the user's say
-  const choice=await box({type:'warning',title:'File and Unsaved Changes Both Changed',message:'"'+name+'" changed on disk, and NoteMind also has unsaved changes to it.',detail:'Keep Both opens the file as it is now and saves the unsaved changes as a separate file beside it.',buttons:['Keep Both','Use Unsaved Changes','Use File As Saved','Later'],defaultId:0,cancelId:3,noLink:true});
+  const choice=await box({type:'warning',title:'File and Unsaved Changes Both Changed',message:'"'+name+'" changed on disk, and NoteMind also has unsaved changes to it.',detail:'Keep Both opens the file as it is now and saves the unsaved changes as a separate file beside it.'+typedIn(entry),buttons:['Keep Both','Use Unsaved Changes','Use File As Saved','Later'],defaultId:0,cancelId:3,noLink:true});
   if(choice===3)return {action:'later',status:entry.status};
   if(choice===0)return {status:entry.status,...await intoFile(entry,async()=>({action:'keep-both',file:await keepBoth(entry)}))};
   if(choice===1)return {status:entry.status,...await intoFile(entry,()=>nmdoc.settle(entry,'pack'))};
