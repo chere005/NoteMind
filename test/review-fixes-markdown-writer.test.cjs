@@ -51,4 +51,8 @@ test('an item that holds only a picture keeps it',()=>{
   const html=shown(item+picture+next),saved=M.toMarkdown(html);
   assert.ok(saved.includes('](img/a.png)'),JSON.stringify(item+picture)+' -> '+JSON.stringify(saved));assert.equal(shape(shown(saved)),shape(html),saved);
  }
+ const image='<img src="x" data-asset="img/a.png" alt="p">';
+ for(const [html,text] of [[`<ul><li>one</li><li>${image}</li></ul>`,'-   one\n-   ![p](img/a.png)'],[`<ol><li>${image}</li><li>two</li></ol>`,'1.  ![p](img/a.png)\n2.  two'],
+  [`<ul><li class="task-item"><input type="checkbox"> ${image}</li></ul>`,'-   [ ]  ![p](img/a.png)'],[`<ul><li>${image}${image}<ul><li>${image}</li></ul></li></ul>`,'-   ![p](img/a.png)![p](img/a.png)\n    -   ![p](img/a.png)'],
+  [`<blockquote><ul><li><p>${image}</p><p>more</p></li></ul></blockquote>`,'> -   ![p](img/a.png)\n>     \n>     more']])assert.equal(M.toMarkdown(html).trim(),text);
 });

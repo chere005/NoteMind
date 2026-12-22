@@ -48,12 +48,22 @@
     const rows=text.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(line=>line.split('\t').map(escape));
     const width=Math.max(minimum,...rows.map(r=>r.length)); return rows.map(row=>Array.from({length:width},(_,i)=>row[i]||''));
   }
+  // Code holds only characters, so a table goes below the block and leaves the code as it is, as a picture does.
+  const codeBlock = () => { const n=getSelection().getRangeAt(0).startContainer,pre=(n.nodeType===1?n:n.parentElement).closest('pre'); return rich.contains(pre)?pre:null; };
+  function belowCode() {
+    if (codeBlock()&&!codeBlock().contains(getSelection().getRangeAt(0).endContainer)) document.execCommand('delete');
+    const pre=codeBlock(); if (!pre) return;
+    const line=document.createElement('p'); line.append(document.createElement('br')); pre.after(line);
+    const range=document.createRange(); range.setStart(line,0); range.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(range);
+  }
   function insert(values) {
     if (!visual) {
       const md=NoteMindDocument.toMarkdown(tableHtml(values));
       source.focus(); source.setRangeText('\n\n'+md+'\n\n',source.selectionStart,source.selectionEnd,'end'); markDirty(); return;
     }
+    NoteMindHistory.transaction(()=>{
     restoreCaret(); clearSelection();
+    belowCode();
     const id='table-'+crypto.randomUUID();
     document.execCommand('insertHTML',false,tableHtml(values).replace('<table>','<table id="'+id+'">')+'<p><br></p>');
     const table=document.getElementById(id); table?.removeAttribute('id');
@@ -61,13 +71,14 @@
     const wrap=table&&(table.closest('.notepad-table-scroll')||table),line=wrap?.nextElementSibling;
     if (line?.nodeName==='P'&&!line.textContent&&line.children.length===1&&line.firstChild.nodeName==='BR'&&line.nextElementSibling?.matches('p:not([data-editor-tail]),h1,h2,h3,h4,h5,h6,ul,ol,blockquote')) line.remove();
     changed(); if (table) focus(table.rows[0].children[0]);
+    });
   }
   function add() {
     if (visual && target(anchor())) { const r=($('insertMenu')||$('insertTable')).getBoundingClientRect(); menu(r.left,r.bottom); return; }
     let text=source.value.slice(source.selectionStart,source.selectionEnd);
     if(visual){
       const selection=getSelection();text='';
-      if(selection?.rangeCount&&!selection.isCollapsed){
+      if(selection?.rangeCount&&!selection.isCollapsed&&!codeBlock()?.contains(selection.getRangeAt(0).endContainer)){
         const fragment=selection.getRangeAt(0).cloneContents();fragment.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());
         const plain=node=>node.nodeType===3?node.textContent.replace(/\n/g,' '):node.nodeName==='BR'?'\n':[...node.childNodes].map(plain).join('')+(/^(P|DIV|LI|H[1-6]|BLOCKQUOTE|PRE)$/.test(node.nodeName)?'\n':'');
         text=plain(fragment).replaceAll(GAP,'\t').replace(/ *\n */g,'\n').replace(/\n{2,}/g,'\n').trim();

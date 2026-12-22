@@ -183,6 +183,19 @@
   fill(line);quote.parentNode.insertBefore(line,quote);if(!next)quote.parentNode.removeChild(quote);
   return caretStart(line);
  }
+ // ---------- before the checkbox of an item ----------
+ // Home, or the arrow from the line above, can put the caret before the box. Text there would make the box plain signs in the saved note.
+ // Returns the place behind the box, or null when the caret stands anywhere else.
+ function behindBox(rootEl,caret){
+  const node=caret&&caret.node,blank=n=>n.nodeType===8||n.nodeType===3&&!/[^ \t\r\n]/.test(n.data)||isControl(n);if(!within(rootEl,node)||node.nodeType===3&&!blank(node))return null;
+  let at=node.nodeType===1?node.childNodes[caret.offset]:node;const line=closest(rootEl,node,'P,LI,H1,H2,H3,H4,H5,H6,PRE,TD,TH');
+  // Between blocks the caret counts as before the box only at the start of the note.
+  if(!line)for(let n=at;n&&n!==rootEl;n=n.parentNode)for(let before=n.previousSibling;before;before=before.previousSibling)if(!blank(before))return null;
+  while(at&&(blank(at)||at.nodeName!=='INPUT'&&at.nodeType===1&&(!line||at.nodeName==='P')&&at.firstChild))at=blank(at)?at.nextSibling:at.firstChild;
+  if(!at||at.nodeName!=='INPUT')return null;
+  const li=closest(rootEl,at,'LI');if(!li||!li.classList.contains('task-item')||line&&plain(textBefore(li,caret)).trim())return null;
+  const next=at.nextSibling;return next&&next.nodeType===3?{node:next,offset:/^[ \u00a0]/.test(next.data)?1:0}:{node:at.parentNode,offset:Array.from(at.parentNode.childNodes).indexOf(at)+1};
+ }
  // ---------- Delete before a checklist item ----------
  // The checklist item whose text Delete would pull up: the caret is at the end of its line and the item is what follows.
  function itemBelow(rootEl,caret){
@@ -286,12 +299,13 @@
   if(presses>=2||at===0)return {caret:paragraphBefore(pre)};
   return {wait:true};
  }
- // Enter at the end of a code block that already ends in two empty lines leaves the block and drops those lines.
+ // Enter at the end of a code block that already ends in two empty lines leaves the block and drops those lines. The line break that ends the
+ // block may stand behind the caret.
  function codeEnter(rootEl,caret){
   const pre=closest(rootEl,caret&&caret.node,'PRE');if(!pre)return null;
-  const code=codeOf(pre),text=code.textContent;
-  if(offsetIn(code,caret)!==text.length||!/\n\n$/.test(text))return null;
-  code.textContent=text.replace(/\n\n$/,'');if(!code.textContent.length)code.appendChild(code.ownerDocument.createElement('br'));
+  const code=codeOf(pre),text=code.textContent,at=offsetIn(code,caret),before=text.slice(0,at);
+  if(!/^\n?$/.test(text.slice(at))||!/\n\n$/.test(before))return null;
+  code.textContent=before.replace(/\n\n$/,'');if(!code.textContent.length)code.appendChild(code.ownerDocument.createElement('br'));
   return paragraphAfter(pre);
  }
  // A click in the empty space below the last block: the paragraph after it, created when the block is not a paragraph.
@@ -300,5 +314,5 @@
   if(last.nodeName==='P')return {node:last,offset:last.childNodes.length&&last.lastChild.nodeName==='BR'?0:last.childNodes.length};
   const p=newParagraph(rootEl.ownerDocument);rootEl.appendChild(p);return startOf(p);
  }
- return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,itemBelow,deleteForward,keepHidden,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
+ return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,behindBox,itemBelow,deleteForward,keepHidden,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
 });

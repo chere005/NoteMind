@@ -218,10 +218,12 @@
  }
  // The label of a callout shows its kind and is never text: nothing can be typed into it, it stands first in its callout and nowhere else, and
  // an empty callout has a line to type on. A callout deleted together with the text before it leaves a frame without lines, which goes too; `all`
- // says that everything was selected, and then the callout the note started with does not stay behind either.
+ // says that everything was selected, and then the callout the note started with does not stay behind either. `left` is the callout or code
+ // block at the end of a selection that began above it: when nothing is left in it, it goes as well.
  const LABELS={NOTE:'Note',TIP:'Tip',IMPORTANT:'Important',WARNING:'Warning',CAUTION:'Caution'};
  const LINES='p,h1,h2,h3,h4,h5,h6,li,pre,td,th,'+FIXED;
- function labels(all=false){
+ function labels(all=false,left=null){
+  if(left&&rich.contains(left)&&bare(left)){if(left.contains(getSelection().anchorNode)){const p=document.createElement('p');p.append(placeholder());left.replaceWith(p);caretAt(p,0);}else left.remove();}
   for(const label of rich.querySelectorAll('.notemind-callout-label'))if(label.closest('[data-callout]')?.querySelector('.notemind-callout-label')!==label)label.remove();
   for(const box of rich.querySelectorAll('blockquote[data-callout]')){
    if(!box.querySelector(LINES)&&!/\S/.test(box.textContent)&&!box.contains(getSelection().anchorNode)){box.remove();continue;}
@@ -237,14 +239,25 @@
   }
   if(all&&bare(rich)){const p=document.createElement('p');p.append(placeholder());rich.replaceChildren(p);caretAt(p,0);}
  }
+ // Return in a checklist item: the rest of the line goes into a new item with a box of its own; an empty item leaves the list, unless `stay`.
+ function splitTask(li,stay=false){
+  if(!li?.matches('.task-item'))return false;
+  if(!stay&&!li.textContent.trim()&&![...li.querySelectorAll(FIXED)].some(n=>!/^(BR|INPUT)$/.test(n.nodeName))){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());
+   // The sub-items go along with the rest of the line. When nothing is left of the line itself, it still needs a place to type above them.
+   const own=next.childNodes[2];if(own?.nodeName==='P')own.replaceWith(...own.childNodes);const kids=[...next.childNodes].slice(2),sub=kids.findIndex(n=>/^(UL|OL)$/.test(n.nodeName)),line=sub<0?kids:kids.slice(0,sub);if(!line.some(n=>n.textContent.trim()||n.nodeType===1&&(n.matches(FIXED)||n.querySelector(FIXED)))){line.forEach(n=>n.remove());next.childNodes[1].after(placeholder());}li.after(next);const r=document.createRange();r.setStart(next,2);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}
+  richChanged=true;markDirty();return true;
+ }
+ // Return over a selection that reaches from one list item into another line deletes it first, as typing does, and then splits the line that is left.
+ function returnAcross(){
+  const range=getSelection().getRangeAt(0),item=n=>(n.nodeType===1?n:n.parentElement).closest('li');if(range.collapsed||item(range.startContainer)===item(range.endContainer))return false;
+  return NoteMindHistory.transaction(()=>{document.execCommand('delete');if(!getSelection().isCollapsed)return false;if(!styledLineBreak()&&!splitTask(selectionElement()?.closest('li'),true))document.execCommand('insertParagraph');return true;});
+ }
  rich.addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){if(e.target.checked)e.target.setAttribute('checked','');else e.target.removeAttribute('checked');richChanged=true;markDirty();}});
  rich.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key==='Tab'){const el=selectionElement();if(el?.closest('li')){e.preventDefault();format(e.shiftKey?'outdent':'indent');}
    // Tables and code keep their own Tab. Elsewhere Tab stays in the note: a quote nests or lifts; Body text and headings have no Markdown indent, so nothing changes.
    else if(visual&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement===rich&&el&&rich.contains(el)&&!el.closest('td,th,pre')){e.preventDefault();if(el.closest('blockquote'))indentBlock(!e.shiftKey);}}
   if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&styledLineBreak()){e.preventDefault();return;}
-  if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li');if(li?.matches('.task-item')){e.preventDefault();if(!li.textContent.trim()&&![...li.querySelectorAll(FIXED)].some(n=>!/^(BR|INPUT)$/.test(n.nodeName))){const p=document.createElement('p');p.innerHTML='<br>';const list=li.parentElement;list.after(p);li.remove();if(!list.children.length)list.remove();const r=document.createRange();r.selectNodeContents(p);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}else{const range=getSelection().getRangeAt(0);range.deleteContents();const tail=document.createRange();tail.selectNodeContents(li);tail.setStart(range.startContainer,range.startOffset);const next=document.createElement('li');next.className='task-item';next.innerHTML='<input type="checkbox" aria-label="Complete task" contenteditable="false"> ';next.append(tail.extractContents());
-   // The sub-items go along with the rest of the line. When nothing is left of the line itself, it still needs a place to type above them.
-   const own=next.childNodes[2];if(own?.nodeName==='P')own.replaceWith(...own.childNodes);const kids=[...next.childNodes].slice(2),sub=kids.findIndex(n=>/^(UL|OL)$/.test(n.nodeName)),line=sub<0?kids:kids.slice(0,sub);if(!line.some(n=>n.textContent.trim()||n.nodeType===1&&(n.matches(FIXED)||n.querySelector(FIXED)))){line.forEach(n=>n.remove());next.childNodes[1].after(placeholder());}li.after(next);const r=document.createRange();r.setStart(next,2);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);}richChanged=true;markDirty();}}
+  if(e.key==='Enter'&&!e.shiftKey){const li=selectionElement()?.closest('li');if(li?.matches('.task-item')){e.preventDefault();if(!returnAcross())splitTask(li);}}
  });
  source.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;if(e.key!=='Tab'&&insideFence(source.value,source.selectionStart))return;if(e.key==='Tab'){e.preventDefault();format(e.shiftKey?'outdent':'indent');}if(e.key==='Enter'&&!e.shiftKey){const at=source.selectionStart;if(at!==source.selectionEnd)return;const from=source.value.lastIndexOf('\n',at-1)+1,line=source.value.slice(from,at),match=line.match(/^(\s*)([-*+] |\d+\. )(\[[ xX]\] )?(.*)$/);if(!match)return;e.preventDefault();if(!match[4].trim())source.setRangeText('',from,at,'end');else{const bullet=/\d/.test(match[2])?(parseInt(match[2])+1)+'. ':match[2];source.setRangeText('\n'+match[1]+bullet+(match[3]?'[ ] ':''),at,at,'end');}markDirty();}});
  window.addEventListener('notemind-command',e=>{if(e.detail==='writingTools')$('writingTools').click();});
