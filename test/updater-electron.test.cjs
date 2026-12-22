@@ -125,12 +125,22 @@ test('the automatic check starts after launch, repeats every six hours, and the 
   assert.equal(h.updater.isAutomatic(), true);
   h.updater.start();
   assert.equal(h.timers[0].ms, 30 * 1000);
+  h.clock.time += 30 * 1000;
   h.timers[0].fn();
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(h.timers[1].ms, 6 * 3600 * 1000);
+  // The computer slept through most of the six hours: the wait goes by the clock, in short steps.
+  assert.equal(h.timers[1].ms, 15 * 60 * 1000);
+  h.clock.time += 6 * 3600 * 1000 - 1000;
+  h.timers[1].fn();
+  assert.equal(h.timers[2].ms, 1000, 'not due yet');
+  h.clock.time += 1000;
+  h.timers[2].fn();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.timers[3].ms, 15 * 60 * 1000, 'checked, and waiting again');
   h.updater.setAutomatic(false);
-  assert.equal(h.timers[1].cleared, true);
+  assert.equal(h.timers[3].cleared, true);
   assert.equal(JSON.parse(fs.readFileSync(h.options.prefsFile, 'utf8')).automatic, false);
   const again = createWindowsUpdater(h.options);
   assert.equal(again.isAutomatic(), false);

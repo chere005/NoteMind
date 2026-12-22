@@ -257,14 +257,24 @@ test('the automatic check starts after launch, repeats, and the setting is remem
   assert.equal(h.timers[1].ms, 30 * 1000);
 });
 
-test('after a background check the next one is six hours away', async () => {
+test('after a background check the next one is six hours away by the clock, even if the computer slept', async () => {
   const h = harness({releaseDoc: release('0.50.0')});
   h.updater.start();
+  h.clock.time += 30 * 1000;
   h.timers[0].fn();
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.fetches(), 1);
   assert.equal(h.timers.length, 2);
-  assert.equal(h.timers[1].ms, 6 * 60 * 60 * 1000);
+  assert.equal(h.timers[1].ms, 15 * 60 * 1000);
+  h.clock.time += 6 * 60 * 60 * 1000 - 1;
+  h.timers[1].fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.fetches(), 1, 'not due yet');
+  h.clock.time += 1;
+  h.timers[2].fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.fetches(), 2);
 });
 
 test('the test-only restart switch needs the local override', async () => {
