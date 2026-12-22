@@ -6,9 +6,9 @@ const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=requi
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 // 'v2' | 'v1' | null (not an archive we can read)
 async function kind(file){
- let archive;try{archive=await zip.openArchiveCached(file);}catch{return null;}
+ let archive;try{archive=await working.briefly(()=>zip.openArchiveCached(file));}catch{return null;}
  if(archive.profile==='project'){await archive.close();return null;}
- try{const entry=archive.byName.get('manifest.json');if(!entry)return 'v1';const manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));return manifest.version===2?'v2':'v1';}catch{return 'v1';}finally{await archive.close();}
+ try{const entry=archive.byName.get('manifest.json');if(!entry)return 'v1';const manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));return manifest.version===2?'v2':'v1';}catch(error){if(error.syscall)throw error;return 'v1';}finally{await archive.close();}
 }
 const bytesOf=value=>typeof value==='string'?Buffer.from(value,'base64'):value instanceof Uint8Array?Buffer.from(value.buffer,value.byteOffset,value.byteLength):null;
 // Asset values in the document model: base64, bytes, or a raw descriptor ({rawAssetToken,bytes}) whose bytes the archive codec
