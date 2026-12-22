@@ -330,6 +330,26 @@ class Session{
    }
   }catch{}finally{await archive?.close().catch(()=>{});}   // no copy is no reason not to save
  }
+ // The tab stays open while this working copy takes the place of another (a rename, Save As): the copies in that one's folder come along.
+ async takeKept(folder){
+  if(this.readOnly)return;
+  const folders=[folder];try{for(const name of fs.readdirSync(path.join(folder,'notes')))folders.push(path.join(folder,'notes',name));}catch{}   // a project's notes keep their own
+  for(const from of folders){
+   let names=[];try{names=fs.readdirSync(path.join(from,'.kept'));}catch{continue;}
+   for(const name of names)try{
+    const copy=path.join(this.folder,'.kept',name),[crc,size]=name.split('-').map(Number);
+    await copyOwned(path.join(from,'.kept',name),copy);lazyAssets.rememberRemoved({crc,size},copy);
+   }catch(error){this.manager.report('kept',this,error);}
+  }
+ }
+ // The packed working folder steps aside with those copies: clean, so the next start would delete it, and still locked, so nothing takes it
+ // for a leftover before. null: there is nothing to hand over, or the folder is in use.
+ async stepAside(){
+  const holds=folder=>{try{return fs.readdirSync(path.join(folder,'.kept')).length>0;}catch{return false;}};
+  let notes=[];try{notes=fs.readdirSync(path.join(this.folder,'notes'));}catch{}
+  if(!holds(this.folder)&&!notes.some(name=>holds(path.join(this.folder,'notes',name))))return null;
+  return working.setAside(this.folder).catch(()=>null);
+ }
  // What a pack of this working folder is told: the entries removed and the ones known to have changed.
  async packOptions(){return {removedNames:this.removed,dirty:this.dirty};}
  async afterPacked(){
@@ -346,20 +366,23 @@ class Session{
  async discardNow(){this.clearTimers();lazyAssets.cancelFill(this.file,this.prefix);this.closed=true;if(!this.readOnly){working.releaseLock(this.folder,this.lock?.record);await working.removeFolder(this.folder);}this.manager.forget(this);}
  // ----- closing -----
  // Final pack, then the folder is deleted. If the pack cannot finish the error is raised and the folder is KEPT for recovery.
- close({discard=false,interactive=true}={}){
+ // `handOver`: the document stays open and another working copy follows. The copies keepRemoved made are then in `aside`, for its
+ // takeKept; the caller deletes that folder.
+ close({discard=false,interactive=true,handOver=false}={}){
   if(this.closing)return this.closing;
   const run=async()=>{
    this.clearTimers();
    if(this.readOnly||discard){await this.discardNow();return {closed:true,discarded:discard};}
    try{
+    if(handOver)await this.keepRemoved();
     const result=await this.packNow({reason:'close',interactive,overwrite:false});
     if(result?.discarded)return {closed:true,...result};
     this.closed=true;lazyAssets.cancelFill(this.file,this.prefix);
     if(this.keepFolder)return {closed:true,kept:true,reason:'The quit deadline passed.'};
-    working.releaseLock(this.folder,this.lock?.record);
-    await working.removeFolder(this.folder);
+    const aside=handOver?await this.stepAside():null;
+    if(!aside){working.releaseLock(this.folder,this.lock?.record);await working.removeFolder(this.folder);}
     this.manager.forget(this);
-    return {closed:true,...result};
+    return {closed:true,...result,...(aside?{aside}:{})};
    }catch(error){
     this.closed=true;this.keepFolder=true;this.lastError=error;
     working.releaseLock(this.folder,this.lock?.record);this.manager.forget(this);

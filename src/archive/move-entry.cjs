@@ -42,7 +42,9 @@ async function setAside(source,before){
  if(!await same()){await back();throw Error('The item changed while it was being moved. Try again.');}
  return {back,drop:async()=>{try{await remove(aside);}catch(error){if(await same())throw error;}}};   // once a part is gone, the copy is the item
 }
-async function moveEntry(source,target){
+// Pictures listed from a moved file are read at its new place (lazy-assets.cjs).
+async function moveEntry(source,target){await move(source,target);require('./lazy-assets.cjs').rememberMove(source,target);}
+async function move(source,target){
  try{await renameWithRetry(source,target,{before:()=>free(target)});return;}catch(error){if(error.code!=='EXDEV')throw error;}
  const temp=hidden(target),before=await copyChecked(source,temp);let published=null,original=null;
  try{

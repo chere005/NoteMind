@@ -85,17 +85,29 @@ function located(archive,asset){
  for(const [name,entry] of archive.byName){if(entry.crc!==asset.crc||entry.size!==asset.bytes||!name.startsWith(asset.prefix))continue;if(name.split('/').pop()===base)return entry;found||=entry;same++;}
  return same===1?found:null;
 }
-// The asset's bytes in order, in pieces of at most 192 KiB, from a fresh read of the file. The archive is open only while the
-// generator runs, so a compaction's rename never meets a handle held for display (section 7.1).
+// Where NoteMind moved files and folders while notes from them were open (move-entry.cjs), in order: [old path, new path]. An asset
+// keeps the path it was listed at; when that file is gone, or holds something else by now, the asset is read where its file went.
+const moves=[];
+function rememberMove(from,to){const {physicalPath}=require('../main/path-key.cjs');moves.push([physicalPath(from),physicalPath(to)]);}
+function placesOf(file){
+ if(!moves.length)return [file];
+ const path=require('node:path'),low=value=>process.platform==='win32'?value.toLowerCase():value;let at=require('../main/path-key.cjs').physicalPath(file);
+ for(const [from,to] of moves)if(low(at)===low(from)||low(at).startsWith(low(from+path.sep)))at=to+at.slice(from.length);
+ return [...new Set([file,at])];
+}
 // A version 1 note converted by a save is first copied to <userData>/originals (nm-document.cjs backupOriginal). An asset listed
 // from it that the conversion did not keep (a picture replaced before the save, which Undo can bring back) is read from that copy.
 const originals=new Map();   // converted file -> its backup copies, newest first
 function rememberOriginal(file,copy){const list=originals.get(file)||[];list.unshift(copy);originals.set(file,list.slice(0,8));}
 async function fromOriginal(asset){
- const path=require('node:path'),fsp=require('./nm-seal.cjs').fsp,copies=[...(originals.get(asset.file)||[])];
- try{const root=require('./nm-document.cjs').defaultBackupRoot(),stem=path.basename(asset.file).replace(/[^\w .()-]/g,'_').slice(0,120)+'.';
-  for(const name of (await fsp.readdir(root)).filter(name=>name.startsWith(stem)&&name.endsWith('.original')).sort().reverse())if(!copies.includes(path.join(root,name)))copies.push(path.join(root,name));}catch{}
- for(const copy of copies.slice(0,4)){
+ const path=require('node:path'),fsp=require('./nm-seal.cjs').fsp,copies=[];
+ for(const file of placesOf(asset.file)){
+  const found=[...(originals.get(file)||[])];
+  try{const root=require('./nm-document.cjs').defaultBackupRoot(),stem=path.basename(file).replace(/[^\w .()-]/g,'_').slice(0,120)+'.';
+   for(const name of (await fsp.readdir(root)).filter(name=>name.startsWith(stem)&&name.endsWith('.original')).sort().reverse())if(!found.includes(path.join(root,name)))found.push(path.join(root,name));}catch{}
+  copies.push(...found.slice(0,4));
+ }
+ for(const copy of new Set(copies)){
   let archive;try{archive=await zip.openArchiveCached(copy,{legacy:false});}catch{continue;}
   const entry=archive.byName.get(asset.prefix+asset.entry);if(entry&&entry.crc===asset.crc&&entry.size===asset.bytes)return {archive,entry};
   await archive.close();
@@ -110,14 +122,25 @@ async function fromRemoved(asset){
  for(const copy of copies||[])try{const bytes=await require('./nm-seal.cjs').fsp.readFile(copy);if(bytes.length===asset.bytes&&zip.crc32(bytes)===asset.crc)return bytes;}catch(error){if(error.code==='ENOENT')copies.delete(copy);}
  return null;
 }
+// The open archive that holds the asset, and its entry there; null when its file no longer has it. Throws when no file could be opened.
+async function fromFile(asset){
+ let failure=null,opened=false;
+ for(const file of placesOf(asset.file)){
+  let archive;try{archive=await zip.openArchiveCached(file,{legacy:false});}catch(error){failure||=error;continue;}
+  opened=true;const entry=located(archive,asset);if(entry)return {archive,entry};
+  await archive.close();
+ }
+ if(!opened)throw failure;return null;
+}
+// The asset's bytes in order, in pieces of at most 192 KiB, from a fresh read of the file. The archive is open only while the
+// generator runs, so a compaction's rename never meets a handle held for display (section 7.1).
 async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
  if(!isLazy(asset))throw Error('Not a lazy asset.');
- let archive=await zip.openArchiveCached(asset.file,{legacy:false});
+ const end=offset+length;let at=0,failure=null,found=await fromFile(asset).catch(error=>{failure=error;return null;});
+ if(!found){const bytes=await fromRemoved(asset);if(bytes){for(at=offset;at<end;at+=CHUNK){signal?.throwIfAborted();yield Uint8Array.from(bytes.subarray(at,Math.min(end,at+CHUNK)));}return;}}
+ if(!found){if(failure)throw failure;found=await fromOriginal(asset);if(!found)throw changed(asset);}
+ const {archive,entry}=found;
  try{
-  let entry=located(archive,asset);
-  const end=offset+length;let at=0;
-  if(!entry){const bytes=await fromRemoved(asset);if(bytes){for(at=offset;at<end;at+=CHUNK){signal?.throwIfAborted();yield Uint8Array.from(bytes.subarray(at,Math.min(end,at+CHUNK)));}return;}}
-  if(!entry){const original=await fromOriginal(asset);if(!original)throw changed(asset);await archive.close();({archive,entry}=original);}
   // A whole stored entry is checked against its CRC-32 before its last piece is given out (a deflated one is checked by inflating).
   // The bytes are read in as few reads as possible (reads of up to WHOLE_READ; the local header comes with the first) and
   // given out in pieces of CHUNK: on a network drive each read costs a round trip.
@@ -138,4 +161,4 @@ async function unreadable(assets){
  return found;
 }
 async function readAll(asset){const parts=[];for await(const piece of stream(asset))parts.push(Buffer.from(piece));return Buffer.concat(parts);}
-module.exports={isLazy,describe,textOrder,probeNow,fillSizes,cancelFill,FILL_AT_ONCE,onLearnedSizes,referenceHash,copyDigest,SIZED_FIRST,stream,unreadable,readAll,head,picture,key,located,rememberOriginal,rememberRemoved,HEAD_BYTES,CHUNK};
+module.exports={isLazy,describe,textOrder,probeNow,fillSizes,cancelFill,FILL_AT_ONCE,onLearnedSizes,referenceHash,copyDigest,SIZED_FIRST,stream,unreadable,readAll,head,picture,key,located,rememberOriginal,rememberRemoved,rememberMove,HEAD_BYTES,CHUNK};
