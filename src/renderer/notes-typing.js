@@ -14,17 +14,25 @@
  const isBlank=()=>{for(const n of rich.childNodes)if(n.nodeName!=='BR'&&(n.nodeType!==3||/[^ \t\r\n]/.test(n.data)))return false;return true;};
  function firstLine(){if(!visual||!isBlank())return;const p=rules.newParagraph(document);rich.replaceChildren(p);put({node:p,offset:0});}
  function ownLine(){const c=!composing&&caret();if(c&&rules.looseLine(rich,c))put(c);}
+ // What is typed or pasted before the checkbox of an item goes behind it, and Return over a selection that starts there keeps the box.
+ function pastBox(){const c=caret(),point=c&&rules.behindBox(rich,c);if(point)put(point);}
+ function keepBox(){
+  const s=getSelection(),r=visual&&s.rangeCount&&!s.isCollapsed&&rich.contains(s.anchorNode)?s.getRangeAt(0):null,point=r&&rules.behindBox(rich,{node:r.startContainer,offset:r.startOffset});
+  if(point&&r.comparePoint(point.node,point.offset)===0)s.setBaseAndExtent(point.node,point.offset,r.endContainer,r.endOffset);
+ }
+ rich.addEventListener('paste',pastBox,true);
  rich.addEventListener('beforeinput',e=>{
-  if(/^insert/.test(e.inputType))firstLine();
+  if(/^insert/.test(e.inputType)){firstLine();if(!e.isComposing)pastBox();}
   const way=/^delete\w*(Backward|Forward)$/.exec(e.inputType)?.[1],c=way&&!e.isComposing&&e.cancelable&&caret();if(!c)return;
   rules.keepHidden(rich,c,way==='Backward');
   const below=way==='Forward'&&rules.deleteForward(rich,c);
   if(below?.caret){e.preventDefault();apply(()=>below.caret);}
  },true);
- rich.addEventListener('compositionstart',()=>{composing=true;firstLine();},true);
- rich.addEventListener('compositionend',()=>{composing=false;ownLine();releaseCaret();});
- // The browser keeps a space typed right behind a footnote, code or bold text unbreakable, also once a word follows it.
- function plainSpace(){const c=caret(),n=c?.node;if(n?.nodeType===3&&c.offset===2&&/^\u00a0[^\s]/.test(n.data)&&/\S$/.test(n.previousSibling?.textContent||'')){n.replaceData(0,1,' ');put(c);}}
+ rich.addEventListener('compositionstart',()=>{composing=true;firstLine();pastBox();},true);
+ rich.addEventListener('compositionend',()=>{composing=false;ownLine();releaseCaret();plainSpace();});
+ // The browser keeps a space typed right behind a footnote, code or bold text unbreakable, also once a word follows it, and it makes the one
+ // behind a checkbox so.
+ function plainSpace(){const c=caret(),n=c?.node,before=n?.previousSibling;if(n?.nodeType===3&&/^\u00a0[^\s]/.test(n.data)&&(before?.nodeName==='INPUT'||c.offset===2&&/\S$/.test(before?.textContent||''))){n.replaceData(0,1,' ');put(c);}}
  rich.addEventListener('input',e=>{composing=e.isComposing;ownLine();releaseCaret();if(e.inputType==='insertText'&&!composing)plainSpace();},true);
  // The control that holds the caret behind text a shortcut just formatted goes when the caret has moved on or has text to stand in.
  const before=c=>c.node.nodeType===1?c.node.childNodes[c.offset-1]:c.offset===0&&c.node.previousSibling;
@@ -70,10 +78,14 @@
  });
  rich.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||!visual)return;
+  if(e.key==='Enter'){pastBox();keepBox();}
   const c=caret();if(!c)return;
   if(e.key==='Enter'&&!e.shiftKey){
    const point=rules.codeEnter(rich,c)||rules.enterRule(rich,c)||rules.enterOnEmptyItem(rich,c);
    if(point){e.preventDefault();e.stopImmediatePropagation();apply(()=>point);}
+   // Between that control and the line end above the sub-items of an item the browser would only break the line. Behind a character it starts a new
+   // item, and the character goes with the input that follows.
+   else if(hold&&before(c)===hold&&hold.nextSibling?.nodeName==='BR'&&hold.parentNode.matches('li:not(.task-item)')){const text=document.createTextNode('\u200b');hold.replaceWith(text);hold=text;put({node:text,offset:1});}
    return;
   }
   if(e.key==='Backspace'&&!e.shiftKey){
@@ -83,9 +95,6 @@
    if(point){e.preventDefault();e.stopImmediatePropagation();apply(()=>point);}
    return;
   }
-   // Between that control and the line end above the sub-items of an item the browser would only break the line. Behind a character it starts a new
-   // item, and the character goes with the input that follows.
-   else if(hold&&before(c)===hold&&hold.nextSibling?.nodeName==='BR'&&hold.parentNode.matches('li:not(.task-item)')){const text=document.createTextNode('\u200b');hold.replaceWith(text);hold=text;put({node:text,offset:1});}
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
    if(e.shiftKey)return;
    const pre=c.node.nodeType===3?c.node.parentElement?.closest('pre'):c.node.closest?.('pre');

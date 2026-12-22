@@ -71,4 +71,33 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
     }
     await open('- one\n    - child\n'); await select('one', 'end'); await page.type(' *hi*'); await page.enter(); await page.type('x'); await saves('- one *hi*\n- x\n    - child', 'Return');
   });
+
+  // part: checkboxes
+  await test('what is typed, composed or pasted before a checkbox goes behind it', async () => {
+    const note = 'Top\n\n- [ ] one\n- [x] two\n', wanted = text => 'Top\n\n- [ ] one\n- [x] ' + text + 'two';
+    for (const [name, act, text] of [['typed', () => page.type('new '), 'new '], ['composed', () => page.compose('ab'), 'ab'], ['pasted', () => paste('new '), 'new ']]) {
+      await open(note); await select('two', 'end'); await page.key('Home'); await act(); await saves(wanted(text), name);
+    }
+    await open(note); await select('two', 'end'); await page.key('Home'); await page.enter(); await page.type('x');
+    await saves('Top\n\n- [ ] one\n- [x] <br>\n- [ ] xtwo', 'Return');
+    await open(note); await select('Top', 'end'); await page.key('Right'); await page.type('x'); await saves('Top\n\n- [ ] xone\n- [x] two', 'Right from the line above');
+    await open('- [ ] one\n'); await page.type('x'); await saves('- [ ] xone', 'a note that starts with one');
+    await open('- [ ] one\n\n  more\n- [x] two\n'); await select('two', 'end'); await page.key('Home'); await page.type('x');
+    page.ok(/\[x\]\s+xtwo$/.test(await page.saved()), 'an item with paragraphs: ' + await page.saved());
+    // The caret can still pass the box, and other lines are left alone.
+    await open(note); await select('two', 'end'); await page.key('Home'); await page.key('Left'); await page.type('x'); await saves('Top\n\n- [ ] onex\n- [x] two', 'Left past the box');
+    await open('Top\n\n- one\n'); await select('one', 'end'); await page.key('Home'); await page.type('x'); await saves('Top\n\n- xone', 'a bullet');
+  });
+  await test('Return over a selection that spans checklist items splits the line that is left', async () => {
+    const note = '- [ ] todo\n- [x] done\n- [ ] later\n';
+    for (const [from, to] of [['odo', 'one'], ['one', 'odo']]) {
+      await open(note); await select(from, 'start', to, 'start'); await page.enter();
+      page.equal([await count('li'), await count('li > input')], [3, 3], 'items and boxes'); await page.type('x'); await saves('- [ ] t\n- [ ] xone\n- [ ] later', from);
+      await open(note); const before = await page.saved(); await select(from, 'start', to, 'start'); await page.enter(); await undone(before, from);
+    }
+    await open('para words\n\n' + note); await select('done', 'end', 'words', 'start'); await page.enter(); await page.type('x'); await saves('para\n\nx\n\n- [ ] later', 'up to a paragraph');
+    await open(note); await select('todo', 'start', 'done', 'end'); await page.enter(); await page.type('x'); await saves('- [ ] <br>\n- [ ] x\n- [ ] later', 'whole items');
+    await open('Top\n\n' + note); await select('done', 'end'); await page.key('Home'); await page.key('End', null, ['shift']); await page.enter(); await page.type('x');
+    await saves('Top\n\n- [ ] todo\n- [x] <br>\n- [ ] x\n- [ ] later', 'a whole line with its box');
+  });
 });
