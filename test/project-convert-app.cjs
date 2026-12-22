@@ -114,7 +114,13 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
         dbg.attach('1.3');
         try {
           const data = {items: [], files: [dropFile], dragOperationsMask: 1};
-          for (const type of ['dragEnter', 'dragOver', 'drop']) await dbg.sendCommand('Input.dispatchDragEvent', {type, ...point, data});
+          // A row redrawn under the pointer gets a dragenter, not the dragover that accepts files, and the drop is then lost. A real drag
+          // keeps sending dragover, so send it until the page has had one.
+          const send = type => dbg.sendCommand('Input.dispatchDragEvent', {type, ...point, data});
+          await js(() => { for (const type of ['dragenter', 'dragover', 'dragleave']) window.addEventListener(type, () => { window.lastDrag = type; }, true); });
+          await send('dragEnter');
+          await until('the sidebar to accept the drag', async () => { await send('dragOver'); return js(() => window.lastDrag === 'dragover'); });
+          await send('drop');
         } finally { dbg.detach(); }
         await until('the dropped note in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.textContent.includes('Dropped note'))));
         check(true, 'dropping a .nm on the sidebar imports it');
