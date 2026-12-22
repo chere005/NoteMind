@@ -131,6 +131,19 @@ require('./helpers/editor-page.cjs')('review-fixes-editor-app', async (page, tes
     page.equal((await page.saved()).replace(/ +/g, ' '), '- [ ] one\n\nx', 'an empty item still ends the list');
   });
 
+  await test('Return beside a picture alone in its callout, quote or heading keeps the picture', async () => {
+    const at = edge => page.js(`(()=>{const o=rich.querySelector('img[data-asset]'),p=o.parentNode;rich.focus();getSelection().collapse(p,[...p.childNodes].indexOf(o)+${edge === 'end' ? 1 : 0});})()`);
+    for (const [block, wanted] of [['> [!NOTE]\n> ![](img/a.png)', '> [!NOTE]\n> ![](img/a.png)'], ['> [!NOTE]\n> text\n>\n> ![](img/a.png)', '> [!NOTE]\n> text\n>\n> ![](img/a.png)'], ['> ![](img/a.png)', '> ![](img/a.png)'], ['## ![](img/a.png)', '## ![](img/a.png)']]) {
+      await pictures('Top\n\n' + block + '\n\nEnd\n'); const before = await page.js('richChanged=true;currentText().trim()');
+      await at('end'); await page.enter(); await page.enter(); await page.type('x');
+      for (const read of ['saved', 'redrawn']) page.equal((await page[read]()).replace(/^>\s*$/gm, '>'), 'Top\n\n' + wanted + '\n\nx\n\nEnd', read + ' ' + block);
+      await undo(); await undo(); await undo(); page.equal(await page.saved(), before, 'undone ' + block);
+      await pictures('Top\n\n' + block + '\n\nEnd\n'); await at('start'); await page.enter(); page.ok((await page.saved()).includes('![](img/a.png)'), 'Return before it: ' + await page.saved());
+    }
+    await page.open('Top\n\n> [!NOTE]\n> \n\nEnd\n'); await page.js(`(()=>{const p=rich.querySelector('blockquote p');rich.focus();getSelection().collapse(p,p.childNodes.length);})()`); await page.enter(); await page.type('x');
+    page.equal(await page.saved(), 'Top\n\nx\n\nEnd', 'an empty callout still ends');
+  });
+
   await test('callouts and marks cost no time in the rest of a long note', async () => {
     const line = n => `Paragraph ${n} with **bold** words and a [link](https://example.com/${n}) and some more plain text to fill the line up to a usual length.`;
     await page.open(Array.from({length: 2300}, (_, n) => line(n) + (n % 115 === 5 ? '\n\n> [!NOTE]\n> A remark number ' + n : '')).join('\n\n') + '\n'); await page.pause(400); await select('Paragraph 1150', 'start', 'Paragraph 1150', 'end');

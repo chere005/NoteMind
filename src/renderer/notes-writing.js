@@ -70,6 +70,8 @@
 
  // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.
  const controlNode=n=>n?.nodeType===1&&n.hasAttribute('data-editor-control');
+ // A picture, drawing or rule counts as something written, although it has no text.
+ const holds=n=>n.nodeType!==3&&(n.nodeName==='IMG'||!!n.querySelector?.('img,hr,input,.notemind-graphic,.missing-image'));
  function leafBefore(node,offset){let n=node.nodeType===3?(offset>0?node:null):node.childNodes[offset-1],at=node;
   for(;;){while(!n){if(at===rich)return null;n=at.previousSibling;at=at.parentNode;}
    if(n.nodeType===3&&!n.length){at=n.parentNode;n=n.previousSibling;}else if(n.nodeType===1&&n.lastChild&&n.nodeName!=='BR'){at=n;n=n.lastChild;}else return n;}}
@@ -78,14 +80,14 @@
   if(!block||!rich.contains(block)||selectionElement().closest('li,td,th,pre')&&block.contains(selectionElement().closest('li,td,th,pre')))return false;
   // Return over a selection deletes it first, as typing does; what is left of the last line joins the first.
   if(!range.collapsed)return NoteMindHistory.transaction(()=>{document.execCommand('delete');return getSelection().isCollapsed&&styledLineBreak();});
-  const text=r=>{const f=r.cloneContents();f.querySelectorAll('[data-editor-control],.notemind-callout-label').forEach(n=>n.remove());return f.textContent.replace(/[\u200b\u00a0\s]/g,'');};
+  const text=r=>{const f=r.cloneContents();f.querySelectorAll('[data-editor-control],.notemind-callout-label').forEach(n=>n.remove());return f.textContent.replace(/[\u200b\u00a0\s]/g,'')||(holds(f)?'picture':'');};
   const after=document.createRange();after.selectNodeContents(block);after.setStart(range.startContainer,range.startOffset);
   const before=document.createRange();before.selectNodeContents(block);before.setEnd(range.startContainer,range.startOffset);
   const atEnd=!text(after),empty=atEnd&&!text(before),previous=leafBefore(range.startContainer,range.startOffset),blankLine=atEnd&&previous?.nodeName==='BR'&&block.contains(previous);
   if(!empty&&!blankLine){document.execCommand('insertLineBreak');richChanged=true;markDirty();return true;}
   const p=document.createElement('p');p.append(document.createElement('br'));
   if(empty){if(block.matches('blockquote')&&block.parentElement?.closest('blockquote')){block.after(p);block.remove();}else{block.replaceWith(p);}}
-  else{previous.remove();for(const n of [...block.childNodes])if(!controlNode(n)&&after.intersectsNode(n)&&!n.textContent.trim()&&n!==previous)n.remove();while(block.lastChild&&block.lastChild.nodeName==='BR')block.lastChild.remove();block.after(p);}
+  else{previous.remove();for(const n of [...block.childNodes])if(!controlNode(n)&&after.intersectsNode(n)&&!n.textContent.trim()&&!holds(n)&&n!==previous)n.remove();while(block.lastChild&&block.lastChild.nodeName==='BR')block.lastChild.remove();block.after(p);}
   const r=document.createRange();r.setStart(p,0);r.collapse(true);selection.removeAllRanges();selection.addRange(r);richChanged=true;markDirty();decorate();return true;
  }
 
