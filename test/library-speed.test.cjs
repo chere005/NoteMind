@@ -58,8 +58,10 @@ test('of two live records at one path, the one the library lists first is meant'
 test('a scan that cannot read the library at its start still lists what is new',async t=>{
  const {store,notes}=await library(t,20);await fsp.writeFile(path.join(notes,'New.md'),'new');
  const scan=scanner(store,async file=>store.register({path:file,text:await fsp.readFile(file,'utf8'),meta:{},assets:{}})),list=store.list;let failed=0;
- t.mock.method(store,'list',(...args)=>failed++?list.apply(store,args):Promise.reject(Object.assign(Error('resource busy or locked'),{code:'EBUSY'})));
- assert.equal((await scan([notes])).length,1);assert.equal(failed,1);assert.ok(await store.at(path.join(notes,'New.md')));
+ await fsp.writeFile(path.join(notes,'Newer.md'),'newer');t.mock.method(store,'list',(...args)=>failed++?list.apply(store,args):Promise.reject(Object.assign(Error('resource busy or locked'),{code:'EBUSY'})));
+ // Only the file that asked first can be passed over; the next scan has it.
+ const found=[...await scan([notes])];assert.ok(found.length>=1);assert.equal(failed,2);found.push(...await scan([notes]));assert.equal(new Set(found).size,2);
+ for(const name of ['New.md','Newer.md'])assert.ok(await store.at(path.join(notes,name)));
 });
 
 test('a scan reads the library once and opens only what is new or changed',async t=>{
@@ -98,11 +100,12 @@ test('the sidebar sorts by date as it did, with one pass over the library',()=>{
 });
 
 test('indent asks once which of the selected lines are code, and answers as before',()=>{
- const source=fs.readFileSync(require.resolve('../src/renderer/notes-writing.js'),'utf8'),helpers=source.slice(source.indexOf(' function fenceState('),source.indexOf('\n\n',source.indexOf(' const fencedLines=')));
- const {insideFence,fencedLines}=vm.runInNewContext('(()=>{'+helpers+'\nreturn {insideFence,fencedLines};})()');
+ const source=fs.readFileSync(require.resolve('../src/renderer/notes-writing.js'),'utf8'),helpers=source.slice(source.indexOf(' function fenceState('),source.indexOf('\n\n',source.indexOf(' const fenceAt=')));
+ const {insideFence,fenceAt}=vm.runInNewContext('(()=>{'+helpers+'\nreturn {insideFence,fenceAt};})()');
  const text='one\n```js\ncode\n\n~~~\n```\ntwo\n~~~~\ntilde\n~~~\nstill\n~~~~\nend\n   ```\nopen',starts=[0];for(let i=0;i<text.length;i++)if(text[i]==='\n')starts.push(i+1);
  const end=at=>{const next=text.indexOf('\n',at);return next<0?text.length:next;};
- for(let a=0;a<starts.length;a++)for(let b=a;b<starts.length;b++)assert.deepEqual([...fencedLines(text,starts[a],end(starts[b]))],starts.slice(a,b+1).map(at=>insideFence(text,at)),a+' to '+b);
+ const lines=text.split('\n');
+ for(let a=0;a<starts.length;a++){const fenced=fenceAt(text,starts[a]);assert.deepEqual(lines.slice(a).map(line=>fenced(line)),starts.slice(a).map(at=>insideFence(text,at)),'from '+a);}
 });
 
 test('a key in a long Markdown file converts the block typed in; a tick counts although the HTML stays the same',()=>{

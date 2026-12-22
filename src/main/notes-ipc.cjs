@@ -67,9 +67,10 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
   while(scanning)await scanning.catch(()=>{});
   scanning=(async()=>{
    await store.pruneStale({keep:file=>closed||isOpenFile(file)}).catch(()=>{});
-   // What the library knows of each file, read once: a file that has not changed since costs no more than a look at its date.
-   // Without it, each file is looked up by itself.
-   const listed=new Map();for(const record of await require('../archive/busy-retry.cjs').retryBusy(()=>store.list({projectNotes:true}),{timeoutMs:2000}).catch(()=>[]))if(record.path&&!listed.has(pathText(record.path)))listed.set(pathText(record.path),record.fileMtime);
+   // What the library knows of each file, read once: a file that has not changed since costs no more than a look at its date. When it cannot
+   // be read just now, only that file is passed over and the next one tries again.
+   let listed=null;
+   const known=async()=>{const found=new Map();for(const record of await store.list({projectNotes:true}))if(record.path&&!found.has(pathText(record.path)))found.set(pathText(record.path),record.fileMtime);return found;};
    let seen=0;
    const pending=[...new Set(roots)],excluded=new Set(skip),result=[],aliases=[];
    while(pending.length&&seen<5000&&!closed){   // quitting waits for the file being read, not for the rest
@@ -88,7 +89,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
     try{
      const actual=await fs.realpath(p),key=keyPath(actual);
      if(includeAliases&&actual!==p)aliases.push([p,actual]);
-     if(listed.get(key)===stat.mtimeMs)continue;
+     listed||=await known();if(listed.get(key)===stat.mtimeMs)continue;
      const existing=await store.at(actual);
      if(existing?.fileMtime===stat.mtimeMs)continue;
      // A password protected file is listed by name; scanning never asks for passwords or reads inside.
