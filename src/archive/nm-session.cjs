@@ -35,7 +35,7 @@ async function exportWorkingCopy(options){
 }
 async function exportNoteWorkingCopy({folder,state,target,removed=[]}){
  const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
- if(state?.source?.path){seal.coverLike(temp,state.source.path);seal.coverLike(target,state.source.path);}
+ if(state?.source?.path){seal.coverLike(temp,state.source.path);}
  try{
   const id=randomUUID(),copy=async name=>{const from=path.join(folder,...name.split('/'));if(fs.existsSync(from))await copyOwned(from,path.join(temp,...name.split('/')));};
   const walk=async relative=>{let items=[];try{items=await fsp.readdir(path.join(folder,relative),{withFileTypes:true});}catch{return;}for(const item of items){const name=relative?relative+'/'+item.name:item.name;if(item.isDirectory()){if(['img','assets','strokes'].includes(name.split('/')[0]))await walk(name);}else if(item.isFile()&&zip.nameAllowed(name))await copy(name);}};
@@ -58,11 +58,27 @@ async function exportNoteWorkingCopy({folder,state,target,removed=[]}){
  }finally{await fsp.rm(temp,{recursive:true,force:true}).catch(()=>{});seal.uncover(temp);}
 }
 
+// The tree may be newer or older than the entries: what it names and the folder does not have is taken from the file as it is now, or leaves the tree.
+async function completeTree(folder,project,source,removed){
+ const nmproject=require('./nm-project.cjs'),has=name=>fs.existsSync(path.join(folder,...name.split('/'))),named=nmproject.references(project.items),notes=named.notes.filter(id=>!has('notes/'+id+'/document.md')),files=named.files.filter(ref=>!has('files/'+ref));
+ if(!notes.length&&!files.length)return;
+ const gone=new Set([...notes.map(id=>'n:'+id),...files.map(ref=>'f:'+ref)]);
+ let archive=null;try{archive=fs.existsSync(source)?await zip.openArchive(source,{legacy:false}):null;}catch{}
+ try{for(const entry of archive?.entries||[]){
+  if(removed.has(entry.name))continue;
+  const note=/^notes\/([^/]+)\/(.+)$/.exec(entry.name),wanted=note?notes.includes(note[1]):entry.name.startsWith('files/')&&files.includes(entry.name.slice(6));if(!wanted)continue;
+  const to=path.join(folder,...entry.name.split('/'));if(!fs.existsSync(to)){await fsp.mkdir(path.dirname(to),{recursive:true});await fsp.writeFile(to,await zip.readEntry(archive,entry));}
+  if(note&&note[2]==='document.md')gone.delete('n:'+note[1]);else if(!note)gone.delete('f:'+entry.name.slice(6));
+ }}finally{await archive?.close();}
+ const prune=items=>items.filter(item=>{const kind=nmproject.kindOf(item);if(kind==='group'){item.items=prune(item.items||[]);return true;}return kind==='note'?!gone.has('n:'+item.note):kind==='file'?!gone.has('f:'+item.file):true;});
+ project.items=prune(project.items);
+}
+
 // The same for a project's working folder (section 8.2): every entry of the folder and of the generation it last saw, as a project of
 // its own under a new identity.
 async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
  const temp=await fsp.mkdtemp(path.join(os.tmpdir(),'notemind-export-'));
- if(state?.source?.path){seal.coverLike(temp,state.source.path);seal.coverLike(target,state.source.path);}
+ if(state?.source?.path){seal.coverLike(temp,state.source.path);}
  try{
   await working.foldOpenFiles(folder);
   const id=randomUUID(),found=await pack.scanFolder(folder,'project');
@@ -70,6 +86,7 @@ async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
   const source=state?.source?.path;
   if(source)await pack.keepKnownEntries({folder:temp,target:source,state,removedNames:new Set(removed),sourceGone:true,newest:true});
   let project;try{project=JSON.parse(fs.readFileSync(path.join(temp,'project.json'),'utf8'));}catch{project=require('./nm-project.cjs').newProject();}
+  if(source)await completeTree(temp,project,source,new Set(removed));
   project.id=id;await fsp.writeFile(path.join(temp,'project.json'),JSON.stringify(project,null,2));
   let file=target;
   for(let n=2;fs.existsSync(file);n++){const ext=path.extname(target);file=target.slice(0,target.length-ext.length)+' '+n+ext;}
@@ -206,6 +223,7 @@ class Session{
  async applyNow(doc,{readRaw=defaultReadRaw,replaceAll=false}={}){
   if(this.closed)throw Error('This document is closed.');
   if(this.readOnly)throw Error('This document is open in another NoteMind window.');
+  if(!this.state)throw Error('The working copy is unreadable.');   // its key is gone: nothing is written in the clear
   await this.ensureKnown();doc=this.withInks(replaceAll&&!doc.unloadedAssets?doc:this.withUnloaded(doc));   // a Save As over another file replaces all of it
   const assets=doc.assets||{},folder=this.folder;
   // Ink sidecars that changed are read whole (they are the drawing); the rest never leave the model.
@@ -423,7 +441,7 @@ class NmSessions{
   file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
   if(existing&&!existing.closed){
    if(listing&&!existing.listing)throw Error('This file is open.');
-   if(!fresh){existing.listing=false;return existing;}
+   if(!fresh){existing.listing=false;return await this.rekeyed(existing)||existing;}
    await existing.close({discard:true});
   }
   await require('./nm-seal.cjs').require(file);
@@ -455,6 +473,15 @@ class NmSessions{
   if(renewed)session.renewed=true;
   session.noteRevision();this.sessions.set(key,session);this.ids.set(manifest.id,{key,file});
   return session;
+ }
+ // The file has another password than its working copy (given again after it changed elsewhere, or its first): the copy is packed and made anew with that key.
+ async rekeyed(existing){
+  const key=seal.coverOf(existing.file);if(existing.readOnly||existing.openFiles?.size||!key||seal.coverOf(existing.folder)===key||await seal.sealedId(existing.file)!==key)return null;
+  const state=existing.state;if(!state||state.source.size===null||!await working.matchesStamp(existing.file,state.source,{packing:state.packing}))return null;
+  try{await existing.pack({reason:'save',interactive:false});}catch{return null;}
+  const {aside=null}=await existing.close({interactive:false,handOver:true}),next=await this.openNow(existing.file);
+  if(aside){await next.takeKept(aside);await working.removeFolder(aside);}
+  return next;
  }
  // A folder that is still there for this file when it is opened: clean ones are deleted, anything with unsaved changes is
  // moved aside (never deleted) so that recovery can still offer it.

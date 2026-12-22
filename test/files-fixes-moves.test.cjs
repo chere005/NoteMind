@@ -84,3 +84,22 @@ test('on Windows what a running program holds at the old place goes when it ends
  t.mock.method(fs,'cp',async(...args)=>{await cp(...args);const held=(await fs.readdir(args[1]))[0];handle=await fs.open(path.join(args[1],held),'r');setTimeout(()=>void handle.close(),1500);});
  await copy(file,path.join(dir,'New.md'),{move:true});assert.equal(await shown(path.join(dir,'New.md')),1);
 });
+test('on Windows a link with a backslash and a page or a query follows a rename as it is written',{skip:!windows},async t=>{
+ for(const [link,want] of [['Pics.assets\\map.png#page=3','New.assets\\map.png#page=3'],['Pics.assets%5Cmap.png?raw=1','New.assets%5Cmap.png?raw=1'],['./Pics.assets\\map.png#p','./New.assets\\map.png#p'],['Pics.assets&#92;map.png#p','New.assets&#92;map.png#p'],['Pics.assets/sub\\map.png#p','New.assets/sub\\map.png#p']]){
+  const {dir,file}=await pics(t,'Pics.md','[m]('+link+')\n'),to=path.join(dir,'New.md');await copy(file,to,{move:true});assert.equal(await fs.readFile(to,'utf8'),'[m]('+want+')\n');
+ }
+});
+test('a file goes to where a move had to leave its pictures behind, and back',async t=>{
+ const {dir,file,own}=await pics(t,'Pics.md','![m](Pics.assets/map.png)\n'),sub=path.join(dir,'sub'),to=path.join(sub,'Pics.md');await fs.mkdir(sub);await cp(own,path.join(sub,'Pics.assets'),{recursive:true});
+ await copy(file,to,{move:true});assert.equal(await shown(to),1);assert.equal(await there(file),false);
+ await copy(to,file,{move:true});assert.equal(await shown(file),1);
+ // With other pictures under that name it is still refused.
+ await fs.writeFile(path.join(sub,'Pics.assets','map.png'),Buffer.concat([PNG,PNG]));await assert.rejects(copy(file,to,{move:true}),{code:'EEXIST'});
+});
+test('a renamed Markdown file is read again by the library, because the links in it are new',async t=>{
+ const {NotesStore}=require('../src/main/notes-store.cjs'),dir=await folder(t,'moves'),store=new NotesStore(path.join(dir,'library'));
+ for(const [name,next,again] of [['Trip.md','Holiday.md',true],['Note.nm','Other.nm',false]]){
+  const from=path.join(dir,name),{id}=await store.register({path:from,text:'words',assets:{}});await store.transaction(index=>{index.records[id].fileMtime=5;});
+  await store.rename(from,path.join(dir,next));assert.equal((await store.record(id)).fileMtime,again?undefined:5,name);
+ }
+});

@@ -903,6 +903,12 @@ function placedNow(doc){
  return at===found.file?doc:{...doc,path:notePath(at,found.id)};
 }
 // Saving a note of a container project: the document goes into the note's part of the project's working copy; an explicit save packs.
+// A file can get a password outside this window, or another one, while it is open. Nothing is saved into it unasked then: its working copy would
+// keep the text under a password that nobody can enter later. Save asks for the new one.
+async function samePassword(file){
+ const seal=require('../archive/nm-seal.cjs'),lock=await seal.sealedId(file);
+ if(lock&&lock!==seal.coverOf(file))throw new seal.SealError('"'+path.basename(file,path.extname(file))+'" got a new password outside this window. Use Save to enter it.','SEAL_LOCKED');
+}
 async function saveProjectNote(doc,{file,id},automatic){
  const notePath=require('../archive/nm-project.cjs').notePath,warnings=[];let virtual=notePath(file,id),key=keyPath(virtual);
  const write=async()=>{
@@ -923,7 +929,7 @@ async function saveProjectNote(doc,{file,id},automatic){
  // Only when there is something to wait for or follow, so that saves keep their order.
  const protection=require('./protect.cjs');
  if(protection.changeOf(file)||protection.where(file)!==file){const at=await protection.idle(file);if(at!==file){file=at;virtual=notePath(file,id);key=keyPath(virtual);}}
- if(!automatic)await protection.open(file,{held:true});   // it may have got a password outside NoteMind
+ if(automatic)await samePassword(file);else await protection.open(file,{held:true});
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 // Where Save As starts. A note of a project has no file: it starts in the project file's folder, named after the note.
@@ -954,6 +960,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  const key=keyPath(file);
  const write=async()=>{
   const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext))throw Error('Choose a .nm, .md, .txt or code (.py, .c, .cpp, .rs) file.');
+  if(automatic&&['.nm','.wm'].includes(ext))await samePassword(file);
   if(['.nm','.wm'].includes(ext))await require('./protect.cjs').open(file,{ask:!automatic,held:true});const isMd=ext==='.md'||ext==='.markdown',wasNote=!!doc.path&&!/\.(md|markdown)$/i.test(doc.path)||!doc.path;
   if(!saveAs&&(doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
   if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
@@ -1001,7 +1008,10 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
   if(saveAs&&previousPath&&keyPath(previousPath)!==keyPath(file))await closeProjectNote(previousPath,file);
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
-  if(originalId&&doc.id!==originalId)try{await notesStore.draftSaved(originalId,file);}catch{}   // at worst the draft it was stays listed
+  if(originalId&&doc.id!==originalId)try{
+   if(saveAs&&seal.isProtected(previousPath))await notesStore.removeRecovery(originalId);   // the text it kept is in the new file
+   await notesStore.draftSaved(originalId,file);
+  }catch{}   // at worst the draft it was stays listed
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+error.message);}
   try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings,recoverySaved,fileMissing:!!automatic&&!require("node:fs").existsSync(file),fileReadOnly:readOnly};

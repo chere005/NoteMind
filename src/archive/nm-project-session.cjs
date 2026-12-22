@@ -339,7 +339,7 @@ class ProjectSessions extends NmSessions{
  // read only: it is listed and its notes are shown, nothing is written.
  async openNow(file,{fresh=false}={}){
   file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
-  if(existing&&!existing.closed){if(!fresh)return existing;await existing.close({discard:true});}
+  if(existing&&!existing.closed){if(!fresh)return await this.rekeyed(existing)||existing;await existing.close({discard:true});}
   await require('./nm-seal.cjs').require(file);
   if(this.beforeOpen){try{await this.beforeOpen(file);}catch(error){this.onReport?.({kind:'recovery',file,error});}}   // a project another process owns stays open read only
   const container=await nmproject.readContainer(file);let project=container.project;const newer=container.readOnly;await container.archive.close();

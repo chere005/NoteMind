@@ -195,7 +195,7 @@ function repointed(text,source,target,bytewise){
  const decode=url=>{try{return decodeURIComponent(url);}catch{return url;}},leads=name=>name===own||nfc(name).toLowerCase()===nfc(own).toLowerCase()&&keyPath(path.join(path.dirname(source),name))===keyPath(from);
  const mapping={};
  for(const url of references(text)){
-  const parts=decode(url).split(process.platform==='win32'?/[\\/]/:'/');let at=0;while(parts[at]==='.')at++;   // other editors begin such a link with ./
+  const slash=process.platform==='win32'?/[\\/]/:'/',parts=decode(url).split(slash);let at=0;while(parts[at]==='.')at++;   // other editors begin such a link with ./
   let name=parts[at];if(at>=parts.length-1)continue;
   // Read a byte a character, a UTF-8 name in the link comes apart, and one in Windows-1252 has other dashes and quotes.
   if(bytewise&&!leads(name)&&!/[^\x00-\xff]/.test(name)){const raw=Buffer.from(name,'latin1');name=[raw.toString('utf8'),new TextDecoder('windows-1252').decode(raw)].find(leads)??name;}
@@ -203,7 +203,7 @@ function repointed(text,source,target,bytewise){
   if(!leads(name)||(name===own?own===next:same(name)===same(next)))continue;
   const through=parts.slice(0,at+1).join('/'),folder=destination(name===own?next:same(next));
   mapping[url]=written=>{
-   for(const {index:end} of written.matchAll(/\/|%2f|\\\/|&(?:#0*47|#x0*2f|sol);/gi))if(decode(md.normalizeLink(md.utils.unescapeAll(written.slice(0,end))))===through)return written.slice(0,end).replace(/[^/]*$/,()=>folder)+written.slice(end);
+   for(const {index:end} of written.matchAll(/\/|%2f|\\\/|&(?:#0*47|#x0*2f|sol);|\\|%5c|&(?:#0*92|#x0*5c|bsol);/gi))if(decode(md.normalizeLink(md.utils.unescapeAll(written.slice(0,end)))).split(slash).join('/')===through)return written.slice(0,end).replace(/[^/]*$/,()=>folder)+written.slice(end);
    // None of its slashes ends the folder as it is written: the link is written anew.
    return [...parts.slice(0,at),folder,...parts.slice(at+1).map(part=>encodeURIComponent(part).replace(/[()]/g,c=>'%'+c.charCodeAt(0).toString(16)))].join('/');
   };
@@ -230,7 +230,9 @@ async function copyInScope(source,target,{duplicate=false,move=false}={}){
   {const from=path.join(path.dirname(source),modeFolder(source)),to=path.join(path.dirname(target),modeFolder(target));
    if(from!==to&&await fs.stat(from).then(x=>x.isDirectory(),()=>false)){
     const {keyPath}=require('../main/path-key.cjs'),codec=textCodec(bytes),text=codec.text,taken=await fs.stat(to).then(()=>true,()=>false);
-    if(!taken){const mapping=repointed(text,source,target,codec.bytewise);if(Object.keys(mapping).length)out=codec.encode(rewriteAll(text,mapping));companion={from,to};}
+    // What a move had to leave behind (a picture in use) is there with the same pictures: the file goes to them, and nothing is copied.
+    const same=async()=>{const {contents}=require('./move-entry.cjs');try{return await contents(from)===await contents(to);}catch{return false;}};
+    if(!taken||await same()){const mapping=repointed(text,source,target,codec.bytewise);if(Object.keys(mapping).length)out=codec.encode(rewriteAll(text,mapping));if(!taken)companion={from,to};}
     // In another folder its links would lead into the pictures that are there already, and its own would stay behind.
     else if(keyPath(path.dirname(from))!==keyPath(path.dirname(to))&&Object.keys(repointed(text,source,from+'.md',codec.bytewise)).length)
      throw Object.assign(Error('The folder "'+path.basename(to)+'" already exists there, and the pictures of this file need that name.'),{code:'EEXIST',path:to});}}

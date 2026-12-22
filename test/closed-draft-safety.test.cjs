@@ -4,14 +4,14 @@ function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{reso
 async function until(predicate){for(let n=0;n<30;n++){if(predicate())return;await tick();}assert.fail('Expected asynchronous operation did not start.');}
 async function fixture({paths=true,count=2}={}){
  const makeTab=(id,text)=>({id,doc:{id,path:paths?'/fixture/'+id+'.nm':null,text,assets:{},meta:{},revision:'old-'+id},dirty:id==='A',visual:false});
- const a=makeTab('A','Latest A'),b=makeTab('B','Other B'),cTab=makeTab('C','Other C'),elements={status:{}},events=[],sessions=[],stored=new Map(),hooks={};let generation=0;
+ const a=makeTab('A','Latest A'),b=makeTab('B','Other B'),cTab=makeTab('C','Other C'),elements={status:{}},events=[],sessions=[],stored=new Map(),hooks={},listeners={};let generation=0;
  const source={value:a.doc.text,selectionStart:0,selectionEnd:0},rich={innerHTML:'',contains:()=>false};
  const api={recover:async()=>null,onIndexProgress:fn=>{hooks.indexProgress=fn},indexImages:async()=>({count:0,errors:[]}),
   async draft(doc){const snap=copy(doc);events.push({type:'draft-start',doc:snap});const override=await hooks.draft?.(snap);const kept={...(override||{...snap,id:snap.id||'assigned',created:snap.created||'created-'+(snap.id||'assigned')}),recoveryId:'generation-'+(++generation)};stored.set(kept.id,copy(kept));events.push({type:'draft-done',doc:copy(kept)});return copy(kept);},
   async autosave(doc){const snap=copy(doc);events.push({type:'autosave-start',doc:snap});const saved=await hooks.autosave?.(snap)||{...snap,revision:'new-'+snap.id};stored.set(saved.id,{...copy(saved),dirty:false});events.push({type:'clean-draft',doc:copy(saved)});return copy(saved);},
   async session(value){const snap=copy(value);sessions.push(snap);await hooks.session?.(snap);}
  };
- const c={sourceCarets:new WeakMap(),NoteMindDocument:require('../src/document/document-renderer.cjs'),tabs:[a,b,cTab].slice(0,count),activeTab:a,nextTabId:0,doc:a.doc,dirty:a.dirty,visual:false,richChanged:false,source,rich,structuredClone,AbortController,setTimeout:()=>1,clearTimeout:noop,Date,crypto:require('node:crypto'),$:id=>elements[id]||{},confirm:()=>true,closedTabs:[],notePathKey:file=>file,updateTitle:noop,render:text=>text,currentText:()=>source.value,Event:class{},CustomEvent:class{},document:{addEventListener:noop},window:{notemind:{notes:api,dirty:noop,async save(doc){const snap=copy(doc);events.push({type:'save-start',doc:snap});return hooks.save?.(snap)||{...snap,path:'/fixture/saved.nm',revision:'manual-new'};}},addEventListener:noop,dispatchEvent:noop},action:fn=>fn()};
+ const c={sourceCarets:new WeakMap(),NoteMindDocument:require('../src/document/document-renderer.cjs'),tabs:[a,b,cTab].slice(0,count),activeTab:a,nextTabId:0,doc:a.doc,dirty:a.dirty,visual:false,richChanged:false,source,rich,structuredClone,AbortController,setTimeout:()=>1,clearTimeout:noop,Date,crypto:require('node:crypto'),$:id=>elements[id]||{},confirm:()=>true,closedTabs:[],notePathKey:file=>file,updateTitle:noop,render:text=>text,currentText:()=>source.value,Event:class{},CustomEvent:class{},document:{addEventListener:noop},window:{notemind:{notes:api,dirty:noop,async save(doc){const snap=copy(doc);events.push({type:'save-start',doc:snap});return hooks.save?.(snap)||{...snap,path:'/fixture/saved.nm',revision:'manual-new'};}},addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent:noop},action:fn=>fn()};
  c.rememberCurrent=()=>{if(c.activeTab){c.doc.text=source.value;c.activeTab.doc=c.doc;c.activeTab.dirty=c.dirty;}};
  c.activateTab=target=>{if(c.activeTab===target)return;c.rememberCurrent();c.activeTab=target;c.doc=target.doc;c.dirty=target.dirty;source.value=target.doc.text;};
  c.window.NoteMindNoteTitle=require('../src/renderer/notes-title.js'); vm.createContext(c);vm.runInContext(fs.readFileSync('src/renderer/notes-core.js','utf8'),c);
@@ -19,7 +19,7 @@ async function fixture({paths=true,count=2}={}){
  vm.runInContext(renderer.slice(renderer.indexOf('function removeTrashedTabs('),renderer.indexOf("\nwindow.addEventListener('notemind-path-renamed'")),c);
  const notes=c.window.NoteMindNotes;await notes.startup(null);
  function edit(tab,text){if(c.activeTab===tab){source.value=text;c.dirty=true;}else tab.doc.text=text;tab.dirty=true;notes.changed(tab);}
- return {c,a,b,cTab,api,notes,hooks,events,sessions,stored,elements,source,edit};
+ return {c,a,b,cTab,api,notes,hooks,events,sessions,stored,elements,source,edit,listeners};
 }
 
 test('closing a never-saved tab offers cancel, keep, save as and permanent deletion of the same owner',async()=>{
@@ -231,4 +231,21 @@ test('an ordinary failed autosave keeps the native unsaved indicator enabled',as
 test('ink preparation during a reopened close preserves newer live text and the next reclose',async()=>{
  const h=await fixture(),gate=deferred();let preparing=false;const pdf={captureSnapshot:(_tab,snapshot)=>snapshot,copyCapture:noop,prepareSnapshot:async(_tab,snapshot)=>{preparing=true;await gate.promise;return {...snapshot,assets:{...snapshot.assets,'assets/captured-ink.json':'INK'}};}};
  const queueGate=deferred();h.hooks.session=()=>queueGate.promise;const flushing=h.notes.flush();await until(()=>h.sessions.length>0);h.c.window.NoteMindPDFReferences=pdf;const closing=h.c.closeTab(h.a);h.c.addTab({...copy(h.a.doc),text:'Stale file'});assert.equal(h.c.activeTab,h.a);queueGate.resolve();await flushing;await until(()=>preparing);h.c.activateTab(h.b);h.edit(h.a,'New text while ink encodes');gate.resolve();await closing;assert.equal(h.a.doc.text,'New text while ink encodes');assert.equal(h.source.value,'Other B');await h.notes.flush();assert.equal(h.stored.get('A').text,'New text while ink encodes');
+});
+
+// A protected Notepad has no recovered draft: what its file and its encrypted working copy did not take is in the tab only.
+test('a protected tab closes once its changes are saved, and asks before it drops what could not be saved',async()=>{
+ {const h=await fixture();h.a.doc.sealed=true;assert.equal(await h.c.closeTab(h.a),true);assert.equal(h.c.tabs.includes(h.a),false);assert.ok(h.events.findIndex(event=>event.type==='clean-draft'&&event.doc.id==='A')>=0);}
+ for(const answer of [false,true]){
+  const h=await fixture(),asked=[];h.a.doc.sealed=true;h.hooks.autosave=()=>{throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');};h.c.confirm=text=>{asked.push(text);return answer;};
+  const closing=h.c.closeTab(h.a);assert.equal(h.c.closeTab(h.a),closing);assert.equal(await closing,answer);assert.equal(h.c.tabs.includes(h.a),!answer);
+  assert.equal(asked.length,1);assert.match(asked[0],/could not be saved and will be lost/);assert.equal(h.elements.status.textContent.includes('Draft'),false);
+ }
+});
+test('the window does not close quietly while a protected tab has changes that no file took',async()=>{
+ for(const sealed of [false,true]){
+  const h=await fixture(),promises=[];h.a.doc.sealed=sealed;h.c.NoteMindNames={name:doc=>doc.id};h.hooks.autosave=()=>{throw Error('"A" got a new password outside this window. Use Save to enter it.');};
+  h.listeners['camera-flush']({detail:{promises,requireDurable:true}});assert.equal(promises.length,1);
+  if(sealed)await assert.rejects(promises[0],/^Error: Your notes could not be saved\.\nThe last changes to "A" are in no file\. "A" got a new password/);else await promises[0];
+ }
 });

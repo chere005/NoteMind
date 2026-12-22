@@ -111,6 +111,7 @@
  window.addEventListener('notemind-command',event=>{if(event.detail==='notePassword')void note().catch(error=>say(error.message));});
 
  window.notemind.protection?.onLock(async({id,files})=>{
+  let unsaved=[];
   try{
    for(const file of files)NoteMindNames.setProject(file,null);
    retitle();
@@ -118,15 +119,16 @@
    for(const dialog of document.querySelectorAll('dialog[data-project]'))if(locking.has(low(dialog.dataset.project)))dialog.close();
    const open=tabsOf(files);
    if(open.length){
-    for(const tab of open)if(tab.dirty)await notes().saveTab(tab).catch(()=>{});   // the working copy keeps what a failed save leaves
+    for(const tab of open)if(tab.dirty)await notes().saveTab(tab).catch(()=>{});
+    unsaved=open.filter(tab=>tab.dirty&&tabs.includes(tab));   // a tab that could not be saved stays, locked in place: its text is nowhere else
     window.dispatchEvent(new CustomEvent('notemind-lock',{detail:{tabIds:open.map(tab=>tab.id)}}));
-    removeTrashedTabs(open.filter(tab=>tabs.includes(tab)));
+    removeTrashedTabs(open.filter(tab=>tabs.includes(tab)&&!unsaved.includes(tab)));
     await notes().session();
     say('Password protected Notepads were locked.');
    }
   }finally{
    // Their password is forgotten now and asked for again at the next open, so they are not also locked in place.
-   release(new Set(files.map(low)));apply();
+   release(new Set(files.map(low)));for(const tab of unsaved)if(tabs.includes(tab))left.add(tab);apply();
    await window.notemind.protection.locked(id);
   }
  });

@@ -135,7 +135,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  };
  // Whether text left for a file at another path is this file's: it is that very document, and it was moved from there. 'newer' when the file
  // is that document as the text last saw it, 'both' when only one of the two can be said, else null. A copy shares the password and perhaps the id, so nothing is taken
- // while the document is still at that path, or while nobody can tell (its drive is away, another program holds it).
+ // while the document is still at that path, or while that can be told later (its drive is away, another program holds it).
  async function movedFrom(state,file,salt,probe){
   const from=state.source.path,asLeft=at=>state.source.size===null?false:working.matchesStamp(at,state.source,{packing:state.packing}).catch(()=>false),idOf=at=>documentId(at).catch(()=>null);
   if((state.profile==='project')!==/\.nmpr$/i.test(file))return null;
@@ -143,7 +143,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   const there=await probe(from);
   if(there?there!=='gone':!seal.identity(from))return null;
   if(!there){
-   const lock=await seal.sealedId(from);if(lock&&lock!==salt&&!seal.isUnlocked(lock,now()))return null;   // it has another password by now, so nobody can tell
+   const lock=await seal.sealedId(from);if(lock&&lock!==salt&&!seal.isUnlocked(lock,now()))return 'both';   // it has another password by now, so nobody can tell: this file's password may be the last that reads the text
    const borrowed=!!lock&&!seal.coverOf(from);if(borrowed)seal.cover(from,lock);   // read with its password, for this look only
    try{const id=await idOf(from);if(!id||id===state.id||await asLeft(from))return null;}finally{if(borrowed){zip.dropCached(from);seal.uncover(from);}}
   }
@@ -327,13 +327,14 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // ----- locking -----
  let locking=null;
  async function lock(salt){
-  const covered=seal.pathsOf(salt).filter(file=>/\.(nm|wm|nmpr)$/i.test(file));
+  const old=session=>seal.coverOf(session.file)===salt||seal.coverOf(session.folder)===salt;
+  const covered=[...new Set([...seal.pathsOf(salt),...[...nmFiles.sessions().list(),...nmFiles.projectSessions().list()].filter(old).map(session=>path.resolve(session.file).toLowerCase())].filter(file=>/\.(nm|wm|nmpr)$/i.test(file)))];
   // What the windows list again meanwhile shows Unlock instead of asking, also when the password was never asked for here (just set).
   for(const file of covered)asked.add(file.toLowerCase());
   await tell(covered);
   if(!seal.expired(now()).includes(salt))return;   // the password was given again while the windows were saving
   for(const sessions of [nmFiles.sessions(),nmFiles.projectSessions()])for(const session of sessions.list()){
-   if(seal.coverOf(session.file)!==salt)continue;
+   if(!old(session))continue;
    await settle(session.file);
    // A pack that fails keeps the working copy, still encrypted, for recovery.
    await session.close({interactive:false}).catch(error=>log('protect: '+path.basename(session.file)+' kept for recovery: '+error.message));

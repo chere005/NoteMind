@@ -41,7 +41,13 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
  }
  const reasonOf=error=>['EPERM','EACCES','EROFS','FILE_READ_ONLY'].includes(error.code)?'The file is read only, or NoteMind may not change it.':'They could not be saved into it ('+error.message+').';
  // Into the file, or elsewhere when the disk refuses it: a note is never left unable to open because its changes cannot be written.
- const intoFile=(entry,run)=>run().catch(error=>{if(!error.syscall)throw error;log('Recovery: '+error.message);return elsewhere(entry,reasonOf(error));});
+ // Neither: the file has a password that was not entered, or no longer holds what the changes need. They stay, and the reason is told.
+ async function refused(entry,error){
+  log('Recovery: '+error.message);
+  await box({type:'warning',title:'Unsaved Changes',message:'The unsaved changes to "'+nameOf(entry)+'" could not be used.',detail:error.message+' NoteMind keeps them and offers them again.',buttons:['OK'],defaultId:0,cancelId:0,noLink:true});
+  return {action:'later'};
+ }
+ const intoFile=(entry,run)=>run().catch(error=>{if(error.code==='SEAL_LOCKED'||error.code==='ENTRIES_UNAVAILABLE'&&entry.state?.profile==='project')return refused(entry,error);if(!error.syscall)throw error;log('Recovery: '+error.message);return elsewhere(entry,reasonOf(error));});
  async function orphan(entry){
   const choice=await box({type:'question',title:'Recovered Document',message:'NoteMind recovered unsaved changes to "'+nameOf(entry)+'".',detail:'The file they belonged to is no longer there. Save them as a new document?',buttons:['Save As…','Discard','Later'],defaultId:0,cancelId:2,noLink:true});
   if(choice===2)return {action:'later'};

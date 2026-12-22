@@ -126,7 +126,17 @@ function requestCloseTab(tab) {
 }
 
 function closeTab(tab,{confirmed=false}={}) {
- const index=tabs.indexOf(tab);if(index<0)return Promise.resolve(false);const before=tabs[index-1],after=tabs[index+1];
+ if(!tabs.includes(tab))return Promise.resolve(false);
+ // A protected Notepad has no draft that would keep its changes: they are saved first.
+ if(!confirmed&&tab.dirty&&tab.doc.sealed&&tab.doc.path&&!tab.unavailable&&window.NoteMindNotes?.saveSealed){
+  if(tab.closeChoice)return tab.closeChoice;
+  const pending=window.NoteMindNotes.saveSealed(tab).catch(error=>{tab.saveError=error.message;return false;}).then(saved=>{
+   delete tab.closeChoice;if(!tabs.includes(tab)||!saved&&!confirm('Close this Notepad? Its last changes could not be saved and will be lost.\n\n'+(tab.saveError||'')))return false;
+   return closeTab(tab,{confirmed:true});
+  });
+  tab.closeChoice=pending;return pending;
+ }
+ const index=tabs.indexOf(tab),before=tabs[index-1],after=tabs[index+1];
  if(!confirmed&&tab.dirty&&!confirm('Close this Notepad? Its changes remain in recovered drafts.'))return Promise.resolve(false);
  const notes=window.NoteMindNotes;let captured;
  try{captured=notes?.snapshot?notes.snapshot(tab):{...tab.doc,assets:window.NoteMindDocumentSync?.copyAssets(tab.doc.assets)||{...tab.doc.assets},meta:structuredClone(tab.doc.meta||{}),dirty:tab.dirty,visual:tab.visual};}

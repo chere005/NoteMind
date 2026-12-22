@@ -13,6 +13,8 @@ const notePurge=(record,...roots)=>({
  roots:[...new Set([...roots,record?.recoveryRoot].filter(Boolean))],
  versions:(record?.versions||[]).map(({id,storage})=>({id,storage})),
 });
+// The strokes of a drawing by content, however they are written: JSON, or the bytes read from a version 2 file.
+const strokesKey=async data=>{const g=require('../shared/graphics-pane.js'),{crc32}=require('node:zlib');let bytes=data;try{bytes=Buffer.from(g.encodeBytes(g.decode(data)));}catch{}return crc32(bytes)+'|'+bytes.length;};
 // Whether `all` has every word and picture of `part` (contents).
 const within=(part,all)=>{const keys=new Set(all.assets.map(asset=>asset.key));return all.text.includes(part.text.trim())&&part.assets.every(asset=>keys.has(asset.key));};
 const deletedNoteMessage=action=>`This Notepad is in Recently Deleted. Restore it before ${action}.`;
@@ -249,6 +251,7 @@ class NotesStore {
   // The note went to the Recycle Bin with typing that was never saved: the file opens as it is, the typing joins its version history.
   const kept=returned&&!opened.sealed?await this.loadDraft(returned).catch(()=>null):null;
   if(kept?.dirty)await this.version(kept,'Unsaved changes before deletion');
+  if(opened.sealed&&seal.coverOf(seal.containerOf(opened.path)))this.entered.add(keyPath(seal.containerOf(opened.path)));
   if(held)await this.seal(seal.containerOf(opened.path)).catch(()=>{});   // the library was busy when the file got its password (protect.cjs), or the app ended before
   return opened;
  }
@@ -298,7 +301,9 @@ class NotesStore {
  }
  // A note in Recently Deleted keeps the path it is restored to. `move` renames the file itself while the library is held, so a clean-up never finds the old path gone with the records still on it.
  // `late`: the project moved a while ago and may have been used at `to` since (projects.cjs), so of the records there only one in the place of a record that still comes is dropped.
- async rename(from,to,{move,late=false}={}) { const moved=mover(from,to),coming=late?new Set(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&moved(r.path)).map(r=>keyPath(moved(r.path)))):null;await this.takeName(to,record=>!!moved(record.path)||this.ahead.get(record.id)===keyPath(record.path)||!!coming&&!coming.has(keyPath(record.path)));let open=false;await this.transaction(async index=>{open=false;await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){if(!r.path&&r.savedOver)r.savedOver=moved(r.savedOver)||r.savedOver;const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}else open=true;}});this.ahead.clear();
+ async rename(from,to,{move,late=false}={}) { const moved=mover(from,to),coming=late?new Set(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&moved(r.path)).map(r=>keyPath(moved(r.path)))):null;await this.takeName(to,record=>!!moved(record.path)||this.ahead.get(record.id)===keyPath(record.path)||!!coming&&!coming.has(keyPath(record.path)));let open=false;await this.transaction(async index=>{open=false;await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){if(!r.path&&r.savedOver)r.savedOver=moved(r.savedOver)||r.savedOver;const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;
+   if(/\.(md|markdown)$/i.test(next)&&keyPath(r.path)===keyPath(from))delete r.fileMtime;   // it keeps its date, but the links in it can be new: it is read again
+   r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}else open=true;}});this.ahead.clear();
   if(open&&/\.(nm|wm|nmpr)$/i.test(to)&&await seal.sealedId(to))await this.seal(to); }   // a protected file is listed by its file name, so its title follows, and nothing of its text is kept
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
@@ -317,8 +322,13 @@ class NotesStore {
   if(given!==doc.path&&from&&keyPath(from)===keyPath(given))this.ahead.set(registered.id,keyPath(doc.path));
   // The unsaved changes of a protected file are kept in its own encrypted working copy. A file that got its password elsewhere while it was open
   // here has none until that password is entered: its text, typed before it was protected, stays in the recovery copy so long.
+  if(!registered.sealed&&doc.path)this.entered.delete(keyPath(seal.containerOf(doc.path)));
   const outside=registered.sealed&&this.lockedElsewhere(doc);if(outside&&listed)held=false;
-  if(registered.sealed&&!outside){await this.removeRecovery(registered.id);return {...registered,recoveryId:randomUUID()};}
+  // A copy from before the password was known here stays until its text is saved: the window tells when it cannot be (notes-core.js).
+  if(registered.sealed&&!outside){
+   const waiting=doc.dirty!==false&&await this.copyState(path.join(this.recoveryRoot,registered.id)).then(state=>!!state&&state.dirty!==false,()=>true);
+   if(!waiting)await this.removeRecovery(registered.id);return {...registered,recoveryId:randomUUID()};
+  }
   const state={recoveryId:randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle};
   const before={...read,...(gone.length?await this.draftPictures(registered.id,gone):{})};
   const stored=left.size?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([name])=>!left.has(name)||Object.hasOwn(before,name)).map(([name,value])=>[name,before[name]??value]))}:registered;
@@ -332,7 +342,7 @@ class NotesStore {
  // and is only locked now, never counts: nothing of it is written in the clear.
  lockedElsewhere(doc) {
   const file=seal.containerOf(doc.path),key=keyPath(file);
-  if(doc.sealed||seal.coverOf(file))this.entered.add(key);
+  if(seal.coverOf(file))this.entered.add(key);
   return doc.dirty!==false&&!this.entered.has(key);
  }
  // Those of the listed pictures that this window's recovery copy of the note holds, as base64: {name:value}.
@@ -394,7 +404,7 @@ class NotesStore {
   const {parseNotePath}=require('../archive/nm-project.cjs'),mine=own&&record.path&&parseNotePath(record.path)&&parseNotePath(own);
   return mine&&await fs.access(mine.file).then(()=>true,()=>false)?own:record.path;
  }
- async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed)throw Error('"'+record.title+'" is password protected. Open its file.');const folder=await this.recoveryFolder(id,record);let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:await this.draftPath(state.path,record)}:{} )},receipt=state.pendingCommit;
+ async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed&&!seal.coverOf(seal.containerOf(record.path)))throw Error('"'+record.title+'" is password protected. Open its file.');const folder=await this.recoveryFolder(id,record);let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:await this.draftPath(state.path,record)}:{} )},receipt=state.pendingCommit;
   // A clean draft written before it said what it leaves out: the library still lists the note's pictures and attachments. (The copy of a Markdown file holds its pictures, under other names.)
   if(!recovered.dirty&&/\.(nm|wm)$/i.test(recovered.path||'')&&!recovered.unloadedAssets){const unloaded=(record?.attachments||[]).filter(name=>!Object.hasOwn(recovered.assets||{},name));if(unloaded.length)recovered.unloadedAssets=unloaded;}
   if(receipt?.path&&recovered.path&&keyPath(receipt.path)===keyPath(recovered.path)&&/^[a-f0-9]{64}$/.test(receipt.revision)){
@@ -419,14 +429,38 @@ class NotesStore {
  // Unsaved text of a project's note that is in this window's recovery copy and not in the project (`doc`, just read from it): a crash came
  // before the project took it, or the project could not. On the version it was typed into it is that note, unsaved; else a Notepad of its own.
  async unsavedNote(doc) {
-  const record=await this.at(doc.path);if(!record||record.sealed||record.id!==doc.id)return null;
+  const record=await this.at(doc.path);if(!record||record.sealed&&!seal.coverOf(seal.containerOf(doc.path)))return null;
   const copy=path.join(this.recoveryRoot,record.id),state=await this.copyState(copy);
   if(!state||state.dirty===false||!state.path||keyPath(state.path)!==keyPath(doc.path))return null;
-  const words=await this.contents(copy+'.wm'),pictures=words.assets.every(asset=>Object.hasOwn(doc.assets||{},asset.name)),same=state.revision&&state.revision===doc.revision;
-  if(pictures&&(same?doc.text.trim()===words.text.trim():doc.text.includes(words.text.trim())))return null;
+  const words=await this.contents(copy+'.wm'),plain=await this.copyContents(copy+'.wm'),same=state.revision&&state.revision===doc.revision;let pictures=words.assets.every(asset=>Object.hasOwn(doc.assets||{},asset.name));
+  // A drawing keeps its name while strokes are added to it.
+  for(const {name,key} of pictures?plain.assets.filter(asset=>/\.json$/i.test(asset.name)):[]){const held=doc.assets[name];if(await this.assetBytes(held).then(strokesKey).catch(()=>null)!==key)pictures=false;}
+  if(pictures&&(same?doc.text.trim()===words.text.trim():doc.text.includes(plain.text.trim())))return null;
   if(same){const kept=await this.loadDraft(record.id);return {text:kept.text,meta:kept.meta,assets:{...doc.assets,...kept.assets},visual:kept.visual,recoveryId:kept.recoveryId,dirty:true};}
   await this.standAlone(this.recoveryRoot,record.id,state,words);await this.removeRecovery(record.id);return null;
  }
+ // What a recovery copy holds, or a saved file: its words, and its pictures by their content. `id` is the note's in a project.
+ async contents(file,id=null) {
+  const zip=require('../archive/nm-zip.cjs'),prefix=id?'notes/'+id+'/':'',archive=await zip.openArchive(file,{legacy:true});
+  try{
+   const text=archive.byName.get(prefix+'document.md');if(!text)throw Error('This file holds no text.');
+   return {text:(await zip.readEntry(archive,text)).toString('utf8'),assets:archive.entries.filter(entry=>entry.name.startsWith(prefix+'assets/')).map(entry=>({name:entry.name.slice(prefix.length),key:entry.crc+'|'+entry.size}))};
+  }finally{await archive.close();}
+ }
+ // The same of a saved version 2 file (`id`: of a note in a project), with its text and names as the app has them.
+ async savedContents(file,id=null) {
+  const zip=require('../archive/nm-zip.cjs'),nmdoc=require('../archive/nm-document.cjs'),{crc32}=require('node:zlib'),prefix=id?'notes/'+id+'/':'';
+  if(!id&&await nmdoc.kind(file)!=='v2')return this.contents(file);
+  const opened=await zip.openArchive(file,{legacy:false}),archive=prefix?zip.prefixView(opened,prefix):opened;
+  try{
+   if(!archive.byName.get('document.md'))throw Error('This file holds no text.');
+   const read=await nmdoc.read(file,{assets:'lazy',archive});
+   return {text:read.text,assets:[...Object.entries(read.lazy).map(([name,{entry}])=>{const at=archive.byName.get(entry);return {name,key:at.crc+'|'+at.size};}),...await Promise.all([...read.sidecars].map(async([name,data])=>({name,key:await strokesKey(data)})))]};
+  }finally{await opened.close();}
+ }
+ async assetBytes(held) {return Buffer.from(typeof held==='string'?held:await require('../archive/lazy-assets.cjs').readAll(held),'base64');}
+ // A recovery copy with its text as the app has it (without front matter), its pictures by content.
+ async copyContents(file) {const words=await this.contents(file),{doc}=await archiveCodec.inspectFile(file,{files:'metadata'}),assets=[];for(const asset of words.assets){const held=/\.json$/i.test(asset.name)&&doc.assets?.[asset.name];assets.push(held?{name:asset.name,key:await strokesKey(await this.assetBytes(held))}:asset);}return {text:doc.text,assets};}
  // What a recovery copy holds, or a saved file: its words, and its pictures by their content. `id` is the note's in a project.
  async contents(file,id=null) {
   const zip=require('../archive/nm-zip.cjs'),prefix=id?'notes/'+id+'/':'',archive=await zip.openArchive(file,{legacy:true});
@@ -454,13 +488,15 @@ class NotesStore {
   let clear=true,saved=null,open=null;
   for(const folder of folders){
    const mine=keyPath(folder)===own,copy=path.join(folder,id);let state=null,words=null;
-   try{state=await this.copyState(copy);if(state&&state.dirty!==false)words=await this.contents(copy+'.wm');}
+   try{state=await this.copyState(copy);if(state&&state.dirty!==false)words=await this.copyContents(copy+'.wm');}
    catch(error){if(held(error))throw error;if(!mine||/^(EPERM|EACCES)$/.test(error.code||''))continue;}   // damaged: this window's own goes, another's is left to that window
    if(words){
     if(!seal.coverOf(container)){clear=false;continue;}   // locked: whether its file has the text cannot be told before the password is entered
-    try{saved||=await this.contents(container,projects().parseNotePath(file)?.id);}
+    try{saved||=await this.savedContents(container,projects().parseNotePath(file)?.id);}
     catch(error){if(held(error))throw error;if(error.code==='ENOENT'){clear=false;continue;}saved={text:'',assets:[]};}   // on its way to another name; or without this note
     if(!within(words,saved)){
+     // Another window that runs and has the file open has the text in its tab, and writes the copy again.
+     if(!mine&&require('../archive/nm-working.cjs').listWorking(path.join(path.dirname(folder),'open')).some(({state,lock})=>state&&lock?.live&&!lock.self&&keyPath(state.source.path)===keyPath(container))){clear=false;continue;}
      open||=new Set(((await this.session().catch(()=>null))?.tabs||[]).map(tab=>tab?.id));
      if(mine&&open.has(id)){clear=false;continue;}   // its tab has the text and keeps it from now on (draft), or the next start offers it (recover)
      freed.push(await this.standAlone(folder,id,state,words));
@@ -484,8 +520,8 @@ class NotesStore {
    try{
     const copy=path.join(this.recoveryRoot,id),state=await this.copyState(copy);if(!state)continue;
     if(state.dirty!==false){
-     const words=await this.contents(copy+'.wm'),container=seal.containerOf(record.path);
-     const saved=seal.coverOf(container)?await this.contents(container,projects().parseNotePath(record.path)?.id).catch(()=>null):null;
+     const words=await this.copyContents(copy+'.wm'),container=seal.containerOf(record.path);
+     const saved=seal.coverOf(container)?await this.savedContents(container,projects().parseNotePath(record.path)?.id).catch(()=>null):null;
      if(!saved||!within(words,saved))found.set(id,await this.standAlone(this.recoveryRoot,id,state,words));
     }
     await this.removeRecovery(id);

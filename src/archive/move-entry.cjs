@@ -135,4 +135,4 @@ async function move(source,target){
   throw error;
  }
 }
-module.exports={moveEntry,copyChecked,setAside,remove,byName,later};
+module.exports={contents,moveEntry,copyChecked,setAside,remove,byName,later};

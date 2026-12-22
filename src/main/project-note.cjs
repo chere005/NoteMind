@@ -16,7 +16,7 @@ async function openNote({file,id},{notesStore,nmFiles,recover=false}){
  const parsed=await note.document({adopt}),revision=note.revision,virtual=nmproject.notePath(project.file,id);
  // Looked at before the library takes the note as it is in the project. A copy that is held for a moment is asked for again.
  let unsaved=null;
- if(recover&&!note.readOnly)for(let attempt=0;;attempt++)try{unsaved=await notesStore.unsavedNote({...parsed,path:virtual,revision});break;}
+ if(recover)for(let attempt=0;;attempt++)try{unsaved=await notesStore.unsavedNote({...parsed,path:virtual,revision});break;}
  catch(error){if(!/^(EBUSY|EPERM|EACCES|EMFILE|ENFILE)$/.test(error?.code||''))break;if(attempt>1)throw error;await new Promise(resolve=>setTimeout(resolve,200));}
  const name=await noteName(project,id),opened=await notesStore.register({path:virtual,...(name?{title:name}:{}),text:parsed.text,assets:parsed.assets,id:parsed.id,meta:parsed.meta,created:parsed.created,revision});
  opened.externalRevisionChecked=revision;opened.projectNote={file:project.file,id,readOnly:!!note.readOnly,name:name||opened.title||'Untitled',project:path.basename(project.file,path.extname(project.file))};

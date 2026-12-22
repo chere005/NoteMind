@@ -73,9 +73,12 @@ async function keepKnownEntries({folder,target,state,removedNames=new Set(),sour
   const catalog=stamp.entries||(old?working.catalogOf(old.entries):null),missing=[],kept=[];
   if(!catalog)throw Object.assign(Error('The file changed outside NoteMind and this working copy cannot tell which pictures, attachments and drawings belong to it, so nothing was written. Your changes are kept.'),{code:'ENTRIES_UNAVAILABLE',missing:[]});
   const at=name=>path.join(folder,...name.split('/')),put=async(name,data)=>{await fsp.mkdir(path.dirname(at(name)),{recursive:true});await fsp.writeFile(at(name),data);kept.push(name);};
-  const noteOf=name=>/^notes\/[^/]+\//.exec(name)?.[0]||name,edited=new Set([...present.keys()].map(noteOf)),changed=new Set();
+  const noteOf=name=>/^notes\/[^/]+\//.exec(name)?.[0]||name,edited=new Set(),changed=new Set();
+  // A note that was only open is in the folder as the file had it: it does not count as edited, and is taken as the file has it now.
+  for(const [name,item] of present){const known=catalog[name];if(newest&&known&&known[1]===item.size&&zip.crc32(await fsp.readFile(item.file))===known[0])continue;edited.add(noteOf(name));}
   for(const [name,[crc,size]] of Object.entries(catalog)){
-   if(skip(name)||changed.has(noteOf(name)))continue;
+   if(changed.has(noteOf(name)))continue;
+   if(skip(name)){const now=current?.byName.get(name);if(newest&&current&&present.has(name)&&!edited.has(noteOf(name))&&/^notes\//.test(name)&&!(now&&now.crc===crc&&now.size===size))changed.add(noteOf(name));continue;}
    let data=null;
    for(const archive of [old,current]){const entry=archive?.byName.get(name);if(!entry||entry.crc!==crc||entry.size!==size)continue;try{data=await zip.readEntry(archive,entry);break;}catch{}}
    if(data)await put(name,data);
@@ -84,6 +87,7 @@ async function keepKnownEntries({folder,target,state,removedNames=new Set(),sour
    else missing.push(name);
   }
   for(const note of changed){
+   for(const name of present.keys())if(noteOf(name)===note)await fsp.rm(at(name),{force:true});
    for(const name of kept.filter(name=>noteOf(name)===note)){await fsp.rm(at(name),{force:true});kept.splice(kept.indexOf(name),1);}
    for(const entry of current.entries)if(noteOf(entry.name)===note&&!removedNames.has(entry.name))await put(entry.name,await zip.readEntry(current,entry));
   }
@@ -115,7 +119,9 @@ async function pack(options){
  const exists=await fsp.stat(target).then(stat=>{fileLength=stat.size;return true;},error=>{if(error.code==='ENOENT')return false;throw error;});
  // 1. The target must still be what this working copy last wrote or read. Asked again right before the file is changed: the program
  // it had to wait for may have been writing a new version there.
+ const sealedAs=async()=>{const lock=await seal.sealedId(target);if(lock&&lock!==seal.coverOf(target))throw new seal.SealError('This file is password protected. Open it and enter its password first.','SEAL_LOCKED');};
  const assertSame=async packing=>{
+  await sealedAs();
   if(overwrite)return;
   if(state.source&&state.source.size!==null){if(!(await working.matchesStamp(target,state.source,{packing})))throw new PackConflict('The file was changed by something else.',{reason:fs.existsSync(target)?'changed':'missing'});}
   else if(fs.existsSync(target))throw new PackConflict('A file already exists at the target.',{reason:'exists'});
