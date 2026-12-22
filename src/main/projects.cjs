@@ -4,6 +4,10 @@ const fs=require('node:fs/promises'),path=require('node:path'),nmproject=require
 module.exports=function projects(home,root,migrationDir){
  const workspaces=require('./workspaces.cjs'),recents=require('./recents.cjs')(path.join(home,'recent.json'));
  const defaultFile=path.join(home,'Default Workspace.nmpr'),registry=workspaces.store(root,defaultFile,migrationDir);
+ // The library lists a container project's notes under the project file's path: its owner moves those records with the file.
+ let moveRecords=(from,to,move)=>move();
+ // Open Recent is a convenience: a list another app holds for a moment must not turn a project that was made, saved or opened into an error.
+ const remember=file=>recents.remember(file,'project').catch(()=>{});
  const isProjectFile=file=>/\.(nmpr|wmpr)$/i.test(file);
  async function isProject(file){
   if(isProjectFile(file))return true;
@@ -29,7 +33,7 @@ module.exports=function projects(home,root,migrationDir){
   let project;
   if(isProjectFile(file))project=await upgraded(file,await registry.open(file));
   else{const converted=await workspaces.convertLegacy(file,await fs.readFile(file));project=await registry.open(converted.file,converted);}
-  await recents.remember(project.file,'project');
+  await remember(project.file);
   return project;
  }
  async function windowState(workspace){
@@ -62,7 +66,7 @@ module.exports=function projects(home,root,migrationDir){
   await nmproject.writeNew(file);
   const project=await workspaces.readProject(file,{id:workspaces.idFor(file)});
   await registry.put(project);
-  await recents.remember(file,'project');
+  await remember(file);
   return project;
  }
  // The project's file takes a new name (the name is the file's), and the registry and recents follow it.
@@ -75,8 +79,13 @@ module.exports=function projects(home,root,migrationDir){
    if(held?.notes?.size||held?.openFiles?.size)throw Error('Close the open notes of this project before renaming it.');
    if(!workspaces.sameFile(target,project.file)){try{await fs.lstat(target);throw Error('A project named '+name+' already exists.');}catch(error){if(error.code!=='ENOENT')throw error;}}
    if(held)await held.close();
-   if(!workspaces.sameFile(target,project.file))await fs.rename(project.file,target);
-   const next={...await workspaces.readProject(target,project),name},warnings=[];
+   const warnings=[];
+   if(!workspaces.sameFile(target,project.file)){
+    let moved=false;
+    try{await moveRecords(project.file,target,async()=>{await fs.rename(project.file,target);moved=true;});}
+    catch(error){if(!moved)throw error;warnings.push('Notepad library: '+error.message);}
+   }
+   const next={...await workspaces.readProject(target,project),name};
    try{await registry.put(next,false,{owner});}catch(error){warnings.push('Project registry: '+error.message);}
    try{await recents.moved(project.file,target);}catch(error){warnings.push('Recent projects: '+error.message);}
    return {...next,renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})};
@@ -117,8 +126,8 @@ module.exports=function projects(home,root,migrationDir){
    saved=await workspaces.readProject(file,{id});
   }
   await registry.put(saved);
-  await recents.remember(file,'project');
+  await remember(file);
   return saved;
  }
- return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,saveAs,isProject};
+ return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,saveAs,isProject,onRename:fn=>{moveRecords=fn;}};
 };

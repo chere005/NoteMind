@@ -1,6 +1,24 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clearDeleted,restoreDeleted}={}){
  const past=[],future=[];let pending=Promise.resolve();
+ // The step the last Undo or Redo could not do. It is said once and tried once more; if it still fails it is left out, so the actions before it stay in reach.
+ let refused=null;
+ const reason=error=>{
+  const item=error.path&&'"'+path.basename(error.path)+'"',code=item&&error.code;
+  if(code==='ENOTEMPTY')return item+' is not empty';
+  if(code==='EEXIST')return item+' already exists';
+  if(code==='ENOENT'||code==='ENOTDIR')return item+' is no longer there';
+  if(code==='EBUSY')return item+' is in use by another app';
+  if(code==='EPERM'||code==='EACCES')return 'NoteMind is not allowed to change '+item;
+  return code?item+' could not be changed ('+code+')':String(error.message).replace(/\.$/,'');
+ };
+ // A snapshot of the project from before a step that was left out does not know what that step had added: it stays listed while it is on disk.
+ const listed=async(step,project)=>{
+  if(!project)return null;
+  const next={...project};
+  for(const [list,target] of step.kept||[])if(!next[list].includes(target)&&await fs.lstat(target).then(()=>true,()=>false))next[list]=[...next[list],target];
+  return next;
+ };
  const absent=async target=>{try{await fs.lstat(target);throw Object.assign(Error('An item already exists at '+target),{code:'EEXIST'});}catch(e){if(e.code!=='ENOENT')throw e;}};
  // The same file reached by two spellings of its name (a case-only rename on macOS and Windows).
  const sameEntry=async(from,to)=>{try{const [a,b]=await Promise.all([fs.lstat(from),fs.lstat(to)]);return a.ino===b.ino&&a.dev===b.dev&&a.ino!==0;}catch{return false;}};
@@ -15,7 +33,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
   await absent(to);await require('../archive/markdown-files.cjs').copy(from,to,{move:true});return {from,to};};
  const snapshot=async source=>{const saved=path.join(backupRoot,crypto.randomUUID());await fs.mkdir(backupRoot,{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);return saved;};
  const restore=async(saved,target)=>{await absent(target);await require('../archive/markdown-files.cjs').restore(saved,target);return {restored:target};};
- const record=step=>{past.push(step);future.length=0;};
+ const record=step=>{past.push(step);future.length=0;refused=null;};
  const serial=fn=>{const next=pending.catch(()=>{}).then(fn);pending=next;return next;};
  const forgetDeleted=ids=>{
   if(!ids.length)return;
@@ -45,7 +63,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
    // The old row is gone and the library will retry its queued disk cleanup.
    if(!error.notemindRecoveryRetired)throw error;
   }
-  const step={label,copyTarget:target,touches:{undo:[target],redo:[]},
+  const step={label,copyTarget:target,adds:['files',target],touches:{undo:[target],redo:[]},
    undo:async()=>{await remove(step,target);return {project};},
    redo:async()=>({...await restoreRemoved(step,target),project:project&&{...project,files:[...project.files,target]}})
   };
@@ -57,7 +75,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
   rename:(source,target)=>serial(async()=>{await move(source,target);record({label:'Move / Rename',touches:{undo:[target],redo:[source]},undo:()=>move(target,source),redo:()=>move(source,target)});return target;}),
   create:(target,project)=>serial(async()=>{
    await fs.mkdir(target);
-   record({label:'New Section',undo:async()=>{await fs.rmdir(target);return {project};},redo:async()=>{await fs.mkdir(target);return {project:project&&{...project,folders:[...project.folders,target]}};}});
+   record({label:'New Section',adds:['folders',target],undo:async()=>{await fs.rmdir(target);return {project};},redo:async()=>{await fs.mkdir(target);return {project:project&&{...project,folders:[...project.folders,target]}};}});
    return target;
   }),
   duplicate:(source,target)=>serial(()=>duplicate(source,target,'Duplicate')),
@@ -83,16 +101,24 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
   // A change to a project's files or folders joins the same history; undoing it hands the snapshot back to the window.
   project:(label,before,after)=>serial(async()=>{record({label,undo:async()=>({project:before}),redo:async()=>({project:after})});}),
   step:which=>serial(async()=>{
-   const from=which==='undo'?past:future,to=which==='undo'?future:past,step=from.at(-1);
-   if(!step)return null;
-   let change;
-   try{change=await step[which]();}
-   catch(error){if(error.code!=='NOTEMIND_DELETED_UNAVAILABLE')throw error;forgetDeleted([step.deletedId]);return null;}
-   from.pop();to.push(step);
-   return {label:step.label,change:change?.from?change:null,restored:change?.restored,project:change?.project||null};
+   const from=which==='undo'?past:future,to=which==='undo'?future:past;
+   for(let step;(step=from.at(-1));){
+    let change;
+    try{change=await step[which]();}
+    catch(error){
+     if(error.code==='NOTEMIND_DELETED_UNAVAILABLE'){forgetDeleted([step.deletedId]);return null;}
+     if(refused!==step){refused=step;throw Object.assign(Error('Could not '+which+' "'+step.label+'": '+reason(error)+'. '+(which==='undo'?'Undo':'Redo')+' again to skip it.'),{code:error.code,cause:error});}
+     from.pop();refused=null;
+     if(which==='undo'&&step.adds)for(const older of from)(older.kept||=[]).push(step.adds);
+     continue;
+    }
+    from.pop();to.push(step);refused=null;
+    return {label:step.label,change:change?.from?change:null,restored:change?.restored,project:await listed(step,change?.project)};
+   }
+   return null;
   }),
   // The paths the next undo or redo would move away or remove (open working copies there are settled first).
-  pending:which=>{const step=(which==='undo'?past:future).at(-1);return step?.touches?.[which]||[];},
+  pending:which=>{const from=which==='undo'?past:future,step=from.at(-1);return [step,step&&step===refused?from.at(-2):null].flatMap(next=>next?.touches?.[which]||[]);},
   status:()=>({undo:past.at(-1)?.label||null,redo:future.at(-1)?.label||null}),
  };
 };
