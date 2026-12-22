@@ -50,9 +50,9 @@
   }
   // Code holds only characters, so a table goes below the block and leaves the code as it is, as a picture does.
   const codeBlock = () => { const n=getSelection().getRangeAt(0).startContainer,pre=(n.nodeType===1?n:n.parentElement).closest('pre'); return rich.contains(pre)?pre:null; };
+  // A selection that goes on below the block is replaced by the table: deleting it first would pull the rest of its last line into the code.
   function belowCode() {
-    if (codeBlock()&&!codeBlock().contains(getSelection().getRangeAt(0).endContainer)) document.execCommand('delete');
-    const pre=codeBlock(); if (!pre) return;
+    const pre=codeBlock(); if (!pre||!pre.contains(getSelection().getRangeAt(0).endContainer)) return;
     const line=document.createElement('p'); line.append(document.createElement('br')); pre.after(line);
     const range=document.createRange(); range.setStart(line,0); range.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(range);
   }
@@ -70,7 +70,7 @@
     // The line below is for typing on after the table; when text follows, that is there already and the empty line would only be a gap.
     const wrap=table&&(table.closest('.notepad-table-scroll')||table),line=wrap?.nextElementSibling;
     if (line?.nodeName==='P'&&!line.textContent&&line.children.length===1&&line.firstChild.nodeName==='BR'&&line.nextElementSibling?.matches('p:not([data-editor-tail]),h1,h2,h3,h4,h5,h6,ul,ol,blockquote')) line.remove();
-    changed(); if (table) focus(table.rows[0].children[0]);
+    changed(); window.NoteMindCode?.decorate(); if (table) focus(table.rows[0].children[0]);
     });
   }
   function add() {

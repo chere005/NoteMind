@@ -70,3 +70,17 @@ test('a click below the last non-paragraph block makes a paragraph after it',()=
  }
  const p=page('<p>x</p>');R.afterLastBlock(p.root);assert.equal(p.root.children.length,1);
 });
+test('``` and Enter after ```js or --- leave a line alone that holds more than the marker',()=>{
+ const rest=['Alpha beta','<img src="a.png">','<a class="attachment-card" contenteditable="false">Spec</a>','one<br>two','<b>bold</b>'];
+ for(const [open,close] of [['<p>','</p>'],['<blockquote><p>','</p></blockquote>'],['<blockquote class="note-callout"><p><span class="notemind-callout-label" contenteditable="false">Note</span>','</p></blockquote>']])for(const more of rest){
+  const html=open+'```'+more+close,t=page(html),p=t.root.querySelector('p'),text=Array.from(p.childNodes).find(n=>n.nodeType===3),before=t.root.innerHTML;
+  assert.equal(R.blockRule(t.root,{node:text,offset:3}),null,html);assert.equal(t.root.innerHTML,before,html);
+ }
+ for(const marker of ['```','```js','---','***'])for(const more of rest){
+  const t=page('<p>'+marker+more+'</p>'),before=t.root.innerHTML;assert.equal(R.enterRule(t.root,{node:t.root.querySelector('p').firstChild,offset:marker.length}),null,marker+more);assert.equal(t.root.innerHTML,before);
+ }
+ // An empty line, also the first one of a callout, still becomes code.
+ for(const html of ['<p>```<br></p>','<p>``` </p>','<p><b>```</b></p>','<blockquote class="note-callout"><p><span class="notemind-callout-label" contenteditable="false">Note</span>```</p><p>two</p></blockquote>']){
+  const t=page(html),walk=n=>n.nodeType===3&&n.data.startsWith('```')?n:Array.from(n.childNodes).map(walk).find(Boolean);assert.ok(R.blockRule(t.root,{node:walk(t.root),offset:3}),html);assert.equal(t.root.querySelectorAll('pre > code').length,1,html);
+ }
+});

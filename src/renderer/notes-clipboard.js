@@ -13,9 +13,18 @@
   for(const node of root.querySelectorAll('*'))for(const {name} of [...node.attributes])if(HIDDEN.test(name))node.removeAttribute(name);
   return root;
  }
+ // Many pages show code in a <pre> without a <code>. It gets one, or its lines would run together. Lines that are blocks of
+ // their own stay as they are, and a table cell cannot hold a code block.
+ function codeLines(root){
+  for(const pre of Array.from(root.querySelectorAll('pre')))if(!pre.closest('td,th')&&!pre.querySelector('code,table,pre,div,p,ul,ol')&&/\S/.test(pre.textContent)){
+   for(const br of Array.from(pre.querySelectorAll('br')))br.replaceWith('\n');
+   const code=root.ownerDocument.createElement('code');code.append(...pre.childNodes);pre.append(code);
+  }
+  return root;
+ }
  // An HTML-only clipboard (no plain text beside it) becomes Markdown; pictures, scripts and styles are left out.
  // Google Docs puts a whole page into a <b> of normal weight, which is no bold.
- function markdownFromHtml(html){const parsed=new DOMParser().parseFromString(html,'text/html');parsed.querySelectorAll('b[style*="font-weight:normal"]').forEach(n=>n.replaceWith(...n.childNodes));parsed.querySelectorAll('script,style,img,iframe,object,link,meta').forEach(n=>n.remove());parsed.querySelectorAll('[data-image-source]').forEach(n=>n.removeAttribute('data-image-source'));return NoteMindDocument.toMarkdown(foreign(parsed.body)).trim();}
+ function markdownFromHtml(html){const parsed=new DOMParser().parseFromString(html,'text/html');parsed.querySelectorAll('b[style*="font-weight:normal"]').forEach(n=>n.replaceWith(...n.childNodes));parsed.querySelectorAll('script,style,img,iframe,object,link,meta').forEach(n=>n.remove());parsed.querySelectorAll('[data-image-source]').forEach(n=>n.removeAttribute('data-image-source'));return NoteMindDocument.toMarkdown(foreign(codeLines(parsed.body))).trim();}
  // Pictures from one Notepad's paste or drop go in one at a time, in order; a paste that arrives while an earlier one is still
  // reading continues at the earlier one's insertion point instead of capturing the same stale caret.
  const flights=new Map(),handled=new WeakSet();

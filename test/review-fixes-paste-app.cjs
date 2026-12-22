@@ -51,4 +51,16 @@ require('./helpers/editor-page.cjs')('review-fixes-paste-app', async (page, test
       page.equal(await page.js(`rich.querySelectorAll('img[data-asset]').length`), 1, 'the picture');
     }
   });
+  await test('code shown in a <pre> without a <code> keeps its lines', async () => {
+    const code = '```\nif x:\n    run()\n```';
+    for (const [pre, wanted] of [
+      ['<div class="highlight"><pre><span class="k">if</span> x:\n    <span>run</span>()\n</pre></div>', code], ['<pre>if x:<br>    run()</pre>', code], ['<pre><code>if x:\n    run()\n</code></pre>', code],
+      // Lines that are blocks of their own, and code in a table cell, as before.
+      ['<pre><div>if x:</div><div>run()</div></pre>', 'if x:\n\nrun()'], ['<table><tr><td><pre>1\n2</pre></td><td>z</td></tr></table>', '| 1<br>2 | z |\n| --- | --- |'],
+    ]) for (const around of [small, '']) {
+      // Without a table only a page that has no plain text beside it is read.
+      await page.open(''); await paste('<p>Usage</p>' + pre + around + '<p>End</p>', around ? 'Usage\nif x:\n    run()\na\tb\nc\td\nEnd' : '');
+      await page.keeps(['Usage', wanted, ...around ? [table] : [], 'End'].join('\n\n'), pre);
+    }
+  });
 });

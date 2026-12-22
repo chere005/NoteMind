@@ -48,3 +48,8 @@ test('comments with the same label at the top of a file stay apart from a sectio
  const view=show(eol('[//]: # (Made by hand)\n\n[//]: # (Keep the order)\n\n# Title\n\nText\n\n# Second\n'));view.root.insertBefore(view.root.lastElementChild,view.root.firstElementChild);
  const out=view.save();same(view,out);assert.equal(out,eol('# Second\n\n[//]: # (Made by hand)\n\n[//]: # (Keep the order)\n\n# Title\n\nText\n'));
 }));
+test('a line break typed in the front matter is a new line of the file',()=>both(eol=>{
+ const text=eol('---\ntitle: A\ntags: [x]\n---\n\n# Head\n'),view=show(text),front=view.root.querySelector('[data-md-front]'),[first,second]=front.textContent.split('\ntags');
+ assert.equal(view.save(),text);front.textContent=first;front.appendChild(page.createElement('br'));front.appendChild(page.createTextNode('draft: true\ntags'+second));
+ assert.equal(view.save(),eol('---\ntitle: A\ndraft: true\ntags: [x]\n---\n\n# Head\n'));assert.equal(front.querySelectorAll('br').length,1,'the page itself is not changed');
+}));

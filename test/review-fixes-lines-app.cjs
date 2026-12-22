@@ -1,10 +1,12 @@
 // Found in the second review of the editor fixes: items that hold only a picture, hidden lines of a note, the place before a checkbox, and
-// what is left of code blocks and callouts after a deletion. Run: electron test/hidden-runner.cjs review-fixes-lines-app
+// what is left of code blocks and callouts after a deletion; and in the third: the front matter of a .md file, and what stands behind a
+// selection or a typed ```. Run: electron test/hidden-runner.cjs review-fixes-lines-app
+const fs = require('node:fs'), path = require('node:path');
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
 require('electron').app.commandLine.appendSwitch('disable-frame-rate-limit');
 require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test) => {
   const open = async text => {
-    await page.js(`addTab({path:null,text:${JSON.stringify(text)},assets:${JSON.stringify({'img/a.png': PNG})},meta:{}});switchMode(true);rich.focus();void 0`);
+    await page.js(`addTab({path:null,text:${JSON.stringify(text)},assets:${JSON.stringify({'img/a.png': PNG, 'assets/s.txt': 'c3BlYw=='})},meta:{}});switchMode(true);rich.focus();void 0`);
     await page.pause(100);
   };
   // From one place in the text to another, in either direction; one place alone puts the caret there.
@@ -141,5 +143,53 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
       await select('before', 'start', last, 'end'); await page.key('Backspace'); await page.type('z'); await page.keeps(keep + 'z\n\nafter', JSON.stringify(block));
     }
     await open('before\n\n' + tip('one\n\ntwo') + '\n'); await select('before', 'start', 'one', 'end'); await page.key('Backspace'); await page.keeps('> [!TIP]\n> two', 'a callout with more in it');
+  });
+
+  // part: front matter
+  await test('the front matter of a .md file stays as it is while the text below it is edited', async () => {
+    const front = '---\r\ntitle: My post\r\ntags: [one, two]\r\ndraft: false\r\n---\r\n', body = '\r\n# Head\r\n\r\nAlpha beta\r\n\r\n- item\r\n';
+    let n = 0;
+    for (const [name, act, wanted] of [
+      ['a letter', async () => { await select('beta', 'end'); await page.type('x'); }, body.replace('beta', 'betax')],
+      ['Return', async () => { await select('beta', 'end'); await page.enter(); await page.type('new'); }, body.replace('beta', 'beta\r\n\r\nnew')],
+      ['Bold', async () => { await select('beta', 'start', 'beta', 'end'); await page.command('fmtBold'); }, body.replace('beta', '**beta**')],
+      ['a heading style', async () => { await select('beta', 'end'); await style('h2'); }, body.replace('Alpha', '## Alpha')],
+      ['Backspace between two blocks', async () => { await select('Alpha', 'start'); await page.key('Backspace'); }, '\r\n# HeadAlpha beta\r\n\r\n- item\r\n'],
+      ['Return in the front matter', async () => { await select('My post', 'end'); await page.enter(); await page.type('date: 1'); }, body],
+    ]) {
+      const file = path.join(page.report.root, 'post' + ++n + '.md').replace(/\\/g, '/'); fs.writeFileSync(file, front + body);
+      await page.js(`(async()=>{await addTab(await window.notemind.openPath(${JSON.stringify(file)}));switchMode(true);})()`); await page.pause(200);
+      await act(); page.equal(await count('pre[data-md-front]'), 1, 'front matter on the page, ' + name);
+      await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 40 && fs.readFileSync(file, 'utf8') === front + body; n++) await page.pause(50);
+      page.equal(fs.readFileSync(file, 'utf8'), (name === 'Return in the front matter' ? front.replace('My post', 'My post\r\ndate: 1') : front) + wanted, name);
+    }
+  });
+
+  // part: behind a selection
+  await test('a table over a selection from code into the text below leaves the rest of that text as it is', async () => {
+    const rest = '**beta** ![p](img/a.png) [Spec](assets/s.txt) tail', note = '```\ncode one\ncode two\n```\n\nAlpha ' + rest + '\n\nEnd\n';
+    const cells = '<table><tr><td>k1</td><td>k2</td></tr></table>', pasted = '| k1 | k2 |\n| --- | --- |', made = first => '| ' + first + ' |  |\n| --- | --- |\n| Alpha |  |';
+    const pastePage = (html, text) => page.js(`(()=>{const d=new DataTransfer();d.setData('text/html',${JSON.stringify(html)});d.setData('text/plain',${JSON.stringify(text)});rich.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));})()`).then(() => page.pause(80));
+    for (const [from, code] of [['two', '```\ncode one\ncode \n```\n\n'], ['code one', '']]) for (const [name, act, wanted] of [
+      ['Insert Table', table, code + made(from === 'two' ? 'two' : 'code one code two') + '\n\n ' + rest],
+      ['a pasted table', () => pastePage(cells, 'k1\tk2'), code + pasted + '\n\n ' + rest],
+      ['a pasted page', () => pastePage('<p>P1</p>' + cells + '<p>P2</p>', 'P1\nk1\tk2\nP2'), (code ? '```\ncode one\ncode P1\n```' : 'P1') + '\n\n' + pasted + '\n\nP2 ' + rest],
+    ]) {
+      await open(note); const before = await page.saved();
+      await select(from, 'start', 'Alpha', 'end'); await act(); page.equal([await count('img[data-asset]'), await count('.attachment-card')], [1, 1], 'picture and attachment, ' + name);
+      await undone(before, name); await select(from, 'start', 'Alpha', 'end'); await act();
+      page.equal((await page.keeps()).replace(/\u00a0/g, ' '), wanted + '\n\nEnd', name + ' from ' + from);
+      page.equal(await count('pre > code + [data-code-language]'), code ? 1 : 0, 'the language button of the code');
+    }
+    // Text still joins the code, and bold text that takes the place of the whole block stays bold.
+    await open(note); await select('code one', 'start', 'Alpha', 'end'); await page.type('Q'); page.equal((await page.keeps()).replace(/\u00a0/g, ' '), 'Q ' + rest + '\n\nEnd', 'typed over the whole block');
+  });
+  await test('``` typed in front of text or a picture deletes nothing', async () => {
+    const line = 'Alpha ![p](img/a.png) [Spec](assets/s.txt) beta', signs = '\\`\\`\\`';
+    for (const [note, wanted] of [[line + '\n\nEnd', signs + line + '\n\nEnd'], ['> [!NOTE]\n> ' + line + '\n>\n> second', '> [!NOTE]\n> ' + signs + line + '\n>\n> second']]) {
+      await open(note + '\n'); await select('Alpha', 'start'); await page.type('```'); await page.keeps(wanted, JSON.stringify(note));
+    }
+    await open('> [!NOTE]\n> Alpha\n>\n> second\n'); await select('Alpha', 'start', 'Alpha', 'end'); await page.key('Backspace'); await page.type('```'); await page.type('q');
+    await page.keeps('> [!NOTE]\n> ```\n> q\n> ```\n>\n> second', 'an empty line still becomes code');
   });
 });
