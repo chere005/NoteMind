@@ -50,3 +50,16 @@ test('footnotes that nothing refers to are named when the document is written',a
  assert.deepEqual(first.warnings,['Footnotes that nothing refers to were left out: b; c.']);
  const second=await exported(t,'Fact[^a], again[^a].\n\n[^a]: See [^b].\n\n[^b]: Used by the first.');assert.deepEqual(second.warnings,[]);
 });
+test('a long Word export with footnotes opens again with its notes',async t=>{
+ const text='Fact[^one], ^[a quick note] and the first again[^one].\n\n| Head |\n| --- |\n| cell[^two] |\n\n[^three]\\: starts a line\n\n[^one]: The **source** text.\n\n    - point\n\n    More.\n\n[^two]: See ![dot](img/a.png) and [site](https://example.com/a).\n\n[^three]: Third.',{file}=await exported(t,text,{'img/a.png':png().toString('base64')});
+ // streamXml is the reader that every document above 4 MiB takes.
+ const back=await importWordFile(file,{streamXml:true});
+ assert.equal(back.text,'Fact[^1], [^2] and the first again[^1].\n\n| Head |\n| --- |\n| cell[^3] |\n\n[^4]\\: starts a line\n\n[^1]: The **source** text.\n\n    -   point\n\n    More.\n\n[^2]: a quick note\n\n[^3]: See ![dot](assets/word-image-1.png) and [site](https://example.com/a).\n\n[^4]: Third.');
+ assert.deepEqual(back.warnings,[]);assert.deepEqual(Object.keys(back.assets),['assets/word-image-1.png']);
+ assert.equal((render(back.text,{},{}).match(/class="footnote-item"/g)||[]).length,4);
+});
+test('a document above 4 MiB takes that reader by itself',async t=>{
+ const {file,files}=await exported(t,'Fact[^1].\n\n[^1]: The source text.\n\n'+('lorem ipsum dolor sit amet '.repeat(400)+'\n\n').repeat(420));
+ assert.ok(files['word/document.xml'].length>4*1024*1024);const back=await importWordFile(file,{});
+ assert.ok(back.text.startsWith('Fact[^1].\n\nlorem'));assert.ok(back.text.endsWith('\n\n[^1]: The source text.'));
+});
