@@ -15,12 +15,13 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
  const handle=(name,job)=>ipcMain.handle(name,(event,...args)=>run(()=>job(event,...args)));
 
  // A locked project asks for its password the first time it is listed; after that the sidebar offers Unlock.
+ // A listing made while the password window is open waits for its answer, so the newest listing shows the unlocked project.
  // (The window is outside `run`, so an unanswered password never holds up Quit.)
  const unlock=async file=>{try{await protect.open(checked(file));return true;}catch(error){if(error.code==='SEAL_LOCKED')return false;throw error;}};
  ipcMain.handle('project-unlock',(_,file)=>unlock(file));
  ipcMain.handle('project-tree',async(_,file,query)=>{
   if(protect&&await protect.isLocked(checked(file))){
-   if(protect.wasAsked(file)||!await unlock(file))return {locked:true,readOnly:true,rows:[],orphans:[]};
+   if(protect.wasAsked(file)&&!protect.isAsking?.(file)||!await unlock(file))return {locked:true,readOnly:true,rows:[],orphans:[]};
   }
   const listing=await run(async()=>(await open(file)).listing({query:typeof query==='string'?query:''}));
   // An open protected project is covered by its key (nm-seal.cjs): the sidebar shows its lock without reading the file again.

@@ -1,4 +1,5 @@
 const fs=require('node:fs/promises'),path=require('node:path'),nmproject=require('../archive/nm-project.cjs');
+const seal=require('../archive/nm-seal.cjs'),hidden=require('./protected-project.cjs');
 // Projects as the main process holds them: the registry of every project this machine has opened, the recents, and the
 // one way a `.nmpr` (or an older `.wmpr` or an older `.wm` workspace) becomes a project value. `home` is shared by every window.
 module.exports=function projects(home,root,migrationDir){
@@ -54,22 +55,68 @@ module.exports=function projects(home,root,migrationDir){
   if(!file)throw Error('This project has no saved file to reload.');
   return upgraded(file,await registry.open(file,known||workspace));
  }
+ // A project file that moved: the registry, the recents and the window seeds that held its path follow, then the listeners.
+ const listeners=[];
+ async function moved(from,to,{owner}={}){
+  const warnings=[];
+  const known=await registry.byFile(from).catch(()=>null);
+  try{await registry.move(from,to);}catch(error){warnings.push('Project registry: '+error.message);}
+  try{await recents.forget(to);await recents.moved(from,to);}catch(error){warnings.push('Recent projects: '+error.message);}
+  // A project window starts from workspace.json in its profile.
+  for(const folder of [home,...(known?[path.join(root,known.id)]:[])]){
+   try{
+    const file=path.join(folder,'workspace.json'),seed=JSON.parse(await fs.readFile(file,'utf8'));
+    if(!seed?.file||!workspaces.sameFile(seed.file,from))continue;
+    const {fileRevision,...kept}=seed,temp=file+'.'+require('node:crypto').randomUUID()+'.tmp';
+    try{await fs.writeFile(temp,JSON.stringify({...kept,file:to,name:hidden.stemOf(to)}),{flag:'wx'});await fs.rename(temp,file);}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
+   }catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))warnings.push('Project window: '+error.message);}
+  }
+  for(const listener of listeners)try{await listener(from,to);}catch(error){warnings.push(error.message);}
+  return warnings;
+ }
+ async function added(file){
+  const project=await workspaces.readProject(file,{id:await registry.newId(file)});
+  await registry.put(project);
+  await recents.remember(file,'project');
+  return project;
+ }
  // An empty project file, written at once; the name is the file's.
  async function create(file){
   file=path.resolve(file.toLowerCase().endsWith('.nmpr')?file:file+'.nmpr');
   try{await fs.access(file);throw Error('A project named '+path.basename(file)+' already exists there.');}catch(e){if(e.code!=='ENOENT')throw e;}
   // A new project is the section 8.2 container: one ZIP holding project.json, nothing linked.
   await nmproject.writeNew(file);
-  const project=await workspaces.readProject(file,{id:workspaces.idFor(file)});
-  await registry.put(project);
-  await recents.remember(file,'project');
-  return project;
+  return added(file);
+ }
+ // A password protected project in `folder`: the file has a neutral name and `name` is inside it, encrypted from the first byte.
+ // The key is forgotten again; the window that opens the project asks for the password itself (section 11.2).
+ async function createProtected(folder,name,password){
+  const salt=await seal.create(password);
+  let file;
+  try{file=await nmproject.writeNewProtected(path.resolve(folder),{...nmproject.newProject(),name},salt);}finally{seal.forget(salt);}
+  return added(file);
+ }
+ // Rename of a protected project changes the name inside it; the file keeps its neutral name. A file that still shows the name
+ // (protected by an earlier NoteMind) takes a neutral one once the new name is inside. The project must be unlocked.
+ async function renameProtected(project,name,{owner}={}){
+  const sessions=require('../archive/nm-open-files.cjs').projectSessions(),from=project.file;
+  await seal.adopt(from);
+  const held=sessions.get(from),move=hidden.shows(from,held?held.project.name:await hidden.innerName(from));
+  if(move&&(held?.notes?.size||held?.openFiles?.size))throw Error('Close the open notes of this project before renaming it.');
+  await hidden.writeName(sessions,from,name);
+  let file=from,warnings=[];
+  if(move){
+   try{await sessions.get(from)?.close();file=await hidden.moveFree(from,hidden.NEUTRAL);}
+   catch(error){warnings.push('The file keeps its name: '+error.message);}
+  }
+  if(file!==from){seal.uncover(from);await seal.adopt(file);warnings.push(...await moved(from,file,{owner}));}
+  return {...await workspaces.readProject(file,{id:project.id}),renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})};
  }
  // The project's file takes a new name (the name is the file's), and the registry and recents follow it.
  async function rename(project,name,{owner}={}){
-  name=String(name||'').trim();
-  if(!name||/[\\/:*?"<>|]/.test(name)||name==='.'||name==='..')throw Error('Choose a name without slashes or other special characters.');
+  name=hidden.checkName(name);
   if(!project.file||project.id==='default')throw Error('This project cannot be renamed.');
+  if(project.container&&await seal.sealedId(project.file))return renameProtected(project,name,{owner});
   if(project.container){
    const held=require('../archive/nm-open-files.cjs').projectSessions().get(project.file),target=path.join(path.dirname(project.file),name+'.nmpr');
    if(held?.notes?.size||held?.openFiles?.size)throw Error('Close the open notes of this project before renaming it.');
@@ -105,7 +152,7 @@ module.exports=function projects(home,root,migrationDir){
  // the registry only writes the older link lists.
  async function saveAs(project,file){
   file=path.resolve(file.toLowerCase().endsWith('.nmpr')?file:file+'.nmpr');
-  const id=workspaces.idFor(file),name=path.basename(file,path.extname(file));
+  const id=await registry.newId(file),name=path.basename(file,path.extname(file));
   let saved={...project,id,name,file,readOnly:false};
   if(project.container){
    const source=project.id==='default'?defaultFile:project.file;
@@ -120,5 +167,5 @@ module.exports=function projects(home,root,migrationDir){
   await recents.remember(file,'project');
   return saved;
  }
- return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,saveAs,isProject};
+ return {home,root,registry,recents,defaultFile,open,windowState,reload,create,createProtected,rename,saveAs,moved,onMoved:listener=>{listeners.push(listener);},isProject};
 };

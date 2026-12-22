@@ -138,7 +138,21 @@
     const reconnect=unavailableRoots.length&&[...roots,...(currentProject()?.files||[])].some(waitingForDocuments);
     window.notemind.watchFolders(folders,reconnect?[...new Set(unavailableRoots.map(parentOf))]:[]).catch(()=>{});
   }
-  function showWorkspace(){watchRoots();rememberWorkspaces();byId('projectMenu').replaceChildren();const icon=iconElement('folder',15);const label=document.createElement('span');label.className='project-name';label.textContent=currentProject().name;byId('projectMenu').className='bar-btn menu label folder-button';byId('projectMenu').append(icon,label);paintProjectLock();}
+  function showWorkspace(){watchRoots();rememberWorkspaces();byId('projectMenu').replaceChildren();const icon=iconElement('folder',15);const label=document.createElement('span');label.className='project-name';label.textContent=shownName(currentProject());byId('projectMenu').className='bar-btn menu label folder-button';byId('projectMenu').append(icon,label);paintProjectLock();}
+  // A protected project's own name, while this window has it unlocked (note-names.js). The project values, which are stored,
+  // only ever carry the file's name.
+  const shownName=project=>NoteMindNames.projectName(project.file)||project.name;
+  function projectTitled(){showWorkspace();if(typeof updateTitle==='function')updateTitle();}
+  window.addEventListener('notemind-project-titles',projectTitled);
+  // The project's file took another name (a password set or removed, a protected project renamed): the project and the open
+  // tabs of its notes follow.
+  function projectMoved(from,to){
+   NoteMindNames.setProject(from,null);
+   for(const project of workspaces)if(project.file&&samePath(project.file,from)){project.file=to;project.name=basename(to).replace(/\.nmpr$/i,'');delete project.fileRevision;}
+   window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from,to,tabsOnly:true}}));
+   projectTitled();render();
+  }
+  window.addEventListener('notemind-project-moved',e=>projectMoved(e.detail.from,e.detail.to));
   // A protected project shows the lock after its name once its tree is listed (project-tree.js passes `sealed`).
   let sealedProject=null;
   function paintProjectLock(file){if(file!==undefined)sealedProject=file;const project=currentProject();window.NoteMindLock?.mark(byId('projectMenu'),!!project?.file&&!!sealedProject&&samePath(sealedProject,project.file),12);}
@@ -253,7 +267,7 @@
   function trackProject(label,change){const before=projectSnapshot();change();const after=projectSnapshot();if(JSON.stringify(before)!==JSON.stringify(after))window.notemind.projectHistory?.(label,before,after).catch(()=>{});}
   function adoptProject(snapshot){const w=currentProject();w.folders=[...snapshot.folders];roots=w.folders;w.files=[...snapshot.files];w.excluded=[...snapshot.excluded];expanded.clear();roots.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();render();void refresh();}
   async function projectSaveAs(){const saved=await window.notemind.workspaceSave(currentProject());if(saved)await window.notemind.workspaceWindow(saved);}
-  async function projectRename(){const current=currentProject();if(workspaceId==='default'||!current.file||current.readOnly)return;const name=await askText('Project name',current.name);if(!name||name===current.name)return;const next=await window.notemind.workspaceRename(current,name);current.name=next.name;current.file=next.file;current.fileRevision=next.fileRevision;showWorkspace();}
+  async function projectRename(){const current=currentProject();if(workspaceId==='default'||!current.file||current.readOnly)return;const shown=shownName(current),name=await askText('Project name',shown);if(!name||name===shown)return;const file=current.file,next=await window.notemind.workspaceRename(current,name);if(next.file!==file)projectMoved(file,next.file);current.name=next.name;current.file=next.file;current.fileRevision=next.fileRevision;NoteMindNames.setProject(next.file,next.sealed?name.trim():null);projectTitled();render();}
   async function projectReload(){
     const current=currentProject(),edit=projectEdits.get(current.id),file=current.file;
     if(!confirm('Reload the saved project and discard unsaved project changes? Use Save Project As to keep your edits.'))return;
@@ -674,7 +688,7 @@
     const container=currentProject();
     // A container project (docs/NM-FORMAT-v2.md section 8.2) lists its own items; nothing is linked.
     if(container.container&&window.NoteMindProjectTree){
-      window.NoteMindProjectTree.render({tree,project:container,query:search,showMenu,iconMarkup,askText,say:text=>{byId('status').textContent=text;},refresh:()=>render(),sealed:on=>paintProjectLock(on?container.file:null)});
+      window.NoteMindProjectTree.render({tree,project:container,query:search,showMenu,iconMarkup,askText,say:text=>{byId('status').textContent=text;},refresh:()=>render(),sealed:on=>paintProjectLock(on?container.file:null),titled:projectTitled});
       return;
     }
     const attached=attachedFiles().filter(path=>visible({path,attached:true}));

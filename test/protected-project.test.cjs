@@ -1,0 +1,230 @@
+'use strict';
+// The name of a password protected project (docs/NM-FORMAT-v2.md sections 8.2 and 11): creating one, setting, changing and
+// removing its password and renaming it, with a refused write at each step.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const seal=require('../src/archive/nm-seal.cjs'),nmproject=require('../src/archive/nm-project.cjs'),{ProjectSession}=require('../src/archive/nm-project-session.cjs'),nmFiles=require('../src/archive/nm-open-files.cjs');
+const workspaces=require('../src/main/workspaces.cjs'),{createProtect}=require('../src/main/protect.cjs'),newProject=require('../src/main/new-project.cjs');
+const MARK='Zyzzyva-marker',NEXT='Quokka-marker';
+const everyFile=dir=>fs.readdirSync(dir,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>path.join(e.parentPath,e.name));
+// Files and names under `dir` that hold `needle` as UTF-8 or UTF-16LE.
+const holds=(dir,needle)=>everyFile(dir).filter(file=>[Buffer.from(needle),Buffer.from(needle,'utf16le')].some(bytes=>fs.readFileSync(file).includes(bytes))||file.includes(needle));
+
+async function setup(t){
+ const dir=await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(),'nm-hidden-')));
+ const folder=path.join(dir,'Documents'),home=path.join(dir,'data');await fsp.mkdir(folder);await fsp.mkdir(home);
+ nmFiles.configure({sessions:{workRoot:path.join(dir,'work'),setTimer:()=>null,clearTimer:()=>{},tempDirectory:dir}});
+ const service=require('../src/main/projects.cjs')(home,path.join(home,'workspaces'));
+ const h={dir,folder,home,service,answers:[],asked:[],errors:[],logged:[]};
+ h.protect=createProtect({
+  ask:async(info,submit)=>{h.asked.push(info);for(;;){const values=h.answers.shift();if(!values)return null;try{const result=await submit(values);if(!result.error)return result.value;h.errors.push(result.error);}catch(error){h.errors.push(error.message);}}},
+  nmFiles:{sessions:nmFiles.sessions,projectSessions:nmFiles.projectSessions,recoverer:()=>({beforeOpen:async()=>{}})},
+  moved:(from,to)=>service.moved(from,to),userData:()=>home,log:message=>h.logged.push(message),
+ });
+ t.after(async()=>{t.mock.restoreAll();await nmFiles.projectSessions().closeAll().catch(()=>{});seal.forgetAll();await fsp.rm(dir,{recursive:true,force:true});});
+ return h;
+}
+// An ordinary project called `name`, with a note.
+async function plain(h,name=MARK){
+ const project=await h.service.create(path.join(h.folder,name)),session=await nmFiles.projectSessions().open(project.file);
+ const id=await session.createNote({name:'Note'});await (await session.openNote(id)).applyDocument({id,text:'body text',meta:{},assets:{}});await nmFiles.projectSessions().closeAll();
+ return project.file;
+}
+// A project protected as NoteMind 3.3.0 did it: the file keeps its name and holds no name.
+async function legacy(h,name=MARK,password='pw'){
+ const file=await plain(h,name);await seal.rewrite(file,await seal.create(password));return file;
+}
+// The one project file there is: whether it is protected, the name inside and the name a user is shown.
+async function state(h,passwords=['pw','next']){
+ const names=fs.readdirSync(h.folder);
+ assert.equal(names.length,1,'one file and no leftovers: '+names.join(', '));
+ const file=path.join(h.folder,names[0]),sealed=!!await seal.sealedId(file);let password=null;
+ if(sealed){seal.forgetAll();for(const candidate of passwords)if(await seal.unlock(file,candidate)){password=candidate;break;}assert.ok(password,'a known password opens it');}
+ const {archive,project,catalog}=await nmproject.readContainer(file);await archive.close();
+ assert.equal(catalog.notes.size,1,'with its note');
+ const stem=path.basename(file,'.nmpr');
+ return {file,stem,sealed,password,inner:project.name??null,shown:sealed&&project.name?project.name:stem};
+}
+const set={password:'pw',confirm:'pw'},change={action:'change',current:'pw',password:'next',confirm:'next'},remove={action:'remove',current:'pw'};
+const once=(t,object,method,when=()=>true,code='EIO')=>{
+ const original=object[method];let done=false;
+ t.mock.method(object,method,function(...args){if(!done&&when(...args)){done=true;return Promise.reject(Object.assign(Error(code+': refused'),{code}));}return original.apply(this,args);});
+};
+
+test('a project created with a password is sealed from its first byte under a neutral name',async t=>{
+ const h=await setup(t),link=fsp.link,seen=[];
+ t.mock.method(fsp,'link',async(from,to)=>{
+  if(!to.endsWith('.nmpr'))return link(from,to);   // the recents lock links too
+  seen.push(path.basename(from));
+  assert.ok(fs.readFileSync(from).subarray(0,8).equals(seal.MAGIC),'the temporary file is already encrypted');
+  assert.deepEqual(holds(h.dir,MARK),[]);
+  return link(from,to);
+ });
+ await fsp.writeFile(path.join(h.folder,'Protected Project.nmpr'),'someone else');
+ const first=await h.service.createProtected(h.folder,MARK,'pw'),second=await h.service.createProtected(h.folder,MARK,'pw');
+ assert.deepEqual([first.name,second.name],['Protected Project 2','Protected Project 3']);
+ assert.equal(await fsp.readFile(path.join(h.folder,'Protected Project.nmpr'),'utf8'),'someone else');
+ assert.ok(seen.every(name=>/^Protected Project\.nmpr\.[0-9a-f]{8}\.tmp$/.test(name)),seen.join());
+ assert.equal(seal.anyKeys(),false,'the key is not kept');
+ assert.deepEqual(holds(h.dir,MARK),[]);
+ assert.equal(await seal.unlock(first.file,'pw'),true);
+ const {archive,project}=await nmproject.readContainer(first.file);await archive.close();
+ assert.equal(project.name,MARK);assert.equal(project.version,3);
+ assert.deepEqual((await fsp.readdir(h.folder)).sort(),['Protected Project 2.nmpr','Protected Project 3.nmpr','Protected Project.nmpr']);
+});
+
+test('a name taken while the project is being written goes to the next number',async t=>{
+ const h=await setup(t),link=fsp.link;let raced=false;
+ t.mock.method(fsp,'link',async(from,to)=>{if(!raced&&to.endsWith('.nmpr')){raced=true;fs.writeFileSync(to,'the other machine');}return link(from,to);});
+ const made=await h.service.createProtected(h.folder,MARK,'pw');
+ assert.equal(made.name,'Protected Project 2');
+ assert.equal(await fsp.readFile(path.join(h.folder,'Protected Project.nmpr'),'utf8'),'the other machine');
+ const both=await Promise.all([h.service.createProtected(h.folder,MARK,'pw'),h.service.createProtected(h.folder,MARK,'pw')]);
+ assert.deepEqual(both.map(item=>item.name).sort(),['Protected Project 3','Protected Project 4']);
+});
+
+test('without hard links a protected project is written in place, encrypted once',async t=>{
+ const h=await setup(t);
+ const link=fsp.link;
+ t.mock.method(fsp,'link',async(from,to)=>{if(!to.endsWith('.nmpr'))return link(from,to);throw Object.assign(Error('ENOTSUP'),{code:'ENOTSUP'});});
+ await fsp.writeFile(path.join(h.folder,'Protected Project.nmpr'),'mine');
+ // A key that still covers the name (a project that was here before) must not encrypt the bytes again.
+ const stale=await seal.create('old');seal.cover(path.join(h.folder,'Protected Project 2.nmpr'),stale);
+ const made=await h.service.createProtected(h.folder,MARK,'pw');
+ assert.equal(made.name,'Protected Project 2');assert.equal(await fsp.readFile(path.join(h.folder,'Protected Project.nmpr'),'utf8'),'mine');
+ seal.forgetAll();assert.equal(await seal.unlock(made.file,'pw'),true);
+ const {archive,project}=await nmproject.readContainer(made.file);await archive.close();assert.equal(project.name,MARK);
+ assert.deepEqual((await fsp.readdir(h.folder)).sort(),['Protected Project 2.nmpr','Protected Project.nmpr']);
+ assert.deepEqual(holds(h.dir,MARK),[]);
+});
+
+test('New Project takes a name under the Rename rule and makes either kind',async t=>{
+ const h=await setup(t),app={getPath:key=>key==='documents'?h.dir:h.home};
+ const make=answers=>{h.answers=answers.map(values=>({confirm:'',password:'',folder:h.folder,...values}));h.errors=[];return newProject({app,projectService:h.service,protect:h.protect});};
+ const made=await make([{name:'a/b'},{name:'..'},{name:'x'.repeat(201)},{name:MARK,password:'pw',confirm:'no'},{name:'  Plain  '}]);
+ assert.equal(h.errors.length,4);assert.match(h.errors[0],/special characters/);assert.match(h.errors[2],/200/);assert.equal(h.errors[3],'The passwords do not match.');
+ assert.equal(made.file,path.join(h.folder,'Plain.nmpr'));assert.equal(fs.readFileSync(made.file).subarray(0,2).toString(),'PK');
+ assert.equal(await make([{name:'Plain'}]),null);assert.match(h.errors[0],/already exists/);
+ const hidden=await make([{name:MARK,password:'pw',confirm:'pw'}]);
+ assert.equal(hidden.file,path.join(h.folder,'Protected Project.nmpr'));assert.equal(hidden.name,'Protected Project');
+ assert.deepEqual(holds(h.dir,MARK),[]);
+ assert.equal(h.asked[0].mode,'create');assert.equal(h.asked[0].name,'Project');
+});
+
+test('setting, changing, renaming and removing move the name in and out of the file',async t=>{
+ const h=await setup(t),first=await plain(h),id=(await h.service.registry.byFile(first)).id;
+ h.answers=[set];const done=await h.protect.manage(first);
+ const hidden=path.join(h.folder,'Protected Project.nmpr');
+ assert.deepEqual(done,{action:'set',file:hidden});
+ assert.deepEqual(holds(h.dir,MARK),[],'the old name is nowhere');
+ assert.equal((await h.service.registry.byFile(hidden)).id,id);assert.equal((await h.service.registry.byFile(hidden)).name,'Protected Project');
+ assert.deepEqual((await h.service.recents.read()).projects.map(x=>x.path),[hidden]);
+ h.answers=[change];assert.deepEqual(await h.protect.manage(hidden),{action:'change'});assert.equal(h.asked.at(-1).name,MARK,'the unlocked window names it');
+ const renamed=await h.service.rename(await h.service.registry.byFile(hidden),NEXT);
+ assert.equal(renamed.file,hidden);assert.equal(renamed.name,'Protected Project');assert.equal(renamed.id,id);
+ assert.deepEqual(holds(h.dir,NEXT),[]);
+ assert.equal((await state(h)).inner,NEXT);
+ // Taken names are left alone when the name comes back.
+ await fsp.writeFile(path.join(h.dir,NEXT+'.nmpr'),'other');await fsp.rename(path.join(h.dir,NEXT+'.nmpr'),path.join(h.folder,NEXT+'.nmpr'));
+ h.answers=[{action:'remove',current:'next'}];const removed=await h.protect.manage(hidden);
+ assert.deepEqual(removed,{action:'remove',file:path.join(h.folder,NEXT+' 2.nmpr')});
+ assert.equal(await fsp.readFile(path.join(h.folder,NEXT+'.nmpr'),'utf8'),'other');
+ const {archive,project}=await nmproject.readContainer(removed.file);await archive.close();
+ assert.equal('name' in project,false);
+});
+
+test('a project protected before this change takes a neutral name at its next change or rename',async t=>{
+ const h=await setup(t),file=await legacy(h);
+ h.answers=[{action:'change',current:'pw',password:'next',confirm:'next'}];
+ const done=await h.protect.manage(file);assert.equal(done.action,'change');
+ let now=await state(h);assert.deepEqual([now.stem,now.inner,now.password],['Protected Project',MARK,'next']);
+ await nmFiles.projectSessions().closeAll();await fsp.rm(h.folder,{recursive:true});await fsp.mkdir(h.folder);
+ const other=await legacy(h);await seal.unlock(other,'pw');
+ const session=await nmFiles.projectSessions().open(other),[note]=nmproject.references(session.project.items).notes;await session.openNote(note);
+ await assert.rejects(h.service.rename(await h.service.registry.byFile(other),NEXT),/Close the open notes/);
+ await nmFiles.projectSessions().closeAll();
+ const renamed=await h.service.rename(await h.service.registry.byFile(other),NEXT);
+ now=await state(h);assert.deepEqual([now.stem,now.inner],['Protected Project',NEXT]);assert.equal(renamed.file,now.file);
+});
+
+test('a protected project is renamed while its notes are open',async t=>{
+ const h=await setup(t),file=await plain(h);
+ h.answers=[set];const hidden=(await h.protect.manage(file)).file;
+ const session=await nmFiles.projectSessions().open(hidden),[id]=nmproject.references(session.project.items).notes,note=await session.openNote(id);
+ await note.applyDocument({id,text:'typed while open',meta:{},assets:{}});
+ await h.service.rename(await h.service.registry.byFile(hidden),NEXT);
+ assert.equal(note.closed,false);assert.equal((await session.listing()).title,NEXT);assert.equal((await session.listing()).name,'Protected Project');
+ assert.match((await note.document()).text,/typed while open/);
+});
+
+const step={
+ 'writing the name inside':t=>once(t,ProjectSession.prototype,'pack'),
+ 'writing the encrypted file':t=>once(t,seal,'rewrite'),
+ 'taking the new file name':t=>once(t,fsp,'open',(file,flags)=>flags==='wx'&&/\.nmpr$/.test(file)),
+ 'moving the file':t=>once(t,fsp,'rename',(from,to)=>/\.nmpr$/.test(from)&&/\.nmpr$/.test(to)),
+};
+for(const [label,fail] of Object.entries(step))test('set: a refused write while '+label+' leaves one file with its name',async t=>{
+ const h=await setup(t),file=await plain(h);
+ h.answers=[set];fail(t);
+ const done=await h.protect.manage(file);
+ t.mock.restoreAll();
+ const now=await state(h);assert.equal(now.shown,MARK);
+ if(now.sealed){assert.equal(now.inner,MARK);assert.equal(done.action,'set');assert.match(done.warning,/keeps its name/);assert.equal(now.file,file);}
+ else{assert.equal(done,null);assert.equal(h.errors.length,1);assert.equal(now.file,file);}
+});
+for(const [label,fail] of Object.entries(step))test('change: a refused write while '+label+' leaves one file with its name',async t=>{
+ const h=await setup(t),file=await legacy(h);
+ h.answers=[change];fail(t);
+ const done=await h.protect.manage(file);
+ t.mock.restoreAll();
+ const now=await state(h);assert.equal(now.shown,MARK);assert.equal(now.sealed,true);
+ if(done){assert.equal(now.password,'next');assert.match(done.warning,/keeps its name/);}else{assert.equal(now.password,'pw');assert.equal(now.file,file);}
+});
+for(const [label,fail] of Object.entries(step))test('remove: a refused write while '+label+' leaves one file with its name',async t=>{
+ const h=await setup(t),start=await plain(h);
+ h.answers=[set];const file=(await h.protect.manage(start)).file;
+ h.answers=[remove];h.errors=[];fail(t);
+ const done=await h.protect.manage(file);
+ t.mock.restoreAll();
+ const now=await state(h);assert.equal(now.shown,MARK);
+ // A name that could not be taken out of an unprotected file is ignored there.
+ if(label==='writing the name inside'){assert.equal(now.sealed,false);assert.equal(done.action,'remove');assert.equal(now.stem,MARK);}
+ else{assert.equal(done,null);assert.equal(h.errors.length,1);assert.equal(now.sealed,true);assert.equal(now.inner,MARK);assert.equal(now.file,file);}
+});
+for(const label of ['writing the name inside','taking the new file name','moving the file'])test('rename: a refused write while '+label+' leaves one file with a whole name',async t=>{
+ const h=await setup(t),file=await legacy(h);
+ await seal.unlock(file,'pw');const project=await h.service.open(file);
+ step[label](t);
+ const result=await h.service.rename(project,NEXT).catch(error=>error);
+ t.mock.restoreAll();await nmFiles.projectSessions().closeAll();
+ const now=await state(h);assert.equal(now.sealed,true);assert.equal(now.file,file);
+ if(label==='writing the name inside'){assert.match(result.message,/refused/);assert.equal(now.shown,MARK);}
+ else{assert.equal(now.inner,NEXT);assert.match(result.renameWarnings[0],/keeps its name/);}
+});
+
+test('a registry that cannot follow is reported and the file stays whole',async t=>{
+ const h=await setup(t),file=await plain(h);
+ h.answers=[set];once(t,h.service.registry,'move');
+ const done=await h.protect.manage(file);
+ assert.equal(done.action,'set');assert.equal((await state(h)).shown,MARK);
+ assert.ok(h.logged.some(line=>line.includes('Project registry')));
+});
+
+test('the name member is kept by an ordinary save and ignored while the project is not protected',async t=>{
+ const h=await setup(t),file=path.join(h.folder,'Visible.nmpr');
+ await nmproject.writeNew(file,{...nmproject.newProject(),name:MARK});
+ const session=await nmFiles.projectSessions().open(file);await session.createNote({name:'Note'});await session.pack({reason:'save'});
+ assert.equal((await session.listing()).title,undefined);
+ await nmFiles.projectSessions().closeAll();
+ const project=await workspaces.readProject(file);
+ assert.equal(project.name,'Visible');assert.equal('name' in project.extra,false);assert.ok(!JSON.stringify(project).includes(MARK));
+ const {archive,project:kept}=await nmproject.readContainer(file);await archive.close();assert.equal(kept.name,MARK);assert.equal(kept.version,3);
+});
+
+test('a new project does not take the id of one renamed away from its path',async t=>{
+ const h=await setup(t),first=await h.service.createProtected(h.folder,MARK,'pw');
+ await seal.unlock(first.file,'pw');
+ h.answers=[remove];const moved=(await h.protect.manage(first.file)).file;
+ const second=await h.service.createProtected(h.folder,NEXT,'pw');
+ assert.equal(second.file,first.file);assert.notEqual(second.id,first.id);
+ assert.equal((await h.service.registry.byFile(moved)).id,first.id);
+});

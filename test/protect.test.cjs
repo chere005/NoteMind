@@ -74,10 +74,11 @@ test('changing and removing need the current password',async t=>{
 });
 
 test('a project takes one password for everything in it',async t=>{
- const h=await setup(t),file=path.join(await fsp.realpath(h.dir),'P.nmpr');
+ const h=await setup(t);let file=path.join(await fsp.realpath(h.dir),'P.nmpr');
  await require('../src/archive/nm-project.cjs').writeNew(file);
  const project=await h.projects.open(file),id=await project.createNote({name:TITLE});await (await project.openNote(id)).applyDocument({id,text:SECRET,meta:{},assets:{}});await h.projects.closeAll();
- h.answers=[{password:'pw',confirm:'pw'}];assert.deepEqual(await h.protect.manage(file),{action:'set'});
+ h.answers=[{password:'pw',confirm:'pw'}];const hidden=path.join(path.dirname(file),'Protected Project.nmpr');assert.deepEqual(await h.protect.manage(file),{action:'set',file:hidden});
+ file=hidden;
  assert.deepEqual(holds(h.dir,SECRET),[]);assert.deepEqual(holds(h.dir,TITLE),[]);
  seal.forgetAll();await assert.rejects(h.projects.open(file));
  h.answers=[{password:'pw'}];await h.protect.open(path.join(file,'notes',id+'.nm'));

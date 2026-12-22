@@ -56,6 +56,8 @@ class ProjectSession extends Session{
    const project=this.readOnly&&!this.newer?container.project:this.project,args={archive:container.archive,project,catalog:nmproject.catalog(entries),overlay:name=>this.overlay(name)};
    if(this.readOnly&&!this.newer)this.project=container.project;
    const base={id:project.id,name:path.basename(this.file,path.extname(this.file)),file:this.file,readOnly:this.readOnly,newer:this.newer,external:project.external||[]};
+   // A protected project's real name is inside it (section 8.2); it goes to the window that asked, next to the file's name.
+   if(seal.coverOf(this.file)&&typeof project.name==='string'&&project.name)base.title=project.name;
    if(String(query).trim())return {...base,hits:(await nmproject.search({...args,query})).map(row=>({...row,path:nmproject.notePath(this.file,row.id)}))};
    const {rows,orphans}=await nmproject.listing(args);
    const decorate=list=>list.map(row=>row.type==='group'?{...row,children:decorate(row.children)}:row.type==='note'?{...row,path:nmproject.notePath(this.file,row.id),open:this.notes.has(row.id)}:row);

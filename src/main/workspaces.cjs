@@ -120,6 +120,8 @@ function store(root,defaultFile,migrationDir){
   if(adopted.moved)await publish(items);
   const known=items.find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
   const project=await readProject(file,known||fallback);
+  // The id from this path may be that of a project that was here before and has been renamed.
+  if(!known&&items.some(x=>x.id===project.id&&x.file&&!sameFile(x.file,file)))project.id=crypto.randomBytes(16).toString('hex');
   if(known?.migratedRegistry)project.migratedRegistry=true;
   if(JSON.stringify(project)!==JSON.stringify(known))await publish([...items.filter(item=>item.id!==project.id),project]);
   return project;
@@ -150,6 +152,16 @@ function store(root,defaultFile,migrationDir){
   }finally{await guard.close();await fs.unlink(registry+'.lock').catch(()=>{});}
  });pending=task;return task;};
 
+ // The project file at `from` is now at `to`: its entry keeps its id and sidebar order and is read again from there.
+ const move=(from,to)=>modify(async previous=>{
+  const known=previous.find(x=>sameFile(x.file,from));if(!known)return;
+  const project=await readProject(to,{...known,file:to});
+  await publish([...previous.filter(x=>x.id!==project.id&&!sameFile(x.file,from)&&!sameFile(x.file,to)),project]);
+ });
+
+ // A new project's id: from its path, unless a project renamed away from that path still has it.
+ const newId=async file=>{const id=idFor(file);return (await list()).some(x=>x.id===id&&x.file&&!sameFile(x.file,file))?crypto.randomBytes(16).toString('hex'):id;};
+
  // Rename admission shares this window's accepted save lineage without writing
  // anything; the returned source check is repeated immediately before mutation.
  const prepareRename=(workspace,{owner}={})=>{if(!valid(workspace)||!workspace.file||workspace.id==='default')return Promise.reject(Error('This project cannot be renamed.'));const task=pending.catch(()=>{}).then(async()=>{
@@ -166,7 +178,7 @@ function store(root,defaultFile,migrationDir){
  });pending=task;return task;};
  const byFile=async file=>(await list()).find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
 
- return {list,put,open,byFile,migrate,prepareRename};
+ return {list,put,open,byFile,move,newId,migrate,prepareRename};
 
 }
 
@@ -208,7 +220,8 @@ async function readSealedProject(file,known){
 async function readContainerProject(file,known){
  const container=await nmproject.readContainer(file),stat=await fs.stat(file);
  try{
-  const {format,version,id,created,items,external,...extra}=container.project;
+  // `name` is a protected project's real name (section 8.2): it never leaves the encryption, and an unprotected project ignores it.
+  const {format,version,id,created,items,external,name,...extra}=container.project;
   const project={id:known?.id||idFor(file),name:projects.projectName(file),folders:[],files:[],excluded:[],file,version:container.project.version,container:true,projectId:id,extra,readOnly:container.readOnly};
   project.fileRevision={path:keyPath(file),hash:revisionOf(Buffer.from(container.archive.cdHash+':'+stat.size))};
   if(known?.order)project.order=known.order;if(known?.topOrder)project.topOrder=known.topOrder;

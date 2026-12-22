@@ -7,6 +7,8 @@
  const low=file=>String(file).replace(/\\/g,'/').toLowerCase();
  const tabsOf=files=>{const wanted=new Set(files.map(low));return tabs.filter(tab=>tab.doc.path&&wanted.has(low(containerOf(tab.doc.path))));};
  const refresh=()=>window.dispatchEvent(new Event('notemind-protection'));
+ // The names of locked projects leave the window at once; an unlocked one's comes back with its next listing.
+ const retitle=()=>window.dispatchEvent(new Event('notemind-project-titles'));
 
  // Everything open from the file is written into it first; afterwards the open tabs are read again from the new file.
  async function manage(file){
@@ -16,11 +18,13 @@
   if(open.some(tab=>tab.dirty))return say('Save the open changes first.');
   const result=await window.notemind.protection.manage(file);
   if(!result)return;
+  // A project whose password was set or removed may have another file name now.
+  if(result.file)window.dispatchEvent(new CustomEvent('notemind-project-moved',{detail:{from:file,to:result.file}}));
   for(const tab of open)if(tabs.includes(tab))await notes().reloadFromDisk(tab,tab.doc.path);
   refresh();
   // The library records now say whether the file is protected: the locks beside its name follow at once.
   await window.NoteMindLibrary?.refresh?.().catch(()=>{});
-  say({set:'Password set',change:'Password changed',remove:'Password removed'}[result.action]);
+  if(result.action)say({set:'Password set',change:'Password changed',remove:'Password removed'}[result.action]+(result.warning?'. '+result.warning:''));
  }
  async function note(){
   const file=activeTab?.doc.path;
@@ -98,6 +102,8 @@
 
  window.notemind.protection?.onLock(async({id,files})=>{
   try{
+   for(const file of files)NoteMindNames.setProject(file,null);
+   retitle();
    const open=tabsOf(files);
    if(open.length){
     for(const tab of open)if(tab.dirty)await notes().saveTab(tab).catch(()=>{});   // the working copy keeps what a failed save leaves
@@ -112,7 +118,7 @@
    await window.notemind.protection.locked(id);
   }
  });
- window.notemind.protection?.onLocked(refresh);
+ window.notemind.protection?.onLocked(()=>{NoteMindNames.forgetProjects();retitle();refresh();});
  // The password was given again where the same content opened (main/protect.cjs): its tabs here show again too.
  window.notemind.protection?.onShown?.(files=>{if(!Array.isArray(files))return;release(new Set(files.map(file=>low(containerOf(file)))));apply();});
 })();

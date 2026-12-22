@@ -230,24 +230,51 @@ const PATH=/^(.*\.nmpr)[\\/]notes[\\/]([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89a
 const notePath=(file,id)=>path.join(file,'notes',id+'.nm');
 function parseNotePath(value){const match=typeof value==='string'?PATH.exec(value):null;return match?{file:match[1],id:match[2].toLowerCase()}:null;}
 // ---------- a new container ----------
-// A single-generation container holding only project.json (a new, empty project). The file must not exist.
-async function writeNew(file,project=newProject()){
+// A single-generation container holding only project.json.
+function containerBytes(project){
  const entry=zip.encodeEntry('project.json',printProject(project)),directory=zip.encodeDirectory([{name:entry.name,method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,offset:0}]);
- const bytes=Buffer.concat([...entry.parts,...directory.parts,zip.encodeEocd(1,directory.size,entry.length)]);
- const temp=file+'.'+randomUUID().slice(0,8)+'.tmp';
+ return Buffer.concat([...entry.parts,...directory.parts,zip.encodeEocd(1,directory.size,entry.length)]);
+}
+const tempFor=file=>file+'.'+randomUUID().slice(0,8)+'.tmp';
+const exists=file=>Object.assign(Error('A project named '+path.basename(file)+' already exists there.'),{code:'EEXIST'});
+// Give the finished `temp` the name `file` without replacing anything: a hard link, else (exFAT, some network shares; Windows
+// cloud drives report EISDIR) the file is created exclusively and `bytes`, the content of `temp`, written in place through `io`.
+async function place(temp,file,bytes,io){
+ try{await io.link(temp,file);}
+ catch(error){
+  if(error.code==='EEXIST')throw exists(file);
+  if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
+  let handle;try{handle=await io.open(file,'wx');}catch(open){throw open.code==='EEXIST'?exists(file):open;}
+  try{await handle.writeFile(bytes);await handle.sync();}catch(write){await handle.close().catch(()=>{});handle=null;await fsp.rm(file,{force:true}).catch(()=>{});throw write;}finally{await handle?.close().catch(()=>{});}
+ }
+}
+async function writeTemp(temp,bytes){const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}}
+// A new, empty project at `file`, which must not exist.
+async function writeNew(file,project=newProject()){
+ const bytes=containerBytes(project),temp=tempFor(file);
  await fsp.mkdir(path.dirname(file),{recursive:true});
- try{
-  const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
-  const exists=()=>Object.assign(Error('A project named '+path.basename(file)+' already exists there.'),{code:'EEXIST'});
-  try{await fsp.link(temp,file);}
-  catch(error){
-   if(error.code==='EEXIST')throw exists();
-   // A volume without hard links (exFAT, some network shares; Windows cloud drives report EISDIR): create the file exclusively and write it in place.
-   if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
-   let handle;try{handle=await fsp.open(file,'wx');}catch(open){throw open.code==='EEXIST'?exists():open;}
-   try{await handle.writeFile(bytes);await handle.sync();}catch(write){await handle.close().catch(()=>{});handle=null;await fsp.rm(file,{force:true}).catch(()=>{});throw write;}finally{await handle?.close().catch(()=>{});}
-  }
- }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
+ try{await writeTemp(temp,bytes);await place(temp,file,bytes,fsp);}finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
  return project;
 }
-module.exports={isFileRef,FORMAT,VERSION,ProjectError,isUuid,sniff,parseProject,newProject,printProject,kindOf,references,locate,addNote,addFile,addGroup,renameItem,removeItem,setCollapsed,setHidden,moveItem,addressOf,ensureGroups,adoptOrphans,catalog,readContainer,summarize,stripFrontMatter,listing,search,flatten,notePath,parseNotePath,writeNew,sameAddr};
+// The neutral file name of a password protected project (section 11), and its numbered forms.
+const NEUTRAL='Protected Project';
+const numbered=(stem,n)=>(n===1?stem:stem+' '+n)+'.nmpr';
+// A new protected project in `folder`, encrypted with the key `salt` (nm-seal create) from its first byte: the temporary file is
+// covered by the key before it is written, and only its encrypted bytes are given the final name. Takes the first free neutral
+// name and returns the file.
+async function writeNewProtected(folder,project,salt){
+ const seal=require('./nm-seal.cjs'),raw=require('node:fs/promises'),temp=tempFor(path.join(folder,numbered(NEUTRAL,1)));
+ await fsp.mkdir(folder,{recursive:true});
+ seal.cover(temp,salt);
+ try{
+  await writeTemp(temp,containerBytes(project));
+  const sealed=await raw.readFile(temp);
+  if(!sealed.subarray(0,seal.MAGIC.length).equals(seal.MAGIC))throw new ProjectError('The protected project could not be written.');
+  for(let n=1;;n++){
+   const file=path.join(folder,numbered(NEUTRAL,n));
+   // Not through `fsp`: a key still covering this name would encrypt the sealed bytes a second time.
+   try{await place(temp,file,sealed,raw);return file;}catch(error){if(error.code!=='EEXIST')throw error;}
+  }
+ }finally{await raw.rm(temp,{force:true}).catch(()=>{});seal.uncover(temp);}
+}
+module.exports={isFileRef,FORMAT,VERSION,ProjectError,isUuid,sniff,parseProject,newProject,printProject,kindOf,references,locate,addNote,addFile,addGroup,renameItem,removeItem,setCollapsed,setHidden,moveItem,addressOf,ensureGroups,adoptOrphans,catalog,readContainer,summarize,stripFrontMatter,listing,search,flatten,notePath,parseNotePath,writeNew,writeNewProtected,NEUTRAL,sameAddr};

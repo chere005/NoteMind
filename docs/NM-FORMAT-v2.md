@@ -535,12 +535,15 @@ Each `notes/<note-id>/` is laid out and governed exactly as the inside of a `.nm
 | Member | Rule |
 | --- | --- |
 | `format`, `version` | `"notemind-project"`, `3`. A higher version is opened read-only and never written |
-| `id`, `created` | As §2.3. The project's name is the file's name |
+| `id`, `created` | As §2.3 |
+| `name` (top level) | Optional string: the real name of a password protected project (§11), written only while it is protected. The version stays 3: a reader that does not know it preserves it and shows the file's name |
 | `items` | The tree in display order. Each item is exactly one of `note` (a note-id), `file` (a file-entry without `files/`), `group` (a name, with `items`) |
 | `name` | Display name of a note or file; renaming changes only this |
 | `hidden` | Optional, any item: not shown |
 | `collapsed` | Optional, group: folded |
 | `external` | Optional: links a converted project did not take in; shown as not included, never read |
+
+**The project's name.** A protected project's shown name is `name` when it is a non-empty string, otherwise the file's name (a project protected before `name` existed). In an unprotected project the file's name is the name, and a leftover `name` is ignored.
 
 Each note and file appears in at most one item. A note or file with entries but no item is shown at the end of the root and gets an item at the next pack; an item without entries is shown as missing and preserved. Deleting a note removes its item and its entries from the next CD.
 
@@ -602,7 +605,9 @@ A writer MAY remove unused entries and orphans only on an explicit cleanup.
 
 ## 11. Password protection
 
-Opt in, per file: a `.nm` or a `.nmpr` (one password for the whole project). A protected file keeps its name and extension; inside it is one encrypted envelope around the ordinary ZIP of §2 or §8.2, so entry names, counts, sizes, ids, dates, tags and the project tree are all hidden. ZIP encryption (§2.1) is still not used.
+Opt in, per file: a `.nm` or a `.nmpr` (one password for the whole project). A protected file keeps its extension, and a Notepad keeps its name; a project's file takes a neutral name (below). Inside it is one encrypted envelope around the ordinary ZIP of §2 or §8.2, so entry names, counts, sizes, ids, dates, tags and the project tree are all hidden. ZIP encryption (§2.1) is still not used.
+
+**A protected project's file name.** The file is called `Protected Project.nmpr`, then `Protected Project 2.nmpr`, `3` and so on: the first free one in its folder, taken without replacing anything. The real name is `name` in `project.json` (§8.2), inside the envelope, and appears only after the password.
 
 ### 11.1 Envelope
 
@@ -627,9 +632,12 @@ A 48-byte header, then blocks. All integers little-endian.
 - A password is asked for when a protected file is first opened, and is held in memory only. Eight hours after it was given, the app saves and closes what is open from the file and asks again at the next open. Quitting forgets it. Each NoteMind window process asks for itself.
 - A protected Notepad locks in place when it loses focus: a tab from another file is shown, its tab closes, or the window loses focus to another app or window (the password window, the app's file and message dialogs and its drawing window on a pen display do not count). Its tab stays open behind a cover, also after its file is renamed or moved, and the password is asked again when it is shown. Its text and unsaved changes stay in the window and its encrypted working copy; the key stays held until the eight hours end, but only for what is already open: while it is locked, opening the same content any other way (the file again, a copy or duplicate, another note of the project) asks for the password first, and the sidebar search skips it.
 - A forgotten password cannot be recovered.
+- New Project is the app's own window (name, folder, optional password), not the system save dialog, which would record the typed name. With a password the file is encrypted from its first byte: neither the name nor the plain container is written to disk, in a temporary file or a temporary file's name either.
+- Set Password moves the project's name inside and renames the file to the neutral name; Change Password does the same for a project protected without `name`. Remove Password gives the file its name back (`name 2` and so on when taken) and removes `name`. Rename Project on a protected project changes `name` only (and gives a project protected without one the neutral file name). Each step leaves one complete file that still has its name: it is written inside before the file stops showing it, and the file is renamed back before the password comes off. When the file cannot be renamed, the change stands and the app says so. Save Project As suggests a free neutral name; the copy keeps the password and `name`.
+- A protected project's real name is shown only in a window that has it unlocked: the project name at the foot of the sidebar, the window title, tab tooltips, the Rename prompt and the password window when managing it. Everywhere else (Open Recent, the Welcome window, the list of projects in Documents, other windows' menus, the unlock window, messages about a locked file) the file's name is shown. The app holds the real name in memory only: never in the registry, recents, window storage, library, logs, recovery records, or any file or folder name.
 - The working copy (§7) of a protected file is encrypted with the same key; unsaved changes left by a crash are recovered after the password.
 - Set, change and remove: File › Notepad Password (a `.nm`), Projects › Project Password. A note inside a project uses the project's password. Save As from a protected note, and a note exported from a protected project, keep the password; saving as Markdown or code asks before writing unprotected.
 - Nothing from inside a protected file is kept by the app: the library lists it by file name, with no text, title or tags, and keeps no recovery draft, version history, picture text or display copy of it. Setting a password deletes what was kept before.
 - A small lock, named "Password protected", follows the name of a protected Notepad or project wherever it is listed: the sidebar, the tabs, the Notepads list, File › Open Recent and Projects › Open Recent, the Welcome window and the project name at the foot of the sidebar. It comes from the library record, the open document or the first bytes of the file (§11.1), never from decrypting it, and follows a password set or removed at once.
-- Outside the protection: exports and prints you make; a project's file opened in another application (a plain copy while the project is open); PDF markup drawn in the reference pane; copies of the file made before the password was set, including backups and cloud history.
+- Outside the protection: exports and prints you make; a project's file opened in another application (a plain copy while the project is open); PDF markup drawn in the reference pane; copies of the file made before the password was set, including backups and cloud history; the old file name of an existing project, which can remain in cloud history, backups, this computer's browser storage until it is rewritten, and other computers' recent lists.
 
