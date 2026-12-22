@@ -146,3 +146,32 @@ test('Save As to another file makes the tab an ordinary one, without the picture
   assert.equal(a.doc.unloadedAssets, undefined);
   assert.match(h.status(), /^Saved · 1 picture/);
 });
+
+test('a note begun while the saved list of tabs cannot be read joins that list as soon as it can', async t => {
+  let locked = true;
+  const h = fixture(t, {recover: async () => { if (locked) throw Error('"session.json" is in use by another app.'); return {tabs: [entry('a'), entry('b')], active: 'b'}; }, openPath: async file => opened(file.slice(7, -3))});
+  h.c.document.hasFocus = () => true;   // the person writes, so the tabs are not restored in the middle of it
+  await h.notes.startup();
+  const mine = h.c.activeTab; h.c.source.value = 'New words'; h.c.dirty = mine.dirty = true; mine.placeholder = false;
+  await h.notes.flush();
+  assert.deepEqual(h.lists, [], 'unreadable: the list on disk stays');
+  locked = false;
+  await h.notes.flush();
+  assert.deepEqual(Array.from(h.lists.at(-1)), ['a', 'b', 'initial'], 'the next start has all of them');
+  assert.equal(h.c.tabs.length, 1);
+  h.c.tabs.length = 0; h.c.activeTab = null; h.c.addTab({id: 'other', path: null, text: 'Other words', assets: {}, dirty: true});
+  await h.notes.flush();
+  assert.deepEqual(Array.from(h.lists.at(-1)), ['a', 'b', 'other'], 'a note closed since then has left the list');
+});
+
+test('tabs restored late do not open a note twice that is open already', async t => {
+  let locked = true;
+  const h = fixture(t, {recover: async () => { if (locked) throw Error('"session.json" is in use by another app.'); return {tabs: [entry('a'), {id: 'initial', path: null, text: 'New words', assets: {}, meta: {}, dirty: true}], active: 'initial'}; }, openPath: async file => opened(file.slice(7, -3))});
+  let focused = true; h.c.document.hasFocus = () => focused;
+  await h.notes.startup();
+  const mine = h.c.activeTab; h.c.source.value = 'New words, and more'; h.c.dirty = mine.dirty = true; mine.placeholder = false;
+  locked = false; await h.notes.flush(); focused = false;
+  assert.ok(await until(() => h.c.tabs.some(tab => tab.doc.id === 'a')));
+  assert.deepEqual(h.c.tabs.map(tab => tab.doc.id).sort(), ['a', 'initial']);
+  assert.equal(mine.doc.text, 'New words, and more');
+});
