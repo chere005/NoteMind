@@ -20,6 +20,12 @@ test('a line with very many addresses does not hold up saving',()=>{
  assert.ok(large<250||large<small*10,`${Math.round(small)} ms, then ${Math.round(large)} ms`);
  same('<p>person@example.com, https://example.com/a_b and s://x</p>');
 });
+test('a paragraph with very many bold words does not hold up saving',()=>{
+ const words=n=>'<p>'+Array.from({length:n},(_,i)=>`<strong>w${i}</strong>`).join(' and ')+'</p>',quickest=n=>Math.min(...[1,2,3].map(()=>time(words(n))));
+ quickest(200);const small=quickest(1000),large=quickest(4000);
+ // four times the words: some five times as long, almost thirty times when every mark costs more than the one before
+ assert.ok(large<120||large<small*12,`${Math.round(small)} ms, then ${Math.round(large)} ms`);
+});
 test('an item that looks empty stays an empty item',()=>{
  for(const inside of ['&nbsp;','<p>&nbsp;</p>','<span><br></span>','<b><br></b>',' <br>','\u200b'])for(const list of ['ul','ol']){
   const read=draw(M.toMarkdown(`<ul><li>one<${list}><li>${inside}</li><li>x</li></${list}></li></ul>`));
