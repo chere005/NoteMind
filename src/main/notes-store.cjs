@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {randomUUID, createHash} = require('node:crypto');
 const archiveCodec = require('../archive/archive-codec.cjs');
-const {keyPath}=require('./path-key.cjs');
+const {keyPath,physicalPath}=require('./path-key.cjs');
 const seal=require('../archive/nm-seal.cjs');
 const PERMANENT='permanently-deleted';
 const validId=id=>typeof id==='string'&&/^[\w-]{1,80}$/.test(id);
@@ -11,6 +11,16 @@ const notePurge=(record,...roots)=>({
  versions:(record?.versions||[]).map(({id,storage})=>({id,storage})),
 });
 const deletedNoteMessage=action=>`This Notepad is in Recently Deleted. Restore it before ${action}.`;
+// Where a path lands when `from` has become `to`; null when it is neither `from` nor inside it. Records hold real paths while a
+// caller may spell the folder through a link, so a path that does not read the same is compared, and cut, by its real spelling.
+const mover=(from,to)=>{
+ const base=physicalPath(from),key=keyPath(from),real=physicalPath(to);
+ return file=>{
+  if(file===from||file.startsWith(from+path.sep))return to+file.slice(from.length);
+  const inside=keyPath(file);
+  return inside===key||inside.startsWith(key+path.sep)?real+physicalPath(file).slice(base.length):null;
+ };
+};
 const digest = data => createHash('sha256').update(data).digest('hex');
 const titleOf = text => String(text || '').split(/\r?\n/).map(s => s.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ x]\]\s*)?)/i, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/<br\s*\/?>/gi, ' ').replace(/[*_`=]/g, '').trim()).find(Boolean)?.slice(0, 100) || 'Untitled';
 const resolveTitleOf=async text=>(await require('../renderer/notes-title.js').resolveAutomaticTitleInfo(text)).title;
@@ -201,7 +211,7 @@ class NotesStore {
  }); }
  async patch(id, meta) { return this.transaction(index=>{const r=index.records[id]; if(!r)throw Error('This Notepad is no longer in the library.'); r.meta=metadata({...r.meta,...(r.sealed?{pinned:meta?.pinned??r.meta?.pinned}:meta)});return r;}); }
  async record(id) { const r=(await this.readIndex()).records[id]; if(!r || r.deleted) throw Error(r?.deleted===PERMANENT?'This draft was permanently deleted.':'This Notepad could not be found. Restore it from Recently Deleted if needed.'); return r; }
- async rename(from,to) { return this.transaction(index=>{for(const r of Object.values(index.records)){if(r.path && (keyPath(r.path)===keyPath(from)||keyPath(r.path).startsWith(keyPath(from)+path.sep))){r.path=to+r.path.slice(from.length);if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}}); }   // a protected file is listed by its file name, so its title follows
+ async rename(from,to) { return this.transaction(index=>{const moved=mover(from,to);for(const r of Object.values(index.records)){const next=r.path&&moved(r.path);if(!next)continue;r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}}}); }   // a protected file is listed by its file name, so its title follows
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
   const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta});check();

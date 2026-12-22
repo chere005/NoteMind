@@ -611,7 +611,7 @@ ipcMain.handle('open-file-change-check',async(event,file,expected,ignoredRevisio
  return checkExternalFile(file,expected,ignoredRevision,parent);
 });
 
-ipcMain.handle('choose-folder', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : result.filePaths[0]; });
+ipcMain.handle('choose-folder', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : physicalPath(result.filePaths[0]); });   // a linked folder is listed by its real path, as its notes' tabs and records are
 
 ipcMain.handle('list-folder', async (_, folder, tree) => {
   if(virtualNote(folder))return [];
