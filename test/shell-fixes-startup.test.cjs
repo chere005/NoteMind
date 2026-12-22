@@ -1,0 +1,105 @@
+// Restoring the open tabs (notes-core.js) while something cannot be read: a momentary failure is asked again, the saved list of tabs is
+// never shortened by a failure, and a tab without its file is never written anywhere. The whole app does this in shell-fixes-startup-app.
+const {test} = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const source = fs.readFileSync(require.resolve('../src/renderer/notes-core.js'), 'utf8');
+const element = () => ({style: {}, hidden: false, textContent: '', children: [], setAttribute() {}, append(...nodes) { this.children.push(...nodes); }, before() {}, get firstChild() { return this.children[0]; }, get lastChild() { return this.children.at(-1); }});
+const until = async test => { for (const end = Date.now() + 5000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 20))) if (test()) return true; return false; };
+
+function fixture(t, {recover, openPath = async () => { throw Error('unexpected open'); }, openDraft}) {
+  const timers = new Set(), saved = [], lists = [], elements = {status: element(), source: {value: ''}, toolbar: {}};
+  const initial = {doc: {id: 'initial', path: null, text: '', assets: {}, meta: {}}, dirty: false, visual: true, placeholder: true}, no = () => {};
+  const c = {tabs: [initial], activeTab: initial, doc: initial.doc, dirty: false, visual: true, source: elements.source, rich: {parentElement: {before: no}}, structuredClone, Date, console,
+    Event: class { constructor(type) { this.type = type; } }, setTimeout: (run, ms) => { const timer = setTimeout(run, Math.min(ms, 60)); timers.add(timer); return timer; }, clearTimeout,
+    $: id => elements[id] || {}, updateTitle: no, refreshEditor: no, currentText: () => c.source.value, rememberCurrent() { if (c.activeTab) { c.activeTab.doc.text = c.source.value; c.activeTab.dirty = c.dirty; } }, render: text => text, action: run => run(),
+    NoteMindNames: {name: doc => doc.path || 'Untitled', pathName: file => file.split('/').pop()}, NoteMindDocument: {mime: () => ''}, document: {createElement: element, hasFocus: () => false}};
+  c.activateTab = tab => { c.rememberCurrent(); c.activeTab = tab; c.doc = tab.doc; c.dirty = tab.dirty; c.source.value = tab.doc.text; c.window.NoteMindNotes?.tabShown?.(); };
+  c.addTab = next => { const {unavailable, ...doc} = next, tab = {doc: {...doc, meta: doc.meta || {}}, dirty: !!next.dirty, visual: next.visual !== false, ...(unavailable ? {unavailable} : {})}; delete next.unavailable; if (c.tabs.length === 1 && c.activeTab.placeholder) { c.tabs = []; c.activeTab = null; } c.tabs.push(tab); if (!next.hiddenAtFirst) c.activateTab(tab); };
+  c.window = {notemind: {notes: {recover, openDraft, onIndexProgress: no, draft: async doc => { saved.push(doc); return {...doc, created: 'now'}; }, session: async state => { lists.push(state.tabs.map(tab => tab.id)); }}, openPath, dirty: no}, addEventListener: no, dispatchEvent: no, NoteMindNoteTitle: require('../src/renderer/notes-title.js')};
+  t.after(() => { for (const timer of timers) clearTimeout(timer); c.setTimeout = () => 0; });
+  vm.runInNewContext(source, c);
+  return {c, notes: c.window.NoteMindNotes, saved, lists, status: () => elements.status.textContent};
+}
+const entry = (id, more = {}) => ({id, path: '/notes/' + id + '.nm', text: 'Kept ' + id, assets: {}, meta: {}, dirty: false, ...more});
+const opened = id => ({id, path: '/notes/' + id + '.nm', text: 'File ' + id, assets: {'assets/p.png': 'cA=='}, meta: {}, revision: 'r1', dirty: false});
+
+test('a file that is busy for a moment opens as usual', async t => {
+  let calls = 0;
+  const h = fixture(t, {recover: async () => ({tabs: [entry('a')], active: 'a'}), openPath: async () => { if (++calls < 3) throw Error('"a.nm" is in use by another app.'); return opened('a'); }});
+  await h.notes.startup();
+  assert.equal(calls, 3);
+  assert.equal(h.c.tabs[0].doc.text, 'File a');
+  assert.equal(h.c.tabs[0].unavailable, undefined);
+  assert.equal(h.status(), 'Restored 1 Notepad');
+});
+
+test('a note without its file is kept, listed and not written, and becomes an ordinary tab when the file opens', async t => {
+  let there = false;
+  const h = fixture(t, {recover: async () => ({tabs: [entry('a', {unloadedAssets: ['assets/p.png']}), entry('b')], active: 'b'}), openPath: async file => { if (file.endsWith('/a.nm') && !there) throw Error('"a.nm" is no longer there.'); return opened(file.slice(7, -3)); }});
+  await h.notes.startup();
+  const [a] = h.c.tabs;
+  assert.match(a.unavailable.message, /no longer there/);
+  assert.match(h.status(), /could not be opened: "a\.nm" is no longer there/);
+  a.dirty = true;   // even a tab something marked as changed
+  await h.notes.flush();
+  assert.deepEqual(h.saved.map(doc => doc.id), ['b']);
+  assert.deepEqual(Array.from(h.lists.at(-1)), ['a', 'b']);
+  await assert.rejects(h.notes.saveTab(a), /could not be opened yet/);
+  assert.throws(() => h.notes.insertTextFor({tab: a, text: '', start: 0, end: 0}, 'x'), /could not be opened yet/);
+  a.dirty = false; there = true;
+  assert.ok(await until(() => !a.unavailable), 'it opens by itself');
+  assert.equal(a.doc.text, 'File a');
+  assert.deepEqual(Object.keys(a.doc.assets), ['assets/p.png']);
+});
+
+test('unsaved text whose file cannot be read stays editable, and only its own tab is marked as changed', async t => {
+  const h = fixture(t, {recover: async () => ({tabs: [entry('a'), entry('b', {dirty: true, hiddenAtFirst: true})], active: 'a'}), openPath: async file => { if (file.endsWith('/b.nm')) throw Error('"b.nm" is no longer there.'); return opened('a'); }});
+  await h.notes.startup();
+  const [a, b] = h.c.tabs;
+  assert.equal(b.doc.text, 'Kept b');
+  assert.equal(b.unavailable, undefined);
+  assert.equal(b.dirty, true);
+  assert.equal(a.dirty, false, 'the tab that stayed active is not');
+});
+
+test('a recovery copy that is locked keeps its tab in the saved list', async t => {
+  let locked = true;
+  const h = fixture(t, {recover: async () => ({tabs: [{id: 'draft', path: null, visual: true, recoveryPending: true, recoveryError: '"draft.wm" is in use by another app.'}, entry('b')], active: 'b'}),
+    openPath: async () => opened('b'), openDraft: async id => { if (locked) throw Error('"draft.wm" is in use by another app.'); return {id, path: null, text: 'Never saved', assets: {}, meta: {}, dirty: false}; }});
+  await h.notes.startup();
+  assert.match(h.status(), /recovery copy of an unsaved Notepad is in use/);
+  await h.notes.flush();
+  assert.deepEqual(Array.from(h.lists.at(-1)), ['draft', 'b']);
+  assert.deepEqual(h.saved.map(doc => doc.id), ['b'], 'the copy that was not read is not written over');
+  locked = false;
+  assert.ok(await until(() => h.c.tabs[0].doc.text === 'Never saved'));
+});
+
+test('a saved list of tabs that cannot be read is not written over and is read again', async t => {
+  let calls = 0;
+  const h = fixture(t, {recover: async () => { if (++calls < 3) throw Error('"session.json" is in use by another app.'); return {tabs: [entry('a'), entry('b')], active: 'b'}; }, openPath: async file => opened(file.slice(7, -3))});
+  await h.notes.startup();
+  assert.match(h.status(), /Draft recovery failed/);
+  await h.notes.flush();
+  assert.deepEqual(h.lists, [], 'the list on disk stays');
+  assert.ok(await until(() => h.c.tabs.length === 2));
+  await h.notes.flush();
+  assert.deepEqual(Array.from(h.lists.at(-1)), ['a', 'b']);
+});
+
+test('a protected note keeps its tab and is opened when it is shown', async t => {
+  const asked = [];
+  const h = fixture(t, {recover: async () => ({tabs: [{id: 'a', path: '/notes/a.nm', visual: true, sealed: true, recoveryPending: true, recoveryError: '"a" is password protected. Open its file.'}, entry('b')], active: 'b'}),
+    openPath: async file => { if (file.endsWith('/a.nm')) { asked.push(file); if (asked.length === 1) throw Error('"a.nm" is locked.'); } return opened(file.slice(7, -3)); }});
+  await h.notes.startup();
+  await h.notes.flush();
+  assert.deepEqual(Array.from(h.lists.at(-1)), ['a', 'b']);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(asked, [], 'no password is asked for a tab that is not shown');
+  const [a] = h.c.tabs;
+  h.c.activateTab(a);
+  assert.ok(await until(() => asked.length === 1));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(asked.length, 1, 'a cancelled password is not asked again by itself');
+  h.c.activateTab(h.c.tabs[1]); h.c.activateTab(a);
+  assert.ok(await until(() => a.doc.text === 'File a'));
+});

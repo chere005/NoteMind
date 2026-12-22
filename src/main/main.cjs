@@ -513,7 +513,8 @@ async function openPath(file, recover = true) {
   if(recover&&['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext)){
     const known=(await notesStore.list({paths:[file]})).find(r=>r.path&&keyPath(r.path)===keyPath(file));
     if(known){
-      let kept;try{kept=await notesStore.loadDraft(known.id);}catch{}
+      // A recovery copy that is there but cannot be read right now may hold unsaved text, which opening the file would write over.
+      let kept;for(let attempt=0;;attempt++)try{kept=await notesStore.loadDraft(known.id);break;}catch(error){if(!/^(EBUSY|EPERM|EACCES|EMFILE|ENFILE)$/.test(error?.code||''))break;if(attempt>1)throw error;await new Promise(resolve=>setTimeout(resolve,200));}
       if(kept?.dirty&&kept.path&&keyPath(kept.path)===keyPath(file)){
         const decision=await checkExternalFile(file,kept.revision,null,win);
         if(decision.action!=='reload'){
@@ -924,7 +925,12 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected.version===1?await wholeFile():expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
   if(isMd){if(wasNote)doc={...doc,text:require('../archive/markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};doc=await require('../archive/markdown-files.cjs').prepareMode(doc,file);}
   if(['.nm','.wm'].includes(ext))doc=await require('../archive/markdown-files.cjs').canonicalAsync(doc);
-  let bytes,revision,prepared,committed=false,failure;const saveWarnings=[];try{
+  let bytes,revision,prepared,committed=false,failure;const saveWarnings=[];
+  // Pictures and attachments this window never got from the note's file (NotesStore.draft): only a version 2 file keeps them by itself.
+  const unloaded=(doc.unloadedAssets||[]).filter(name=>!Object.hasOwn(doc.assets||{},name));
+  if(unloaded.length&&expected&&previousPath&&keyPath(previousPath)===key){if(archive&&!expected.nm)throw Error('The pictures and attachments of this Notepad are not loaded, so it cannot be saved over its file. Close it and open it again.');}
+  else{delete doc.unloadedAssets;if(unloaded.length)saveWarnings.push(unloaded.length+(unloaded.length===1?' picture or attachment is':' pictures and attachments are')+' only in "'+path.basename(previousPath||'the original file')+'", which could not be read');}
+  try{
    const codec=require('../archive/archive-codec.cjs');if(archive){const nmdoc=require('../archive/nm-document.cjs'),stamps=require('../archive/nm-revision.cjs');let deferred=false;
     if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
     else{
