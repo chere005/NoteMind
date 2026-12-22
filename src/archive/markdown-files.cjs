@@ -44,7 +44,7 @@ async function matchesAsset(target,data){
  }finally{await handle.close();}
 }
 async function writeAsset(target,data){
- const temp=target+'.notemind-'+process.pid+'-'+crypto.randomUUID()+'.tmp';let handle;
+ const temp=require('./short-names.cjs').beside(target,'.notemind-'+process.pid+'-'+crypto.randomUUID()+'.tmp');let handle;
  try{
   handle=await fs.open(temp,'wx');let position=0;
   await visitAsset(data,async bytes=>{let offset=0;while(offset<bytes.length){const written=await handle.write(bytes,offset,bytes.length-offset,position+offset);if(!written.bytesWritten)throw Error('Attachment write stopped.');offset+=written.bytesWritten;}position+=bytes.length;});

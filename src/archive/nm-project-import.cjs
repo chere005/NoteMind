@@ -138,7 +138,7 @@ async function exportNoteBytes(archive,id){
 // Replace (or create) `target` atomically: the bytes go to a temporary file beside it, which is renamed over it. The old file stays
 // whole if anything fails before the rename.
 async function writeReplacing(target,bytes){
- const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
+ const temp=require('./short-names.cjs').beside(target,'.'+randomUUID().slice(0,8)+'.tmp','.');
  await fsp.mkdir(path.dirname(target),{recursive:true});
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
@@ -146,7 +146,7 @@ async function writeReplacing(target,bytes){
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
 async function writeNew(target,bytes){
- const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
+ const temp=require('./short-names.cjs').beside(target,'.'+randomUUID().slice(0,8)+'.tmp','.');
  await fsp.mkdir(path.dirname(target),{recursive:true});
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}

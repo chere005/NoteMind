@@ -1,4 +1,4 @@
-const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),{beside}=require('../archive/short-names.cjs');
 
 async function withFileLock(file,run){
  return require('../archive/native-file-lock.cjs').runWithNativeLock(file,()=>withPortableFileLock(file,run));
@@ -7,7 +7,7 @@ async function withFileLock(file,run){
 async function withPortableFileLock(file,run){
  await fs.mkdir(path.dirname(file),{recursive:true});
  // The lock has the same name as in older versions, so both respect each other.
- const release=await require('../archive/lock-owner.cjs').claimLock(file+'.notemind-lock',{io:fs,busy:'This file is being saved in another window. Your draft is safe.'});
+ const release=await require('../archive/lock-owner.cjs').claimLock(beside(file,'.notemind-lock'),{io:fs,busy:'This file is being saved in another window. Your draft is safe.'});
  try{return await run();}finally{await release();}
 }
 
@@ -34,7 +34,7 @@ async function fingerprintFile(file){
 
 // Prepare the replacement first, then compare again immediately before its atomic commit.
 async function replaceIfUnchanged(file,bytes,expected,{beforeCommit,afterCommit}={}){
- const temp=file+'.'+randomUUID()+'.tmp';let committed=false,publication;await fs.mkdir(path.dirname(file),{recursive:true});
+ const temp=beside(file,'.'+randomUUID()+'.tmp');let committed=false,publication;await fs.mkdir(path.dirname(file),{recursive:true});
  try{
   const handle=await fs.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();if(afterCommit){const owned=await handle.stat({bigint:true});publication={dev:owned.dev,ino:owned.ino,bytes:Number(owned.size),sha256:createHash('sha256').update(bytes).digest('hex')};}}finally{await handle.close();}
   await withFileLock(file,async()=>{

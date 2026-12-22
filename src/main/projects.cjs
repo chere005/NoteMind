@@ -111,7 +111,7 @@ module.exports=function projects(home,root,migrationDir){
    const source=project.id==='default'?defaultFile:project.file;
    if(!workspaces.sameFile(file,source)){
     await require('../archive/nm-open-files.cjs').projectSessions().get(source)?.pack();
-    const temp=file+'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp';
+    const temp=require('../archive/short-names.cjs').beside(file,'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp');
     try{await fs.copyFile(source,temp);await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
    }
    saved=await workspaces.readProject(file,{id});

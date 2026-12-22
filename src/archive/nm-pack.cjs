@@ -226,7 +226,7 @@ const rawNames=[...changed].filter(([,value])=>value.read).map(([name])=>name);
  if(names.length>limits.entries)throw Error('The document has too many entries.');
  if(!required.every(name=>names.includes(name)))throw Error('The working copy is incomplete.');
  await fsp.mkdir(path.dirname(target),{recursive:true});
- const temp=path.join(path.dirname(target),'.'+path.basename(target)+'.'+randomUUID().slice(0,8)+'.tmp');
+ const temp=require('./short-names.cjs').beside(target,'.'+randomUUID().slice(0,8)+'.tmp','.');
  let handle,total=0;
  try{
   handle=await fsp.open(temp,'wx');let at=0;const directory=[];

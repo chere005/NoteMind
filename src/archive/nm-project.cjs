@@ -234,7 +234,7 @@ function parseNotePath(value){const match=typeof value==='string'?PATH.exec(valu
 async function writeNew(file,project=newProject()){
  const entry=zip.encodeEntry('project.json',printProject(project)),directory=zip.encodeDirectory([{name:entry.name,method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,offset:0}]);
  const bytes=Buffer.concat([...entry.parts,...directory.parts,zip.encodeEocd(1,directory.size,entry.length)]);
- const temp=file+'.'+randomUUID().slice(0,8)+'.tmp';
+ const temp=require('./short-names.cjs').beside(file,'.'+randomUUID().slice(0,8)+'.tmp');
  await fsp.mkdir(path.dirname(file),{recursive:true});
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
