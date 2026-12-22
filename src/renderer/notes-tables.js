@@ -197,7 +197,7 @@
     if(!table && (!entry||!text.includes('\t')))return false;
     // Round-trip external markup through the Markdown allowlist before inserting it.
     let values;
-    if(table) { const safe=new DOMParser().parseFromString(NoteMindDocument.render(NoteMindDocument.toMarkdown(table.outerHTML)),'text/html').querySelector('table'); if(!safe)return false; values=[...safe.rows].map(row=>[...row.children].map(td=>td.innerHTML)); }
+    if(table) { const box=parsed.createElement('div');box.appendChild(table);const safe=new DOMParser().parseFromString(NoteMindDocument.render(NoteMindDocument.toMarkdown(window.NoteMindClipboard.foreign(box))),'text/html').querySelector('table'); if(!safe)return false; values=[...safe.rows].map(row=>[...row.children].map(td=>td.innerHTML)); }
     else values=textValues(text);
     if(!values.length||values.length>1000||Math.max(...values.map(row=>row.length))>100){$('status').textContent='Paste a table with at most 1,000 rows and 100 columns.';return true;}
     event.preventDefault();
