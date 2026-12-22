@@ -1,7 +1,7 @@
 // Worker-only DOCX XML spools keep document-sized models out of the heap.
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path"), { createHash } = require("node:crypto");
 const {resolveAssetName,imageWidth,textColour}=require("../document/document-renderer.cjs");
-const {wordLayout}=require("./word-layout.cjs");
+const {wordLayout,listIndent}=require("./word-layout.cjs");
 const { exportWord } = require("../main/documents.cjs"), { readWordTemplate } = require("./word-template.cjs"), { streamMarkdown, missingPicture } = require("./word-markdown.cjs");
 const CHUNK = 65536, MAX = 4294967295, identity = (s) => ["dev", "ino"].map((k) => String(s[k])).join(":"), stamp = (s) => ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((k) => String(s[k])).join(":");
 class XMLSpool {
@@ -214,8 +214,14 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       } else {
         if (!code && heading) props += '<w:pStyle w:val="Heading' + heading + '"/><w:keepNext/><w:keepLines/>';
         else if (!code && lists.length) props += '<w:pStyle w:val="ListParagraph"/>';
-        if (!code && lists.length) props += '<w:numPr><w:ilvl w:val="' + Math.min(8, lists.length - 1) + '"/><w:numId w:val="' + lists.at(-1).id + '"/></w:numPr>';
-        if (!code && quote) props += '<w:pBdr><w:left w:val="single" w:color="A0A0A0" w:sz="12" w:space="12"/></w:pBdr><w:ind w:left="' + quote * 480 + '"/>';
+        // Only an item's first paragraph takes the marker; what follows lines up under its text.
+        const list = code ? null : lists.at(-1), left = list?.marked ? listIndent(list.quote, lists.length, quote) : quote * 480;
+        if (list && !list.marked) {
+          props += '<w:numPr><w:ilvl w:val="' + Math.min(8, lists.length - 1) + '"/><w:numId w:val="' + list.id + '"/></w:numPr>';
+          list.marked = true;
+        }
+        if (!code && quote) props += '<w:pBdr><w:left w:val="single" w:color="A0A0A0" w:sz="12" w:space="12"/></w:pBdr>';
+        if (!code && left) props += '<w:ind w:left="' + left + '"/>';
         if (code) props += '<w:shd w:fill="F3F3F3" w:color="auto"/>';
         props += '<w:spacing w:after="' + (code ? 0 : 120) + '"/>';
       }
@@ -332,12 +338,13 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
       else if (type === "heading_close") heading = 0;
       else if (type === "blockquote_open") quote++;
       else if (type === "blockquote_close") quote = Math.max(0, quote - 1);
-      else if (type === "bullet_list_open") lists.push({ id: 1 });
+      else if (type === "list_item_open") lists.at(-1).marked = false;
+      else if (type === "bullet_list_open") lists.push({ id: 1, quote });
       else if (type === "ordered_list_open") {
         const id = ++ordered, level = Math.min(8, lists.length), start = token.attrGet("start") === null ? 1 : Number(token.attrGet("start"));
         abstracts.write('<w:abstractNum w:abstractNumId="' + id + '" w15:restartNumberingAfterBreak="0"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="' + level + '"><w:start w:val="' + start + '"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%' + (level + 1) + '."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="' + 720 * (level + 1) + '" w:hanging="260"/></w:pPr></w:lvl></w:abstractNum>');
         numbers.write('<w:num w:numId="' + id + '"><w:abstractNumId w:val="' + id + '"/><w:lvlOverride w:ilvl="' + level + '"><w:startOverride w:val="' + start + '"/></w:lvlOverride></w:num>');
-        lists.push({ id });
+        lists.push({ id, quote });
       } else if (type === "bullet_list_close" || type === "ordered_list_close") lists.pop();
       else if (type === "inline") {
         paragraph2(writer);
