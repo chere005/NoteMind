@@ -5,7 +5,7 @@ module.exports=function projects(home,root,migrationDir){
  const workspaces=require('./workspaces.cjs'),recents=require('./recents.cjs')(path.join(home,'recent.json'));
  const defaultFile=path.join(home,'Default Workspace.nmpr'),registry=workspaces.store(root,defaultFile,migrationDir);
  // The library lists a container project's notes under the project file's path: its owner moves those records with the file.
- let moveRecords=(from,to,move)=>move();
+ let moveRecords=(from,to,move)=>move(),copyRecords=async()=>{};
  // Open Recent is a convenience: a list another app holds for a moment must not turn a project that was made, saved or opened into an error.
  const remember=file=>recents.remember(file,'project').catch(()=>{});
  const isProjectFile=file=>/\.(nmpr|wmpr)$/i.test(file);
@@ -122,6 +122,7 @@ module.exports=function projects(home,root,migrationDir){
     await require('../archive/nm-open-files.cjs').projectSessions().get(source)?.pack();
     const temp=require('../archive/short-names.cjs').beside(file,'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp');
     try{await fs.copyFile(source,temp);await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
+    await copyRecords(source,file).catch(()=>{});   // the project is saved: without them its notes are listed when they are opened
    }
    saved=await workspaces.readProject(file,{id});
   }
@@ -129,5 +130,5 @@ module.exports=function projects(home,root,migrationDir){
   await remember(file);
   return saved;
  }
- return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,saveAs,isProject,onRename:fn=>{moveRecords=fn;}};
+ return {home,root,registry,recents,defaultFile,open,windowState,reload,create,rename,saveAs,isProject,onRename:fn=>{moveRecords=fn;},onCopy:fn=>{copyRecords=fn;}};
 };

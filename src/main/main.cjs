@@ -474,6 +474,7 @@ ipcMain.handle('convert-markdown',(event,file)=>fileOperationRequests.run(async(
  const target=physicalPath(/\.nm$/i.test(picked.filePath)?picked.filePath:picked.filePath+'.nm');
  if(require('node:fs').existsSync(target))throw Error('A file named '+path.basename(target)+' already exists. Choose another name.');
  const doc=await require('../archive/markdown-files.cjs').noteFromMarkdown(file);
+ await require('../archive/nm-seal.cjs').vacate(target);
  await require('../archive/nm-document.cjs').write(doc,target,{workRoot:require('../archive/nm-document.cjs').defaultWorkRoot()});
  return target;
 }));
@@ -917,7 +918,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(sourceKey){
    if(['.nm','.wm'].includes(ext))seal.cover(file,sourceKey);   // the copy keeps the password
    else{const box={type:'warning',title:'Save Without Password',message:'Save "'+path.basename(file)+'" without password protection?',detail:'Only .nm files can be password protected.',buttons:['Save Unprotected','Cancel'],defaultId:1,cancelId:1,noLink:true},host=win&&!win.isDestroyed()?win:null;if((await(host?dialog.showMessageBox(host,box):dialog.showMessageBox(box))).response!==0)return null;}
-  }
+  }else if(['.nm','.wm'].includes(ext)&&!doc.sealed&&!(previousPath&&keyPath(previousPath)===key))await seal.vacate(file);
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected,held=null;
   // A .nm is judged by the section 7.2 stamp (size, time, central-directory hash), never by a hash of the whole file; a file this
   // process holds open is judged by its working copy, which packs only if the file is still what it last saw.

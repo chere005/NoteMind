@@ -235,7 +235,7 @@ async function writeNew(file,project=newProject()){
  const entry=zip.encodeEntry('project.json',printProject(project)),directory=zip.encodeDirectory([{name:entry.name,method:entry.method,crc:entry.crc,csize:entry.csize,size:entry.size,offset:0}]);
  const bytes=Buffer.concat([...entry.parts,...directory.parts,zip.encodeEocd(1,directory.size,entry.length)]);
  const temp=require('./short-names.cjs').beside(file,'.'+randomUUID().slice(0,8)+'.tmp');
- await fsp.mkdir(path.dirname(file),{recursive:true});
+ await fsp.mkdir(path.dirname(file),{recursive:true});await require('./nm-seal.cjs').vacate(file);
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
   const exists=()=>Object.assign(Error('A project named '+path.basename(file)+' already exists there.'),{code:'EEXIST'});

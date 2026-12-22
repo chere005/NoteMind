@@ -258,8 +258,9 @@ async function unlock(file,password,{now=Date.now()}={}){
  }finally{await handle.close();}
 }
 // Rewrite `file` through a temporary sibling: decrypted with its cover when it has one, encrypted with `salt` when given.
-// The original is replaced only after the new file is complete and on disk. Resolves to nothing.
+// The original is replaced only after the new file is complete and on disk, and only if nobody changed it meanwhile. Resolves to nothing.
 async function rewrite(file,salt){
+ const facts=async()=>{const {size,mtimeNs}=await nodeFsp.stat(file,{bigint:true});return size+':'+mtimeNs;},before=await facts();
  const temp=beside(file,'.'+crypto.randomBytes(4).toString('hex')+'.tmp');
  let source,target;
  try{
@@ -269,7 +270,7 @@ async function rewrite(file,salt){
   const piece=Buffer.allocUnsafe(1024*1024);
   for(let at=0;;){const {bytesRead}=await source.read(piece,0,piece.length,at);if(!bytesRead)break;let done=0;while(done<bytesRead){const {bytesWritten}=await target.write(piece,done,bytesRead-done,at+done);done+=bytesWritten;}at+=bytesRead;}
   await target.sync();await target.close();target=null;await source.close();source=null;
-  await require('./nm-working.cjs').renameWithRetry(temp,file);
+  await require('./nm-working.cjs').renameWithRetry(temp,file,{before:async()=>{if(await facts()!==before)throw Error('"'+path.basename(file)+'" was changed by something else. Its password was not changed. Try again.');}});
   if(salt)covers.set(norm(file),salt);else covers.delete(norm(file));
  }finally{await source?.close().catch(()=>{});await target?.close().catch(()=>{});await nodeFsp.rm(temp,{force:true}).catch(()=>{});}
 }
@@ -289,6 +290,9 @@ async function adopt(file,now=Date.now()){
  if(!isUnlocked(salt,now))return 'locked';
  cover(file,salt);return 'unlocked';
 }
+// Another document takes the name `file`. The cover of a protected file outlives it there (deleted, renamed, moved), for text that is still
+// open from it; the new document does not get that password.
+async function vacate(file){if(!await sealedId(file))uncover(file);}
 // Before a working copy of `file` is made: a protected file is covered while its password holds, and refused otherwise. A cover
 // already set on a file that is still plain stays (the file is about to be written protected).
 async function requireKey(file,now=Date.now()){
@@ -296,4 +300,4 @@ async function requireKey(file,now=Date.now()){
  if(!isUnlocked(salt,now))throw locked();
  cover(file,salt);
 }
-module.exports={require:requireKey,containerOf,isProtected,adopt,fs,fsp,SealError,MAGIC,TTL_MS,BLOCK,create,unlock,isUnlocked,sealedId,rewrite,cover,uncover,coverLike,coverOf,pathsOf,expired,expiresAt,anyKeys,forget,forgetAll,exportState,importState,padded};
+module.exports={require:requireKey,containerOf,isProtected,adopt,vacate,fs,fsp,SealError,MAGIC,TTL_MS,BLOCK,create,unlock,isUnlocked,sealedId,rewrite,cover,uncover,coverLike,coverOf,pathsOf,expired,expiresAt,anyKeys,forget,forgetAll,exportState,importState,padded};
