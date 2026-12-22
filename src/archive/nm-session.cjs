@@ -158,6 +158,19 @@ class Session{
   for(const name of kept)if(!this.served.has(name))this.served.set(name,'entry:'+this.known.get(name));
   return {...doc,assets:{...assets,...Object.fromEntries(kept.map(name=>[name,{unloaded:this.served.get(name)}]))}};
  }
+ // The pictures under these drawings (their names are only in the stroke databases), or null when a database cannot be read.
+ async backdropsOf(inks,databases){
+  const found=new Set(),archive=this.exists?await this.openArchive():null;
+  try{
+   for(const id of inks){
+    const name=compat.strokeEntryName(id),local=path.join(this.folder,...name.split('/')),entry=archive?.byName.get(name),bytes=databases.get(id)||(fs.existsSync(local)?fs.readFileSync(local):entry?await zip.readEntry(archive,entry):null);
+    if(!bytes)continue;
+    const source=compat.openBytes(bytes,{directory:this.manager.tempDirectory});
+    try{const drawing=source.handle.readDrawing({strokes:false});if(!drawing||drawing.unreadable)return null;for(const page of drawing.pages)if(page.backdrop)found.add(page.backdrop);}finally{source.close();}
+   }
+   return found;
+  }catch{return null;}finally{await archive?.close();}
+ }
  // ----- writing into the working folder -----
  async bytesOf(value,{readRaw=defaultReadRaw}={}){
   if(typeof value==='string')return Buffer.from(value,'base64');
@@ -234,13 +247,16 @@ class Session{
   // what the model no longer has
   const targets=new Set(nextKnown.values());
   for(const [name,target] of this.known)if(!nextKnown.has(name)&&!targets.has(target)){removed.add(target);changed=true;}
+  const inks=[...Object.values(plan.meta.graphicsPanes||{}).map(pane=>pane?.ink),...Object.values(plan.meta.attachments||{}).map(info=>info?.inkId||info?.reference?.id)].filter(inkIds.validInkId);
   if(replaceAll&&this.exists){
    const archive=await this.openArchive();   // a project's note sees only its own entries
    // A drawing the plan leaves as it is (unchanged, or changed stroke by stroke) keeps its database: Save As over the note's own file.
-   const inks=[...Object.values(plan.meta.graphicsPanes||{}).map(pane=>pane?.ink),...Object.values(plan.meta.attachments||{}).map(info=>info?.inkId||info?.reference?.id)].filter(inkIds.validInkId);
    try{const keep=new Set([...targets,...plan.backdrops.keys(),...[...plan.databases.keys(),...inks].map(compat.strokeEntryName),'manifest.json','document.md']);for(const entry of archive.entries)if(!keep.has(entry.name)){removed.add(entry.name);changed=true;}}finally{await archive.close();}
   }
   for(const name of targets)removed.delete(name);
+  // The picture under a drawing goes only when the drawing goes, whoever asked for it (an earlier version may have moved it to assets/).
+  const pictures=[...removed].filter(name=>BACKDROP.test(name.replace(/^assets\//,'img/')));
+  if(pictures.length){const used=await this.backdropsOf(inks,plan.databases);for(const name of pictures)if(!used||used.has(name.replace(/^assets\//,'img/')))removed.delete(name);}
   for(const name of removed)if(!this.removed.has(name)){const local=path.join(folder,...name.split('/'));if(fs.existsSync(local)&&!this.exists)await unlinkQuiet(local);}
   // remember what the document now is, so the next save writes only what differs
   for(const name of Object.keys(assets)){if(plan.names.has(name)||plan.consumed.has(name))this.served.set(name,fingerprint(assets[name]));}

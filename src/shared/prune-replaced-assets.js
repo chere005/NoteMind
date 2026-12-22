@@ -37,6 +37,8 @@ function prune(md,doc,candidates){
   }
  }
  if(live.has('assets/drawing.svg'))retain('assets/drawing.json');
+ // The picture under a drawing is named in the drawing's strokes, not here: it stays while the note has a drawing.
+ if(Object.keys(meta.graphicsPanes||{}).some(name=>!eligible.has(name)||live.has(name)))for(const name of eligible)if(/^(?:assets|img)\/backdrop-[0-9a-f]{16}\./.test(name))live.add(name);
  const removed=[...eligible].filter(name=>Object.hasOwn(assets,name)&&!live.has(name));
  if(!removed.length)return {assets,meta,removed};
  const nextAssets={...assets};for(const name of removed)delete nextAssets[name];
