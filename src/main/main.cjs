@@ -19,12 +19,13 @@ const notesStore=new NotesStore(path.join(process.env.NOTEMIND_HOME||app.getPath
 const trashNotepad=async file=>{
  const item=await notesStore.captureDeleted(file);
  // A file the Recycle Bin refuses stays where it is, and the copy just made of it would never be listed or cleared.
- try{await shell.trashItem(file);}catch(error){if(!await goneFile(file))await fs.rm(item.saved,{recursive:true,force:true}).catch(()=>{});throw error;}
+ try{await shell.trashItem(file);}catch(error){if(!await goneFile(file))for(const copy of [item.saved,item.saved+'.notemind'])await fs.rm(copy,{recursive:true,force:true}).catch(()=>{});throw error;}
  await notesStore.finishDeleted(item);return item.id;
 };
 const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'),'file-history'),trashNotepad,{
  // A copy never takes the name of a note in Recently Deleted: that note and its versions stay.
  recoverable:async file=>(await notesStore.deleted()).some(item=>item.path&&keyPath(item.path)===keyPath(file)),
+ deleted:()=>notesStore.deletedMarkdown(),
  replaceDeletedAtPath:(target,onRetired)=>notesStore.replaceDeletedAtPath(target,onRetired),
  clearDeleted:(id,onRetired)=>notesStore.clearDeleted(id,onRetired),
  restoreDeleted:id=>notesStore.restoreDeleted(id)

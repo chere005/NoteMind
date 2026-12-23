@@ -1,6 +1,7 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 // `recoverable`: whether Recently Deleted holds an item of that path. The copies that choose their own name pass such a name by.
-module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clearDeleted,restoreDeleted,recoverable=async()=>false}={}){
+// `deleted`: the Markdown files in Recently Deleted. A move leaves the pictures they need (markdown-files.cjs).
+module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clearDeleted,restoreDeleted,recoverable=async()=>false,deleted=null}={}){
  const past=[],future=[];let pending=Promise.resolve();
  // The step the last Undo or Redo could not do. It is said once and tried once more; if it still fails it is left out, so the actions before it stay in reach.
  let refused=null;
@@ -32,7 +33,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
    catch(error){await require('../archive/markdown-files.cjs').copy(temp,from,{move:true}).catch(()=>{});throw error;}
    return {from,to};
   }
-  await absent(to);trip.took=await require('../archive/markdown-files.cjs').copy(from,to,{move:true,took:trip.took});return {from,to};};
+  await absent(to);trip.took=await require('../archive/markdown-files.cjs').copy(from,to,{move:true,took:trip.took,deleted});return {from,to};};
  const snapshot=async source=>{const saved=path.join(backupRoot,crypto.randomUUID());await fs.mkdir(backupRoot,{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);return saved;};
  const restore=async(saved,target)=>{await absent(target);await require('../archive/markdown-files.cjs').restore(saved,target);return {restored:target};};
  const record=step=>{past.push(step);future.length=0;refused=null;};

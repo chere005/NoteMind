@@ -318,19 +318,41 @@ async function bringing(found,from,home,named=folder=>folder){
  }
  return copies;
 }
-// The files in pictures folders that the Markdown files in `dir` but `self` show, or null when one of those cannot be read.
-async function shownIn(dir,self){
- const listed=await fs.readdir(dir),{keyPath}=require('../main/path-key.cjs'),shown=new Set();
- for(const name of listed)if(markdown(name)&&name!==self){
-  const codec=await fs.readFile(path.join(dir,name)).then(textCodec).catch(()=>null);if(!codec)return null;
-  if(/assets/i.test(codec.text))for(const [folder,files] of await pictureFolders(codec.text,dir,listed,codec.bytewise))for(const file of files)shown.add(keyPath(path.join(dir,folder,file)));
- }
- return shown;
+// The files in pictures folders that the Markdown files in `dir` but `self` show, or null when one of those cannot be read. `folder`: only that one
+// matters, so a file that does not name it is not taken apart (that is slow, and there can be thousands beside it).
+async function shownIn(dir,{self,folder}={}){
+ const listed=await fs.readdir(dir),{keyPath}=require('../main/path-key.cjs'),shown=new Set(),left=listed.filter(name=>markdown(name)&&name!==self),names=folder&&naming(folder,listed);let whole=true;
+ const look=async()=>{
+  for(let name;whole&&(name=left.pop());){
+   const bytes=await fs.readFile(path.join(dir,name)).catch(()=>null);if(!bytes){whole=false;return;}
+   if(!/assets/i.test(bytes.toString('latin1'))&&!bytes.includes(0))continue;
+   const codec=textCodec(bytes);if(names&&!codec.bytewise&&!names(codec.text))continue;
+   for(const [folder,files] of await pictureFolders(codec.text,dir,listed,codec.bytewise))for(const file of files)shown.add(keyPath(path.join(dir,folder,file)));
+  }
+ };
+ await Promise.all(Array.from({length:16},look));return whole?shown:null;
+}
+// May a Markdown file in Recently Deleted need the pictures folder `folder` when it is restored? `deleted` resolves to those files: {path} is where each
+// one had its pictures beside it, {saved} its copy. What cannot be told counts as yes: a folder too many is no harm, a missing picture is.
+async function awaited(folder,deleted){
+ if(!deleted)return false;
+ try{
+  const {keyPath}=require('../main/path-key.cjs'),dir=path.dirname(folder),home=keyPath(dir),keys=new Map(),near=[];
+  for(const item of await deleted()){const at=path.dirname(item.path);if(!keys.has(at))keys.set(at,keyPath(at));if(markdown(item.path)&&keys.get(at)===home)near.push(item.saved);}
+  if(!near.length)return false;
+  const listed=await fs.readdir(dir),name=asListed(path.basename(folder),listed)||path.basename(folder),names=naming(name,listed);
+  for(const saved of near){
+   if((await fs.stat(saved)).isDirectory())continue;
+   const {text,bytewise}=textCodec(await fs.readFile(saved));if(names(text)||(await pictureFolders(text,dir,listed,bytewise)).has(name))return true;
+  }
+  return false;
+ }catch{return true;}
 }
 // A move resolves to what it made at the new place: the pictures folder that went along (`folders`), copies of pictures the file shows out of other
-// folders (`files`, each with its original, and `made`, the folders made for them), and which those pictures are (`shown`). `own` is where its own folder is now, `foreign` one
-// of its name there that is not its own: it was there before, or holds copies. `before` are the file's bytes, or null when they moved as they were. `took` is that of the move this one takes back.
-async function copyInScope(source,target,{duplicate=false,move=false,took=null}={}){
+// folders (`files`, each with its original, and `made`, the folders made for them), and which those pictures are (`shown`). `own` is where its own folder
+// is now, `stayed` whether the old place has it too, `foreign` one of its name there that is not its own: it was there before, or holds copies.
+// `before` are the file's bytes, or null when they moved as they were. `took` is that of the move this one takes back.
+async function copyInScope(source,target,{duplicate=false,move=false,took=null,deleted=null}={}){
  if(duplicate&&/\.(nm|wm)$/i.test(source)&&/\.(nm|wm)$/i.test(target)){
   const salt=await require('./nm-seal.cjs').sealedId(source);if(salt)return duplicateSealed(source,target,salt);
   if(await require('./nm-document.cjs').kind(source)==='v2'){await replaceIfUnchanged(target,await require('./nm-document.cjs').duplicateBytes(source,{id:crypto.randomUUID()}),null);return;}   // docs/NM-FORMAT-v2.md
@@ -351,6 +373,8 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null}=
    const away=keyPath(path.dirname(from))!==keyPath(path.dirname(to));
    // What a move had to leave behind (a picture in use) is there with the same pictures: the file goes to them, and nothing is copied.
    const same=async(from,to)=>{const {contents}=require('./move-entry.cjs');try{return await contents(from)===await contents(to);}catch{return false;}};
+   // Everything of the one folder is in the other.
+   const within=async(from,to)=>{const {contents}=require('./move-entry.cjs');try{const held=new Set((await contents(to)).split('\n'));return (await contents(from)).split('\n').every(line=>held.has(line));}catch{return false;}};
    // Two folders of that name are parts of one where they have a picture in common and none that differs: another file that shows some of them went there before.
    const parts=async(from,to)=>{const {contents}=require('./move-entry.cjs');try{const [a,b]=(await Promise.all([contents(from),contents(to)])).map(text=>new Map(text.split('\n').map(line=>line.split('\0')))),both=[...a.keys()].filter(name=>b.has(name));return both.every(name=>a.get(name)===b.get(name))&&both.some(name=>a.get(name)!=='folder');}catch{return false;}};
    const beside=place=>fs.stat(place).then(x=>x.isDirectory(),()=>false),holds=from!==to&&await beside(from),listed=/assets/i.test(text)&&(holds||move&&away)?await fs.readdir(path.dirname(source)).catch(()=>[]):[];
@@ -361,8 +385,9 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null}=
    // With its pictures in another folder, one of its name that it does not name is not its own: it stays where it is. A move back takes its own if it came along.
    if(holds&&mine&&(linked||naming(own,listed)(text)||(took?took.own===from:!links.size||codec.bytewise||await taken(path.join(from,'notemind.json'))))){
     const there=await taken(to);
-    if(!there||await same(from,to)){const next=repoint(text,source,target,codec.bytewise);if(next!==text)out=codec.encode(next);if(!there)companions.push({from,to});else if(took?.folders.includes(from))spare={from,same:()=>same(from,to)};now=to;}
-    else if(away&&!took?.folders.includes(from)&&await parts(from,to)){out=codec.encode(repoint(text,source,target,codec.bytewise));copies=await bringing([[own,null]],source,home,()=>modeFolder(target));now=to;}
+    if(!there||await same(from,to)){const next=repoint(text,source,target,codec.bytewise);if(next!==text)out=codec.encode(next);if(!there)companions.push({from,to});else if(took?.folders.includes(from))spare={from,within:()=>within(from,to)};now=to;}
+    // One that stayed when the move took a copy gets what was added to the copy since.
+    else if((took?.stayed||away&&!took?.folders.includes(from))&&await parts(from,to)){out=codec.encode(repoint(text,source,target,codec.bytewise));copies=await bringing([[own,null]],source,home,()=>modeFolder(target));now=to;if(took?.stayed)spare={from,within:()=>within(from,to)};}
     // In another folder its links would lead into the pictures that are there already, and its own would stay behind.
     else if(away&&repoint(text,source,from+'.md',codec.bytewise)!==text){
      if(!took)throw refused(to);
@@ -382,8 +407,8 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null}=
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&(!publication.bytes||stat.ino===publication.ino)&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   if([...companions.map(item=>item.from),...others].some(from=>{const inside=path.relative(keyPath(from),keyPath(path.dirname(target)));return !/^\.\.(?:[\\/]|$)/.test(inside)&&!path.isAbsolute(inside);}))throw Error('A file cannot be moved into the folder of its own pictures.');
   const inUse=(used,folder)=>!used||[...used].some(file=>!path.relative(keyPath(folder),file).startsWith('..'));
-  // A folder that another Markdown file put its picture in since is copied back, and stays there for that file.
-  if(took&&companions.length){const used=await shownIn(path.dirname(source),path.basename(source));for(const item of companions)item.stays=inUse(used,item.from);}
+  // Its folder is copied, and stays as well, when another Markdown file beside it shows a picture in it, or one in Recently Deleted would.
+  if(move)for(const item of companions)item.stays=inUse(await shownIn(path.dirname(source),{self:path.basename(source),folder:path.basename(item.from)}),item.from)||await awaited(item.from,deleted);
   await checkSource();
   const drop=async(files,made)=>{let failed;for(const file of files)await remove(file).catch(error=>{failed=error;});for(const folder of [...made].sort((a,b)=>b.length-a.length))await fs.rmdir(folder).catch(()=>{});if(failed)throw failed;};   // a folder goes only when it is empty
   const uncopy=async()=>{for(const item of companions)if(item.stamps)await remove(item.to);await drop(files,made);};
@@ -408,14 +433,15 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null}=
   }catch(error){try{for(const item of pictures)await item.back();for(const item of companions)await fs.lstat(item.from);if(await targetOwned()){await byName(target,file=>fs.unlink(file));await uncopy();}}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}
   for(const item of pictures)await item.drop().catch(()=>item.back()).catch(()=>{});
   // So does the copy such a way back had made of its folder, with Redo.
-  if(spare)try{if(!inUse(await shownIn(path.dirname(source)),spare.from)&&await spare.same())await remove(spare.from);}catch{}
+  if(spare)try{if(!inUse(await shownIn(path.dirname(source),{folder:path.basename(spare.from)}),spare.from)&&!await awaited(spare.from,deleted)&&await spare.within())await remove(spare.from);}catch{}
   // The copies the move had made go again, but for one that is not the same any more or that another file there shows by now.
   if(took?.files.length)try{
-   const used=await shownIn(path.dirname(source)),gone=[];
-   for(const [file,first] of used?took.files:[])if(!used.has(keyPath(file))&&await alike(file,first))gone.push(file);
+   const left=path.dirname(source),used=await shownIn(left),gone=[],needed=new Map(),folder=file=>path.join(left,path.relative(left,file).split(path.sep)[0]);
+   for(const [file] of took.files)if(!needed.has(folder(file)))needed.set(folder(file),await awaited(folder(file),deleted));
+   for(const [file,first] of used?took.files:[])if(!used.has(keyPath(file))&&!needed.get(folder(file))&&await alike(file,first))gone.push(file);
    await drop(gone,took.made);
   }catch{}   // they are only copies
-  return {folders:companions.map(item=>item.to),files:files.map(to=>[to,copies.get(to)]),made,shown,own:now,foreign,before:out===bytes?null:bytes,sha256:publication.sha256};
+  return {folders:companions.map(item=>item.to),files:files.map(to=>[to,copies.get(to)]),made,shown,own:now,foreign,stayed:companions.some(item=>item.stays),before:out===bytes?null:bytes,sha256:publication.sha256};
  });
 }
 // A raw copy remains compatible with old snapshots; the adjacent Notepad preserves editable assets.
@@ -431,14 +457,30 @@ async function captureInScope(source,saved){
  };
  return stat.isFile()?withFileLock(source,run):run();
 }
-// The raw copy taken by capture holds the exact bytes (old snapshots also carry a .notemind archive, which is no longer used).
-// A Markdown file restored to another folder (`from` is where it was) would leave its pictures behind: it gets copies of those it shows. Their
+// The pictures a deleted Markdown file shows are kept with its copy, for the folder they are in can be renamed, moved or deleted before it is
+// restored. In <copy>.notemind, which goes wherever the copy goes. All of them or none: without them the ones at the old place are used.
+const keptAt=(saved,file)=>path.join(saved+'.notemind',path.basename(file));
+async function keepPictures(source,saved){
+ if(!markdown(source)||(await fs.stat(saved)).isDirectory())return;
+ const kept=keptAt(saved,source),home=path.dirname(kept);
+ try{
+  const {text,bytewise}=textCodec(await fs.readFile(saved)),dir=path.dirname(source),listed=/assets/i.test(text)?await fs.readdir(dir):[];
+  for(const [to,from] of await bringing(await pictureFolders(text,dir,listed,bytewise),source,home)){
+   await fs.mkdir(path.dirname(to),{recursive:true});await fs.copyFile(from,to,require('node:fs').constants.COPYFILE_FICLONE);
+   if((await fs.stat(to)).size!==(await fs.stat(from)).size)throw Error('A picture could not be copied.');
+  }
+ }catch{await fs.rm(home,{recursive:true,force:true}).catch(()=>{});}
+}
+// The raw copy taken by capture holds the exact bytes (up to an old version .notemind was an archive, which is no longer used).
+// A Markdown file gets back the pictures kept with its copy. Without those, one restored to another folder (`from` is where it was) would leave
+// its pictures behind: it gets copies of those it shows. Where another picture has the name of one by now, nothing is restored or replaced. Their
 // folder is never moved, for another file, or a newer one of the old name in Recently Deleted, may show pictures in it too.
 async function restoreInScope(saved,target,from){
  const raw=()=>fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true}),{keyPath}=require('../main/path-key.cjs');
- if(!from||!markdown(from)||!markdown(target)||keyPath(path.dirname(from))===keyPath(path.dirname(target))||(await fs.stat(saved)).isDirectory())return raw();
- const listed=await fs.readdir(path.dirname(from)).catch(()=>[]);
- return listed.some(name=>/\.assets$/i.test(name))?restoreWithPictures(saved,target,from,listed):raw();
+ if(!from||!markdown(from)||!markdown(target)||(await fs.stat(saved)).isDirectory())return raw();
+ const folders=async file=>(await fs.readdir(path.dirname(file)).catch(()=>[])).filter(name=>/\.assets$/i.test(name)),kept=await folders(keptAt(saved,from));
+ if(kept.length)return restoreWithPictures(saved,target,keptAt(saved,from),kept);
+ const listed=keyPath(path.dirname(from))===keyPath(path.dirname(target))?[]:await folders(from);return listed.length?restoreWithPictures(saved,target,from,listed):raw();
 }
 async function restoreWithPictures(saved,target,from,listed){
  const home=path.resolve(path.dirname(target)),codec=textCodec(await fs.readFile(saved)),made=[];
@@ -458,7 +500,7 @@ async function restoreWithPictures(saved,target,from,listed){
  }
 }
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target,from)=>scopedAssets(()=>restoreInScope(saved,target,from));
-module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,restore};
+module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,keepPictures,restore};
 module.exports.legacyFolder=legacyFolder;
 module.exports.remapMeta=remapMeta;
 module.exports.remapAttributes=remapAttributes;

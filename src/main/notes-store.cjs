@@ -306,6 +306,8 @@ class NotesStore {
  async rename(from,to,{move,late=false}={}) { const moved=mover(from,to),coming=late?new Set(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&moved(r.path)).map(r=>keyPath(moved(r.path)))):null;await this.takeName(to,record=>!!moved(record.path)||this.ahead.get(record.id)===keyPath(record.path)||!!coming&&!coming.has(keyPath(record.path)));let open=false;await this.transaction(async index=>{open=false;await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){if(!r.path&&r.savedOver)r.savedOver=moved(r.savedOver)||r.savedOver;const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;
    if(/\.(md|markdown)$/i.test(next)&&keyPath(r.path)===keyPath(from))delete r.fileMtime;   // it keeps its date, but the links in it can be new: it is read again
    r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}else open=true;}
+   // Nor does a deleted Markdown file's place change, but its pictures are in the folder that moved: it is remembered where.
+   for(const item of index.deleted)if(/\.(md|markdown)$/i.test(item.path||'')){const at=item.beside||item.path,next=moved(at);if(!next||keyPath(at)===keyPath(from))continue;if(keyPath(next)===keyPath(item.path))delete item.beside;else item.beside=next;}
    for(const key of [...this.entered]){const next=moved(key);if(next){this.entered.delete(key);this.entered.add(keyPath(next));}}});this.ahead.clear();   // its password was entered here, wherever it is now
   if(open&&/\.(nm|wm|nmpr)$/i.test(to)&&await seal.sealedId(to))await this.seal(to); }   // a protected file is listed by its file name, so its title follows, and nothing of its text is kept
  async preflightDraft(doc,{signal}={}) {
@@ -679,9 +681,11 @@ class NotesStore {
   for(const hash of hashes)if(/^[a-f0-9]{64}$/.test(hash))await fs.rm(require('./snapshot-store.cjs').objectFile(this.root,hash),{force:true}).catch(error=>{failed||=error;});
   this.snapshotObjects.clear();if(failed)throw failed;
  }
- async captureDeleted(source) { const id=randomUUID(),saved=path.join(this.root,'deleted',id);await fs.mkdir(path.dirname(saved),{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);return {id,path:source,name:path.basename(source),deletedAt:new Date().toISOString(),saved}; }
+ async captureDeleted(source) { const id=randomUUID(),saved=path.join(this.root,'deleted',id);await fs.mkdir(path.dirname(saved),{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);await require('../archive/markdown-files.cjs').keepPictures(source,saved);return {id,path:source,name:path.basename(source),deletedAt:new Date().toISOString(),saved}; }
  async finishDeleted(item) {return this.transaction(index=>{index.deleted.push(item);for(const r of Object.values(index.records))if(!r.deleted&&r.path&&(keyPath(r.path)===keyPath(item.path)||keyPath(r.path).startsWith(keyPath(item.path)+path.sep)))r.deleted=item.id;});}
  async deleted() {return (await this.readIndex()).deleted.map(({saved,...r})=>r);}
+ // The Markdown files among them, each with its copy here. A move asks for them before it takes a pictures folder away.
+ async deletedMarkdown() {return (await this.readIndex()).deleted.filter(item=>/\.(md|markdown)$/i.test(item.path||'')).map(item=>({path:item.beside||item.path,saved:item.saved}));}
  async deletedForSync() {
   const index=await this.readIndex();
   return [...index.deleted,...(index.clearedDeletions||[])].filter(item=>item.path).map(({path,deletedAt})=>({path,deletedAt}));
@@ -804,7 +808,7 @@ class NotesStore {
    await this.restoredWhole(item,item.recoveryRoot);delete index.records[item.noteId].deleted;index.deleted=index.deleted.filter(x=>x.id!==id);return {draft:item.noteId};
   }
   const target=alternate || item.path;try{await fs.lstat(target);throw Error('An item already exists at '+target);}catch(e){if(e.code!=='ENOENT')throw e;}
-  await fs.mkdir(path.dirname(target),{recursive:true});await require('../archive/markdown-files.cjs').restore(item.saved,target,item.path);await this.restoredWhole(item,target);index.deleted=index.deleted.filter(x=>x.id!==id);
+  await fs.mkdir(path.dirname(target),{recursive:true});await require('../archive/markdown-files.cjs').restore(item.saved,target,item.beside||item.path);await this.restoredWhole(item,target);index.deleted=index.deleted.filter(x=>x.id!==id);
   for(const r of Object.values(index.records))if(r.deleted===id){
    const before=r.path;delete r.deleted;delete r.replaced;r.path=await this.restoredPath(r.path,item.path,target);let revision;
    // As after a rename: its password was entered here, and a tab that follows it there goes on with it.

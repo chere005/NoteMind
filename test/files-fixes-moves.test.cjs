@@ -287,3 +287,14 @@ test('a pictures folder that joins one already there comes whole again with Redo
  const other=await room(t);await picture(other.dir,'A.assets');await fs.writeFile(other.at('A.assets','n.png'),'n');await other.write('A.md','![m](A.assets/m.png)');await picture(other.sub,'B.assets');const before=await names(other.dir);
  await other.files.rename(other.at('A.md'),other.at('sub','B.md'));assert.equal(await shown(other.at('sub','B.md')),1);assert.deepEqual(await names(other.at('sub','B.assets')),['m.png','n.png']);await other.files.step('undo');assert.deepEqual(await names(other.dir),before);assert.equal(await fs.readFile(other.at('A.md'),'utf8'),'![m](A.assets/m.png)');
 });
+test('a move or a rename leaves the pictures another Markdown file beside it shows out of the file’s own folder',async t=>{
+ for(const to of [['sub','A.md'],['Later.md']])for(const link of ['![o](A.assets/one.png)','<img src="A.assets/one.png">']){
+  const {dir,files,at,write}=await room(t);await fs.mkdir(at('A.assets'));await fs.writeFile(at('A.assets','one.png'),'1');await fs.writeFile(at('A.assets','two.png'),'2');
+  await write('A.md','![t](A.assets/two.png)');await write('R1.md',link);await write('Words.md','A.assets is only named here');const before=await names(dir);
+  await files.rename(at('A.md'),at(...to));const after=await names(dir),folder=path.join(path.dirname(at(...to)),path.basename(to.at(-1),'.md')+'.assets');
+  assert.equal(await fs.readFile(at('A.assets','one.png'),'utf8'),'1',to+' '+link);assert.equal(await fs.readFile(path.join(folder,'two.png'),'utf8'),'2',to+' '+link);assert.equal(await fs.readFile(at(...to),'utf8'),'![t]('+path.basename(folder)+'/two.png)');
+  for(const [which,state] of [['undo',before],['redo',after],['undo',before]]){await files.step(which);assert.deepEqual(await names(dir),state,to+' '+link+' '+which);}
+  // With nobody else to show it the folder goes along whole.
+  await fs.unlink(at('R1.md'));await files.rename(at('A.md'),at(...to));assert.equal(await there(at('A.assets')),false);
+ }
+});
