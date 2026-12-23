@@ -61,7 +61,7 @@ test('the test address override accepts only a server on this Mac', () => {
   }
 });
 
-function harness({version = '0.50.0', releaseDoc = release('0.51.0'), packaged = true, env = {}, platform = 'darwin', arch = 'arm64', fetchError = null, answers = [], prepare, clock = {time: 1000}} = {}) {
+function harness({version = '0.50.0', releaseDoc = release('0.51.0'), packaged = true, env = {}, platform = 'darwin', arch = 'arm64', fetchError = null, answers = [], prepare, clock = {time: 1000}, mayCheck = () => true} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-updater-'));
   const events = [];
   const dialogs = [];
@@ -83,7 +83,7 @@ function harness({version = '0.50.0', releaseDoc = release('0.51.0'), packaged =
     },
   };
   const updater = createUpdater({
-    app: fakeApp, autoUpdater, dialog, env, platform, arch,
+    app: fakeApp, autoUpdater, dialog, env, platform, arch, mayCheck: () => mayCheck(),
     fetchJson: async () => { fetches++; if (fetchError) throw fetchError; return releaseDoc; },
     prepare: prepare === undefined ? async update => ({url: update.url}) : prepare,
     now: () => clock.time,
@@ -269,7 +269,7 @@ test('the automatic check starts after launch, repeats, and the setting is remem
   assert.equal(h.fetches(), 1);
 });
 
-// A project window is a process of its own with the same updates.json; on a Mac it never checks itself.
+// A project window is a process of its own with the same updates.json.
 test('the automatic check is one setting for every window: turned off in a project window, the main NoteMind stops checking until it is on again', async () => {
   const h = harness({releaseDoc: release('0.50.0')});
   h.updater.start();
@@ -286,6 +286,20 @@ test('the automatic check is one setting for every window: turned off in a proje
   assert.equal(h.fetches(), 1);
   await pass(h, 6 * HOUR);
   assert.equal(h.fetches(), 2, 'and every six hours as before');
+});
+
+// Closing the main window while a project window is open ends the main process: the project window is then all there is of NoteMind.
+test('a project window checks for updates once no main NoteMind runs', async () => {
+  let main = true;
+  const h = harness({releaseDoc: release('0.50.0'), mayCheck: () => !main});
+  h.updater.start();
+  await pass(h, 24 * HOUR);
+  assert.equal(h.fetches(), 0, 'the main NoteMind checks');
+  main = false;
+  await pass(h, 16 * MINUTE);
+  assert.equal(h.fetches(), 1);
+  await pass(h, 6 * HOUR);
+  assert.equal(h.fetches(), 2, 'and every six hours');
 });
 
 test('a setting another window made while an update was downloaded and refused is kept', async () => {

@@ -102,8 +102,8 @@ const features=require('./features.cjs')(() => win, projectService, projectIpc);
 
 let pen;
 const inputMonitoring=require('./input-monitoring.cjs').createInputMonitoring({shell,helper:process.platform==='darwin'?path.join(__dirname,'..','helpers','wm-pen-display'):null,onError:error=>console.error('Input Monitoring:',error.message)});
-// One setting and one check for all of NoteMind: a project window is a process with a data folder of its own, and on Windows and
-// Linux it is often the only NoteMind running (opening a project ends the main process), so it checks then (presence.first).
+// One setting and one check for all of NoteMind: a project window is a process with a data folder of its own, and often the
+// only NoteMind running (the main process ends with its window while a project is open), so it checks then (presence.first).
 const updater=require('./updater.cjs').createUpdater({app,autoUpdater:require('electron').autoUpdater,dialog,getWindow:()=>win,env:process.env,prefsFile:path.join(projectHome,'updates.json'),mayCheck:()=>presence.first(),othersRunning:()=>presence.running()>0||features.windowStarted()||openAfterQuit.length>0,log:message=>{try{require('node:fs').appendFileSync(path.join(app.getPath('userData'),'updates.log'),new Date().toISOString()+' '+message+'\n');}catch{}}});   // at once: some of it is said as NoteMind ends
 
 app.on('will-quit',()=>updater.dispose());
@@ -433,7 +433,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   ]));
   rebuildMenu=()=>{buildMenu();applyMarkdownMenu();};
-  buildMenu();applyMarkdownMenu();if(!process.env.NOTEMIND_WORKSPACE_STARTED||process.platform!=='darwin')updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
+  buildMenu();applyMarkdownMenu();updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
   const refreshRecents=async()=>{const all=await projectService.recents.read(),{isSealed}=require('./sealed-files.cjs'),files=all.files.map(x=>x.path),projects=all.projects.map(x=>x.path),sealed=await Promise.all([...files,...projects].map(async file=>await isSealed(file)?file:null));recentFiles.splice(0,recentFiles.length,...files);recentProjects.splice(0,recentProjects.length,...projects);recentSealed.clear();for(const file of sealed)if(file)recentSealed.add(file);rebuildMenu();};
   projectService.recents.onChange(refreshRecents);protect.onChange?.(()=>void refreshRecents().catch(()=>{}));refreshRecents();
 

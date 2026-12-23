@@ -128,6 +128,7 @@ function createMacUpdater({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   prefsFile = path.join(app.getPath('userData'), 'updates.json'),
+  mayCheck = () => true, // this process is the one that looks for updates (every project window is a process of its own)
   log = () => {},
 }) {
   const override = loopbackOverride(env.NOTEMIND_UPDATE_API);
@@ -335,7 +336,7 @@ function createMacUpdater({
     return running;
   }
 
-  // While the setting is off no check runs, but the file is still read: a project window that turns it on again never checks itself.
+  // While the setting is off, or another NoteMind process checks, no check runs here, but both are looked at again.
   function schedule(delay) {
     clearTimer(timer);
     timer = null;
@@ -346,7 +347,7 @@ function createMacUpdater({
       timer = setTimer(() => {
         timer = null;
         if (now() < due) wait();
-        else if (!isAutomatic()) schedule(STEP_MS);
+        else if (!isAutomatic() || !off && !mayCheck()) schedule(STEP_MS);
         else if (off) schedule(FIRST_CHECK_MS);
         else void check().finally(() => schedule(CHECK_EVERY_MS));
       }, Math.min(due - now(), STEP_MS));

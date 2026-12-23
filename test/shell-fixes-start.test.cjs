@@ -137,8 +137,8 @@ test('the updater is given one setting for all windows, who checks, and which ot
  assert.match(made,/mayCheck:\(\)=>presence\.first\(\)/);
  assert.match(made,/othersRunning:\(\)=>presence\.running\(\)>0\|\|features\.windowStarted\(\)\|\|openAfterQuit\.length>0/);
  assert.match(source,/windowPresence\(\{dir:path\.join\(projectHome,'open-windows'\),kind:process\.env\.NOTEMIND_WORKSPACE_STARTED\?'project':'main'\}\)/);
- // A project window checks too where it can be the only NoteMind running; on a Mac the main process stays and checks.
- assert.match(source,/if\(!process\.env\.NOTEMIND_WORKSPACE_STARTED\|\|process\.platform!=='darwin'\)updater\.start\(\);/);
+ // A project window checks too: it can be the only NoteMind running, on a Mac once the main window is closed.
+ assert.match(source,/applyMarkdownMenu\(\);updater\.start\(\);/);
  // A project window just started has not said yet that it is there: it still counts.
  const features=fs.readFileSync(path.join(__dirname,'..','src','main','features.cjs'),'utf8');
  assert.match(features,/started\.add\(child\);child\.once\('exit',\(\)=>started\.delete\(child\)\);/);
