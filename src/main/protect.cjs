@@ -231,7 +231,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // working folder names the file (nm-session.cjs packNow). Asked for at a start, and offered as a new document with that password. A file that is back,
  // or whose drive is away, is left alone: it offers the text itself when it is opened.
  async function offerGone(box){
-  const root=nmFiles.sessions().workRoot,probe=fileProbe(),results=[];
+  const root=nmFiles.sessions().workRoot,probe=require('./file-presence.cjs').fileProbe(),results=[];
   for(const {folder,state:plain,lock} of working.listWorking(root)){
    const at=path.join(folder,working.STATE_NAME),mark=path.join(folder,working.GONE_NAME),file=await nodeFsp.readFile(mark,'utf8').catch(()=>'');
    if(plain||lock?.live||seal.coverOf(folder)||!path.isAbsolute(file)||await probe(file)!=='gone')continue;
