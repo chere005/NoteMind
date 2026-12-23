@@ -446,10 +446,18 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
   return {folders:companions.map(item=>item.to),files:files.map(to=>[to,copies.get(to)]),made,shown,own:now,foreign,stayed:companions.some(item=>item.stays),before:out===bytes?null:bytes,sha256:publication.sha256};
  });
 }
+// A copy has the date of its original on Windows only. Elsewhere it is given to each file, to the millisecond a revision is made of (nm-revision.cjs).
+async function dated(from,to){
+ if(process.platform==='win32')return;
+ for(const name of (await fs.stat(from)).isDirectory()?await fs.readdir(from,{recursive:true}):[''])try{
+  const stat=await fs.lstat(path.join(from,name));if(stat.isFile())await fs.utimes(path.join(to,name),stat.atimeMs/1000,(Math.floor(stat.mtimeMs)+.5)/1000);
+ }catch{}
+}
 // A raw copy remains compatible with old snapshots; the adjacent Notepad preserves editable assets.
 async function captureInScope(source,saved){
  const stat=await fs.stat(source),run=async()=>{
   if(stat.isFile())await fs.copyFile(source,saved,require('node:fs').constants.COPYFILE_EXCL);else await fs.cp(source,saved,{recursive:true,force:false,errorOnExist:true});
+  await dated(source,saved);
   if(!stat.isFile())return;
   try{
    const revision=require('../main/source-file-revision.cjs').sourceFileRevision,options={maxBytes:Number.MAX_SAFE_INTEGER},copied=await revision(saved,options),current=await revision(source,options);
@@ -479,7 +487,7 @@ async function keepPictures(source,saved){
 // differs, those of the note go to a free folder beside it, and its links with them. Resolves to the size of the file when that changed it. The old
 // folder is never moved, for another file, or a newer one of the old name in Recently Deleted, may show pictures in it too.
 async function restoreInScope(saved,target,from){
- const raw=()=>fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true}),{keyPath}=require('../main/path-key.cjs');
+ const raw=async()=>{await fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true});await dated(saved,target);},{keyPath}=require('../main/path-key.cjs');
  if(!from||!markdown(from)||!markdown(target)||(await fs.stat(saved)).isDirectory())return raw();
  const folders=async file=>(await fs.readdir(path.dirname(file)).catch(()=>[])).filter(name=>/\.assets$/i.test(name)),kept=await folders(keptAt(saved,from));
  if(kept.length)return restoreWithPictures(saved,target,keptAt(saved,from),kept);
@@ -514,7 +522,7 @@ async function restoreWithPictures(saved,target,from,listed){
     return out.length;
    }
   }
-  await fs.cp(saved,target,{force:false,errorOnExist:true});
+  await fs.cp(saved,target,{force:false,errorOnExist:true});await dated(saved,target);
  }catch(error){
   for(const file of made)await fs.unlink(file).catch(()=>{});
   for(const to of copies.keys())for(let at=path.dirname(to);at!==home;at=path.dirname(at))await fs.rmdir(at).catch(()=>{});   // only what is empty goes
