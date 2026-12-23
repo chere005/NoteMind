@@ -444,10 +444,11 @@ test('a version file another program holds while a password is set is deleted af
 
 // ---------- a file that gets a password, or another one, while it is open or was left with unsaved text ----------
 // The save path of main.cjs with its real modules.
+// `h.dialog`: its message boxes, for a test in which one is expected.
 function mainSave(h){
  const source=fs.readFileSync(require.resolve('../src/main/main.cjs'),'utf8'),start=source.indexOf('const documentWrites=new Map();'),code=source.slice(start,source.indexOf("ipcMain.handle('save',",start));
  const {keyPath,physicalPath}=require('../src/main/path-key.cjs'),load=require('node:module').createRequire(require.resolve('../src/main/main.cjs')),protect={...load('./protect.cjs'),...h.protect};
- return require('node:vm').runInNewContext(code+'\n({saveDocument})',{fs:fsp,path,keyPath,physicalPath,nmFiles,notesStore:h.store,notesIPC:{send(){}},notice(){},win:null,projectService:h.service,require:name=>name==='./protect.cjs'?protect:load(name)});
+ return require('node:vm').runInNewContext(code+'\n({saveDocument})',{fs:fsp,path,keyPath,physicalPath,nmFiles,notesStore:h.store,notesIPC:{send(){}},notice(){},win:null,get dialog(){return h.dialog;},projectService:h.service,require:name=>name==='./protect.cjs'?protect:load(name)});
 }
 // Another computer gives `file` the password `password`; this window knows nothing of it.
 async function outside(file,password,before=null){
@@ -529,7 +530,9 @@ test('a file that got a password elsewhere takes nothing until Save asks for it,
 test('Save As of a file that got a password elsewhere leaves none of its text behind',async t=>{
  const h=await setup(t),{file,tab}=await opened(h,'Notepad'),{saveDocument}=mainSave(h),to=path.join(h.folder,'Mine.nm');await h.store.draft({...tab,dirty:false});await outside(file,'two');
  await h.store.draft({...tab,text:'saved words and typed ones',dirty:true});assert.deepEqual(copiesOf(h.store),[tab.id]);
+ const questions=[];h.dialog={showMessageBox:async(...args)=>{questions.push(args.at(-1).title);return {response:0};}};   // the password of the file is not entered: Save Unprotected
  const saved=await saveDocument({...tab,text:'saved words and typed ones',saveInto:h.folder,title:'Mine',dirty:true},true,false);assert.equal(saved.path,to);assert.notEqual(saved.id,tab.id);assert.deepEqual(copiesOf(h.store),[saved.id]);assert.deepEqual(await drafts(h.store),[]);
+ assert.deepEqual(questions,['Save Without Password']);
 });
 test('typing is kept again after the password of a file was removed here and another was set elsewhere',async t=>{
  const h=await setup(t),{file,doc}=await unsaved(h,'Notepad','saved words');await h.answer(file,set);await h.store.draft({...doc,text:'saved words',sealed:true,dirty:false});await h.answer(file,remove);await h.store.draft({...doc,text:'saved words',dirty:false});
@@ -658,6 +661,138 @@ test('a Notepad saved over a protected file leaves no draft with its words',asyn
  h.picked=target;const saved=await saveDocument({...draft,title:'Quetzal'},true,false);assert.equal(saved?.path,target);assert.equal(await seal.sealedId(target),own);
  assert.deepEqual(await drafts(h.store),[]);assert.deepEqual(copiesOf(h.store),[]);assert.deepEqual(holds(h.home,'quetzal'),[]);
  await nmFiles.sessions().closeAll();zipDropped(target);assert.equal(await textOf(target),'quetzal words');
+});
+// The person's answers in Save As: the password that is entered (null: its window is closed), and the button of the question.
+function answering(h,password,button){
+ const boxes=[];h.answers=password?[{password}]:[];h.errors.length=0;
+ h.dialog={showSaveDialog:async()=>({canceled:false,filePath:h.picked}),showMessageBox:async(...args)=>{const box=args.at(-1);boxes.push(box);assert.ok(box.buttons.includes(button),'no question is expected: '+box.message);return {response:box.buttons.indexOf(button)};}};
+ return boxes;
+}
+test('Save As of a protected note asks for a password that is not known here, and writes nothing without one unasked',async t=>{
+ for(const kind of ['Notepad','note'])for(const what of ['cancelled','as Markdown','right','unprotected','gone']){
+  const h=await setup(t),{file,tab,salt}=await openedProtected(h,kind),name=kind+', '+what,to=path.join(h.dir,'Documents 2026'),moved=path.join(to,path.basename(file)),out=path.join(h.dir,'out');await fsp.mkdir(out);
+  // Another computer changes the password, and the folder is then renamed in the sidebar (main.cjs rename-entry): no key is known for the new path.
+  await outside(file,'two','pw');const settled=await nmFiles.settleOpenCopies(h.folder,{reopen:true});await fsp.rename(h.folder,to);await h.store.rename(h.folder,to);await nmFiles.reopenMoved(settled,h.folder,to);
+  if(what==='gone'){await fsp.rm(moved);seal.forget(salt);}
+  assert.equal(seal.coverOf(moved),null,name);
+  const typed={...tab,path:kind==='note'?nmproject.notePath(moved,tab.id):moved,title:'Mine',text:'quetzal typed',dirty:true};assert.equal((await h.store.draft(typed)).sealed,true,name);
+  h.picked=path.join(out,what==='as Markdown'?'Mine.md':'Mine.nm');const boxes=answering(h,what==='right'?'two':null,what==='unprotected'?'Save Unprotected':what==='right'?null:'Cancel');
+  const saved=await mainSave(h).saveDocument(typed,true,false);await nmFiles.sessions().closeAll();zipDropped(h.picked);
+  if(what==='right'){assert.equal(await seal.sealedId(h.picked),await seal.sealedId(moved),name);assert.equal(saved.sealed,true,name);assert.deepEqual(boxes,[],name);}
+  else{
+   assert.deepEqual(boxes.map(box=>box.title),['Save Without Password'],name);
+   if(what==='as Markdown')assert.equal(boxes[0].detail,'Only .nm files can be password protected.');else assert.match(boxes[0].detail,/^NoteMind does not have the password of "[^"]+", so the new file cannot be protected with it\.$/);
+  }
+  if(what==='unprotected'){assert.equal(await seal.sealedId(h.picked),null,name);assert.equal(saved.sealed,false,name);assert.equal(await textOf(h.picked),'quetzal typed',name);continue;}
+  if(what!=='right'){assert.equal(saved,null,name);assert.deepEqual(fs.readdirSync(out),[],name);}
+  assert.deepEqual([...await readable(h.home,'quetzal'),...await readable(to,'quetzal'),...await readable(out,'quetzal')],[],name);assert.deepEqual(copiesOf(h.store),[],name);
+ }
+});
+test('a protected Notepad that is restored under another name stays protected, and so does a copy of it',async t=>{
+ for(const what of ['file','folder','no key']){
+  const h=await setup(t),{file,tab,salt}=await openedProtected(h,'Notepad'),bin=path.join(h.dir,'bin'),elsewhere=new NotesStore(h.store.root,path.join(h.home,'other-recovery'));await fsp.mkdir(bin);
+  // Another window deletes it (its own process), and it comes back under another name here. The tab follows.
+  const source=what==='folder'?h.folder:file,item=await elsewhere.captureDeleted(source);await fsp.rename(source,path.join(bin,'it'));await elsewhere.finishDeleted(item);
+  if(what==='no key'){await nmFiles.sessions().closeAll();seal.forget(salt);}
+  const target=what==='folder'?path.join(h.dir,'Documents old'):path.join(h.folder,'Old.nm');await h.store.restoreDeleted(item.id,target);
+  const at=what==='folder'?path.join(target,path.basename(file)):target,typed={...tab,path:at,title:'Mine',text:'quetzal typed',dirty:true};assert.equal(await seal.sealedId(at),salt,what);
+  const kept=await h.store.draft(typed);assert.equal(kept.sealed,true,what);assert.deepEqual(copiesOf(h.store),[],what);assert.equal((await h.store.record(kept.id)).title,path.basename(at,'.nm'),what);
+  h.picked=path.join(h.dir,'Mine.nm');const boxes=answering(h,what==='no key'?'pw':null,null),saved=await mainSave(h).saveDocument({...typed,...kept,text:typed.text},true,false);
+  assert.deepEqual(boxes,[],what);assert.equal(await seal.sealedId(h.picked),salt,what);await nmFiles.sessions().closeAll();zipDropped(h.picked);assert.equal(await textOf(saved.path),'quetzal typed',what);
+  assert.deepEqual(await readable(h.home,'quetzal'),[],what);
+ }
+});
+// Text of a protected file that is gone, typed since. `next` is a new start of NoteMind: no key is known, and what the window asks is answered.
+async function goneFile(t,kind){
+ const h=await setup(t),{file,tab,salt}=await openedProtected(h,kind),away=path.join(h.dir,'elsewhere.bin'),group=kind==='note'?nmFiles.projectSessions():nmFiles.sessions();
+ await mainSave(h).saveDocument({...tab,text:'quetzal typed',dirty:true},false,true);await fsp.rename(file,away);
+ h.quit=async choice=>{h.asked.length=0;h.choice=choice;return nmFiles.offerKept((await group.closeAll()).kept);};
+ h.next=async(choice,answers=[])=>{seal.forgetAll();zipDropped(file);h.renew();h.asked.length=0;h.choice=choice;h.answers=answers;h.errors.length=0;return (await nmFiles.recoverer().startup()).filter(result=>result.status!=='unreadable');};
+ h.saved=async()=>{const at=h.saveTo;assert.equal(await seal.sealedId(at),salt,kind);zipDropped(at);if(kind==='Notepad')return textOf(at);const {archive,catalog}=await nmproject.readContainer(at);await archive.close();const session=await nmFiles.projectSessions().open(at);return (await session.openNote([...catalog.notes.keys()][0])).readText();};
+ h.clear=async()=>assert.deepEqual([...await readable(h.home,'quetzal'),...await readable(h.folder,'quetzal')],[],kind);
+ h.saveTo=path.join(h.folder,kind==='note'?'Rescued.nmpr':'Rescued.nm');h.folders=()=>fs.readdirSync(path.join(h.home,'open')).length;
+ return {h,file,away};
+}
+test('unsaved text of a protected file that is gone is offered when NoteMind closes, and the new file keeps the password',async t=>{
+ for(const kind of ['Notepad','note']){
+  const {h}=await goneFile(t,kind);const [result]=await h.quit('Save As…');assert.equal(result?.action,'saved',kind);
+  assert.deepEqual(h.asked.length,1);assert.match(await h.saved(),/quetzal typed/,kind);await h.clear();
+  assert.deepEqual(await h.next('Later'),[],kind);assert.deepEqual(h.asked,[],kind+': nothing is asked again');
+ }
+});
+test('unsaved text of a protected file that is gone and was kept for the next start is offered there with its password',async t=>{
+ for(const kind of ['Notepad','note']){
+  const {h}=await goneFile(t,kind);await h.quit('Keep for Next Start');assert.equal(h.asked.length,1,kind);await h.clear();
+  await h.next('Later');assert.equal(h.asked.length,1,kind);assert.match(h.asked[0],/^NoteMind kept unsaved changes to "/);assert.equal(h.folders(),1,kind);
+  // The password window is closed, then a wrong one: nothing is lost, and the next start asks again.
+  await h.next('Enter Password…');assert.equal(h.asked.length,1,kind);await h.next('Enter Password…',[{password:'wrong'}]);assert.deepEqual(h.errors,['Wrong password.'],kind);assert.equal(h.folders(),1,kind);
+  await h.next(box=>box.buttons.includes('Enter Password…')?'Enter Password…':'Later',[{password:'pw'}]);assert.equal(h.asked.length,2,kind);assert.equal(h.folders(),1,kind);assert.equal(seal.anyKeys(),false,kind);await h.clear();
+  const [result]=await h.next(box=>box.buttons.includes('Enter Password…')?'Enter Password…':'Save As…',[{password:'pw'}]);assert.equal(result.action,'saved',kind);
+  assert.equal(await seal.unlock(h.saveTo,'pw'),true);assert.match(await h.saved(),/quetzal typed/,kind);await h.clear();
+  assert.deepEqual(await h.next('Later'),[],kind);assert.deepEqual(h.asked,[],kind);
+ }
+});
+test('Do Not Ask Again about a protected file that is gone deletes nothing: the text is offered when the file is back',async t=>{
+ const {h,file,away}=await goneFile(t,'Notepad');await h.quit('Keep for Next Start');await h.next('Do Not Ask Again');await h.next('Later');assert.deepEqual(h.asked,[]);assert.equal(h.folders(),1);
+ await fsp.rename(away,file);assert.equal(await seal.unlock(file,'pw'),true);h.choice='Recover';await nmFiles.recoverer().beforeOpen(file);assert.equal(h.asked.length,1);assert.match(await textOf(file),/quetzal typed/);
+});
+test('nothing is asked about a protected file whose drive is only away, and its text is offered once the file is back',async t=>{
+ const {h,file,away}=await goneFile(t,'Notepad'),drive=path.parse(file).root,real=fsp.stat;
+ const absent=t.mock.method(fsp,'stat',async(at,...rest)=>{if(at===drive||at==='/Volumes/Notes')throw Object.assign(Error('ENOENT: no such file or directory'),{code:'ENOENT'});return real(at,...rest);});
+ if(process.platform!=='win32')t.mock.method(require('../src/main/file-presence.cjs'),'fileProbe',()=>async()=>'offline');
+ assert.deepEqual(await h.quit('Keep for Next Start'),[]);assert.deepEqual(h.asked,[]);assert.deepEqual(await h.next('Later'),[]);assert.deepEqual(h.asked,[]);assert.equal(h.folders(),1);
+ absent.mock.restore();t.mock.restoreAll();await fsp.rename(away,file);assert.deepEqual(await h.next('Later'),[]);assert.deepEqual(h.asked,[],'the file is back: it offers the text itself');
+ assert.equal(await seal.unlock(file,'pw'),true);h.choice='Recover';await nmFiles.recoverer().beforeOpen(file);assert.equal(h.asked.length,1);assert.match(await textOf(file),/quetzal typed/);
+});
+// The files below `dir` in which `needle` can be read, also in an archive that holds it compressed. A protected file is read as it is on disk.
+async function readable(dir,needle){
+ const zip=require('../src/archive/nm-zip.cjs'),found=new Set(holds(dir,needle));
+ for(const file of everyFile(dir))try{const archive=await zip.openArchive(fs.readFileSync(file));for(const entry of archive.entries)if((await zip.readEntry(archive,entry)).includes(needle))found.add(file);}catch{}
+ return [...found];
+}
+const inLibrary=(h,name='')=>path.join(h.store.root,'deleted',name);
+async function deleteAndRestore(h,source,to){const item=await h.store.captureDeleted(source);await fsp.rename(source,path.join(h.dir,'bin-'+item.id));await h.store.finishDeleted(item);assert.equal(fs.existsSync(item.saved),true);await h.store.restoreDeleted(item.id,to);return item;}
+test('the copy of a deleted note goes once it is restored, and nothing in the library can be read after it gets a password',async t=>{
+ for(const what of ['Notepad','note','folder','another name']){
+  const h=await setup(t),{file,note,session,tab}=await opened(h,what==='note'?'note':'Notepad');await note.applyDocument({...tab,text:'quetzal words'});await session.pack();await nmFiles.sessions().closeAll();await nmFiles.projectSessions().closeAll();zipDropped(file);
+  await h.store.register({...tab,text:'quetzal words'});assert.ok((await readable(h.folder,'quetzal')).length,'the search finds what an archive holds');
+  const to=what==='another name'?path.join(h.folder,'Other.nm'):undefined,item=await deleteAndRestore(h,what==='folder'?h.folder:file,to),at=to||file;
+  assert.equal(fs.existsSync(item.saved),false,what);assert.deepEqual(await h.store.deleted(),[],what);assert.equal((await h.store.readIndex()).deletedPurges,undefined,what);
+  h.answers=[set];const done=await h.protect.manage(at);assert.deepEqual(h.errors,[]);await nmFiles.sessions().closeAll();await nmFiles.projectSessions().closeAll();
+  assert.ok(await seal.sealedId(done.file||at),what);assert.deepEqual(await readable(h.home,'quetzal'),[],what);assert.deepEqual(await readable(h.folder,'quetzal'),[],what);
+ }
+ const h=await setup(t),id=randomUUID();await h.store.draft({id,path:null,text:'quetzal draft',meta:{},assets:{},dirty:true});
+ await h.store.restoreDeleted(await h.store.deleteDraft(id));assert.deepEqual(fs.readdirSync(inLibrary(h)),[]);assert.equal((await h.store.loadDraft(id)).text,'quetzal draft');
+});
+test('a restore that ends halfway, or whose list cannot be written, keeps the copy and its entry, and can be done again',async t=>{
+ const real=fsp.cp,rename=fsp.rename;
+ const faults={
+  'one file, then an error':h=>t.mock.method(fsp,'cp',async(from,to)=>{await fsp.mkdir(to,{recursive:true});await fsp.copyFile(path.join(from,'Open.nm'),path.join(to,'Open.nm'));throw Object.assign(Error('no space left on device'),{code:'ENOSPC'});}),
+  'one file, and no error':h=>t.mock.method(fsp,'cp',async(from,to)=>{await fsp.mkdir(to,{recursive:true});await fsp.copyFile(path.join(from,'Open.nm'),path.join(to,'Open.nm'));}),
+  'a file cut short':h=>t.mock.method(fsp,'cp',async(from,to,options)=>{await real(from,to,options);await fsp.truncate(path.join(to,'Open.nm'),20);}),
+  'the list':h=>t.mock.method(fsp,'rename',async(from,to)=>{if(path.basename(to)==='index.json')throw Object.assign(Error('no space left on device'),{code:'ENOSPC'});return rename(from,to);}),
+ };
+ for(const [what,fault] of Object.entries(faults)){
+  const h=await setup(t),{file}=await opened(h,'Notepad');await nmFiles.sessions().closeAll();await fsp.writeFile(path.join(h.folder,'Second.md'),'second words');
+  const item=await h.store.captureDeleted(h.folder);await fsp.rename(h.folder,path.join(h.dir,'bin'));await h.store.finishDeleted(item);
+  const broken=fault(h);await assert.rejects(h.store.restoreDeleted(item.id),/no space left|could not be restored completely\. It is still in Recently Deleted\.$/,what);broken.mock.restore();
+  assert.deepEqual((await h.store.deleted()).map(({id})=>id),[item.id],what);assert.deepEqual(fs.readdirSync(item.saved).sort(),['Open.nm','Second.md'],what);assert.equal(await textOf(path.join(item.saved,'Open.nm')),'saved words',what);
+  const again=path.join(h.dir,'Again');await h.store.restoreDeleted(item.id,again);assert.equal(await textOf(path.join(again,'Open.nm')),'saved words',what);assert.equal(fs.readFileSync(path.join(again,'Second.md'),'utf8'),'second words',what);assert.equal(fs.existsSync(item.saved),false,what);
+ }
+});
+test('copies an earlier version left of a restored note cannot be read once that note has a password, and no other copy goes',async t=>{
+ for(const kind of ['Notepad','note'])for(const listed of [true,false]){
+  const h=await setup(t),{file,note,session,tab}=await opened(h,kind),name=kind+', '+(listed?'in the library':'not in it');await note.applyDocument({...tab,text:'quetzal words'});await session.pack();await nmFiles.sessions().closeAll();await nmFiles.projectSessions().closeAll();zipDropped(file);
+  if(listed)await h.store.register({...tab,text:'quetzal words'});const ext=path.extname(file),other=path.join(h.dir,'Other.nm');await nmdoc.write({id:randomUUID(),text:'other words',meta:{},assets:{}},other,{workRoot:path.join(h.dir,'w')});
+  const left=async(from,inside)=>{const at=inLibrary(h,randomUUID()),to=inside?path.join(at,inside):at;await fsp.mkdir(path.dirname(to),{recursive:true});await fsp.copyFile(from,to);return to;};
+  const single=await left(file),folder=await left(file,path.join('Sub','Mine'+ext)),beside=path.join(path.dirname(folder),'Other.nm');await fsp.copyFile(other,beside);const foreign=await left(other),notOurs=inLibrary(h,'Mine'+ext);await fsp.copyFile(file,notOurs);
+  // Still in Recently Deleted: an older one of the same note, which can be restored.
+  const older=path.join(h.dir,'Older'+ext);await fsp.copyFile(file,older);const entry=await h.store.captureDeleted(older);await h.store.finishDeleted(entry);
+  h.answers=[set];const {file:at=file}=await h.protect.manage(file)||{};assert.deepEqual(h.errors,[],name);assert.equal(fs.existsSync(single),true,name+': it may belong to a delete that is under way in another window');
+  h.store.leftAfterMs=0;await h.store.seal(at);assert.ok(await seal.sealedId(at),name);
+  assert.deepEqual([single,folder].filter(copy=>fs.existsSync(copy)),[],name);assert.deepEqual([beside,foreign,notOurs,entry.saved].filter(copy=>!fs.existsSync(copy)),[],name);
+  await h.store.restoreDeleted(entry.id,path.join(h.dir,'Back'+ext));assert.ok((await readable(h.dir,'quetzal')).includes(path.join(h.dir,'Back'+ext)),name);
+ }
 });
 // ----- what was left of this area, also in 3.5.0 -----
 test('text typed into a protected file that took another name outside NoteMind is offered when its password is given there',async t=>{

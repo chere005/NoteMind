@@ -8,7 +8,7 @@ const DESCRIBE_AT_ONCE=32;
 // append of the entries whose content changed) 30 s after the last change, every `packMinutes` while there are unpacked
 // changes, on explicit Save, on closing the document and on quit. A document that was only viewed is never packed. A clean
 // close deletes the folder; a close or quit that cannot finish keeps it for recovery (section 7.4).
-const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,os=require('node:os'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,nodeFsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
 const seal=require('./nm-seal.cjs'),inkIds=require('./nm-ink.cjs'),zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),nmdoc=require('./nm-document.cjs'),nmrevision=require('./nm-revision.cjs');
 const DEBOUNCE_MS=30*1000,QUIT_DEADLINE_MS=20*1000,CHUNK=512*1024;
 const keyOf=file=>{const resolved=path.resolve(file);return process.platform==='win32'||process.platform==='darwin'?resolved.toLowerCase():resolved;};
@@ -326,6 +326,7 @@ class Session{
   try{
    result=await this.manager.packImpl({folder:this.folder,target:this.file,...await this.packOptions(),overwrite,hooks:this.manager.hooks});
   }catch(error){
+   if(seal.coverOf(this.folder)&&!fs.existsSync(this.file)){this.gone=true;await nodeFsp.writeFile(path.join(this.folder,working.GONE_NAME),this.file).catch(failed=>this.manager.report('gone',this,failed));}
    if(error.code!=='TARGET_CHANGED')throw this.lastError=await this.refused(error);
    this.blocked=true;this.lastError=error;
    if(!interactive||!this.manager.resolveConflict)throw error;
@@ -382,6 +383,7 @@ class Session{
  async packOptions(){return {removedNames:this.removed,dirty:this.dirty};}
  async afterPacked(){
   this.removed=new Set();this.dirty=new Set();this.exists=true;
+  if(this.gone){this.gone=false;await nodeFsp.rm(path.join(this.folder,working.GONE_NAME),{force:true}).catch(()=>{});}
   const kept=this.state;if(kept?.removed?.length)await working.writeState(this.folder,{...kept,removed:[]});
   await this.releaseUnpacked();
  }

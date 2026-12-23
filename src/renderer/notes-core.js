@@ -267,7 +267,8 @@
  function command(id){return document.dispatchEvent(new CustomEvent('notemind-command',{detail:id,bubbles:true,cancelable:true}));}
  async function openRecord(record){const found=tabs.find(t=>t.doc.id===record.id);if(found){activateTab(found);return;}await addTab(await api.resolve(record.id));}
  // A Notepad deleted in one window must not leave a looping tab in another: clean tabs close, edited ones become plain drafts with a new identity.
- // Not one with a password, whose draft would have none: it stays as it is, and Save As gives it a file with the same password.
+ // Not one with a password, whose draft would have none: it stays as it is, and Save As gives it a file with the same password. So does a clean one
+ // for which the person chose Keep This Version.
  async function detachDeletedTab(tab,{close=false}={}){
   if(!tabs.includes(tab))return false;
   if(close){removeTrashedTabs([tab]);await session();return true;}
@@ -281,7 +282,7 @@
   const gone=await api.deletedPaths();if(!gone?.length)return false;
   const affected=tabs.filter(t=>t.doc.path&&gone.some(file=>belongsTo(t.doc.path,file)));
   if(!affected.length)return false;
-  return serial(async()=>{for(const tab of affected)if(!tab.dirty||!tab.doc.sealed)await detachDeletedTab(tab,{close:!tab.dirty});return true;});
+  return serial(async()=>{for(const tab of affected)if(!tab.doc.sealed||!tab.dirty&&!tab.ignoredExternalRevision)await detachDeletedTab(tab,{close:!tab.dirty});return true;});
  }
  api.onChanged?.(()=>{reconcileTrashed().catch(()=>{});});
  const pendingTrash=new Set();
@@ -290,8 +291,13 @@
   const name=target.path?(target.name||NoteMindNames.pathName(target.path)):(target.title||'Untitled');
   if(ask&&!confirm((target.path?'Move “'+name+'” to Trash?':'Delete draft “'+name+'”?')+' You can restore it from Recently Deleted.'))return false;
   pendingTrash.add(key);clearTimeout(timer);
-  try{return await serial(async()=>{
-   const affected=tabs.filter(t=>target.path?t.doc.path&&belongsTo(t.doc.path,target.path):t.doc.id===target.id);
+  const affects=t=>target.path?t.doc.path&&belongsTo(t.doc.path,target.path):t.doc.id===target.id;
+  try{
+   // A protected Notepad has no draft that a restore could bring its last changes back from: they go into the file first.
+   const lost=[];for(const tab of tabs.filter(t=>affects(t)&&t.dirty&&t.doc.sealed&&!t.unavailable&&!t.placeholder))if(!await saveSealed(tab).catch(()=>false)&&tabs.includes(tab))lost.push(tab);
+   if(lost.length&&!confirm('The last changes to '+lost.map(tab=>'“'+NoteMindNames.name(tab.doc)+'”').join(', ')+' could not be saved and will be lost. Delete anyway?'+(lost[0].saveError?'\n\n'+lost[0].saveError:'')))return false;
+   return await serial(async()=>{
+   const affected=tabs.filter(affects);
    for(const tab of affected)await persist(tab,false);
    let already=false;if(target.path)already=(await window.notemind.trashEntry(target.path))?.missing===true;else{await api.deleteDraft(target.id);window.NoteMindLibrary?.forgetDraft?.(target.id);}
    removeTrashedTabs(affected);await session();

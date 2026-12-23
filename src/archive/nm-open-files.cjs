@@ -7,8 +7,9 @@ let shared=null,projects=null,recovery=null,packMinutes=5,options={};
 const configure=(next={})=>{options=next;shared=null;projects=null;recovery=null;return sessions();};
 const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,...options.sessions});
 // `run(file,box)` makes what was left for a file under the password it had before readable again (main/protect.cjs, which can ask for one).
-let earlier=null;const onEarlier=run=>{earlier=run;};
-const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dialog:options.dialog,getWindow:options.getWindow,log:options.log,alive:options.alive,earlier:(...args)=>earlier?.(...args)});
+// `left(box)` offers at a start what was left for protected files that are gone.
+let earlier=null,gone=null;const onEarlier=(run,left)=>{earlier=run;gone=left;};
+const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dialog:options.dialog,getWindow:options.getWindow,log:options.log,alive:options.alive,earlier:(...args)=>earlier?.(...args),gone:box=>gone?.(box)});
 // The open projects (docs/NM-FORMAT-v2.md section 8.2) share the document sessions' options, timers and dialogs.
 const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,beforeOpen:file=>recoverer().beforeOpen(file),...options.sessions});
 const setPackMinutes=minutes=>{if(Number.isFinite(minutes)&&minutes>=1)packMinutes=minutes;};

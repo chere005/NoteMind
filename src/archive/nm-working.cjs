@@ -103,6 +103,9 @@ function readState(folder){try{const state=JSON.parse(fs.readFileSync(path.join(
 const writeState=(folder,state)=>atomicWrite(path.join(folder,STATE_NAME),JSON.stringify(state,null,2));
 const newState=({id,source,now=new Date()})=>({format:WORKING_FORMAT,version:1,id,source,unpacked:now.toISOString(),changed:null,packed:null});
 const later=(a,b)=>a!==null&&a!==undefined&&(b===null||b===undefined||Date.parse(a)>Date.parse(b));
+// Beside the encrypted state of a protected file: the path of that file, which was gone when the last changes should have gone into it. Without it
+// the next start could not tell whose changes these are, nor ask for the password (main/protect.cjs offerGone).
+const GONE_NAME='.gone';
 // ---------- folder allocation ----------
 const safeId=id=>String(id).replace(/[^\w-]/g,'_').slice(0,100)||'document';
 // <root>/<manifest id>, with a numeric suffix when that name is held by a working copy of a different file.
@@ -192,4 +195,4 @@ async function foldOpenFiles(folder){
  }
  return folded;
 }
-module.exports={shownCopies,readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+module.exports={GONE_NAME,shownCopies,readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};

@@ -1045,10 +1045,17 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
   // A Markdown file holds pictures only. An unsaved Notepad has no other file, so what is attached to it would be gone.
   if(isMd&&!previousPath&&Object.keys(doc.assets||{}).some(name=>!name.endsWith('.json')&&!require('../archive/markdown-files.cjs').imageName(name)))throw Error('Save as .nm to keep attachments.');
-  const seal=require('../archive/nm-seal.cjs'),sourceKey=saveAs&&previousPath?seal.coverOf(seal.containerOf(previousPath)):null;
-  if(sourceKey){
-   if(['.nm','.wm'].includes(ext)){if(!await seal.sealedId(file))seal.cover(file,sourceKey);}   // the copy keeps the password; a file that has one of its own keeps that, open in a tab or not
-   else{const box={type:'warning',title:'Save Without Password',message:'Save "'+path.basename(file)+'" without password protection?',detail:'Only .nm files can be password protected.',buttons:['Save Unprotected','Cancel'],defaultId:1,cancelId:1,noLink:true},host=win&&!win.isDestroyed()?win:null;if((await(host?dialog.showMessageBox(host,box):dialog.showMessageBox(box))).response!==0)return null;}
+  // A protected note whose key is not known at its path (another password was set elsewhere, and its file took another name since): that password is
+  // asked for. Without it the new file has none only when the person says so.
+  const seal=require('../archive/nm-seal.cjs'),source=saveAs&&previousPath?seal.containerOf(previousPath):null,guarded=!!source&&(!!doc.sealed||seal.isProtected(previousPath));
+  if(guarded&&!seal.coverOf(source))await require('./protect.cjs').open(source).catch(()=>{});
+  const sourceKey=source?seal.coverOf(source):null;
+  if(sourceKey||guarded){
+   const own=['.nm','.wm'].includes(ext);
+   if(!own||!sourceKey&&!await seal.sealedId(file)){
+    const box={type:'warning',title:'Save Without Password',message:'Save "'+path.basename(file)+'" without password protection?',detail:own?'NoteMind does not have the password of "'+path.basename(source,path.extname(source))+'", so the new file cannot be protected with it.':'Only .nm files can be password protected.',buttons:['Save Unprotected','Cancel'],defaultId:1,cancelId:1,noLink:true},host=win&&!win.isDestroyed()?win:null;if((await(host?dialog.showMessageBox(host,box):dialog.showMessageBox(box))).response!==0)return null;
+    doc={...doc,sealed:false};if(own)await seal.vacate(file);
+   }else if(!await seal.sealedId(file))seal.cover(file,sourceKey);   // the copy keeps the password; a file that has one of its own keeps that, open in a tab or not
   }else if(['.nm','.wm'].includes(ext)&&!doc.sealed&&!(previousPath&&keyPath(previousPath)===key))await seal.vacate(file);
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected,held=null;
   // A .nm is judged by the section 7.2 stamp (size, time, central-directory hash), never by a hash of the whole file; a file this

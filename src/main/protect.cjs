@@ -227,7 +227,26 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
    if(salt){await rekey(folder,salt);forgetUnused(held);}
   }
  }
- nmFiles.onEarlier?.(underEarlierPassword);
+ // Text typed after its protected file was gone, or not yet in it then: no file is there to open, so nothing would ask for the password that reads it. The
+ // working folder names the file (nm-session.cjs packNow). Asked for at a start, and offered as a new document with that password. A file that is back,
+ // or whose drive is away, is left alone: it offers the text itself when it is opened.
+ async function offerGone(box){
+  const root=nmFiles.sessions().workRoot,probe=fileProbe(),results=[];
+  for(const {folder,state:plain,lock} of working.listWorking(root)){
+   const at=path.join(folder,working.STATE_NAME),mark=path.join(folder,working.GONE_NAME),file=await nodeFsp.readFile(mark,'utf8').catch(()=>'');
+   if(plain||lock?.live||seal.coverOf(folder)||!path.isAbsolute(file)||await probe(file)!=='gone')continue;
+   const held=await seal.sealedId(at);if(!held)continue;
+   const choice=await box({type:'question',title:'Unsaved Changes',message:'NoteMind kept unsaved changes to "'+nameOf(file)+'".',detail:'The file they belonged to is no longer there. Its password is needed to save them as a new document.',buttons:['Enter Password…','Later','Do Not Ask Again'],defaultId:0,cancelId:1,noLink:true});
+   if(choice===2)await nodeFsp.rm(mark,{force:true}).catch(error=>log('protect: '+error.message));   // nothing is deleted: a file that comes back still offers them
+   if(choice!==0||!await ask({mode:'unlock',name:nameOf(file)},async({password})=>await seal.unlock(at,password,{now:now()})?{value:true}:{error:'Wrong password.'}))continue;
+   const covered=seal.coverOf(file);seal.uncover(at);seal.cover(folder,held);if(!covered)seal.cover(file,held);   // what is saved from it keeps the password
+   try{for(const entry of await nmDocument.scan(root,{only:folder}))results.push(await nmFiles.recoverer().act(entry));}
+   catch(error){log('protect: '+error.message);}
+   finally{seal.uncover(folder);if(!covered)seal.uncover(file);forgetUnused(held);}
+  }
+  return results;
+ }
+ nmFiles.onEarlier?.(underEarlierPassword,offerGone);
  // Told after a password was set, changed or removed (the Open Recent menus show which files are protected).
  const changes=[];
  const forgetUnused=salt=>{if(salt&&!seal.pathsOf(salt).some(file=>/\.(nm|wm|nmpr)$/i.test(file))){seal.forget(salt);copies.delete(salt);away.delete(salt);}};

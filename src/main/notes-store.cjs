@@ -95,7 +95,7 @@ async function atomicArchive(file,doc,options){
 const recordAt=(records,key)=>records.find(r=>pathText(r.path)===key)||records.find(r=>keyPath(r.path)===key);
 const sorter=sort=>(a,b)=>Number(!!b.meta?.pinned)-Number(!!a.meta?.pinned) || (sort==='title'?a.title.localeCompare(b.title):sort==='created'?b.created.localeCompare(a.created):b.modified.localeCompare(a.modified));
 class NotesStore {
- constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.entered = new Set(); this.versionPending = new Map(); this.restoredKeys = new Set(); this.ahead = new Map(); }   // ahead: records a draft took to a project's new path before `rename` did
+ constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.entered = new Set(); this.versionPending = new Map(); this.restoredKeys = new Set(); this.ahead = new Map(); this.leftAfterMs = 60*60*1000; }   // ahead: records a draft took to a project's new path before `rename` did
  async readIndexState() {
   let encoded;try{encoded=await fs.readFile(path.join(this.root,'index.json'));}catch(error){if(error.code!=='ENOENT')throw error;return{index:{records:Object.create(null),smartFolders:[],deleted:[],sort:'manual'},encoded:null};}
   try{const index=await archiveCodec.runOutsideRawScope(()=>archiveCodec.parseJson(encoded));if(!index||typeof index!=='object'||Array.isArray(index)||!index.records||typeof index.records!=='object'||Array.isArray(index.records))throw Error('The Notepad library index is damaged.');Object.setPrototypeOf(index.records,null);return{index,encoded};}catch(error){require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(encoded);throw error;}
@@ -666,6 +666,7 @@ class NotesStore {
    if(validId(version.id))try{await fs.rm(path.join(this.root,'versions',version.id+(version.storage==='snapshot-v1'?'.snapshot.json':'.wm')),{force:true});}catch(error){failed||=error;continue;}
    deleted.add(version.id);
   }
+  try{await this.dropLeftCopies(file,[...gone,...copies].map(({id})=>id));}catch(error){failed||=error;for(const {id} of gone)waiting.add(id);}
   this.snapshotObjects.clear();
   // `versions` stays, also when it is empty, while something of the text is still here: the next call goes on with it.
   if(gone.length)await this.transaction(index=>{for(const {id} of gone){const record=index.records[id];if(!record?.sealed||!record.versions)continue;const left=record.versions.filter(version=>!deleted.has(version.id));if(left.length||waiting.has(id))record.versions=left;else delete record.versions;}});
@@ -764,18 +765,60 @@ class NotesStore {
    if(pending.length)index.deletedPurges=pending;else delete index.deletedPurges;
   });
  }
- async restoreDeleted(id, alternate) {return this.transaction(async index=>{
+ // The ids of a note, or of a project and its notes, as the file itself has them.
+ async idsIn(file) {
+  const zip=require('../archive/nm-zip.cjs'),archive=await zip.openArchive(file);
+  try{return [JSON.parse((await zip.readEntry(archive,archive.byName.get(archive.profile==='project'?'project.json':'manifest.json'))).toString('utf8')).id,...new Set(archive.entries.map(entry=>zip.noteOf(entry.name)))].filter(Boolean);}finally{await archive.close();}
+ }
+ // Up to 3.5.0 the copy of a deleted note stayed after it was restored. No entry names it, so nothing can show or restore it, and it would keep the
+ // words of a note that has a password now in the clear. A copy that is not an hour old may belong to a delete another window has not written down yet.
+ async dropLeftCopies(file,known) {
+  const index=await this.readIndex(),root=path.join(this.root,'deleted');await this.finishDeletedPurges(index.deletedPurges||[]);
+  const named=new Set(index.deleted.flatMap(item=>[item.id,path.basename(item.saved||'')])),names=await fs.readdir(root).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
+  const ids=async at=>this.idsIn(at).catch(error=>{if(held(error))throw error;return [];}),own=new Set([...known,...seal.coverOf(file)?await ids(file):[]]);
+  for(const name of names)if(/^[0-9a-f-]{36}$/i.test(name)&&!named.has(name)){
+   const at=path.join(root,name),stat=await fs.stat(at).catch(()=>null);if(!stat||Date.now()-Math.max(stat.birthtimeMs,stat.ctimeMs,stat.mtimeMs)<this.leftAfterMs)continue;
+   for(const copy of stat.isDirectory()?(await fs.readdir(at,{recursive:true})).filter(inside=>/\.(nm|wm|nmpr)$/i.test(inside)).map(inside=>path.join(at,inside)):[at]){
+    if(!(await ids(copy)).some(id=>own.has(id)))continue;
+    await fs.rm(copy,{force:true});if(copy===at)await fs.rm(at+'.notemind',{recursive:true,force:true});
+    else if(own.has(path.basename(copy,'.wm')))await fs.rm(copy.slice(0,-3)+'.json',{force:true});   // a draft and its state
+   }
+  }
+ }
+ // All of the item has to be at `target`, each file with its full size, before its entry goes and its copy with it.
+ async restoredWhole({saved,name},target) {
+  const size=file=>fs.stat(file).then(stat=>stat.size,()=>-1),files=(await fs.stat(saved)).isDirectory()?await fs.readdir(saved,{recursive:true}):[''];
+  for(const file of files)if((await fs.lstat(path.join(saved,file))).isFile()&&await size(path.join(target,file))!==await size(path.join(saved,file)))throw Error('"'+(name||'Untitled')+'" could not be restored completely. It is still in Recently Deleted.');
+ }
+ // The library's own copy goes once the item is back and the index says so: it is in the clear, also when the file gets a password later. It is queued
+ // in that same write, so one that is in use now goes the next time (finishDeletedPurges).
+ async restoreDeleted(id, alternate) {
+  let queued=false;const restored=await this.transaction(async index=>{
+   queued=false;const item=index.deleted.find(x=>x.id===id),back=await this.restoreItem(index,id,alternate);
+   if(validId(id)&&!index.deleted.some(other=>other.saved&&keyPath(other.saved)===keyPath(item.saved))){(index.deletedPurges||=[]).push({id,notes:[]});queued=true;}
+   return back;
+  });
+  if(queued)await this.finishDeletedPurges([{id,notes:[]}]).catch(()=>{});
+  return restored;
+ }
+ async restoreItem(index, id, alternate) {
   const item=index.deleted.find(x=>x.id===id);if(!item)throw Object.assign(Error('This deleted item is unavailable.'),{code:'NOTEMIND_DELETED_UNAVAILABLE'});
   if(item.kind==='draft'){
    if(alternate)throw Error('Restore this draft, then use Save As to choose a file.');
    await fs.mkdir(item.recoveryRoot,{recursive:true});
    for(const ext of ['.wm','.json'])await fs.copyFile(path.join(item.saved,item.noteId+ext),path.join(item.recoveryRoot,item.noteId+ext));
-   delete index.records[item.noteId].deleted;index.deleted=index.deleted.filter(x=>x.id!==id);return {draft:item.noteId};
+   await this.restoredWhole(item,item.recoveryRoot);delete index.records[item.noteId].deleted;index.deleted=index.deleted.filter(x=>x.id!==id);return {draft:item.noteId};
   }
   const target=alternate || item.path;try{await fs.lstat(target);throw Error('An item already exists at '+target);}catch(e){if(e.code!=='ENOENT')throw e;}
-  await fs.mkdir(path.dirname(target),{recursive:true});await require('../archive/markdown-files.cjs').restore(item.saved,target,item.path);index.deleted=index.deleted.filter(x=>x.id!==id);
+  await fs.mkdir(path.dirname(target),{recursive:true});await require('../archive/markdown-files.cjs').restore(item.saved,target,item.path);await this.restoredWhole(item,target);index.deleted=index.deleted.filter(x=>x.id!==id);
   for(const r of Object.values(index.records))if(r.deleted===id){
-   delete r.deleted;delete r.replaced;r.path=await this.restoredPath(r.path,item.path,target);let revision;
+   const before=r.path;delete r.deleted;delete r.replaced;r.path=await this.restoredPath(r.path,item.path,target);let revision;
+   // As after a rename: its password was entered here, and a tab that follows it there goes on with it.
+   if(r.sealed){
+    const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));
+    if(this.entered.has(keyPath(seal.containerOf(before))))this.entered.add(keyPath(file));
+    await seal.adopt(file).catch(()=>{});
+   }
    // The files are back, so a draft that cannot be brought along must not turn the restore into an error. Its revision is the one its
    // file is judged by (nm-revision.cjs); a project's note is judged by the project, and has no file to read.
    for(const folder of new Set([this.recoveryRoot,r.recoveryRoot].filter(Boolean)))try{
@@ -784,7 +827,7 @@ class NotesStore {
     await atomic(file,JSON.stringify({...state,path:r.path,...(revision?{revision}:{})}));
    }catch{}
   }this.restoredKeys.add(keyPath(target));return target;
- });}
+ }
  // Where a record belongs once its item is back at `target`. In 3.3.0 a rename of the old folder also changed the paths of notes in
  // Recently Deleted: such a path is no longer inside the item, and is found again by its end.
  async restoredPath(file,from,target) {

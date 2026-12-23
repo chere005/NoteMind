@@ -10,7 +10,7 @@
 const {fs,fsp}=require('./nm-seal.cjs'),path=require('node:path'),{crc32}=require('node:zlib');
 const nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs'),{exportWorkingCopy,keyOf}=require('./nm-session.cjs');
 const nameOf=entry=>path.basename(entry.state?.source?.path||'Untitled.nm').replace(/\.(nm|wm|nmpr)$/i,'');
-function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive,earlier=async()=>{}}={}){
+function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive,earlier=async()=>{},gone=async()=>[]}={}){
  let queue=Promise.resolve();
  const serial=run=>{const next=queue.then(run,run);queue=next.then(()=>{},()=>{});return next;};
  const parent=()=>{const window=getWindow();return window&&!window.isDestroyed?.()?window:null;};
@@ -122,15 +122,20 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
    results.push(...await savedElsewhere(file).catch(error=>{log('Recovery: '+error.message);return [];}));
    return results;
   }),
-  // At startup: every leftover working copy, once.
-  startup:()=>serial(async()=>{const results=[];for(const entry of await scan())try{results.push(await act(entry));}catch(error){log('Recovery: '+error.message);}return results;}),
+  // At startup: every leftover working copy, once. Then those of protected files that are gone, which need their password first.
+  startup:async()=>{
+   const results=await serial(async()=>{const results=[];for(const entry of await scan())try{results.push(await act(entry));}catch(error){log('Recovery: '+error.message);}return results;});
+   return [...results,...await Promise.resolve(gone(box)).catch(error=>log('Recovery: '+error.message))||[]];
+  },
   // Working copies whose last pack just failed ({file,folder,code,failed}): asked about before NoteMind or the tab is gone. A file that
-  // changed on disk is left to the next start, which offers both versions.
+  // changed on disk is left to the next start, which offers both versions. One with a password that is gone is asked about now, while its password is
+  // known; one whose drive is away is not: its changes are offered when it is opened again.
   kept:items=>serial(async()=>{
-   const results=[];
+   const results=[],probe=require('../main/file-presence.cjs').fileProbe();
    for(const item of items){
-    const state=item.failed&&item.code!=='TARGET_CHANGED'?working.readState(item.folder):null;
-    if(state&&working.later(state.changed,state.packed))try{results.push(await elsewhere({folder:item.folder,state,target:item.file,status:'newer'},reasonOf({code:item.code,message:item.error}),{discard:false,later:'Keep for Next Start'}));}catch(error){log('Recovery: '+error.message);}
+    const lost=item.failed&&item.code==='TARGET_CHANGED'&&!!seal.coverOf(item.folder)&&await probe(item.file)==='gone';
+    const state=item.failed&&(item.code!=='TARGET_CHANGED'||lost)?working.readState(item.folder):null;
+    if(state&&working.later(state.changed,state.packed))try{results.push(await elsewhere({folder:item.folder,state,target:item.file,status:'newer'},lost?'The file is no longer there.':reasonOf({code:item.code,message:item.error}),{discard:false,later:'Keep for Next Start'}));}catch(error){log('Recovery: '+error.message);}
    }
    return results;
   }),

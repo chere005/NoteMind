@@ -307,6 +307,25 @@ test('a protected Notepad that was deleted in another window stays in its tab, a
   h.a.dirty=false;h.c.dirty=false;if(sealed){await h.notes.reconcileTrashed();assert.equal(h.c.tabs.includes(h.a),false,'nothing unsaved: it closes as before');}
  }
 });
+test('Keep This Version for a protected Notepad that was deleted in another window keeps its tab, with or without unsaved changes',async()=>{
+ const h=await fixture();h.api.deletedPaths=async()=>['/fixture/A.nm','/fixture/B.nm'];h.c.belongsTo=(file,parent)=>file===parent;
+ for(const tab of [h.a,h.b]){tab.doc.sealed=true;tab.dirty=false;tab.ignoredExternalRevision='missing-file';}h.c.dirty=false;h.b.ignoredExternalRevision=null;
+ await h.notes.reconcileTrashed();assert.ok(h.c.tabs.includes(h.a),'the person was promised this tab');assert.equal(h.a.doc.path,'/fixture/A.nm');assert.equal(h.c.tabs.includes(h.b),false,'nobody answered for this one: it closes as before');
+ h.a.doc.sealed=false;await h.notes.reconcileTrashed();assert.equal(h.c.tabs.includes(h.a),false,'one without a password is in Recently Deleted as it is');
+});
+test('Delete puts the last changes of a protected Notepad into its file first, and asks again only when that fails',async()=>{
+ const refused=()=>{throw Error('"A" is locked.');};
+ for(const [sealed,fails,answer] of [[true,false,null],[true,true,false],[true,true,true],[false,true,null]]){
+  const h=await fixture(),asked=[],what=[sealed,fails,answer].join();h.a.doc.sealed=sealed;h.c.NoteMindNames={name:doc=>doc.id,pathName:file=>file,isProjectNote:()=>false};h.c.belongsTo=(file,parent)=>file===parent;if(fails)h.hooks.autosave=refused;
+  h.c.window.notemind.trashEntry=async file=>{h.events.push({type:'trash',file});return {missing:false};};h.c.confirm=text=>{asked.push(text);return asked.length===1||answer;};
+  h.edit(h.a,'typed just now');const done=await h.notes.trash({path:'/fixture/A.nm'}),trashed=h.events.findIndex(event=>event.type==='trash');
+  assert.match(asked[0],/^Move /);assert.equal(done,answer!==false,what);assert.equal(h.c.tabs.includes(h.a),answer===false,what);assert.equal(trashed>=0,answer!==false,what);
+  if(answer===null)assert.equal(asked.length,1,what+': no second question');
+  else{assert.equal(asked.length,2,what);assert.match(asked[1],/^The last changes to “A” could not be saved and will be lost\. Delete anyway\?\n\n"A" is locked\.$/);}
+  if(answer===false){assert.equal(h.a.doc.text,'typed just now');assert.equal(h.a.dirty,true);}
+  if(sealed&&!fails){const saved=h.events.findIndex(event=>event.type==='autosave-start'&&event.doc.text==='typed just now');assert.ok(saved>=0&&saved<trashed,'saved before it is deleted');}
+ }
+});
 test('the edits of a protected tab whose file was replaced become a Notepad only after the question says that it has no password',async()=>{
  for(const sealed of [true,false]){
   const h=await fixture(),asked=[];h.b.doc.sealed=sealed;h.b.dirty=true;h.c.confirm=text=>{asked.push(text);return false;};h.c.NoteMindNames={pathName:file=>file,name:doc=>doc.id};
