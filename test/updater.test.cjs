@@ -87,12 +87,22 @@ function harness({version = '0.50.0', releaseDoc = release('0.51.0'), packaged =
     fetchJson: async () => { fetches++; if (fetchError) throw fetchError; return releaseDoc; },
     prepare: prepare === undefined ? async update => ({url: update.url}) : prepare,
     now: () => clock.time,
-    setTimer: (fn, ms) => { const timer = {fn, ms, cleared: false, unref() {}}; timers.push(timer); return timer; },
+    setTimer: (fn, ms) => { const timer = {fn, ms, from: clock.time, cleared: false, unref() {}}; timers.push(timer); return timer; },
     clearTimer: timer => { if (timer) timer.cleared = true; },
     prefsFile: path.join(dir, 'updates.json'),
     log: message => events.push(message),
   });
   return {updater, autoUpdater, dialogs, timers, events, dir, clock, fetches: () => fetches, fakeApp};
+}
+
+const MINUTE = 60 * 1000, HOUR = 60 * MINUTE;
+/** Time goes on: every timer runs when it comes due. */
+async function pass(h, ms) {
+  for (const end = h.clock.time + ms; h.clock.time < end;) {
+    h.clock.time += 30 * 1000;
+    for (const timer of [...h.timers]) if (!timer.cleared && !timer.ran && timer.from + timer.ms <= h.clock.time) { timer.ran = true; timer.fn(); }
+    for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setImmediate(resolve));
+  }
 }
 
 const getJson = url => new Promise((resolve, reject) => {
@@ -238,23 +248,61 @@ test('an unsupported platform or unpackaged app never checks', async () => {
   }
 });
 
-test('the automatic check starts after launch, repeats, and the setting is remembered', () => {
-  const h = harness();
+test('the automatic check starts after launch, repeats, and the setting is remembered', async () => {
+  const h = harness({releaseDoc: release('0.50.0')});
   assert.equal(h.updater.isAutomatic(), true);
   h.updater.start();
   assert.equal(h.timers.length, 1);
   assert.equal(h.timers[0].ms, 30 * 1000);
   h.updater.setAutomatic(false);
   assert.equal(h.timers[0].cleared, true);
-  assert.equal(h.timers.length, 1, 'turned off: nothing is scheduled');
+  await pass(h, 24 * HOUR);
+  assert.equal(h.fetches(), 0, 'turned off: no check runs');
   assert.equal(JSON.parse(fs.readFileSync(path.join(h.dir, 'updates.json'), 'utf8')).automatic, false);
   const again = harness();
   fs.writeFileSync(path.join(again.dir, 'updates.json'), '{"automatic":false}');
   const reopened = createUpdater({app: again.fakeApp, autoUpdater: again.autoUpdater, dialog: {}, prefsFile: path.join(again.dir, 'updates.json')});
   assert.equal(reopened.isAutomatic(), false);
   h.updater.setAutomatic(true);
-  assert.equal(h.timers.length, 2);
-  assert.equal(h.timers[1].ms, 30 * 1000);
+  assert.equal(h.timers.at(-1).ms, 30 * 1000);
+  await pass(h, MINUTE);
+  assert.equal(h.fetches(), 1);
+});
+
+// A project window is a process of its own with the same updates.json; on a Mac it never checks itself.
+test('the automatic check is one setting for every window: turned off in a project window, the main NoteMind stops checking until it is on again', async () => {
+  const h = harness({releaseDoc: release('0.50.0')});
+  h.updater.start();
+  const prefsFile = path.join(h.dir, 'updates.json');
+  const project = createUpdater({app: h.fakeApp, autoUpdater: h.autoUpdater, dialog: {}, platform: 'darwin', arch: 'arm64', prefsFile});
+  fs.writeFileSync(prefsFile, JSON.stringify({automatic: true, rejected: {version: '0.51.0', key: 'sums:abc'}}));
+  project.setAutomatic(false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(prefsFile, 'utf8')), {automatic: false, rejected: {version: '0.51.0', key: 'sums:abc'}}, 'a refusal noted by the main NoteMind since is kept');
+  assert.equal(h.updater.isAutomatic(), false, 'the tick in the menu');
+  await pass(h, 24 * HOUR);
+  assert.equal(h.fetches(), 0, 'no check');
+  project.setAutomatic(true);
+  await pass(h, 16 * MINUTE);
+  assert.equal(h.fetches(), 1);
+  await pass(h, 6 * HOUR);
+  assert.equal(h.fetches(), 2, 'and every six hours as before');
+});
+
+test('a setting another window made while an update was downloaded and refused is kept', async () => {
+  let project;
+  const h = harness({prepare: async () => { project.setAutomatic(false); throw Object.assign(Error('refused'), {rejection: {version: '0.51.0', key: 'sums:abc'}}); }});
+  project = createUpdater({app: h.fakeApp, autoUpdater: h.autoUpdater, dialog: {}, platform: 'darwin', arch: 'arm64', prefsFile: path.join(h.dir, 'updates.json')});
+  assert.equal((await h.updater.check()).status, 'error');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(h.dir, 'updates.json'), 'utf8')), {automatic: false, rejected: {version: '0.51.0', key: 'sums:abc'}});
+});
+
+test('a setting that cannot be saved still stands in the window it was made in', async () => {
+  const h = harness({releaseDoc: release('0.50.0')}), prefsFile = path.join(h.dir, 'updates.json');
+  h.updater.start();
+  fs.mkdirSync(prefsFile); // nothing can be written there, and reading it says nothing
+  h.updater.setAutomatic(false);
+  await pass(h, 24 * HOUR);
+  assert.deepEqual([h.fetches(), h.updater.isAutomatic()], [0, false]);
 });
 
 test('after a background check the next one is six hours away by the clock, even if the computer slept', async () => {

@@ -69,6 +69,7 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
   try{seed=JSON.parse(await fs.readFile(path.join(profile,'workspace.json'),'utf8'));}catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error;}
   return seed||keyPath(profile)===keyPath(home)?projectService.windowState(seed):null;
  }));
+ const started=new Set();
  async function launchWorkspace(workspace, registered=false){
   if (!workspace || !/^[a-zA-Z0-9-]+$/.test(workspace.id) || !Array.isArray(workspace.folders)) throw Error('Invalid workspace');
   if(!registered)workspace=await projectService.windowState(workspace);
@@ -89,6 +90,8 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
   const child = spawn(execPath,args,{detached:true,stdio:'ignore',windowsHide:require('./window-process.cjs').windowProcessHidden(),env:{...process.env,NOTEMIND_DATA:profile,NOTEMIND_HOME:home,NOTEMIND_WORKSPACE_STARTED:String(process.hrtime.bigint()),NOTEMIND_WORKSPACES:root,NOTEMIND_ORIGIN:require('./welcome-handoff.cjs').originFor(process.env)}}); // windows-hide: not needed (NoteMind's own GUI window process; a STARTUPINFO hide swallows its first show, tests hide it via NOTEMIND_TEST_HIDE_WINDOWS)
   await new Promise((resolve,reject)=>{child.on('error',reject);child.once('spawn',()=>{if(!Number.isSafeInteger(child.pid)||child.pid<=0)reject(Error('The project window could not start.'));else resolve();});});
   child.unref();
+  // Until it has made its own entry (window-presence.cjs) nothing else tells that this process is there.
+  started.add(child);child.once('exit',()=>started.delete(child));
   return child.pid;
  }
  const openWorkspaceWindow=workspace=>outputWrite(()=>launchWorkspace(workspace));
@@ -125,6 +128,6 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
   const transfer=require('../ink/sheet-load-transport.cjs').shared.beginFor(event.sender,{encodedSheets:[{metadata:{},bytes:drawing.encodedSheet}]},{scope:'drawing',maxBytes:150*1024*1024});return {file,fileRevision:drawing.fileRevision,transfer};
  });
  ipcMain.handle('python-select',()=>outputWrite(async()=>{const r=await dialog.showOpenDialog(win(),{title:'Select Python interpreter',properties:['openFile']});if(r.canceled)return null;await fs.writeFile(path.join(app.getPath('userData'),'python.json'),JSON.stringify({executable:r.filePaths[0]}));return r.filePaths[0];}));
- return {dispose,openWorkspaceWindow,openProjectWindow};
+ return {dispose,openWorkspaceWindow,openProjectWindow,windowStarted:()=>started.size>0};
 };
 

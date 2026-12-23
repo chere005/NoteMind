@@ -28,5 +28,5 @@ module.exports=function install(getMain,openPath,projectService,openProjectWindo
  ipcMain.handle('start-new-project',async()=>{const project=await require('./new-project.cjs')({app,projectService});if(!project)return;await openWorkspaceWindow(project);window?.close();});
  const show=()=>{if(window&&!window.isDestroyed()){window.show();window.focus();return;}window=new BrowserWindow({width:780,height:520,minWidth:660,minHeight:420,title:'Welcome to NoteMind',icon:path.join(__dirname,'..','assets','icon.png'),webPreferences:{preload:path.join(__dirname,'..','preload','preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false}});window.setMenuBarVisibility(false);window.on('closed',()=>{window=null;if(getMain()&&!getMain().isDestroyed()&&!getMain().isVisible()&&process.platform!=='darwin')app.quit();});window.loadFile(path.join(__dirname,'..','renderer','welcome.html'));};
  const projectsChanged=()=>{if(window&&!window.isDestroyed())window.webContents.send('folders-changed');};
- return {show,remember,projectsChanged,dispose:()=>{if(window&&!window.isDestroyed())window.destroy();}};
+ return {show,remember,projectsChanged,window:()=>window&&!window.isDestroyed()?window:null,dispose:()=>{if(window&&!window.isDestroyed())window.destroy();}};
 };

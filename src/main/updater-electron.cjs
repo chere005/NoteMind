@@ -8,11 +8,19 @@
 // never a pre-release) and the same behaviour: quiet background checks, a restart prompt, Help > Check for Updates, a
 // rate-limit back-off. On Linux only a copy running from its AppImage updates (electron-updater replaces the AppImage file);
 // a portable folder or a source checkout never checks. The unit tests drive it with a fake electron-updater.
+//
+// Windows: the installer ends every NoteMind process it finds about a second after it starts, whether it has saved or not
+// (electron-builder's CHECK_APP_RUNNING), and every project window is a process of its own. So the last NoteMind process starts the
+// installer as it ends, with everything saved (installAtQuit), and one that ends before that leaves the update to it (handOver).
+// electron-updater's own quitAndInstall starts the installer first and quits after.
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const { parseVersion, compareVersions } = require('./updater.cjs');
-const { ownAppImage } = require('./window-process.cjs');
+const { ownAppImage, currentAppImage, selfExecutable } = require('./window-process.cjs');
+const { mainEnvironment } = require('./welcome-handoff.cjs');
 
 const FIRST_CHECK_MS = 30 * 1000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -25,6 +33,23 @@ function readAutomatic(file) {
     return true;
   }
 }
+
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(value) + '\n');
+  fs.renameSync(temp, file);
+}
+
+/** The sha512 of a file as the feed writes it. Read at once, because nothing waits for a process that ends. */
+function sha512Of(file) {
+  const hash = crypto.createHash('sha512'), block = Buffer.allocUnsafe(4 * 1024 * 1024), fd = fs.openSync(file, 'r');
+  try { for (let size; (size = fs.readSync(fd, block)) > 0;) hash.update(block.subarray(0, size)); } finally { fs.closeSync(fd); }
+  return hash.digest('base64');
+}
+
+// As electron-updater starts it: silent, so there is no window to hide, and it outlives this process.
+const startInstaller = (file, args) => spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: false }).on('error', () => {}).unref(); // windows-hide: not needed (a silent installer, started as electron-updater starts it)
 
 const statusOf = error => Number(error?.statusCode ?? error?.status ?? 0);
 const isMissingFeed = error => error?.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' || statusOf(error) === 404;
@@ -54,15 +79,20 @@ function createElectronUpdater({
   resolve,
   resourcesPath = process.resourcesPath,
   exists = fs.existsSync,
+  readdir,
   loadAutoUpdater = () => require('electron-updater').autoUpdater,
   now = Date.now,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   prefsFile = path.join(app.getPath('userData'), 'updates.json'),
+  othersRunning = () => false, // another NoteMind process runs or is about to; one that closed its window may still be saving
+  runInstaller = startInstaller,
+  mayCheck = () => true, // this process is the one that looks for updates (every project window is a process of its own)
   log = () => {},
 }) {
   const { supported, unsupported } = updateSupport({ platform, arch, app, resourcesPath, exists, env, execPath, resolve });
   let automatic = readAutomatic(prefsFile);
+  let unsaved = false; // the setting made in this window could not be written, so it stands in this window only
   let autoUpdater = null;
   let running = null;
   let ready = null;
@@ -71,6 +101,10 @@ function createElectronUpdater({
   let started = false;
   let disposed = false;
   let backoffUntil = 0;
+  let restarting = false; // the installer starts NoteMind again
+  let welcomeStarted = false;
+  let earlier; // when the update in waitingFile was left, if that was before this NoteMind started
+  const waitingFile = path.join(path.dirname(prefsFile), 'update-waiting.json');
 
   const parent = () => {
     const window = getWindow();
@@ -86,7 +120,11 @@ function createElectronUpdater({
     if (autoUpdater) return autoUpdater;
     autoUpdater = loadAutoUpdater();
     autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true; // Later installs when NoteMind next quits
+    // Later installs when NoteMind next quits: electron-updater does it on Linux, installAtQuit on Windows.
+    autoUpdater.autoInstallOnAppQuit = platform !== 'win32';
+    // Two windows can have the same download. Once the other one has put it in place, a second install would only delete the
+    // AppImage: electron-updater removes the old file before it finds the download gone.
+    if (platform === 'linux') app.once('quit', () => { if (ready && !there(ready)) autoUpdater.autoInstallOnAppQuit = false; });
     autoUpdater.allowDowngrade = false;
     autoUpdater.allowPrerelease = false;
     autoUpdater.logger = null;
@@ -114,10 +152,90 @@ function createElectronUpdater({
     if (target) app.relaunch({ execPath: target, args: [] });
   }
 
+  /** Whether the downloaded file is still where it was put. Another NoteMind process can have used or replaced it. */
+  const there = update => !update.file || exists(update.file);
+  /** Linux: whether another NoteMind window has put the new AppImage in place of the one this window runs from. */
+  const replaced = () => {
+    const current = currentAppImage({ env, execPath, exists, readdir, resolve });
+    return !!ready && !there(ready) || !!current && current !== ownAppImage({ env, execPath, resolve });
+  };
+
+  // The update that another NoteMind process left for the last one to install. One that is no newer than this app, or whose
+  // installer is gone, is dropped.
+  function waiting() {
+    let left;
+    try { left = JSON.parse(fs.readFileSync(waitingFile, 'utf8')); } catch { return null; }
+    if (compareVersions(left?.version, app.getVersion()) > 0 && typeof left.file === 'string' && typeof left.sha512 === 'string' && exists(left.file)) return left;
+    dropWaiting();
+    return null;
+  }
+  function dropWaiting() {
+    try { fs.rmSync(waitingFile, { force: true }); } catch { /* it is judged again at the next quit */ }
+  }
+  function handOver() {
+    if (!ready?.file || !ready.sha512 || !there(ready)) return;
+    try {
+      writeJson(waitingFile, { ...ready, at: now() });
+      log(`${ready.version} installs when the last NoteMind window closes`);
+    } catch (error) {
+      log(`could not leave the update to the other windows: ${error.message}`);
+    }
+  }
+  const intact = update => { try { return sha512Of(update.file) === update.sha512; } catch { return false; } };
+
+  /** Windows: the update to install as this process ends, or null, also while another NoteMind process runs. */
+  function atLastQuit() {
+    if (othersRunning()) return null;
+    if (ready && there(ready)) return ready;
+    // A NoteMind that only passed its files on to a running one ends at once, perhaps while that one still starts.
+    const left = started && waiting();
+    return left && intact(left) ? left : null;
+  }
+
+  // Windows, as this process ends, with everything saved. Not after a failed exit.
+  function installAtQuit(code) {
+    if (code) return;
+    const update = welcomeStarted ? null : atLastQuit();
+    if (!update) return handOver();
+    dropWaiting();
+    // The installer hands its environment on to the NoteMind it starts, and that is the main one.
+    if (env.NOTEMIND_WORKSPACE_STARTED) {
+      const main = mainEnvironment(env);
+      for (const key of Object.keys(env)) if (!(key in main)) delete env[key];
+      Object.assign(env, main);
+    }
+    try {
+      if (update === ready) engine().install(true, restarting);
+      else runInstaller(update.file, ['--updated', '/S', ...(restarting ? ['--force-run'] : [])]);
+    } catch (error) {
+      log(`install failed: ${error.message}`);
+    }
+  }
+  if (platform === 'win32' && supported) app.once('quit', (_event, code) => installAtQuit(code));
+
+  // Windows, for a process about to end whose last act would be to start the Welcome screen: true when the installer runs at
+  // this quit. It then starts NoteMind itself, and a Welcome screen started now would be ended by it. When the answer is no,
+  // the Welcome screen starts and the installer does not.
+  function installsAtQuit() {
+    if (platform !== 'win32' || !supported) return false;
+    restarting = !!atLastQuit();
+    welcomeStarted = !restarting;
+    return restarting;
+  }
+
   function install() {
     try {
-      if (platform === 'linux') installAppImage(engine());
-      else engine().quitAndInstall(true, true);
+      if (platform === 'linux' && replaced()) {
+        app.relaunch({ execPath: selfExecutable({ env, execPath, platform, exists, readdir, resolve }), args: [] });
+        app.quit();
+      } else if (platform === 'linux') installAppImage(engine());
+      else if (othersRunning()) {
+        void note('Close the other NoteMind windows first.', 'The update installs when the last NoteMind window closes. To restart now, close the others and choose Check for Updates again.');
+        return false;
+      } else {
+        restarting = true;
+        app.quit();
+      }
       return true;
     } catch (error) {
       log(`install failed: ${error.message}`);
@@ -149,6 +267,11 @@ function createElectronUpdater({
   }
 
   async function run(manual) {
+    if (platform === 'linux' && !ready && replaced()) {
+      if (manual) await note('The update is installed.', 'Close this window and open NoteMind again to use the new version.');
+      return { status: 'installed' };
+    }
+    if (platform === 'win32' && ready && !there(ready)) ready = null; // another window has downloaded a newer one since
     if (ready) {
       if (manual || declined !== ready.version) await offerRestart();
       return { status: 'ready', version: ready.version };
@@ -178,10 +301,14 @@ function createElectronUpdater({
     log(`downloading ${offered}`);
     if (manual) void note(`NoteMind ${offered} is available.`, 'It downloads in the background and you are asked to restart when it is ready.');
     try {
-      await engine().downloadUpdate();
-      ready = { version: offered };
+      const files = await engine().downloadUpdate(), { files: offers, sha512 } = result.updateInfo;
+      ready = { version: offered, file: files?.[0], sha512: offers?.find(item => /\.exe$/i.test(item.url))?.sha512 || sha512 };
       log(`downloaded ${offered}`);
-      if (!disposed) await offerRestart();
+      // Another window was told Later and has closed since: that answer stands, and the last window installs it. One from an earlier
+      // session does not: somebody who never quits NoteMind (the PC is switched off with it open) was not asked again.
+      const left = !manual && platform === 'win32' ? waiting() : null;
+      if (left?.version === offered && left.at !== earlier) declined = offered;
+      else if (!disposed) await offerRestart();
       return { status: 'ready', version: offered };
     } catch (error) {
       if (statusOf(error) === 403 || statusOf(error) === 429) return limited(error, manual);
@@ -201,15 +328,22 @@ function createElectronUpdater({
     return running;
   }
 
+  // One file holds the setting for every NoteMind window, so another one may have changed it.
+  const isAutomatic = () => (automatic = unsaved ? automatic : readAutomatic(prefsFile));
+
+  // While the setting is off no check runs, but the file is still read: the window that turns it on again may not be the one that checks.
   function schedule(delay) {
     clearTimer(timer);
     timer = null;
-    if (disposed || !automatic || !supported) return;
-    const due = now() + Math.max(delay, backoffUntil - now());
+    if (disposed || !supported) return;
+    const off = !automatic;
+    const due = now() + (off ? STEP_MS : Math.max(delay, backoffUntil - now()));
     const wait = () => {
       timer = setTimer(() => {
         timer = null;
         if (now() < due) wait();
+        else if (!isAutomatic() || !off && !mayCheck()) schedule(STEP_MS);
+        else if (off) schedule(FIRST_CHECK_MS);
         else void check().finally(() => schedule(CHECK_EVERY_MS));
       }, Math.min(due - now(), STEP_MS));
       timer.unref?.();
@@ -220,17 +354,19 @@ function createElectronUpdater({
   function start() {
     if (started) return;
     started = true;
+    // An update left within the last minute is of this session: opening a project ends the main NoteMind.
+    const left = platform === 'win32' && supported ? waiting()?.at : undefined;
+    if (!(now() - left >= 0 && now() - left < 60 * 1000)) earlier = left;
     schedule(FIRST_CHECK_MS);
   }
 
   function setAutomatic(value) {
     automatic = !!value;
     try {
-      fs.mkdirSync(path.dirname(prefsFile), { recursive: true });
-      const temp = `${prefsFile}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, JSON.stringify({ automatic }) + '\n');
-      fs.renameSync(temp, prefsFile);
+      writeJson(prefsFile, { automatic });
+      unsaved = false;
     } catch (error) {
+      unsaved = true;
       log(`could not save the update setting: ${error.message}`);
     }
     if (started) schedule(FIRST_CHECK_MS);
@@ -242,7 +378,10 @@ function createElectronUpdater({
     timer = null;
   }
 
-  return { check, start, setAutomatic, dispose, isAutomatic: () => automatic, isSupported: () => supported };
+  // Restart and Install was chosen and the quit was given up (Keep editing): a later quit installs without starting NoteMind.
+  const quitGivenUp = () => { restarting = false; };
+
+  return { check, start, setAutomatic, dispose, installsAtQuit, quitGivenUp, isAutomatic, isSupported: () => supported };
 }
 
 const createWindowsUpdater = options => createElectronUpdater({ ...options, platform: 'win32' });

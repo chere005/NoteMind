@@ -20,6 +20,62 @@ test('presence counts other live processes and drops dead ones', t => {
   assert.equal(b.others(), 0, 'a process never counts itself');
 });
 
+// One process looks for updates for all of them: every project window is a process of its own.
+test('the main NoteMind is first; of project windows alone, the one with the lowest pid', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-presence-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const live = new Set([5, 7, 9]), alive = pid => live.has(pid);
+  const main = windowPresence({dir, pid: 9, alive}), low = windowPresence({dir, pid: 5, alive, kind: 'project'}), high = windowPresence({dir, pid: 7, alive, kind: 'project'});
+  assert.equal(low.first(), true, 'a project window alone');
+  low.set(true); high.set(true);
+  assert.deepEqual([low.first(), high.first()], [true, false], 'two project windows: one of them');
+  main.begin();
+  assert.deepEqual([main.first(), low.first(), high.first()], [true, false, false], 'the main NoteMind runs');
+  main.end();
+  assert.deepEqual([main.first(), low.first(), high.first()], [true, true, false], 'it has ended');
+  live.delete(5);
+  assert.equal(high.first(), true, 'the other project window ended');
+});
+
+// An update replaces NoteMind, and its installer ends every NoteMind process: one that is starting, or closed its window and still
+// saves, counts for that, although the last window on screen already returns to Welcome.
+test('a process counts as running from its start until it has ended, and as a window only while one is on screen', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-presence-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const alive = () => true, a = windowPresence({dir, pid: 1, alive}), b = windowPresence({dir, pid: 2, alive});
+  const seen = () => [a.others(), a.running()];
+  b.set(false);
+  assert.deepEqual(seen(), [0, 0], 'a process that never had a window or the lock writes nothing');
+  b.begin();
+  assert.deepEqual(seen(), [0, 1], 'starting');
+  b.set(true);
+  assert.deepEqual(seen(), [1, 1]);
+  b.set(false);
+  assert.deepEqual(seen(), [0, 1], 'its window is closed and it saves');
+  b.end();
+  assert.deepEqual(seen(), [0, 0]);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  fs.writeFileSync(path.join(dir, '3'), String(Date.now()));
+  assert.deepEqual(seen(), [1, 1], 'an entry of an earlier version stands for a window');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.cjs'), 'utf8');
+  assert.match(main, /app\.on\('will-quit',\(\)=>presence\.set\(false\)\);\n[^\n]*\napp\.on\('quit',\(\)=>presence\.end\(\)\);/);
+  assert.match(main, /else if\(process\.platform==='win32'\)presence\.begin\(\);/);
+});
+
+// After a crash, or Windows shut down with NoteMind open, the entry stays and its pid soon belongs to another program.
+test('an entry whose pid now belongs to another program does not count', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-presence-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const {processOf} = require('../src/archive/lock-owner.cjs'), other = process.ppid, file = path.join(dir, String(other)), born = processOf(other)?.id;
+  assert.ok(born, 'the parent process of this test runs');
+  const me = windowPresence({dir}), entry = born => fs.writeFileSync(file, JSON.stringify({pid: other, host: os.hostname(), born, kind: 'main', open: true}));
+  entry(born);
+  assert.deepEqual([me.others(), me.running()], [1, 1]);
+  entry('another start');
+  assert.deepEqual([me.others(), me.running()], [0, 0]);
+  assert.equal(fs.existsSync(file), false);
+});
+
 test('the Welcome hand-off restores the first process environment and asks for Welcome', () => {
   const env = {NOTEMIND_DATA: '/opt/p', NOTEMIND_HOME: '/opt/h', NOTEMIND_WORKSPACE_STARTED: '1', KEEP: 'x',
     NOTEMIND_ORIGIN: originFor({NOTEMIND_DATA: '/opt/main', NOTEMIND_HOME: '/opt/h'})};

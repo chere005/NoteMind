@@ -66,16 +66,19 @@ function requestWorkspaceQuit(){
  quitSent=true;void (quitNotice?.publish()||Promise.resolve()).catch(()=>console.error('Could not send Quit to other project windows.')).then(()=>app.quit());
 }
 // Which other NoteMind processes have a window open: closing a window ends only that window, and the last one anywhere returns to Welcome.
-const presence=require('./window-presence.cjs').windowPresence({dir:path.join(projectHome,'open-windows')});
+const presence=require('./window-presence.cjs').windowPresence({dir:path.join(projectHome,'open-windows'),kind:process.env.NOTEMIND_WORKSPACE_STARTED?'project':'main'});
 const syncPresence=()=>presence.set(BrowserWindow.getAllWindows().some(w=>!w.isDestroyed()&&(w.isVisible()||w.isMinimized())));
 app.on('browser-window-created',(_,w)=>{for(const name of['show','hide','minimize','restore'])w.on(name,syncPresence);w.once('closed',()=>setImmediate(syncPresence));setImmediate(syncPresence);});
 setInterval(syncPresence,1500).unref();
 app.on('will-quit',()=>presence.set(false));
+// Its last save is done: only now may an update replace NoteMind.
+app.on('quit',()=>presence.end());
 // A window closing is not a Quit: end this process without telling the other windows, and bring back Welcome only if none is left anywhere.
 function endWindowProcess(){
  if(!quitting&&!quitSent){
   quitSent=true;presence.set(false);
-  if(!presence.others()){app.releaseSingleInstanceLock();try{require('./welcome-handoff.cjs').startWelcome({app});}catch(error){console.error('Could not start the Welcome screen:',error.message);}}
+  // With an update waiting on Windows the installer starts NoteMind after this process, and would end a Welcome screen started now.
+  if(!presence.others()&&!updater.installsAtQuit?.()){app.releaseSingleInstanceLock();try{require('./welcome-handoff.cjs').startWelcome({app});}catch(error){console.error('Could not start the Welcome screen:',error.message);}}
  }
  app.quit();
 }
@@ -99,7 +102,9 @@ const features=require('./features.cjs')(() => win, projectService, projectIpc);
 
 let pen;
 const inputMonitoring=require('./input-monitoring.cjs').createInputMonitoring({shell,helper:process.platform==='darwin'?path.join(__dirname,'..','helpers','wm-pen-display'):null,onError:error=>console.error('Input Monitoring:',error.message)});
-const updater=require('./updater.cjs').createUpdater({app,autoUpdater:require('electron').autoUpdater,dialog,getWindow:()=>win,env:process.env,log:message=>{void fs.appendFile(path.join(app.getPath('userData'),'updates.log'),new Date().toISOString()+' '+message+'\n').catch(()=>{});}});
+// One setting and one check for all of NoteMind: a project window is a process with a data folder of its own, and on Windows and
+// Linux it is often the only NoteMind running (opening a project ends the main process), so it checks then (presence.first).
+const updater=require('./updater.cjs').createUpdater({app,autoUpdater:require('electron').autoUpdater,dialog,getWindow:()=>win,env:process.env,prefsFile:path.join(projectHome,'updates.json'),mayCheck:()=>presence.first(),othersRunning:()=>presence.running()>0||features.windowStarted()||openAfterQuit.length>0,log:message=>{try{require('node:fs').appendFileSync(path.join(app.getPath('userData'),'updates.log'),new Date().toISOString()+' '+message+'\n');}catch{}}});   // at once: some of it is said as NoteMind ends
 
 app.on('will-quit',()=>updater.dispose());
 const notesFolder=process.env.NOTEMIND_HOME||path.join(app.getPath('documents'),'NoteMind');
@@ -162,12 +167,28 @@ app.on('will-quit',event=>{
  nmQuitWaiting=Promise.resolve().then(()=>Promise.all([nmFiles.sessions().closeAll(),nmFiles.projectSessions().closeAll()])).then(reports=>nmFiles.offerKept(reports.flatMap(report=>report.kept))).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
 });
 app.on('quit',()=>quitNotice?.stop());
+// Files asked for while NoteMind is quitting. The NoteMind that brought one has ended already, so it is opened by a NoteMind
+// started after this one, or here when the quit is given up.
+const openAfterQuit=[];let startsAfterQuit=false;
+function openOnceQuit(file){
+ openAfterQuit.push(file);if(startsAfterQuit)return;startsAfterQuit=true;
+ // Asked for this late, it runs after the updater's own work at quit, which on Linux can rename the AppImage to start.
+ app.once('quit',(_,code)=>{
+  const args=!code&&openAfterQuit.length?require('./welcome-handoff.cjs').launchArgs(app):null;
+  if(args)app.relaunch({execPath:require('./window-process.cjs').selfExecutable(),args:[...args,...openAfterQuit]});
+ });
+}
+// Keep editing: NoteMind stays, so nothing of this quit is left for the next one.
+app.on('notemind-quit-given-up',()=>{quitHeard=quitSent=false;updater.quitGivenUp?.();for(const file of openAfterQuit.splice(0))receiveFile(file);});
 // Command-Q asks Electron to close every window, including document workers.
 // Start with the workspace so its save can still use those workers.
 let quitting=false,hiddenWorkspaceIsDurable=false,hiddenQuitScheduled=false,lastRendererReload=0;
 // A renderer reloading after a crash has not restored anything yet, so it has nothing to flush either.
 let rendererRecovering=false;
 const rendererAlive=contents=>!!contents&&!contents.isDestroyed()&&!contents.isCrashed()&&!rendererRecovering;
+// Restart and Install on a Mac: Electron closes the windows first and only then asks to quit, so the last window took it for an
+// ordinary close and went back to Welcome, and the update waited.
+require('electron').autoUpdater?.on?.('before-quit-for-update',()=>{quitting=true;});
 app.on('before-quit',event=>{
  quitting=true;
  if(!win||win.isDestroyed()||win.confirmedClose)return;
@@ -189,18 +210,21 @@ app.on('before-quit',event=>{
 });
 
 // What failed is the first line of the reason when that is a sentence about it; anything else comes from the drawing sheets.
-function sheetSaveFailed(reason) { const [,message='The drawing sheets could not be saved.',detail=reason] = /^((?:Your notes|Not everything) could(?: not)? be saved\.)\n([^]*)$/.exec(reason) || []; closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, message, detail: `${detail}\nClosing without saving can lose recent changes.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else quitting=false; }
+function sheetSaveFailed(reason) { const [,message='The drawing sheets could not be saved.',detail=reason] = /^((?:Your notes|Not everything) could(?: not)? be saved\.)\n([^]*)$/.exec(reason) || []; closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, message, detail: `${detail}\nClosing without saving can lose recent changes.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else { quitting=false; app.emit?.('notemind-quit-given-up'); } }
 
 const instance = app.requestSingleInstanceLock();
 
 const closeOnly=process.argv.includes('--close-window');
 if (!instance||closeOnly) {quitSent=true;app.quit();}
+else if(process.platform==='win32')presence.begin();   // it has no window yet, but an update must not end it either
 
 const documentExtension = /\.(nm|wm|nmpr|wmpr|md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs|docx|pdf|png|jpe?g|webp|gif|bmp|svg|avif)$/i;
-const documentArg = args => args.slice(1).find(arg => !arg.startsWith('-') && documentExtension.test(arg));
+const documentArgs = args => args.slice(1).filter(arg => !arg.startsWith('-') && documentExtension.test(arg));
 
-const firstDocument=documentArg(process.argv),startupFiles=firstDocument?[path.resolve(firstDocument)]:[];
-let pendingDocument=null,guidePending=process.argv.includes('--tour'),welcomeRequested=process.argv.includes('--welcome');
+// Explorer starts NoteMind once per selected file and the first process is handed the rest, so files wait in lists: one variable
+// kept only the last of them.
+const startupFiles=documentArgs(process.argv).map(file=>path.resolve(file)),pendingDocuments=[];
+let guidePending=process.argv.includes('--tour'),welcomeRequested=process.argv.includes('--welcome');
 let startingUp=true,openingFiles=0,showWelcomeAtStart=false;
 
 const revealWorkspace=()=>{
@@ -222,12 +246,13 @@ async function openFileRequest(file) {
     if(await projectService.isProject(file)){await openProjectRequest(file);return;}
     if(win&&!win.isDestroyed()&&!win.webContents.isLoading()){
       revealWorkspace();welcome.dispose();win.webContents.send('file:open-request',file);
-    } else pendingDocument=file;
+    } else pendingDocuments.push(file);
   }finally{openingFiles--;}
 }
 function receiveFile(file,directory=process.cwd()){
-  if(!documentExtension.test(file)||quitting)return;
+  if(!documentExtension.test(file))return;
   const requested=path.resolve(directory,file);
+  if(quitting){openOnceQuit(requested);return;}
   if(startingUp)startupFiles.push(requested);
   else void openFileRequest(requested).catch(projectOpenError);
 }
@@ -240,8 +265,8 @@ app.on('second-instance',(_,args,directory)=>{
    if(win.isVisible()||win.isMinimized())revealWorkspace();else welcome.show();
    return;
   }
-  const file=documentArg(args);
-  if(file){receiveFile(file,directory);return;}
+  const files=documentArgs(args);
+  if(files.length){for(const file of files)receiveFile(file,directory);return;}
   if(!win||win.isDestroyed())return;
   revealWorkspace();
   if(args.includes('--tour')){welcome.dispose();win.webContents.send('menu:command','welcomeNote');}
@@ -262,19 +287,20 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
     const file=startupFiles.shift(),key=keyPath(file);
     if(receivedFiles.has(key))continue;
     receivedFiles.add(key);
-    if(!await projectService.isProject(file)){pendingDocument=file;continue;}
+    if(!await projectService.isProject(file)){pendingDocuments.push(file);continue;}
     projectRequested=true;
-    if(await openProjectRequest(file).catch(projectOpenError)===null)pendingDocument=file;
+    if(await openProjectRequest(file).catch(projectOpenError)===null)pendingDocuments.push(file);
   }
   startingUp=false;
   if(quitting)return;
-  if(projectRequested&&!pendingDocument){quitSent=true;app.quit();return;}
-  showWelcomeAtStart=welcomeRequested||!process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_WORKSPACE_STARTED&&!pendingDocument&&!guidePending;
+  if(projectRequested&&!pendingDocuments.length){quitSent=true;app.quit();return;}
+  showWelcomeAtStart=welcomeRequested||!process.env.NOTEMIND_DATA&&!process.env.NOTEMIND_WORKSPACE_STARTED&&!pendingDocuments.length&&!guidePending;
 
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => callback(webContents === win?.webContents && permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'video')));
 
-  // window.json: the normal (restored) bounds plus `maximized`; both are ignored when that screen is no longer attached.
-  let bounds={width:1440,height:920},startMaximized=false; try {const {maximized,...kept}=JSON.parse(require('node:fs').readFileSync(path.join(app.getPath('userData'),'window.json'),'utf8')); const displays=screen.getAllDisplays(); if(displays.some(d=>kept.x<d.workArea.x+d.workArea.width && kept.x+kept.width>d.workArea.x && kept.y<d.workArea.y+d.workArea.height && kept.y+kept.height>d.workArea.y)){bounds=kept;startMaximized=maximized===true;}}catch{}
+  // window.json: the normal (restored) bounds plus `maximized`; both are ignored when the window could not be seen and held on a
+  // screen attached now (window-state.cjs).
+  let bounds={width:1440,height:920},startMaximized=false; try {const {maximized,...kept}=JSON.parse(require('node:fs').readFileSync(path.join(app.getPath('userData'),'window.json'),'utf8')); if(require('./window-state.cjs').reachable(kept,screen.getAllDisplays())){bounds=kept;startMaximized=maximized===true;}}catch{}
 
   let padEnabled=process.env.NOTEMIND_TEST_NO_PAD!=='1';if(padEnabled)try{padEnabled=JSON.parse(require('node:fs').readFileSync(path.join(projectHome,'pad.json'),'utf8')).enabled!==false;}catch{}
   if(padEnabled&&require('../pad/pad-display.cjs').findPenDisplay(screen.getAllDisplays(),screen.getPrimaryDisplay().id))showWelcomeAtStart=welcomeRequested;
@@ -308,7 +334,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(details=>{const answer=padController.decision(details);if(answer.action==='allow')return answer;external(details.url);return {action:'deny'};});
   win.webContents.on('did-create-window',(child,details)=>{if(details.frameName==='notemind-pen-display')padController.attach(child);else child.close();});
 
-  const command = id => () => id==='welcome'?welcome.show():win?.webContents.send('menu:command', id);
+  const {command,send,onScreen} = require('./menu-command.cjs').menuCommand({getWindow:()=>win,welcome,reveal:revealWorkspace});
   const paste = (_item, focused) => {
     if(focused?.webContents&&focused.webContents===padController.contents())command('pasteFromDrawingDisplay')();
     else if(!focused||focused===win)command('paste')();
@@ -344,7 +370,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {label:'New Notepad',accelerator:'CmdOrCtrl+N',click:command('new')},
       {label:'Quick Note',accelerator:'CmdOrCtrl+Alt+N',click:command('quickNote')},
       {label:'Open…',accelerator:'CmdOrCtrl+O',click:command('open')},
-      {label:'Open Recent',submenu:recentMenu(recentFiles,file=>win?.webContents.send('file:open-request',file))},
+      {label:'Open Recent',submenu:recentMenu(recentFiles,file=>send('file:open-request',file))},
       {type:'separator'},
       {label:'Save',accelerator:'CmdOrCtrl+S',click:command('save')},
       {label:'Save As…',accelerator:'CmdOrCtrl+Shift+S',click:command('saveAs')},
@@ -362,7 +388,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       ]},
       {type:'separator'},
       {label:'Close Tab',accelerator:'CmdOrCtrl+W',click:command('closeTab')},
-      {label:'Close Window',click:()=>win.close()},
+      {label:'Close Window',click:()=>onScreen()?.close()},
     ]},
 
     {label:'Projects',submenu:[{label:'New Project…',accelerator:'CmdOrCtrl+Shift+N',click:command('projectNew')},{label:'Open Project…',click:command('projectOpen')},{label:'Open Recent',submenu:recentMenu(recentProjects,file=>openProjectRequest(file).catch(projectOpenError))},{label:'Open Default Workspace',click:command('projectDefault')},
@@ -403,11 +429,11 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {label:'Chromium Licenses…',click:()=>{void openLicense(path.join(licenseRoot, 'LICENSES.chromium.html'));}},
     ]},
 
-    {label:'Window',submenu:[{label:'Minimize',click:()=>win.minimize()},{label:'Zoom Window',click:()=>win.isMaximized()?win.unmaximize():win.maximize()},{type:'separator'},{label:'Move Tab Left',click:command('moveTabLeft')},{label:'Move Tab Right',click:command('moveTabRight')}]},
+    {label:'Window',submenu:[{label:'Minimize',click:()=>onScreen()?.minimize()},{label:'Zoom Window',click:()=>{const window=onScreen();if(window?.isMaximized())window.unmaximize();else window?.maximize();}},{type:'separator'},{label:'Move Tab Left',click:command('moveTabLeft')},{label:'Move Tab Right',click:command('moveTabRight')}]},
 
   ]));
   rebuildMenu=()=>{buildMenu();applyMarkdownMenu();};
-  buildMenu();applyMarkdownMenu();if(!process.env.NOTEMIND_WORKSPACE_STARTED)updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
+  buildMenu();applyMarkdownMenu();if(!process.env.NOTEMIND_WORKSPACE_STARTED||process.platform!=='darwin')updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
   const refreshRecents=async()=>{const all=await projectService.recents.read(),{isSealed}=require('./sealed-files.cjs'),files=all.files.map(x=>x.path),projects=all.projects.map(x=>x.path),sealed=await Promise.all([...files,...projects].map(async file=>await isSealed(file)?file:null));recentFiles.splice(0,recentFiles.length,...files);recentProjects.splice(0,recentProjects.length,...projects);recentSealed.clear();for(const file of sealed)if(file)recentSealed.add(file);rebuildMenu();};
   projectService.recents.onChange(refreshRecents);protect.onChange?.(()=>void refreshRecents().catch(()=>{}));refreshRecents();
 
@@ -432,7 +458,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   win.webContents.on('did-fail-load', (_, code, description) => logLine(`load failed: ${code} ${description}`));
 
-  win.webContents.on('did-finish-load', () => { rendererRecovering = false; if (pendingDocument) { win.show();win.focus();welcome.dispose();win.webContents.send('file:open-request', path.resolve(pendingDocument)); pendingDocument = null; } else if(guidePending){guidePending=false;win.show();win.focus();win.webContents.send('menu:command','welcomeNote');} else if(showWelcomeAtStart)welcome.show(); });
+  win.webContents.on('did-finish-load', () => { rendererRecovering = false; if (pendingDocuments.length) { win.show();win.focus();welcome.dispose();for(const file of pendingDocuments.splice(0))win.webContents.send('file:open-request', path.resolve(file)); } else if(guidePending){guidePending=false;win.show();win.focus();win.webContents.send('menu:command','welcomeNote');} else if(showWelcomeAtStart)welcome.show(); });
 
   win.on('closed',()=>{padController?.dispose();padController=null;void Promise.resolve(documentIO.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('Document cleanup failed during close:',error);});void Promise.resolve(pdfReferences.dispose()).catch(error=>{if(error?.name!=='AbortError')console.error('PDF cleanup failed during close:',error);});welcome.dispose();endWindowProcess();});
   // Section 7.4: working copies left by a crash (or a quit that could not finish) are offered once the window is up.

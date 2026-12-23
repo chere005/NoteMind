@@ -23,10 +23,11 @@ function recents(file){
  const key=kind=>kind==='project'?'projects':'files';
  const remember=(target,kind='file')=>update(all=>{const k=key(kind);all[k]=[{path:target,at:Date.now()},...all[k].filter(x=>!same(x.path,target))].slice(0,LIMIT);return all;});
  const forget=target=>update(all=>({...all,files:all.files.filter(x=>!same(x.path,target)),projects:all.projects.filter(x=>!same(x.path,target))}));
- // Entries whose file is gone are dropped; the menu then lists only what can be opened.
+ // Entries whose file is gone are dropped. One on a drive or share that is not attached right now stays, as in the library
+ // (file-presence.cjs): it can be opened again when the drive is back.
  const pruneMissing=async()=>{
-  const all=await read(),gone=new Set();
-  for(const item of [...all.files,...all.projects])try{await fs.stat(item.path);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')gone.add(item.path);}
+  const all=await read(),gone=new Set(),probe=require('./file-presence.cjs').fileProbe();
+  for(const item of [...all.files,...all.projects])if(await probe(item.path)==='gone')gone.add(item.path);
   if(!gone.size)return 0;
   await update(current=>({...current,files:current.files.filter(x=>!gone.has(x.path)),projects:current.projects.filter(x=>!gone.has(x.path))}));
   return gone.size;

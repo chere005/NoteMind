@@ -5,7 +5,8 @@ const fs=require('node:fs/promises'),path=require('node:path');
 // hidden but never forgotten. Anything else (EACCES, EPERM, a timeout) says nothing about the file and is left alone.
 const volumeOf=file=>{
  if(/^(?:[a-z]:[\\/]|\\\\)/i.test(file))return path.win32.parse(file).root;
- const match=/^(\/Volumes\/[^/]+)(?:\/|$)/.exec(file);return match?match[1]:null;
+ // macOS; then Linux: a drive the desktop mounts for its user (the folder goes when the drive does), or a share opened in the file manager.
+ const match=/^(\/Volumes\/[^/]+)(?:\/|$)/.exec(file)||/^((?:\/run)?\/media\/[^/]+\/[^/]+|\/run\/user\/\d+\/gvfs\/[^/]+)\//.exec(file);return match?match[1]:null;
 };
 const absent=error=>!!error&&(error.code==='ENOENT'||error.code==='ENOTDIR');
 // Cache root checks for one scan only. A missing sync folder can sit on a mounted volume.

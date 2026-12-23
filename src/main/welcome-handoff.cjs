@@ -27,20 +27,25 @@ function launchArgs(app, env = process.env) {
   return fs.existsSync(path.join(root, 'package.json')) ? [root] : null;
 }
 
+// This process's environment as the main NoteMind would have it: a project window runs with that project's folders in it.
+function mainEnvironment(env = process.env) {
+  const next = {...env};
+  for (const key of ['NOTEMIND_WORKSPACE_STARTED', 'NOTEMIND_NO_WELCOME_HANDOFF', 'NOTEMIND_ORIGIN', ...Object.values(ORIGIN_KEYS)]) delete next[key];
+  const origin = readOrigin(env) || {};
+  for (const [name, key] of Object.entries(ORIGIN_KEYS)) if (typeof origin[name] === 'string') next[key] = origin[name];
+  return next;
+}
+
 // Starts the main NoteMind with its Welcome screen. The single-instance lock makes a running main NoteMind show it
 // (and a second request exit), so racing callers still produce exactly one Welcome window.
 function startWelcome({app, env = process.env, execPath = selfExecutable({env}), spawnProcess = spawn}) {
   if (env.NOTEMIND_NO_WELCOME_HANDOFF) return null;
   const args = launchArgs(app, env);
   if (!args) return null;
-  const next = {...env};
-  for (const key of ['NOTEMIND_WORKSPACE_STARTED', 'NOTEMIND_NO_WELCOME_HANDOFF', 'NOTEMIND_ORIGIN', ...Object.values(ORIGIN_KEYS)]) delete next[key];
-  const origin = readOrigin(env) || {};
-  for (const [name, key] of Object.entries(ORIGIN_KEYS)) if (typeof origin[name] === 'string') next[key] = origin[name];
-  const child = spawnProcess(execPath, [...args, '--welcome'], {detached: true, stdio: 'ignore', windowsHide: windowProcessHidden(env), env: next}); // windows-hide: not needed (NoteMind's own GUI window process; a STARTUPINFO hide swallows its first show, tests hide it via NOTEMIND_TEST_HIDE_WINDOWS)
+  const child = spawnProcess(execPath, [...args, '--welcome'], {detached: true, stdio: 'ignore', windowsHide: windowProcessHidden(env), env: mainEnvironment(env)}); // windows-hide: not needed (NoteMind's own GUI window process; a STARTUPINFO hide swallows its first show, tests hide it via NOTEMIND_TEST_HIDE_WINDOWS)
   child.on?.('error', () => console.error('Could not start the Welcome screen.'));
   child.unref?.();
   return child;
 }
 
-module.exports = {originFor, launchArgs, startWelcome, readOrigin};
+module.exports = {originFor, launchArgs, mainEnvironment, startWelcome, readOrigin};

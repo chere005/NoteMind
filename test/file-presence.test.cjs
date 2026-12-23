@@ -27,6 +27,11 @@ test('volumeOf recognizes mounted volumes, Windows drives and network shares',()
  assert.equal(volumeOf('/Volumes/SPACE/a/b.nm'),'/Volumes/SPACE');
  assert.equal(volumeOf('/Volumes/SPACE'),'/Volumes/SPACE');
  assert.equal(volumeOf('/opt/Volumes/x'),null);
+ // Linux: where the desktop mounts a drive for its user, and a share opened in the file manager.
+ assert.equal(volumeOf('/media/me/STICK/Trips/a.nm'),'/media/me/STICK');
+ assert.equal(volumeOf('/run/media/me/STICK/a.nm'),'/run/media/me/STICK');
+ assert.equal(volumeOf('/run/user/1000/gvfs/smb-share:server=nas,share=notes/a.nm'),'/run/user/1000/gvfs/smb-share:server=nas,share=notes');
+ for(const file of ['/media/usb0/a.nm','/home/me/media/a/b/c.nm','/mnt/data/a.nm'])assert.equal(volumeOf(file),null);
  assert.equal(volumeOf('G:\\Shared\\NoteMind'),'G:\\');
  assert.equal(volumeOf('\\\\host\\share\\NoteMind'),'\\\\host\\share\\');
 });

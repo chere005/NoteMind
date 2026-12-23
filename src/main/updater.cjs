@@ -135,6 +135,7 @@ function createMacUpdater({
   const saved = readPrefs(prefsFile);
   let automatic = saved.automatic;
   let rejected = saved.rejected;
+  let unsaved = false; // the setting made in this window could not be written, so it stands in this window only
   let running = null;
   let ready = null;
   let declined = null;
@@ -150,10 +151,15 @@ function createMacUpdater({
       const temp = `${prefsFile}.${process.pid}.tmp`;
       fs.writeFileSync(temp, JSON.stringify({ automatic, ...(rejected ? { rejected } : {}) }) + '\n');
       fs.renameSync(temp, prefsFile);
+      return true;
     } catch (error) {
       log(`could not save the update settings: ${error.message}`);
+      return false;
     }
   }
+
+  // One file holds the setting for every NoteMind window, so another one may have changed it.
+  const isAutomatic = () => (automatic = unsaved ? automatic : readPrefs(prefsFile).automatic);
 
   const parent = () => {
     const window = getWindow();
@@ -309,6 +315,7 @@ function createMacUpdater({
       }
       if (error.rejection) {
         rejected = error.rejection;
+        isAutomatic(); // the setting another window made since stays as it is
         savePrefs();
       }
       log(`download failed: ${error.message}`);
@@ -328,15 +335,19 @@ function createMacUpdater({
     return running;
   }
 
+  // While the setting is off no check runs, but the file is still read: a project window that turns it on again never checks itself.
   function schedule(delay) {
     clearTimer(timer);
     timer = null;
-    if (disposed || !automatic || !supported) return;
-    const due = now() + Math.max(delay, backoffUntil - now());
+    if (disposed || !supported) return;
+    const off = !automatic;
+    const due = now() + (off ? STEP_MS : Math.max(delay, backoffUntil - now()));
     const wait = () => {
       timer = setTimer(() => {
         timer = null;
         if (now() < due) wait();
+        else if (!isAutomatic()) schedule(STEP_MS);
+        else if (off) schedule(FIRST_CHECK_MS);
         else void check().finally(() => schedule(CHECK_EVERY_MS));
       }, Math.min(due - now(), STEP_MS));
       timer.unref?.();
@@ -352,7 +363,9 @@ function createMacUpdater({
 
   function setAutomatic(value) {
     automatic = !!value;
-    savePrefs();
+    // The file is shared: keep a refusal another NoteMind window noted since this one read it.
+    rejected = readPrefs(prefsFile).rejected || rejected;
+    unsaved = !savePrefs();
     if (started) schedule(FIRST_CHECK_MS);
   }
 
@@ -362,7 +375,7 @@ function createMacUpdater({
     timer = null;
   }
 
-  return { check, start, setAutomatic, dispose, isAutomatic: () => automatic, isSupported: () => supported };
+  return { check, start, setAutomatic, dispose, isAutomatic, isSupported: () => supported };
 }
 
 module.exports = { createUpdater, pickUpdate, parseVersion, compareVersions, loopbackOverride, assetName, ASSET_NAME, REPO, LATEST_RELEASE, DOWNLOAD_PREFIX };
