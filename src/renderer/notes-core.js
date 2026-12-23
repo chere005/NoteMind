@@ -7,8 +7,10 @@
  function updateAutomaticTitle(tab,titleOverride,capturedText){cancelTitle(tab);if(tab.doc.path||tab.doc.manualTitle)return;if(typeof titleOverride==='string'){tab.doc.title=titleOverride;return;}const text=typeof capturedText==='string'?capturedText:tab===activeTab?currentText():tab.doc.text,proof=automaticTitleInfo(text);tab.doc.title=proof.title;if(!proof.deferred)return;const controller=new AbortController(),state={controller,document:tab.doc,revision:tab.editVersion||0,text};titleJobs.set(tab,state);const valid=()=>titleJobs.get(tab)===state&&tabs.includes(tab)&&tab.doc===state.document&&(tab.editVersion||0)===state.revision&&!tab.doc.path&&!tab.doc.manualTitle;state.promise=resolveAutomaticTitleInfo(text,{signal:controller.signal,check(){if(!valid())throw Object.assign(Error('Title calculation cancelled.'),{name:'AbortError'});}}).then(result=>{if(valid()){tab.doc.title=result.title;updateTitle();}}).catch(error=>{if(error.name!=='AbortError'&&valid()){tab.saveError=error.message;if(tab===activeTab)$('status').textContent=error.message;}}).finally(()=>{if(titleJobs.get(tab)===state)titleJobs.delete(tab);});}
 
  const serial=fn=>{const next=queue.then(fn);queue=next.then(()=>{},()=>{});return next;};
- function adoptDraft(tab,saved,{release=true}={}){try{for(const key of ['id','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];}finally{if(release)window.NoteMindDocumentSync?.releaseDocument?.(saved);}}
+ function adoptDraft(tab,saved,{release=true}={}){try{for(const key of ['id','created','recoveryId','sealed'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];}finally{if(release)window.NoteMindDocumentSync?.releaseDocument?.(saved);}}
  function adoptCommitted(tab,error){const receipt=error?.committed;if(!receipt)return false;for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(receipt,key))tab.doc[key]=receipt[key];tab.dirty=true;if(tab===activeTab)dirty=true;tab.draftStamp=null;tab.saveError=error.message;updateTitle();return true}
+ // A protected Notepad has no draft: nothing about it says that one is safe, in the footer or in the question at closing.
+ const noDraft=(tab,error)=>tab.doc.sealed?error.message.replace(' Your draft is safe.',''):error.message;
  function snapshot(tab){if(tab===activeTab)rememberCurrent();return {...tab.doc,assets:window.NoteMindDocumentSync?.copyAssets(tab.doc.assets)||{...tab.doc.assets},meta:structuredClone(tab.doc.meta||{}),dirty:tab.dirty,visual:tab.visual};}
  async function reloadFromDisk(tab,file,{}={}){
   if(!tab||!tabs.includes(tab)||!tab.doc.path||notePathKey(tab.doc.path)!==notePathKey(file))return false;
@@ -95,8 +97,8 @@
    if(edit===(tab.editVersion||0)&&saved.recoverySaved)tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);
    const missing=!!saved.fileMissing,readOnly=!!saved.fileReadOnly;delete tab.doc.fileMissing;delete tab.doc.fileReadOnly;tab.saveError=saved.saveWarnings?.join('; ')||null;if(tab===activeTab)$('status').textContent=tab.saveError?'Saved · '+tab.saveError:missing?'"'+NoteMindNames.name(tab.doc)+'" is missing on disk; changes kept. Use Save As.':readOnly?'"'+NoteMindNames.name(tab.doc)+'" is read only; changes are kept but are not in the file. Use Save As.':'Autosaved';
    }finally{window.NoteMindDocumentSync?.releaseDocument?.(saved);}
-  }catch(error){const committed=adoptCommitted(tab,error);retryRecovery ||=!!requireDurable&&committed;tab.saveError=error.message;if(tab===activeTab)$('status').textContent=committed?error.message:tab.doc.sealed?'Not saved · '+error.message.replace(' Your draft is safe.',''):'Draft recovered locally · '+error.message;}}   // a protected Notepad has no draft
-  else if(tab===activeTab&&tab.dirty)$('status').textContent='Draft saved';
+  }catch(error){const committed=adoptCommitted(tab,error);retryRecovery ||=!!requireDurable&&committed;tab.saveError=committed?error.message:noDraft(tab,error);if(tab===activeTab)$('status').textContent=committed?error.message:tab.doc.sealed?'Not saved · '+tab.saveError:'Draft recovered locally · '+error.message;}}
+  else if(tab===activeTab&&tab.dirty&&!tab.doc.sealed)$('status').textContent='Draft saved';
   if(retryRecovery&&tabs.includes(tab)){const latestEdit=tab.editVersion||0;await withDurable(tab,captureDurable(tab),async latest=>{const saved=assertDraftDurable(await api.draft(latest));adoptDraft(tab,saved);tab.draftStamp=latestEdit===(tab.editVersion||0)?JSON.stringify([latestEdit,latest.path,latest.revision,latest.visual]):null;});}
   });
  }
@@ -149,12 +151,12 @@
  function scheduleImageIndex(tab,{inputsUnchanged=false}={}){if(!inputsUnchanged)invalidateImageIndex(tab);clearTimeout(indexTimers.get(tab));indexTimers.set(tab,setTimeout(()=>{indexTimers.delete(tab);if(!ready||!tabs.includes(tab)||!tab.doc.id||!tab.hadImageAssets)return;const inputs=indexInputs(tab),manual=manualIndexes.get(tab);if(manual&&!manual.controller.signal.aborted&&(!manual.inputs||manual.id===tab.doc.id&&sameIndexInputs(manual.inputs,inputs)))return;const previous=indexStates.get(tab);if(previous&&previous.id===tab.doc.id&&(previous.running||previous.success)&&previous.inputs.length===inputs.length&&inputs.every(([name,data],i)=>name===previous.inputs[i][0]&&data===previous.inputs[i][1]))return;previous?.controller.abort();const controller=new AbortController(),state={id:tab.doc.id,inputs,controller,running:true,success:false};indexStates.set(tab,state);void api.indexImages(tab.doc,{background:true,signal:controller.signal}).then(result=>{if(indexStates.get(tab)!==state||controller.signal.aborted)return;state.success=!result.errors.length;if(tab===activeTab)$('status').textContent=result.errors.length?'Image search: '+result.errors.join('; '):'Image search updated';}).catch(error=>{if(indexStates.get(tab)===state&&!controller.signal.aborted&&tab===activeTab&&!/capacity is busy|Archive work is busy|images are busy|waiting for memory/i.test(error.message||''))$('status').textContent='Image search: '+error.message;}).finally(()=>{state.running=false;});},3500));}
  function changed(tab,{history=true,titleOverride,scheduleSave=true,textOnly=false}={}){sourceCaret(tab);if(tab===activeTab)window.NoteMindFooter?.update();closedDrafts.delete(tab);textOnly=!!textOnly&&!!window.NoteMindHistory?.isTextInput?.(tab);if(!textOnly)tab.hadImageAssets ||= Object.keys(tab.doc.assets||{}).some(n=>NoteMindDocument.mime(n)||/\.pdf$/i.test(n));tab.placeholder=false;let capturedText;if(history)window.NoteMindHistory?.record(tab,false,{onCapture:text=>{capturedText=text;}});tab.saveError=null;tab.editVersion=(tab.editVersion||0)+1;if(history)window.NoteMindHistory?.confirmRevision?.(tab);updateAutomaticTitle(tab,titleOverride,capturedText);if(scheduleSave)schedule();scheduleImageIndex(tab,{inputsUnchanged:textOnly});}
  async function saveActive(saveAs=false){if(startupRun&&!ready)await startupRun;ensureActiveTab();return saveTab(activeTab,saveAs);}
- function resolveReplacedTabs(tab,file){const kept=[],others=tabs.filter(t=>t!==tab&&t.doc.path&&notePathKey(t.doc.path)===notePathKey(file));if(!others.length)return kept;const closing=[];for(const other of others){if(!other.dirty||confirm('Another tab has unsaved edits to “'+NoteMindNames.pathName(file)+'”, which you just replaced. Discard those edits and close that tab? Cancel keeps them as a separate unsaved Notepad.'))closing.push(other);else{other.doc={...other.doc,id:crypto.randomUUID(),path:null,revision:undefined};delete other.doc.recoveryId;other.dirty=true;other.draftStamp=null;other.editVersion=(other.editVersion||0)+1;if(other===activeTab)doc=other.doc;kept.push(other);}}if(closing.length)removeTrashedTabs(closing);return kept;}
+ function resolveReplacedTabs(tab,file){const kept=[],others=tabs.filter(t=>t!==tab&&t.doc.path&&notePathKey(t.doc.path)===notePathKey(file));if(!others.length)return kept;const closing=[];for(const other of others){if(!other.dirty||confirm('Another tab has unsaved edits to “'+NoteMindNames.pathName(file)+'”, which you just replaced. Discard those edits and close that tab? Cancel keeps them as a separate unsaved Notepad'+(other.doc.sealed?' without a password':'')+'.'))closing.push(other);else{other.doc={...other.doc,id:crypto.randomUUID(),path:null,revision:undefined,sealed:false};delete other.doc.recoveryId;other.dirty=true;other.draftStamp=null;other.editVersion=(other.editVersion||0)+1;if(other===activeTab)doc=other.doc;kept.push(other);}}if(closing.length)removeTrashedTabs(closing);return kept;}
  async function saveTab(tab,saveAs=false,into=null){if(!tabs.includes(tab))return false;
   if(tab.unavailable&&!await reopenUnavailable(tab)){if(!tabs.includes(tab))return false;if(!saveAs||tab.unavailable?.unread)editable(tab);}   // Save As keeps the text that is shown
   clearTimeout(timer);try{return await serial(async()=>{
   await persist(tab,false);const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
-  let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,...(into?{saveInto:into}:{}),otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){adoptCommitted(tab,error);throw error}if(!saved)return false;try{
+  let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,...(into?{saveInto:into}:{}),otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){adoptCommitted(tab,error);throw error}if(!saved){if(tab===activeTab&&tab.dirty&&tab.doc.sealed)$('status').textContent='Not saved';return false;}try{
   for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
   // The page stays as it is, with the caret in it, unless saving changed the text or the kind of file.
   if(edit===(tab.editVersion||0)){const changed=saved.text!==snap.text||saved.path!==snap.path||!!tab.unavailable;Object.assign(tab.doc,saved);tab.dirty=false;const closing=closingDrafts.get(tab);if(closing&&closing.editVersion===edit)setClosingSaved(closing,saved);if(tab===activeTab){dirty=false;doc=tab.doc;if(changed)redraw();else refreshEditor({contentChanged:false});}}
@@ -168,13 +170,17 @@
   });
  });}catch(error){
   if(saveAs||!tabs.includes(tab)||!tab.doc.path||!/file changed outside this window/i.test(error?.message||''))throw error;
+  let change;
   try{
-   const change=await window.notemind.checkOpenFile(tab.doc.path,tab.doc.revision,tab.ignoredExternalRevision);
+   change=await window.notemind.checkOpenFile(tab.doc.path,tab.doc.revision,tab.ignoredExternalRevision);
    if(change.action==='reload')await reloadFromDisk(tab,tab.doc.path);
-   else if(change.action==='keep'){tab.ignoredExternalRevision=change.revision;if(tab===activeTab)$('status').textContent='Your draft is safe. Use Save As to keep both versions.';}
-   else if(tab===activeTab)$('status').textContent='The file now matches this version. Save again to write it.';
-  }catch(checkError){if(tab===activeTab)$('status').textContent='Your draft is safe, but the file could not be checked: '+checkError.message;}
-  return false;
+   else if(change.action==='keep'){tab.ignoredExternalRevision=change.revision;if(tab===activeTab)$('status').textContent=(tab.doc.sealed?'Not saved.':'Your draft is safe.')+' Use Save As to keep both versions.';}
+   else if(change.action==='detach'||change.action==='close')await serial(()=>detachDeletedTab(tab,{close:change.action==='close'}));
+   else if(change.action!=='saveas'&&tab===activeTab)$('status').textContent='The file now matches this version. Save again to write it.';
+  }catch(checkError){if(tab===activeTab)$('status').textContent=(tab.doc.sealed?'Not saved. The':'Your draft is safe, but the')+' file could not be checked: '+checkError.message;}
+  // The file is gone and the user chose Save As there.
+  if(change?.action!=='saveas'||!tabs.includes(tab))return false;
+  tab.ignoredExternalRevision=change.revision;const saved=await saveTab(tab,true);if(saved)tab.ignoredExternalRevision=null;return saved;
  }}
  function redraw(){const draw=()=>{refreshEditor();decorate();};if(window.NoteMindHistory?.keepCaret)window.NoteMindHistory.keepCaret(draw);else draw();}
  function decorate(){window.NoteMindWriting?.decorate();window.NoteMindFind?.refresh();}
@@ -261,6 +267,7 @@
  function command(id){return document.dispatchEvent(new CustomEvent('notemind-command',{detail:id,bubbles:true,cancelable:true}));}
  async function openRecord(record){const found=tabs.find(t=>t.doc.id===record.id);if(found){activateTab(found);return;}await addTab(await api.resolve(record.id));}
  // A Notepad deleted in one window must not leave a looping tab in another: clean tabs close, edited ones become plain drafts with a new identity.
+ // Not one with a password, whose draft would have none: it stays as it is, and Save As gives it a file with the same password.
  async function detachDeletedTab(tab,{close=false}={}){
   if(!tabs.includes(tab))return false;
   if(close){removeTrashedTabs([tab]);await session();return true;}
@@ -274,7 +281,7 @@
   const gone=await api.deletedPaths();if(!gone?.length)return false;
   const affected=tabs.filter(t=>t.doc.path&&gone.some(file=>belongsTo(t.doc.path,file)));
   if(!affected.length)return false;
-  return serial(async()=>{for(const tab of affected)await detachDeletedTab(tab,{close:!tab.dirty});return true;});
+  return serial(async()=>{for(const tab of affected)if(!tab.dirty||!tab.doc.sealed)await detachDeletedTab(tab,{close:!tab.dirty});return true;});
  }
  api.onChanged?.(()=>{reconcileTrashed().catch(()=>{});});
  const pendingTrash=new Set();

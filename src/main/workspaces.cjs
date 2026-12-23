@@ -1,6 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const projects=require('./projectfile.cjs'),nmproject=require('../archive/nm-project.cjs'),seal=require('../archive/nm-seal.cjs');
-const {keyPath,physicalPath:physicalSpelling}=require('./path-key.cjs'),{isNeutral,stemOf}=require('./protected-project.cjs');
+const {keyPath,pathText,physicalPath:physicalSpelling}=require('./path-key.cjs'),{isNeutral,stemOf}=require('./protected-project.cjs');
 const revisionOf=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const freshProjects=new WeakSet();
 const conflict=()=>Error('The project changed outside this window. Reopen it before saving your project changes.');
@@ -35,6 +35,8 @@ function follow(items,from,to){
 const sameFile=(a,b)=>!!a&&!!b&&folded(a)===folded(b);
 // A project file keeps its registry entry (and so its window profile) however it is renamed; a new one gets an id from its path.
 const idFor=file=>crypto.createHash('sha1').update(folded(file)).digest('hex').slice(0,32);
+// The same for a path as the registry has it, whether its drive is there or not.
+const markOf=file=>crypto.createHash('sha1').update(pathText(file)).digest('hex');
 
 // `defaultFile`: where the Default Workspace saves itself (absolute paths only, since that file never moves).
 function store(root,defaultFile,migrationDir){
@@ -122,12 +124,19 @@ function store(root,defaultFile,migrationDir){
   const known=items.find(x=>sameFile(x.file||(x.id==='default'?defaultFile:null),file));
   const project=await readProject(file,known||fallback);
   // The entry of this project that took a neutral name here while its file was away (projects.cjs retire), now that the file is back:
-  // the one with the id of this path, else one whose own file is missing.
+  // the one that was at this path, else one whose own file is missing. That is not the one of another copy of the project which is back as well:
+  // a file at its path is that copy unless it can be seen to be another project.
   let own=null;
   if(!known&&!fallback&&project.projectId){
    const away=items.filter(item=>item.projectId===project.projectId&&item.file&&isNeutral(stemOf(item.file))&&sameFile(path.dirname(item.file),path.dirname(project.file)));
-   own=away.find(item=>item.id===project.id);
-   for(const item of away)if(!own&&await fs.lstat(item.file).then(()=>false,error=>error.code==='ENOENT'))own=item;
+   const folder=path.dirname(project.file),wasAt=(item,file)=>item.was?item.was===markOf(file):item.id===idFor(file);
+   own=away.find(item=>wasAt(item,project.file));
+   const here=away.length&&!own?(await fs.readdir(folder)).filter(name=>/\.nmpr$/i.test(name)).map(name=>path.join(folder,name)):[];
+   const copy=file=>readProject(file).then(found=>!!found.sealed||found.projectId===project.projectId,()=>true);
+   for(const item of away)if(!own){
+    const back=here.find(file=>wasAt(item,file));if(back&&await copy(back))continue;
+    if(await fs.lstat(item.file).then(()=>false,error=>error.code==='ENOENT'))own=item;
+   }
   }
   if(own)for(const key of ['id','order','topOrder'])if(own[key])project[key]=own[key];
   // The id from this path may be that of a project that was here before and has been renamed.
@@ -284,4 +293,4 @@ async function convertLegacy(file,buffer){
  await save(target,converted);
  return converted;
 }
-module.exports={upgradeFile,store,valid,encode,decode,save,readProject,convertLegacy,idFor,sameFile};
+module.exports={upgradeFile,store,valid,encode,decode,save,readProject,convertLegacy,idFor,markOf,sameFile};

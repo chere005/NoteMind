@@ -17,7 +17,7 @@ async function fixture(t,responses,deleted=[]){
  vm.createContext(context);
  const start=source.indexOf('const MISSING_FILE_REVISION'),end=source.indexOf('async function openPath(');
  vm.runInContext(source.slice(start,end)+';this.check=checkExternalFile;',context);
- return{root,restored,prompts,check:context.check};
+ return{root,restored,prompts,context,check:context.check};
 }
 
 test('a vanished file offers Save As and Keep This Draft, never a reload',async t=>{
@@ -27,6 +27,27 @@ test('a vanished file offers Save As and Keep This Draft, never a reload',async 
  assert.equal(result.action,'saveas');
  assert.equal(f.prompts[0].buttons.join('|'),'Save As…|Keep This Draft');
  assert.equal(f.prompts.length,1);
+});
+
+test('a vanished file with a password offers Save As and does not speak of a draft, since there is none',async t=>{
+ const seal=require('../src/archive/nm-seal.cjs'),f=await fixture(t,[1,1,1]),file=path.join(f.root,'gone.nm');t.after(()=>seal.forgetAll());
+ seal.cover(file,await seal.create('pw'));   // open here with its password
+ for(const locked of [false,true]){
+  // After the eight hours no key is left, and only the store knows that the tab was protected.
+  if(locked){seal.forgetAll();f.context.notesStore.keptSealed=doc=>doc.sealed&&doc.path===file;}
+  require('../src/main/file-revision-cache.cjs').shared.clear();assert.equal((await f.check(file,'abc',null,null)).action,'keep');
+  const {detail,buttons}=f.prompts.at(-1);assert.equal(buttons.join('|'),'Save As…|Keep This Version');assert.doesNotMatch(detail,/draft is safe|unsaved draft/);assert.match(detail,/your text is only in this tab\. Use Save As/);
+ }
+ f.context.notesStore.keptSealed=()=>false;await f.check(file,'abc',null,null);assert.match(f.prompts.at(-1).detail,/^Your draft is safe\./);
+});
+
+test('a file with a password that sits in Recently Deleted offers to keep the text in its tab, never as a draft',async t=>{
+ const seal=require('../src/archive/nm-seal.cjs'),file=path.join(os.tmpdir(),'notemind-deleted-note','gone.nm');t.after(()=>seal.forgetAll());seal.cover(file,await seal.create('pw'));
+ for(const [response,action]of[[0,'restored'],[1,'keep'],[2,'close']]){
+  const f=await fixture(t,[response,0],[{id:'del1',kind:'file',path:file}]);require('../src/main/file-revision-cache.cjs').shared.clear();
+  const result=await f.check(file,'abc',null,null);assert.equal(result.action,action);assert.equal(f.prompts[0].buttons.join('|'),'Restore|Keep This Version|Close Tab');assert.doesNotMatch(f.prompts[0].detail,/draft/);
+  if(action==='keep'){const again=await f.check(file,'abc',result.revision,null);assert.deepEqual([again.action,again.ignored],['keep',true]);assert.equal(f.prompts.length,1,'asked once');}
+ }
 });
 
 test('keeping a missing file draft is remembered and never prompts again',async t=>{

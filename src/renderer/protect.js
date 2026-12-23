@@ -79,13 +79,16 @@
   cover.hidden=!on;if(on){place();if(document.hasFocus())unlock.focus({preventScroll:true});}
  }
  async function ask(tab){
-  const key=keyOf(tab);if(!key||!isLocked(tab))return true;
-  if(!asking.has(key))asking.set(key,(async()=>{
+  if(!isLocked(tab))return true;
+  // Main is asked also about a tab that is not `sealed` any more (its file lost its password outside NoteMind, notes-core.js adoptDraft): it says whether one is needed.
+  const key=tab.doc.path?low(containerOf(tab.doc.path)):'';
+  if(key&&!asking.has(key))asking.set(key,(async()=>{
    try{if(await window.notemind.protection.verify(tab.doc.path)){release(new Set([keyOf(tab)||key]));return true;}return false;}
    catch(error){say(error.message);return false;}
    finally{asking.delete(key);}
   })());
-  const ok=await asking.get(key);
+  const ok=!key||await asking.get(key);
+  if(ok)left.delete(tab);
   apply();
   if(ok&&tab===activeTab&&tabs.includes(tab))(visual?rich:source).focus({preventScroll:true});
   return ok;
@@ -119,7 +122,9 @@
    for(const dialog of document.querySelectorAll('dialog[data-project]'))if(locking.has(low(dialog.dataset.project)))dialog.close();
    const open=tabsOf(files);
    if(open.length){
-    for(const tab of open)if(tab.dirty)await notes().saveTab(tab).catch(()=>{});
+    // Nobody may be there: the text leaves the screen first, and nothing is asked. The working copy takes it, and main packs that.
+    for(const tab of open)left.add(tab);apply();
+    for(const tab of open)if(tab.dirty)await notes().saveSealed(tab).catch(()=>{});
     unsaved=open.filter(tab=>tab.dirty&&tabs.includes(tab));   // a tab that could not be saved stays, locked in place: its text is nowhere else
     window.dispatchEvent(new CustomEvent('notemind-lock',{detail:{tabIds:open.map(tab=>tab.id)}}));
     removeTrashedTabs(open.filter(tab=>tabs.includes(tab)&&!unsaved.includes(tab)));

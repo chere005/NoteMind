@@ -144,6 +144,7 @@ function closeTab(tab,{confirmed=false}={}) {
  const restore=error=>{
   if(!tabs.includes(tab)){
    const duplicate=tabs.some(other=>other.doc.id===tab.doc.id||other.doc.path&&tab.doc.path&&notePathKey(other.doc.path)===notePathKey(tab.doc.path));
+   if(duplicate&&tab.doc.sealed)return void($('status').textContent='Could not finish closing Notepad: '+error.message);   // its text went into the file before it closed, and a draft would have no password
    if(duplicate){tab.doc={...tab.doc,id:crypto.randomUUID(),path:null,revision:undefined,created:undefined};delete tab.doc.pendingCommit;tab.dirty=true;}
    const next=tabs.indexOf(after),previous=tabs.indexOf(before),at=next>=0?next:previous>=0?previous+1:Math.min(index,tabs.length);tabs.splice(at,0,tab);
   }

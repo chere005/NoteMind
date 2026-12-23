@@ -4,7 +4,7 @@
 const path=require('node:path'),nodeFs=require('node:fs'),nodeFsp=require('node:fs/promises'),{createHash}=require('node:crypto');
 const seal=require('../archive/nm-seal.cjs'),zip=require('../archive/nm-zip.cjs'),working=require('../archive/nm-working.cjs'),hidden=require('./protected-project.cjs');
 const nmDocument=require('../archive/nm-document.cjs'),{fileProbe}=require('./file-presence.cjs');
-const {takeStamp}=working,{revisionOfStamp}=require('../archive/nm-revision.cjs');
+const {takeStamp}=working,{revisionOfStamp}=require('../archive/nm-revision.cjs'),{rekey}=require('../archive/nm-session.cjs');
 
 const SWEEP_MS=15000,ACK_MS=20000,BLUR_MS=150;
 const nameOf=file=>path.basename(file,path.extname(file));
@@ -29,6 +29,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  // That end, or null when nothing is changing the file's password.
  const changeOf=file=>changing.get(pathKey(file))||null;
  const absent=file=>{try{nodeFs.lstatSync(file);return false;}catch(error){return error.code==='ENOENT';}};
+ const readable=file=>{try{nodeFs.closeSync(nodeFs.openSync(file,'r'));return true;}catch{return false;}};
  // Where to look for a file: where password changes moved it when nothing is at its own path and it is still there, else that path.
  function where(file){
   const move=moves.get(pathKey(file));
@@ -64,17 +65,18 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   if(salt&&away.has(salt)&&seal.isUnlocked(salt,now())){
    if(!prompt||!await again(target,salt))throw lockedError(target);
   }
-  if(await seal.adopt(target,now())!=='locked')return;
+  if(await seal.adopt(target,now())!=='locked')return prompt?movedHere(target):undefined;
   if(!prompt)throw lockedError(target);
   const key=target.toLowerCase();asked.add(key);
   let job=waiting.get(key);
   if(!job){
-   job=ask({mode:'unlock',name:nameOf(target)},async({password})=>await seal.unlock(target,password,{now:now()})?{value:true}:{error:'Wrong password.'}).finally(()=>waiting.delete(key));
+   job=ask({mode:'unlock',name:nameOf(target)},async({password})=>await seal.unlock(target,password,{now:now()})?{value:true}:{error:'Wrong password.'}).finally(()=>{waiting.delete(key);looked.delete(pathKey(target));});
    waiting.set(key,job);
   }
   if(!await job)throw lockedError(target);
   const id=await seal.sealedId(target);if(id&&away.delete(id))shown(seal.pathsOf(id));
   await seal.adopt(target,now());
+  await movedHere(target);
   void remember(target).catch(()=>{});
  }
  // The password of a file locked in place, asked once however many requests wait for it; the eight hours start again.
@@ -104,7 +106,11 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  async function verify(file){
   if(typeof file!=='string'||!path.isAbsolute(file))throw Error('This Notepad has no file.');
   const target=seal.containerOf(file),salt=/\.(nm|wm|nmpr)$/i.test(target)?await seal.sealedId(target):null;
-  if(!salt)return true;
+  if(!salt){
+   // Not protected any more. A file that cannot be read does not say so: a tab the eight-hour lock kept has no key left, and stays covered until its file is back.
+   if(seal.coverOf(target)||!/\.(nm|wm|nmpr)$/i.test(target)||readable(target))return true;
+   throw Error('"'+nameOf(target)+'" cannot be unlocked while its file is not there. Closing this tab can lose its last changes.');
+  }
   if(!await again(target,salt))return false;
   await seal.adopt(target,now());
   return true;
@@ -129,10 +135,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   for(const result of results||[]){if(result?.action==='pack')held.into=true;if(result?.file)held.beside.push(result.file);}
   if(held.into||held.beside.length)texts.set(pathKey(file),held);
  }
- const documentId=async file=>{
-  if(/\.nmpr$/i.test(file)){const {archive,project}=await require('../archive/nm-project.cjs').readContainer(file);await archive.close();return project.id;}
-  const archive=await zip.openArchive(file,{legacy:false});try{return JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8')).id;}finally{await archive.close();}
- };
+ const {documentId}=nmDocument;
  // Whether text left for a file at another path is this file's: it is that very document, and it was moved from there. 'newer' when the file
  // is that document as the text last saw it, 'both' when only one of the two can be said, else null. A copy shares the password and perhaps the id, so nothing is taken
  // while the document is still at that path, or while that can be told later (its drive is away, another program holds it).
@@ -176,6 +179,55 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
    }finally{if(borrowed)seal.uncover(folder);}
   }
  }
+ // The file was renamed or moved outside NoteMind while it was open, and NoteMind ended before the text typed since was in it. That text waits in
+ // a working folder under the old path, encrypted, so nothing could offer it at the start. It is offered before the file is first opened with its
+ // password, also when that was given for a copy of it. Each request that opens the file meanwhile waits for the answer.
+ const looked=new Map();   // lower-cased path -> that look, until its password is asked for again
+ function movedHere(file){
+  const salt=seal.coverOf(file),key=pathKey(file);if(!salt)return;
+  if(!looked.has(key))looked.set(key,offerMoved(file,salt).catch(error=>log('protect: '+error.message)));
+  return looked.get(key);
+ }
+ async function offerMoved(file,salt){
+  const key=pathKey(file),probe=fileProbe();
+  for(const root of new Map([nmFiles.sessions().workRoot,...await workFolders()].map(root=>[pathKey(root),root])).values())for(const {folder,state:plain,lock} of working.listWorking(root)){
+   if(plain||lock?.live||seal.coverOf(folder)||await seal.sealedId(path.join(folder,working.STATE_NAME))!==salt)continue;
+   seal.cover(folder,salt);   // read with this password, for this look only
+   try{
+    const state=working.readState(folder),moved=state&&pathKey(state.source.path)!==key?await movedFrom(state,file,salt,probe):null;if(!moved)continue;
+    for(const entry of await nmDocument.scan(root,{only:folder})){
+     if(entry.status==='clean')continue;
+     Object.assign(entry,{held:false,target:file,status:moved,from:entry.state.source.path,state:{...entry.state,source:{...entry.state.source,path:file}}});
+     await nmFiles.recoverer().act(entry);
+    }
+   }finally{seal.uncover(folder);}
+  }
+ }
+ // What was left for this file by a crash, or when NoteMind closed, under the password it had then. The password was changed or removed outside
+ // NoteMind since, and only the earlier one reads that text: it is asked for, once in a run. The folder then gets the file's password of now and is
+ // offered like any other (nm-recovery.cjs). It keeps its own while the file has none: nothing is written in the clear before the user says so.
+ const EARLIER_OFF='.earlier-off',askedEarlier=new Set();
+ async function underEarlierPassword(file,box){
+  const salt=seal.coverOf(file),probe=fileProbe();let id;
+  for(const {folder,state:plain,lock} of working.listWorking(nmFiles.sessions().workRoot)){
+   if(plain||lock?.live||seal.coverOf(folder)||askedEarlier.has(folder)||nodeFs.existsSync(path.join(folder,EARLIER_OFF)))continue;
+   const at=path.join(folder,working.STATE_NAME),held=await seal.sealedId(at);if(!held||held===salt)continue;
+   id??=await documentId(file);if(!path.basename(folder).startsWith(id))continue;
+   if(!seal.isUnlocked(held,now())){
+    askedEarlier.add(folder);
+    const choice=await box({type:'question',title:'Unsaved Changes',message:'"'+nameOf(file)+'" may have unsaved changes under its earlier password.',detail:'The password was changed or removed outside NoteMind. What was typed here before that, and is not in the file, can only be read with the password it had then.',buttons:['Enter Password…','Later','Do Not Ask Again'],defaultId:0,cancelId:1,noLink:true});
+    if(choice===2)await nodeFsp.writeFile(path.join(folder,EARLIER_OFF),'').catch(error=>log('protect: '+error.message));   // nothing is deleted: it can be the text of a copy
+    if(choice!==0||!await ask({mode:'unlock',name:nameOf(file),earlier:true},async({password})=>await seal.unlock(at,password,{now:now()})?{value:true}:{error:'Wrong password.'}))continue;
+    seal.uncover(at);
+   }
+   seal.cover(folder,held);
+   const state=working.readState(folder),from=state?.source?.path,here=!!from&&pathKey(from)===pathKey(file);
+   if(!from||!here&&await probe(from)!=='gone'){seal.uncover(folder);continue;}   // of a copy, or of a file that can come back
+   if(!here)await working.writeState(folder,{...state,source:{...state.source,path:file}});
+   if(salt){await rekey(folder,salt);forgetUnused(held);}
+  }
+ }
+ nmFiles.onEarlier?.(underEarlierPassword);
  // Told after a password was set, changed or removed (the Open Recent menus show which files are protected).
  const changes=[];
  const forgetUnused=salt=>{if(salt&&!seal.pathsOf(salt).some(file=>/\.(nm|wm|nmpr)$/i.test(file))){seal.forget(salt);copies.delete(salt);away.delete(salt);}};

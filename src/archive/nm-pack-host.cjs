@@ -10,7 +10,7 @@ function packInWorker(options){
  const hooks=options.hooks||{},hookNames=HOOKS.filter(name=>typeof hooks[name]==='function');
  const {hooks:_h,dirty,removedNames,raw,snapshot,now,...plain}=options;
  const data={...plain,dirty:[...(dirty||[])],removedNames:[...(removedNames||[])],hookNames};
- if(seal.coverOf(options.target))data.seal=seal.exportState();
+ if(seal.coverOf(options.target)||seal.coverOf(options.folder))data.seal=seal.exportState();
  return new Promise((resolve,reject)=>{
   let finished=false,hookFailure=null;const worker=new Worker(path.join(__dirname,'nm-pack-worker.cjs'),{workerData:{options:data}});
   const end=(fn,value)=>{if(finished)return;finished=true;worker.terminate().catch(()=>{});fn(value);};

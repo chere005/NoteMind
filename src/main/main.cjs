@@ -509,20 +509,21 @@ async function checkExternalFile(file,expected,ignoredRevision,parent){
  if(current.revision===null&&ignoredRevision===MISSING_FILE_REVISION)return {action:'keep',revision:MISSING_FILE_REVISION,ignored:true};
  if(ignoredRevision&&current.revision===ignoredRevision)return {action:'keep',revision:current.revision,ignored:true};
  const missing=current.revision===null;
+ // No draft and no earlier versions are kept of a file with a password (NotesStore), so nothing would hold the changes made here.
+ const sealed=require('../archive/nm-seal.cjs').isProtected(file)||missing&&typeof notesStore!=='undefined'&&!!notesStore.keptSealed?.({path:file,sealed:true}),versionless=!missing&&sealed;
  let deletedItem=null;
  if(missing&&typeof notesStore!=='undefined'){try{const key=keyPath(file);deletedItem=(await notesStore.deleted()).find(item=>item.kind!=='draft'&&item.path&&(keyPath(item.path)===key||key.startsWith(keyPath(item.path).replace(/[\\/]+$/,'')+'/')||key.startsWith(keyPath(item.path).replace(/[\\/]+$/,'')+path.sep)))||null;}catch{}}
  if(deletedItem){
-  const asked={type:'warning',title:'Notepad Deleted',message:'This Notepad is in Recently Deleted.',detail:'Restore it, keep your current text as an unsaved draft you can Save As to a new file, or close this tab.',buttons:['Restore','Keep as Draft','Close Tab'],defaultId:0,cancelId:1,noLink:true};
+  const asked={type:'warning',title:'Notepad Deleted',message:'This Notepad is in Recently Deleted.',detail:'Restore it, keep your current text '+(sealed?'in this tab until you Save As to a new file':'as an unsaved draft you can Save As to a new file')+', or close this tab.',buttons:['Restore',sealed?'Keep This Version':'Keep as Draft','Close Tab'],defaultId:0,cancelId:1,noLink:true};
   const host=parent&&!parent.isDestroyed?.()?parent:null,picked=host?await dialog.showMessageBox(host,asked):await dialog.showMessageBox(asked);
   if(picked.response===0){await notesStore.restoreDeleted(deletedItem.id);try{notesIPC?.send();}catch{}return {action:'restored',revision:null};}
+  if(picked.response!==2&&sealed)return {action:'keep',revision:MISSING_FILE_REVISION};
   return {action:picked.response===2?'close':'detach',revision:null};
  }
- // No earlier versions are kept of a file with a password (NotesStore.version), so nothing would hold the changes made here.
- const versionless=!missing&&require('../archive/nm-seal.cjs').isProtected(file);
  const options={type:'warning',title:'File Changed Outside NoteMind',
   message:missing?'This file is no longer available at this location.':'This file changed outside NoteMind.',
-  detail:missing?'Your draft is safe. Use Save As to give it a new home, or keep it as an unsaved draft. Saving to the old location stays blocked until you choose Save As.':'Reload the newer file? '+(versionless?'Changes made here that are not in it are lost, because NoteMind keeps no earlier versions of a file with a password.':'Reloading saves a snapshot of your current draft first.')+' If you keep editing this version, saving over the newer file is blocked; use Save As to keep both.',
-  buttons:[missing?'Save As…':'Reload from Disk',missing?'Keep This Draft':'Keep This Version'],defaultId:versionless?1:0,cancelId:1,noLink:true};
+  detail:missing?(sealed?'NoteMind keeps no draft of a file with a password, so your text is only in this tab. Use Save As to give it a new home.':'Your draft is safe. Use Save As to give it a new home, or keep it as an unsaved draft.')+' Saving to the old location stays blocked until you choose Save As.':'Reload the newer file? '+(versionless?'Changes made here that are not in it are lost, because NoteMind keeps no earlier versions of a file with a password.':'Reloading saves a snapshot of your current draft first.')+' If you keep editing this version, saving over the newer file is blocked; use Save As to keep both.',
+  buttons:[missing?'Save As…':'Reload from Disk',missing&&!sealed?'Keep This Draft':'Keep This Version'],defaultId:versionless?1:0,cancelId:1,noLink:true};
  const window=parent&&!parent.isDestroyed?.()?parent:null;
  const choice=window?await dialog.showMessageBox(window,options):await dialog.showMessageBox(options);
  if(choice.response===0)return {action:missing?'saveas':'reload',revision:missing?MISSING_FILE_REVISION:current.revision};
@@ -931,10 +932,25 @@ function placedNow(doc){
 // Saving a note of a container project: the document goes into the note's part of the project's working copy; an explicit save packs.
 // A file can get a password outside this window, or another one, while it is open. Nothing is saved into it unasked then: its working copy would
 // keep the text under a password that nobody can enter later. Save asks for the new one.
-async function samePassword(file){
- const seal=require('../archive/nm-seal.cjs'),lock=await seal.sealedId(file);
- if(lock&&lock!==seal.coverOf(file))throw new seal.SealError('"'+path.basename(file,path.extname(file))+'" got a new password outside this window. Use Save to enter it.','SEAL_LOCKED');
+async function samePassword(file,sealed){
+ const seal=require('../archive/nm-seal.cjs');let lock,held;
+ // A password change here writes the file and then its cover: what was read across that is read again.
+ do{held=seal.coverOf(file);lock=await seal.sealedId(file);}while(held!==seal.coverOf(file));
+ // Its password was taken off outside this window, and the working copy still has the key: after a crash nothing would ask for it, and the text
+ // would wait unread. `true` tells the save to write the file now, as the timer does a little later.
+ if(!lock){
+  const files=require('../archive/nm-open-files.cjs'),open=(/\.nmpr$/i.test(file)?files.projectSessions():files.sessions()).get(file);
+  return !!(held||open&&seal.coverOf(open.folder))&&await fs.access(file).then(()=>true,()=>false);
+ }
+ if(lock===held)return false;
+ // Its password is known here and only not written down for this path: the file took another name, or is a copy of one that is open.
+ if(seal.isUnlocked(lock)){seal.cover(file,lock);return false;}
+ const name='"'+path.basename(file,path.extname(file))+'"';
+ // Protected here and no key left: the eight hours ended on a tab that could not be saved (renderer/protect.js). Nothing new happened to the file.
+ throw new seal.SealError(sealed&&!held?name+' is locked.':name+' got a new password outside this window. Use Save to enter it.','SEAL_LOCKED');
 }
+// The save that `true` asks for: done when the text is in the file.
+async function packBare(session){const packed=await session.timedPack('debounce');if(!packed)throw session.lastError||Error('The changes are not in the file yet. Use Save to try again.');return packed;}
 async function saveProjectNote(doc,{file,id},automatic){
  const notePath=require('../archive/nm-project.cjs').notePath,warnings=[];let virtual=notePath(file,id),key=keyPath(virtual);
  const write=async()=>{
@@ -944,7 +960,8 @@ async function saveProjectNote(doc,{file,id},automatic){
   doc=await require('../archive/markdown-files.cjs').canonicalAsync(doc);
   const raw=require('../archive/archive-codec.cjs');
   await note.applyDocument(doc,{readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)});
-  if(!automatic){const packed=await note.pack({reason:'save',interactive:true});if(packed?.discarded)throw Error('The project changed outside NoteMind, so your unsaved changes were discarded. Reload it to continue.');}
+  const packed=!automatic?await note.pack({reason:'save',interactive:true}):await check?await packBare(project):null;
+  if(packed?.discarded)throw Error('The project changed outside NoteMind, so your unsaved changes were discarded. Reload it to continue.');
   const revision=note.revision;doc={...doc,path:virtual,revision};delete doc.otherOpenPaths;
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){warnings.push('History: '+error.message);}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){warnings.push('Recovery: '+error.message);}
@@ -955,7 +972,13 @@ async function saveProjectNote(doc,{file,id},automatic){
  // Only when there is something to wait for or follow, so that saves keep their order.
  const protection=require('./protect.cjs');
  if(protection.changeOf(file)||protection.where(file)!==file){const at=await protection.idle(file);if(at!==file){file=at;virtual=notePath(file,id);key=keyPath(virtual);}}
- if(automatic)await samePassword(file);else await protection.open(file,{held:true});
+ let check=null;
+ if(automatic){
+  check=samePassword(file,doc.sealed);check.catch(()=>{});
+  // A protected note has no draft. While a slow drive is asked, its text is only on the screen, so after a moment it goes into the working copy,
+  // which is encrypted. The answer is still waited for before the text counts as saved. A note without a password has its draft and waits.
+  await(require('../archive/nm-seal.cjs').coverOf(file)?Promise.race([check,require('node:timers/promises').setTimeout(300)]):check);
+ }else await protection.open(file,{held:true});
  const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);try{return await next}finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 // Where Save As starts. A note of a project has no file: it starts in the project file's folder, named after the note.
@@ -986,7 +1009,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  const key=keyPath(file);
  const write=async()=>{
   const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext))throw Error('Choose a .nm, .md, .txt or code (.py, .c, .cpp, .rs) file.');
-  if(automatic&&['.nm','.wm'].includes(ext))await samePassword(file);
+  const bare=automatic&&['.nm','.wm'].includes(ext)&&await samePassword(file,doc.sealed);
   if(['.nm','.wm'].includes(ext))await require('./protect.cjs').open(file,{ask:!automatic,held:true});const isMd=ext==='.md'||ext==='.markdown',wasNote=!!doc.path&&!/\.(md|markdown)$/i.test(doc.path)||!doc.path;
   if(!saveAs&&(doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
   if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
@@ -994,7 +1017,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(isMd&&!previousPath&&Object.keys(doc.assets||{}).some(name=>!name.endsWith('.json')&&!require('../archive/markdown-files.cjs').imageName(name)))throw Error('Save as .nm to keep attachments.');
   const seal=require('../archive/nm-seal.cjs'),sourceKey=saveAs&&previousPath?seal.coverOf(seal.containerOf(previousPath)):null;
   if(sourceKey){
-   if(['.nm','.wm'].includes(ext))seal.cover(file,sourceKey);   // the copy keeps the password
+   if(['.nm','.wm'].includes(ext)){if(!await seal.sealedId(file))seal.cover(file,sourceKey);}   // the copy keeps the password; a file that has one of its own keeps that, open in a tab or not
    else{const box={type:'warning',title:'Save Without Password',message:'Save "'+path.basename(file)+'" without password protection?',detail:'Only .nm files can be password protected.',buttons:['Save Unprotected','Cancel'],defaultId:1,cancelId:1,noLink:true},host=win&&!win.isDestroyed()?win:null;if((await(host?dialog.showMessageBox(host,box):dialog.showMessageBox(box))).response!==0)return null;}
   }else if(['.nm','.wm'].includes(ext)&&!doc.sealed&&!(previousPath&&keyPath(previousPath)===key))await seal.vacate(file);
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected,held=null;
@@ -1022,6 +1045,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
     if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
     else{
      const raw=require('../archive/archive-codec.cjs'),saved=await require('../archive/nm-open-files.cjs').sessions().save(doc,file,{pack:!automatic,replaceAll:saveAs&&!!expected,readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)});
+     if(bare)Object.assign(saved,{packed:await packBare(saved.session),revision:saved.session.revision});
      if(saved.packed?.discarded)throw Error(saved.packed.file?'The file changed outside NoteMind, so your version was saved as "'+path.basename(saved.packed.file)+'" instead.':'The file changed outside NoteMind and your unsaved changes were discarded. Reload it to continue.');
      revision=saved.revision||(await stamps.fileRevision(file))?.sha256||doc.revision;deferred=!!automatic&&!saved.packed;   // autosave leaves the pack to the timers
      readOnly=deferred&&!!await require('../archive/nm-open-files.cjs').sessions().get(file)?.fileReadOnly();
@@ -1044,10 +1068,12 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  };
  const change=require('./protect.cjs').changeOf(file);
  if(change){const {revision}=await change;if(revision&&!saveAs)doc={...doc,revision};}   // a file held open here is judged by its working copy
- const next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
+ const seal=require('../archive/nm-seal.cjs'),had=seal.coverOf(file),next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
  try{return await next}
  catch(error){
-  await require('../archive/nm-seal.cjs').adopt(file).catch(()=>{});   // a write that failed leaves no password cover on a plain file
+  // A write that failed leaves no password cover of its own on a plain file. One that was there before stays: the password was taken off elsewhere,
+  // and what is typed here is kept in the encrypted working copy, not in a draft in the clear, until it is saved or the file is read again.
+  if(seal.coverOf(file)!==had||await seal.sealedId(file).catch(()=>null))await seal.adopt(file).catch(()=>{});
   // "Decide Later" (or a cancelled Save panel) in the file-changed dialog: the user already answered, so no error follows it.
   if(error?.decidedLater&&!automatic){notice('Not saved. "'+path.basename(file)+'" changed on disk; your changes are kept. Use Save As to keep both.');return null;}
   if(!saveAs&&['EPERM','EACCES','EROFS'].includes(error?.code)&&await require('../archive/nm-working.cjs').readOnlyFile(file))throw require('../archive/nm-working.cjs').readOnlyError(file);

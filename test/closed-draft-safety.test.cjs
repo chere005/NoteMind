@@ -249,3 +249,76 @@ test('the window does not close quietly while a protected tab has changes that n
   if(sealed)await assert.rejects(promises[0],/^Error: Your notes could not be saved\.\nThe last changes to "A" are in no file\. "A" got a new password/);else await promises[0];
  }
 });
+
+// The file got its password elsewhere, and it was given here: from then on the library keeps no draft of the tab (NotesStore.draft says so).
+test('a tab whose file turned out to be protected says that its changes are not saved, and the window does not close quietly',async()=>{
+ const h=await fixture(),promises=[];h.c.NoteMindNames={name:doc=>doc.id};assert.equal(h.a.doc.sealed,undefined);
+ h.hooks.draft=snap=>({...snap,sealed:true});h.hooks.autosave=()=>{throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');};
+ h.edit(h.a,'Latest A and words typed after the password');await h.notes.flush();
+ assert.equal(h.a.doc.sealed,true);assert.equal(h.a.dirty,true);
+ assert.match(h.elements.status.textContent,/^Not saved · The file changed outside this window\. Reload it/);assert.doesNotMatch(h.elements.status.textContent,/Draft|draft/);
+ h.listeners['camera-flush']({detail:{promises,requireDurable:true}});await assert.rejects(promises[0],/^Error: Your notes could not be saved\.\nThe last changes to "A" are in no file\./);
+ // A draft that is kept in the clear (the password was never given here) says so too.
+ const other=await fixture();other.a.doc.sealed=true;other.hooks.draft=snap=>({...snap,sealed:false});other.hooks.autosave=()=>{throw Error('"A" is locked.');};
+ other.edit(other.a,'typed');await other.notes.flush();assert.equal(other.a.doc.sealed,false);assert.match(other.elements.status.textContent,/^Draft recovered locally · /);
+});
+test('no message about a protected tab says that its draft is safe: at closing the tab or the window, and after a save that was refused',async()=>{
+ const refused=()=>{throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');};
+ for(const sealed of [true,false]){
+  const h=await fixture(),asked=[],promises=[];h.a.doc.sealed=sealed;h.c.NoteMindNames={name:doc=>doc.id};h.hooks.autosave=refused;h.c.window.notemind.save=async()=>refused();h.c.confirm=text=>{asked.push(text);return false;};
+  await h.c.closeTab(h.a);assert.equal(asked.length,1);assert.match(asked[0],sealed?/will be lost\.\n\nThe file changed outside this window\. Reload it or use Save As to keep both\.$/:/remain in recovered drafts/);
+  await h.notes.flush();assert.equal(/draft is safe/.test(h.a.saveError),!sealed);
+  h.listeners['camera-flush']({detail:{promises,requireDurable:true}});
+  if(sealed)await assert.rejects(promises[0],error=>!/draft is safe/i.test(error.message)&&/in no file\. The file changed outside this window\. Reload it/.test(error.message));else await promises[0];
+  h.c.window.notemind.checkOpenFile=async()=>({action:'keep',revision:'new'});assert.equal(await h.notes.saveTab(h.a),false);
+  assert.equal(h.elements.status.textContent,(sealed?'Not saved.':'Your draft is safe.')+' Use Save As to keep both versions.');
+  h.c.window.notemind.checkOpenFile=async()=>{throw Error('busy');};assert.equal(await h.notes.saveTab(h.a),false);
+  assert.equal(h.elements.status.textContent,sealed?'Not saved. The file could not be checked: busy':'Your draft is safe, but the file could not be checked: busy');
+ }
+});
+
+test('a Save As that was cancelled does not leave "Draft saved" on a protected tab, whose text is nowhere else',async()=>{
+ for(const sealed of [true,false]){
+  const h=await fixture();h.a.doc.sealed=sealed;h.elements.status.textContent='before';let during;
+  h.c.window.notemind.save=async()=>{during=h.elements.status.textContent;return null;};
+  assert.equal(await h.notes.saveTab(h.a,true),false);assert.equal(during,sealed?'before':'Draft saved');assert.equal(h.elements.status.textContent,sealed?'Not saved':'Draft saved');assert.equal(h.a.dirty,true);
+  h.c.window.notemind.save=async doc=>({...copy(doc),revision:'new',recoverySaved:true});assert.equal(await h.notes.saveTab(h.a),true);assert.equal(h.elements.status.textContent,'Saved');
+  h.c.window.notemind.save=async()=>null;assert.equal(await h.notes.saveTab(h.a,true),false);assert.equal(h.elements.status.textContent,'Saved','nothing is unsaved: a cancelled Save As changes nothing');
+ }
+});
+// Ctrl+S in a tab whose file is gone: main asks what is to happen (checkExternalFile), and the answer is carried out.
+test('Save on a file that is gone does what was chosen there: Save As, keep as a draft, or close the tab',async()=>{
+ for(const action of ['saveas','detach','close']){
+  const h=await fixture(),saves=[];h.c.window.notemind.checkOpenFile=async()=>({action,revision:action==='saveas'?'missing-file':null});
+  h.c.window.notemind.save=async(doc,saveAs)=>{saves.push([doc.text,!!saveAs]);if(!saveAs)throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');return {...copy(doc),path:'/fixture/new.nm',revision:'new',recoverySaved:true};};
+  assert.equal(await h.notes.saveTab(h.a),action==='saveas',action);assert.doesNotMatch(h.elements.status.textContent||'',/matches this version/);
+  assert.deepEqual(saves,[['Latest A',false],...(action==='saveas'?[['Latest A',true]]:[])]);
+  if(action==='saveas')assert.deepEqual([h.a.doc.path,h.a.dirty,h.a.ignoredExternalRevision],['/fixture/new.nm',false,null]);
+  if(action==='detach'){assert.equal(h.a.doc.path,null);assert.equal(h.a.dirty,true);assert.equal(h.stored.get(h.a.doc.id).text,'Latest A');}
+  assert.equal(h.c.tabs.includes(h.a),action!=='close');
+ }
+});
+// An unsaved Notepad has no file and so no password: the text of a protected one becomes such a draft only when the user is told and agrees.
+test('a protected Notepad that was deleted in another window stays in its tab, and none of its text goes into a draft',async()=>{
+ for(const sealed of [true,false]){
+  const h=await fixture();h.a.doc.sealed=sealed;h.hooks.autosave=()=>{throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');};h.api.deletedPaths=async()=>['/fixture/A.nm'];h.c.belongsTo=(file,parent)=>file===parent;
+  await h.notes.reconcileTrashed();assert.ok(h.c.tabs.includes(h.a));assert.equal(h.a.doc.text,'Latest A');assert.equal(h.a.dirty,true);
+  assert.equal(h.a.doc.path,sealed?'/fixture/A.nm':null);assert.equal(h.events.some(event=>event.type==='draft-start'&&!event.doc.path),!sealed);
+  h.a.dirty=false;h.c.dirty=false;if(sealed){await h.notes.reconcileTrashed();assert.equal(h.c.tabs.includes(h.a),false,'nothing unsaved: it closes as before');}
+ }
+});
+test('the edits of a protected tab whose file was replaced become a Notepad only after the question says that it has no password',async()=>{
+ for(const sealed of [true,false]){
+  const h=await fixture(),asked=[];h.b.doc.sealed=sealed;h.b.dirty=true;h.c.confirm=text=>{asked.push(text);return false;};h.c.NoteMindNames={pathName:file=>file,name:doc=>doc.id};
+  h.c.window.notemind.save=async doc=>({...copy(doc),path:'/fixture/B.nm',revision:'new',recoverySaved:true});assert.equal(await h.notes.saveTab(h.a,true),true);
+  assert.equal(asked.length,1);assert.equal(/separate unsaved Notepad without a password\.$/.test(asked[0]),sealed);assert.equal(h.b.doc.path,null);assert.ok(!h.b.doc.sealed);
+  assert.equal(h.stored.get(h.b.doc.id).text,'Other B');
+ }
+});
+test('a protected tab that could not finish closing does not come back as a draft beside the tab that has its file open again',async()=>{
+ for(const sealed of [true,false]){
+  const h=await fixture();h.a.doc.sealed=sealed;h.a.dirty=false;h.c.dirty=false;let refuse=true;h.hooks.draft=snap=>{if(refuse&&snap.id==='A')throw Error('The library is busy.');};
+  const closing=h.c.closeTab(h.a,{confirmed:true});h.c.tabs.push({id:'again',doc:{...copy(h.a.doc),text:'Latest A'},dirty:false,visual:false});assert.equal(await closing,false);refuse=false;
+  assert.equal(h.c.tabs.includes(h.a),!sealed);assert.equal(h.c.tabs.some(tab=>tab.doc.path===null),!sealed);assert.match(h.elements.status.textContent,/The library is busy\./);
+ }
+});

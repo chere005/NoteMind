@@ -221,4 +221,9 @@ function userDataFolder(name){
  return path.join(require('node:os').tmpdir(),'notemind-'+name);
 }
 const defaultWorkRoot=()=>userDataFolder('open'),defaultBackupRoot=()=>userDataFolder('originals');
-module.exports={duplicateBytes,kind,read,documentText,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultWorkRoot,defaultBackupRoot,backupOriginal,claimFolder,isRaw,valueBytes,streamRaw,readSidecars,defaultReadRaw};
+// The id inside a .nm or a project.
+async function documentId(file){
+ if(/\.nmpr$/i.test(file)){const {archive,project}=await require('./nm-project.cjs').readContainer(file);await archive.close();return project.id;}
+ const archive=await zip.openArchive(file,{legacy:false});try{return JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8')).id;}finally{await archive.close();}
+}
+module.exports={documentId,duplicateBytes,kind,read,documentText,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultWorkRoot,defaultBackupRoot,backupOriginal,claimFolder,isRaw,valueBytes,streamRaw,readSidecars,defaultReadRaw};

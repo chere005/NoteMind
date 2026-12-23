@@ -348,6 +348,31 @@ test('of two copies on that drive neither loses unsaved work',async t=>{
  for(const copy of copies.reverse())assert.equal((await h.service.open(copy.file)).id,copy.id);
 });
 
+for(const id of [null,'renamed'])test('a copy on that drive that was never opened does not take the window and the unsaved work of the other one'+(id?', whose id does not come from its name':''),async t=>{
+ const h=await setup(t),first=await plain(h),{copies:[copy],back}=await copyAway(h,first,['One']),two=path.join(path.dirname(copy.file),'Two.nmpr');
+ if(id){const items=await stored(h);items.find(item=>item.id===copy.id).id=id;await list(h,items);await fsp.rename(windowFolder(h,copy.id),windowFolder(h,id));copy.id=id;}
+ h.answers=[set];await h.protect.manage(first);await back();await fsp.copyFile(copy.file,two);
+ const other=await h.service.open(two);assert.notEqual(other.id,copy.id,'a window of its own');assert.equal(other.file,two);
+ assert.ok(!(await json(path.join(windowFolder(h,copy.id),'note-recovery','session.json'))).tabs[0].path.startsWith(two));
+ const project=await h.service.open(copy.file);assert.deepEqual([project.id,project.file],[copy.id,copy.file]);
+ assert.ok((await json(path.join(windowFolder(h,copy.id),'note-recovery','session.json'))).tabs[0].path.startsWith(copy.file+path.sep));
+ assert.equal((await h.service.open(two)).id,other.id);assert.ok((await stored(h)).every(item=>!item.was));
+});
+
+test('a project renamed outside NoteMind while its drive was away links up again although another project took its old name',async t=>{
+ const h=await setup(t),first=await plain(h),{copies:[copy],back}=await copyAway(h,first,['One']),renamed=path.join(path.dirname(copy.file),'Renamed.nmpr');
+ h.answers=[set];await h.protect.manage(first);await back();await fsp.rename(copy.file,renamed);await fsp.copyFile(await plain(h,'Unrelated'),copy.file);
+ const project=await h.service.open(renamed);assert.deepEqual([project.id,project.file],[copy.id,renamed],'with its window and unsaved work');
+ assert.notEqual((await h.service.open(copy.file)).id,copy.id);
+});
+test('a copy that got a password elsewhere keeps its window and unsaved work when another copy beside it is opened first',async t=>{
+ const h=await setup(t),first=await plain(h),{copies:[copy],back}=await copyAway(h,first,['One']),two=path.join(path.dirname(copy.file),'Two.nmpr');
+ h.answers=[set];await h.protect.manage(first);await back();await fsp.copyFile(copy.file,two);
+ await seal.rewrite(copy.file,await seal.create('other'));seal.forgetAll();require('../src/archive/nm-zip.cjs').dropCached(copy.file);   // nobody can look into it now
+ assert.notEqual((await h.service.open(two)).id,copy.id);
+ assert.ok(!(await json(path.join(windowFolder(h,copy.id),'note-recovery','session.json'))).tabs[0].path.startsWith(two));
+});
+
 test('a renamed copy keeps its unsaved work when another project on that drive is protected before it is opened',async t=>{
  const h=await setup(t),first=await plain(h),{copies:[copy],back}=await copyAway(h,first,[MARK+' B']);
  // Rename Project gives the file a name its id does not come from.

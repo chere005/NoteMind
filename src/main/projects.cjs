@@ -116,7 +116,8 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
    if(workspaces.sameFile(item.file,to))return;
    if(item.id===known?.id||known?.projectId&&item.projectId){
     if(item.projectId!==known.projectId||hidden.isNeutral(hidden.stemOf(item.file))||!await missing(item.file))return;
-    const {fileRevision,...kept}=item,named=name=>({...kept,file:path.join(path.dirname(item.file),name+'.nmpr'),name}),next=named(stem);
+    // `was`: a mark of the path it had, so that this file, and not a copy beside it, links up again.
+    const {fileRevision,...kept}=item,named=name=>({...kept,was:item.was||workspaces.markOf(item.file),file:path.join(path.dirname(item.file),name+'.nmpr'),name}),next=named(stem);
     const taken=items.some(x=>x.file&&workspaces.sameFile(x.file,next.file));
     if((taken||item.id!==known.id)&&await unsaved(path.join(root,item.id)))return named(hidden.NEUTRAL+' '+randomInt(1e8,1e9));
     return taken?null:next;

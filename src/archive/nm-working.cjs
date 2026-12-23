@@ -160,6 +160,12 @@ function openCopies(folder){
   const [id,segment]=ref.split('/');return [{ref,shown:path.join(folder,'files',id,'open',name),held:path.join(folder,'files',id,segment)}];
  });
 }
+// What other programs have open there, without open.json, which cannot be read when its password is gone: {id, copy}. The files that programs keep
+// beside a document while it is open are left out.
+function shownCopies(folder){
+ const names=dir=>{try{return fs.readdirSync(dir,{withFileTypes:true});}catch{return [];}};
+ return names(path.join(folder,'files')).flatMap(({name:id})=>names(path.join(folder,'files',id,'open')).filter(item=>item.isFile()&&!/^(~\$|~WR.*\.tmp$|\.~lock\.|\._|\.DS_Store$)/i.test(item.name)).map(item=>({id,copy:path.join(folder,'files',id,'open',item.name)})));
+}
 // The ones another program still has open, or has a file of its own open beside, so that the folder cannot be deleted: {ref:name}.
 async function openElsewhere(folder){
  const map={};
@@ -186,4 +192,4 @@ async function foldOpenFiles(folder){
  }
  return folded;
 }
-module.exports={readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+module.exports={shownCopies,readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};

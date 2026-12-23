@@ -3,7 +3,7 @@
  const $=id=>document.getElementById(id),info=await window.passwordWindow.info();
  if(!info)return window.passwordWindow.cancel();
  const {mode,name}=info,manage=mode==='manage',create=mode==='create';
- $('title').textContent=create?'New Project':(mode==='set'?'Set password for ':'Password for ')+'“'+name+'”';
+ $('title').textContent=create?'New Project':(mode==='set'?'Set password for ':info.earlier?'Earlier password for ':'Password for ')+'“'+name+'”';
  $('currentRow').hidden=!manage;$('confirmRow').hidden=mode==='unlock';$('remove').hidden=!manage;
  if(manage)$('passwordLabel').textContent='New password';
  $('ok').textContent=mode==='set'?'Set Password':manage?'Change Password':'Unlock';

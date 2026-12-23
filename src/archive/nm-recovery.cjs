@@ -7,10 +7,10 @@
 //   both       the .nm changed too: ask, and keep both when the user wants
 //   orphan     the .nm is gone: offer the working copy as a recovered document
 //   unreadable left where it is for manual recovery
-const fs=require('./nm-seal.cjs').fs,path=require('node:path');
+const {fs,fsp}=require('./nm-seal.cjs'),path=require('node:path'),{crc32}=require('node:zlib');
 const nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs'),{exportWorkingCopy,keyOf}=require('./nm-session.cjs');
 const nameOf=entry=>path.basename(entry.state?.source?.path||'Untitled.nm').replace(/\.(nm|wm|nmpr)$/i,'');
-function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive}={}){
+function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive,earlier=async()=>{}}={}){
  let queue=Promise.resolve();
  const serial=run=>{const next=queue.then(run,run);queue=next.then(()=>{},()=>{});return next;};
  const parent=()=>{const window=getWindow();return window&&!window.isDestroyed?.()?window:null;};
@@ -75,6 +75,38 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
   if(choice===1)return {status:entry.status,...await intoFile(entry,()=>nmdoc.settle(entry,'pack'))};
   await nmdoc.settle(entry,'discard');return {action:'discard',status:entry.status};
  }
+ // The folder of a project whose password was changed or taken off outside NoteMind since: it is encrypted with the old one, so nothing in it can be
+ // read. Only the files that other programs had open are there as they are, and what was saved into them then is in no project. The folder can be that
+ // of a copy of the project, which has the same id and takes them in when it is opened: they stay, and what was answered for `file` is written down.
+ const ANSWERED='.answered';
+ async function savedElsewhere(file){
+  const left=[],found=[],results=[];if(!/\.nmpr$/i.test(file))return results;
+  for(const {folder,state,lock} of working.listWorking(workRoot)){
+   const salt=state||lock?.live?null:await seal.sealedId(path.join(folder,working.STATE_NAME));if(!salt||seal.isUnlocked(salt))continue;   // one whose password is known is read and offered as a whole
+   for(const item of working.shownCopies(folder))left.push({...item,folder});
+  }
+  if(!left.length)return results;
+  const {archive,project}=await require('./nm-project.cjs').readContainer(file);
+  try{for(const {id,copy,folder} of left)if(path.basename(folder).startsWith(project.id)){
+   const held=archive.entries.find(entry=>entry.name.startsWith('files/'+id+'/')),bytes=await fsp.readFile(copy).catch(()=>null);if(!bytes||held&&held.size===bytes.length&&held.crc===crc32(bytes))continue;
+   const answers=path.join(folder,ANSWERED),mark=nmdoc.sha([keyOf(file),id,path.basename(copy),bytes.length,crc32(bytes)].join('\n'));
+   if(!(await fsp.readFile(answers,'utf8').catch(()=>'')).includes(mark))found.push({copy,answers,mark});   // saved again there: asked again
+  }}finally{await archive.close();}
+  for(const {copy,answers,mark} of found){
+   const name=path.basename(copy),ext=path.extname(name);let why='It belongs to this project or to a copy of it, and was left under another password, so NoteMind could not take it in. Save it as a new file?';
+   for(let done=false;!done;){
+    const choice=await box({type:'warning',title:'Unsaved Changes',message:'"'+name+'" as another program last had it is not in the project "'+path.basename(file,path.extname(file))+'".',detail:why,buttons:['Save As…','Do Not Ask Again','Later'],defaultId:0,cancelId:2,noLink:true});
+    if(choice===2){results.push({action:'later'});break;}
+    if(choice===0)try{
+     const picked=await dialog.showSaveDialog(parent(),{title:'Save Recovered File',defaultPath:path.join(path.dirname(file),path.basename(name,ext)+' (recovered)'+ext)});if(picked.canceled||!picked.filePath)continue;
+     await working.atomicWrite(picked.filePath,await fsp.readFile(copy));results.push({action:'saved',file:picked.filePath});
+    }catch(error){log('Recovery: '+error.message);why='It could not be saved there ('+error.message+').';continue;}
+    else results.push({action:'kept'});
+    await fsp.appendFile(answers,mark+'\n').catch(error=>log('Recovery: '+error.message));done=true;
+   }
+  }
+  return results;
+ }
  const scan=()=>nmdoc.scan(workRoot,alive?{alive}:{});
  return {
   // Before a file is opened: settle whatever is left behind for exactly this file.
@@ -85,7 +117,9 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
     if(item.state||seal.coverOf(item.folder)||!seal.coverLike(item.folder,file))continue;
     const state=working.readState(item.folder);if(!state||keyOf(state.source.path)!==key)seal.uncover(item.folder);
    }
+   await Promise.resolve(earlier(file,box)).catch(error=>log('Recovery: '+error.message));
    for(const entry of await scan())if(entry.state?.source?.path&&keyOf(entry.state.source.path)===key)results.push(await act(entry));
+   results.push(...await savedElsewhere(file).catch(error=>{log('Recovery: '+error.message);return [];}));
    return results;
   }),
   // At startup: every leftover working copy, once.

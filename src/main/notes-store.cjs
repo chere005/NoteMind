@@ -134,7 +134,7 @@ class NotesStore {
    else if(other?.path && doc.path && keyPath(other.path)!==keyPath(doc.path) && await this.present(other.path)){id=randomUUID();origin=other;}
    const previous=index.records[id] || {}, now=new Date().toISOString();
    // A password protected file is listed by its file name alone: no text, title, tags or attachment names are stored.
-   if(seal.isProtected(doc.path)){
+   if(this.keptSealed(doc)){
     // A scan lists the file before its own id is known; the id takes over when it is first opened.
     if(existing?.stub&&doc.id&&doc.id!==id&&/^[\w-]{1,80}$/.test(doc.id)&&!index.records[doc.id]){delete index.records[id];id=doc.id;}
     const file=seal.containerOf(doc.path),entry={...(doc.id?{}:existing?existing.stub?{stub:true}:{}:{stub:true}),id,path:doc.path,title:path.basename(file,path.extname(file)),text:'',meta:metadata({pinned:previous.meta?.pinned}),created:previous.created||now,modified:options.modified||previous.modified||now,attachments:[],sealed:true,...(previous.fileMtime?{fileMtime:previous.fileMtime}:{}),...(previous.id&&(!previous.sealed||previous.versions)?{versions:previous.versions||[]}:{})};   // `versions`: what the library kept of the text still has to go
@@ -149,7 +149,7 @@ class NotesStore {
    if(!doc.path)entry.recoveryRoot=this.recoveryRoot;index.records[id]=entry;
    // The library keeps a summary; the open document keeps every value (picture widths, drawing panes, front matter).
    const full=require('../archive/markdown-metadata.cjs').withDefaults({...(options.meta ?? doc.meta ?? previous.meta ?? {}),tags:meta.tags,pinned:meta.pinned,collapsed:meta.collapsed,attachments:meta.attachments});
-   return {...doc, id, title:entry.title, meta:full, created:entry.created};
+   return {...doc, id, title:entry.title, meta:full, created:entry.created,...(doc.sealed&&this.readsPlain(doc.path)?{sealed:false}:{})};   // its password was taken off outside NoteMind: it has a draft and a history again
  }
  // Whether the file behind a record's path is still there. A project's note has no file of its own: its project stands for it, also while its drive is away.
  async present(file) {
@@ -303,7 +303,8 @@ class NotesStore {
  // `late`: the project moved a while ago and may have been used at `to` since (projects.cjs), so of the records there only one in the place of a record that still comes is dropped.
  async rename(from,to,{move,late=false}={}) { const moved=mover(from,to),coming=late?new Set(Object.values((await this.readIndex()).records).filter(r=>r.path&&!r.deleted&&moved(r.path)).map(r=>keyPath(moved(r.path)))):null;await this.takeName(to,record=>!!moved(record.path)||this.ahead.get(record.id)===keyPath(record.path)||!!coming&&!coming.has(keyPath(record.path)));let open=false;await this.transaction(async index=>{open=false;await move?.();const moved=mover(from,to);for(const r of Object.values(index.records)){if(!r.path&&r.savedOver)r.savedOver=moved(r.savedOver)||r.savedOver;const next=r.path&&!r.deleted&&moved(r.path);if(!next)continue;
    if(/\.(md|markdown)$/i.test(next)&&keyPath(r.path)===keyPath(from))delete r.fileMtime;   // it keeps its date, but the links in it can be new: it is read again
-   r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}else open=true;}});this.ahead.clear();
+   r.path=next;if(r.sealed){const file=seal.containerOf(r.path);r.title=path.basename(file,path.extname(file));}else open=true;}
+   for(const key of [...this.entered]){const next=moved(key);if(next){this.entered.delete(key);this.entered.add(keyPath(next));}}});this.ahead.clear();   // its password was entered here, wherever it is now
   if(open&&/\.(nm|wm|nmpr)$/i.test(to)&&await seal.sealedId(to))await this.seal(to); }   // a protected file is listed by its file name, so its title follows, and nothing of its text is kept
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
@@ -318,6 +319,7 @@ class NotesStore {
   // written before does not hold it either: the words are kept without it.
   const lazyAssets=require('../archive/lazy-assets.cjs'),listed=Object.entries(doc.assets||{}).filter(([,value])=>lazyAssets.isLazy(value)),left=new Set(listed.map(([name])=>name)),read={},gone=[],away=new Set();
   if(doc.dirty!==false||!doc.path)for(const [name,value] of listed)try{if(away.has(value.file))throw Error('away');read[name]=(await lazyAssets.readAll(value)).toString('base64');}catch(error){gone.push([name,value]);if(error.syscall)away.add(value.file);}
+  if(doc.sealed&&!doc.path)doc={...doc,sealed:false};   // an unsaved Notepad has no file, and so no password
   let held=false;const result=await this.transaction(async index=>{held=false;const given=doc.path;doc=this.placed(doc);const from=index.records[doc.id]?.path,listed=!!index.records[doc.id]?.sealed,registered=await this.registerInIndex(index,doc,{meta:doc.meta,adoptDraft:true,onKept:()=>{held=true;}});
   if(given!==doc.path&&from&&keyPath(from)===keyPath(given))this.ahead.set(registered.id,keyPath(doc.path));
   // The unsaved changes of a protected file are kept in its own encrypted working copy. A file that got its password elsewhere while it was open
@@ -338,6 +340,18 @@ class NotesStore {
   record.recoveryRoot=this.recoveryRoot;return {...registered,recoveryId:state.recoveryId};});
   if(held)await this.seal(seal.containerOf(result.path)).catch(()=>{});
   return result; }
+ // Whether nothing of a document's text may be kept in the clear. Its file is protected; or the document was opened from it with its password, and the
+ // file cannot be seen without one now: its drive is away, it is held, and the key may be forgotten by then (the eight hours ended on an unsaved tab).
+ keptSealed(doc) {
+  if(seal.isProtected(doc.path))return true;
+  if(!doc.sealed||typeof doc.path!=='string')return false;
+  return this.entered.has(keyPath(seal.containerOf(doc.path)))&&!this.readsPlain(doc.path);
+ }
+ // Whether the file can be read now and has no password.
+ readsPlain(file) {
+  if(typeof file!=='string'||seal.isProtected(file))return false;
+  const nodeFs=require('node:fs');let fd;try{fd=nodeFs.openSync(seal.containerOf(file),'r');nodeFs.readSync(fd,Buffer.alloc(8),0,8,0);return true;}catch{return false;}finally{if(fd!==undefined)nodeFs.closeSync(fd);}
+ }
  // Whether the file behind an open document got a password outside this window that was never entered here. One that was protected here before,
  // and is only locked now, never counts: nothing of it is written in the clear.
  lockedElsewhere(doc) {
@@ -383,6 +397,11 @@ class NotesStore {
   for(const root of roots.values())try{for(const tab of JSON.parse(await fs.readFile(path.join(root,'session.json'),'utf8')).tabs)if(tab?.id)open.add(tab.id);}catch{}
   return open;
  }
+ // Whether a window that is running now has this draft in a tab (`owner` in its session). Opened here as well, each of the two would write its text over the other's.
+ async openInRunningWindow(id) {
+  const record=validId(id)?(await this.readIndex()).records[id]:null,last=record&&!record.path&&!record.deleted&&record.recoveryRoot;if(!last||keyPath(last)===keyPath(this.recoveryRoot))return false;
+  try{const file=path.join(last,'session.json'),{owner,tabs}=JSON.parse(await fs.readFile(file,'utf8'));return Number.isSafeInteger(owner?.pid)&&owner.pid>0&&owner.pid!==process.pid&&tabs.some(tab=>tab?.id===id)&&require('../archive/lock-owner.cjs').ownerRunning(owner,(await fs.stat(file)).mtimeMs);}catch{return false;}
+ }
  async recoveryState(id) {
   if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.sealed)return {id,path:record.path,dirty:false};if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));
   const folder=await this.recoveryFolder(id,record),file=path.join(folder,id+'.wm');
@@ -411,7 +430,7 @@ class NotesStore {
    try{const committed=await archiveCodec.readCommitted(receipt.path,receipt.revision);if(committed){const clean={...recovered,...committed,id,path:recovered.path,revision:receipt.revision,dirty:false};delete clean.pendingCommit;delete clean.unloadedAssets;return clean;}}catch{}
   }
   return recovered; }
- async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');value={...value,tabs:value.tabs.map(tab=>seal.isProtected(tab?.path)?{id:tab.id,path:tab.path,visual:tab.visual,sealed:true}:tab)};await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
+ async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');value={...value,owner:require('../archive/lock-owner.cjs').ownerRecord(),tabs:value.tabs.map(tab=>seal.isProtected(tab?.path)?{id:tab.id,path:tab.path,visual:tab.visual,sealed:true}:tab)};await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
  // A draft that two windows had open: the library lists the copy written last. Words or pictures that only this window's own copy has become a
  // draft of their own, whose id is returned; else the next autosave here would write the other window's text over them.
  async splitDraft(id,record) {
@@ -541,7 +560,9 @@ class NotesStore {
  // still find it, but the sidebar does not list it beside the file it became (`savedOver`), until it is opened again.
  async draftSaved(id,file) {
   if(!validId(id)||typeof file!=='string'||!file)return false;
-  return this.transaction(index=>{const record=index.records[id];if(!record||record.path||record.deleted)return false;record.savedOver=file;return true;});
+  const marked=await this.transaction(index=>{const record=index.records[id];if(!record||record.path||record.deleted)return false;record.savedOver=file;return true;});
+  if(marked&&await seal.sealedId(file))await this.seal(file);   // the file has a password: the draft with the same words goes, as when a password is set
+  return marked;
  }
  // Versions before 3.5.0 did not write down which draft had been saved over a file the library already listed (`savedOver`). Once: a closed draft
  // with exactly the title and text of a listed file is taken for one. Resolves to how many there were.
@@ -579,7 +600,7 @@ class NotesStore {
   }
  }
  async version(doc, label='Saved') {
-  if(!doc.id||seal.isProtected(doc.path))return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
+  if(!doc.id||this.keptSealed(doc))return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
   return this.queueVersion(doc.id,label,async options=>{canonical ||=await require('../archive/markdown-files.cjs').canonicalAsync(captured);return archiveCodec.publishVersion(canonical,options);});
  }
  async versionFromFile(file,doc,expectedRevision,label='Before save') {

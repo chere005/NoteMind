@@ -368,6 +368,8 @@ class Session{
    }catch(error){this.manager.report('kept',this,error);}
   }
  }
+ // The key its file has by now: what is typed next can be read with the password the file asks for, also after a crash.
+ takeKey(key){return this.enqueue(async()=>{if(!this.closed&&seal.coverOf(this.folder)!==key)await rekey(this.folder,key);});}
  // The packed working folder steps aside with those copies: clean, so the next start would delete it, and still locked, so nothing takes it
  // for a leftover before. null: there is nothing to hand over, or the folder is in use.
  async stepAside(){
@@ -417,6 +419,15 @@ class Session{
   };
   this.closing=this.enqueue(run);return this.closing;
  }
+}
+
+// Encrypt a working folder, as it is, with `key`. Each file is replaced in one step and stays readable, since both keys are held; working.json goes
+// last, for a folder that cannot tell its file is left alone. The copies that other programs have open (files/<id>/open) are plain and stay as they are.
+async function rekey(folder,key){
+ const files=(await fsp.readdir(folder,{recursive:true,withFileTypes:true})).filter(item=>item.isFile()&&item.name!==working.LOCK_NAME).map(item=>path.join(item.parentPath,item.name)),last=path.join(folder,working.STATE_NAME);
+ const old=seal.coverOf(folder);seal.cover(folder,key);
+ try{for(const file of [...files.filter(file=>file!==last),last])if(seal.coverOf(file))await working.atomicWrite(file,await fsp.readFile(file));}
+ catch(error){if(old&&seal.isUnlocked(old))seal.cover(folder,old);throw error;}   // tried again when the file is next opened or saved
 }
 
 class NmSessions{
@@ -476,11 +487,14 @@ class NmSessions{
  }
  // The file has another password than its working copy (given again after it changed elsewhere, or its first): the copy is packed and made anew with that key.
  async rekeyed(existing){
-  const key=seal.coverOf(existing.file);if(existing.readOnly||existing.openFiles?.size||!key||seal.coverOf(existing.folder)===key||await seal.sealedId(existing.file)!==key)return null;
-  const state=existing.state;if(!state||state.source.size===null||!await working.matchesStamp(existing.file,state.source,{packing:state.packing}))return null;
+  const key=seal.coverOf(existing.file);if(existing.readOnly||!key||seal.coverOf(existing.folder)===key||await seal.sealedId(existing.file)!==key)return null;
+  const state=existing.state;if(!state||state.source.size===null)return null;
+  // Another program has a file of the project open in that folder, or the file has other content too, which the user is asked about: the folder stays.
+  if(existing.openFiles?.size||!await working.matchesStamp(existing.file,state.source,{packing:state.packing})){await existing.takeKey(key).catch(error=>this.report('key',existing,error));return null;}
   try{await existing.pack({reason:'save',interactive:false});}catch{return null;}
   const {aside=null}=await existing.close({interactive:false,handOver:true}),next=await this.openNow(existing.file);
   if(aside){await next.takeKept(aside);await working.removeFolder(aside);}
+  for(const revision of existing.revisions)next.revisions.add(revision);   // the open tabs hold these: it is still their document
   return next;
  }
  // A folder that is still there for this file when it is opened: clean ones are deleted, anything with unsaved changes is
@@ -532,4 +546,4 @@ class NmSessions{
  }
  dispose(){for(const session of this.sessions.values())session.clearTimers();}
 }
-module.exports={NmSessions,Session,exportWorkingCopy,fingerprint,isRaw,keyOf,DEBOUNCE_MS,QUIT_DEADLINE_MS};
+module.exports={NmSessions,Session,rekey,exportWorkingCopy,fingerprint,isRaw,keyOf,DEBOUNCE_MS,QUIT_DEADLINE_MS};
