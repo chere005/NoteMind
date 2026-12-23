@@ -36,7 +36,7 @@ test('the tab of a deleted project file closes, and no other tab does',async t=>
  assert.equal(h.c.activeTab.doc.path,paths[2]);assert.deepEqual(Array.from(h.lists.at(-1)),h.open());assert.ok(h.events.includes('notes-files-changed'));assert.deepEqual(h.forgotten,closed);
 });
 test('it closes however the path of the working folder is written',async t=>{
- for(const [platform,file,ref] of [['win32','c:/data/OPEN/4f0c/files/'+FILE.toUpperCase()+'/open/Report.md',FILE+'/Report.md'],['darwin','/Users/s/Library/Application Support/NoteMind/open/4f0c/files/'+FILE+'/open/Übersicht 2026.pdf',FILE+'/a.pdf'],['linux','/home/s/.config/NoteMind/open/4f0c/files/'+FILE+'/open/a b.md',FILE+'/a b.md']]){
+ for(const [platform,file,ref] of [['win32','c:/data/OPEN/4f0c/files/'+FILE.toUpperCase()+'/open/Report.md',FILE+'/Report.md'],['darwin','/Users/example/Library/Application Support/NoteMind/open/4f0c/files/'+FILE+'/open/Übersicht 2026.pdf',FILE+'/a.pdf'],['linux','/home/example/.config/NoteMind/open/4f0c/files/'+FILE+'/open/a b.md',FILE+'/a b.md']]){
   const h=fixture(t,[file,'/keep/me.md'],{platform});
   assert.equal((await h.notes.closeProjectItems('/p/Plan.nmpr',{notes:[],files:[ref]})).length,1,platform);assert.deepEqual(h.open(),['/keep/me.md']);
  }

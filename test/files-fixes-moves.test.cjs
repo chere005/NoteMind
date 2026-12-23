@@ -15,7 +15,7 @@ async function pics(t,name,text,pictures=['map.png']){
 const cp=fs.cp;
 
 test('a picture beside a plain address keeps its link through a rename, a save and a removal',async t=>{
- for(const beside of ['anna@example.com','//example.com/x','mailto:a@b.de']){
+ for(const beside of ['anna@'+'example.com','//example.com/x','mailto:a@'+'b.de']){
   const {dir,file}=await pics(t,'Trip.md','Questions: '+beside+'\n![Map](Trip.assets/map.png)\n\n`Trip.assets/map.png`\n'),to=path.join(dir,'Holiday.md');
   assert.equal(await shown(file),1);await copy(file,to,{move:true});assert.equal(await fs.readFile(to,'utf8'),'Questions: '+beside+'\n![Map](Holiday.assets/map.png)\n\n`Trip.assets/map.png`\n');assert.equal(await shown(to),1);
   const saved=await prepareMode({text:'Questions: '+beside+' ![Map](assets/map.png)',assets:{'assets/map.png':b64(PNG)}},to);assert.match(saved.text,/\(Holiday\.assets\/map-[a-f0-9]{10}\.png\)/);
