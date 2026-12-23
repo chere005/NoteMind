@@ -352,6 +352,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
   globalShortcut.register('CommandOrControl+Alt+N',()=>{if(win.isMinimized())win.restore();win.show();win.focus();win.webContents.send('menu:command','quickNote');});
 
   const recentFiles=[],recentProjects=[],recentSealed=new Set();
+  // A recent item whose drive is away stays listed: say that, not that it is gone.
+  const openRecent=async(file,open)=>{const {isAway,awayText}=require('./file-presence.cjs');if(await isAway(file))send('status:say',awayText(file));else await open(file);};
   // A password protected file has the lock of the sidebar (lock-menu-icon.cjs); refreshRecents learns which from sealed-files.cjs.
   const recentMenu=(list,open)=>{if(!list.length)return [{label:'No Recent Items',enabled:false}];const icons=require('./lock-menu-icon.cjs').recentIcons(list,file=>recentSealed.has(file),nativeImage);return [...list.map((file,i)=>({label:path.basename(file),sublabel:path.dirname(file),...icons[i],click:()=>open(file)})),{type:'separator'},{label:'Clear Menu',click:()=>projectService.recents.clear()}];};
   const commands=(items,prefix='')=>items.map(([id,label])=>({label,click:command(prefix+id)}));
@@ -370,7 +372,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {label:'New Notepad',accelerator:'CmdOrCtrl+N',click:command('new')},
       {label:'Quick Note',accelerator:'CmdOrCtrl+Alt+N',click:command('quickNote')},
       {label:'Open…',accelerator:'CmdOrCtrl+O',click:command('open')},
-      {label:'Open Recent',submenu:recentMenu(recentFiles,file=>send('file:open-request',file))},
+      {label:'Open Recent',submenu:recentMenu(recentFiles,file=>openRecent(file,file=>send('file:open-request',file)))},
       {type:'separator'},
       {label:'Save',accelerator:'CmdOrCtrl+S',click:command('save')},
       {label:'Save As…',accelerator:'CmdOrCtrl+Shift+S',click:command('saveAs')},
@@ -391,7 +393,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {label:'Close Window',click:()=>onScreen()?.close()},
     ]},
 
-    {label:'Projects',submenu:[{label:'New Project…',accelerator:'CmdOrCtrl+Shift+N',click:command('projectNew')},{label:'Open Project…',click:command('projectOpen')},{label:'Open Recent',submenu:recentMenu(recentProjects,file=>openProjectRequest(file).catch(projectOpenError))},{label:'Open Default Workspace',click:command('projectDefault')},
+    {label:'Projects',submenu:[{label:'New Project…',accelerator:'CmdOrCtrl+Shift+N',click:command('projectNew')},{label:'Open Project…',click:command('projectOpen')},{label:'Open Recent',submenu:recentMenu(recentProjects,file=>openRecent(file,openProjectRequest).catch(projectOpenError))},{label:'Open Default Workspace',click:command('projectDefault')},
       ...documentProjects.map(project=>({label:project.label,sublabel:project.folder,click:()=>openProjectRequest(project.path).catch(projectOpenError)})),
       {type:'separator'},{label:'Save Project As…',click:command('projectSaveAs')},{label:'Rename Project…',click:command('projectRename')},{label:'Project Password…',click:command('projectPassword')},{label:'Open Project in New Window',click:command('workspaceWindow')},{type:'separator'},{label:'Add Folder…',accelerator:'CmdOrCtrl+Shift+A',click:command('chooseFolder')},{label:'Add Files…',click:command('projectAddFiles')}]},
 
@@ -424,7 +426,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       {label:'Tablet Settings…',click:command('penSettings')},
     ]},
 
-    {label:'Help',submenu:[{label:'Welcome to NoteMind',click:command('welcomeNote')},{label:'Welcome Screen',click:command('welcome')},{label:'Quick Reference',click:command('quickReference')},{label:'Keyboard Shortcuts',accelerator:'F1',click:command('shortcuts')},{type:'separator'},{label:'Check for Updates…',click:()=>{void updater.check({manual:true});}},{label:'Check for Updates Automatically',type:'checkbox',checked:updater.isAutomatic(),click:item=>updater.setAutomatic(item.checked)},{type:'separator'},{label:'About NoteMind',click:()=>dialog.showMessageBox(win,{message:'NoteMind',detail:'A private Markdown and drawing workspace. Version '+app.getVersion()})},
+    {label:'Help',submenu:[{label:'Welcome to NoteMind',click:command('welcomeNote')},{label:'Welcome Screen',click:command('welcome')},{label:'Quick Reference',click:command('quickReference')},{label:'Keyboard Shortcuts',accelerator:'F1',click:command('shortcuts')},{type:'separator'},{label:'Check for Updates…',click:()=>{void updater.check({manual:true});}},{id:'automaticUpdates',label:'Check for Updates Automatically',type:'checkbox',checked:updater.isAutomatic(),click:item=>updater.setAutomatic(item.checked)},{type:'separator'},{label:'About NoteMind',click:()=>dialog.showMessageBox(win,{message:'NoteMind',detail:'A private Markdown and drawing workspace. Version '+app.getVersion()})},
       {label:'Licenses…',click:()=>{void openLicense(path.join(app.getAppPath(), 'THIRD-PARTY-NOTICES.txt'));}},
       {label:'Chromium Licenses…',click:()=>{void openLicense(path.join(licenseRoot, 'LICENSES.chromium.html'));}},
     ]},
@@ -433,6 +435,8 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
 
   ]));
   rebuildMenu=()=>{buildMenu();applyMarkdownMenu();};
+  // Another NoteMind window may have changed the setting since this menu was built.
+  app.on('browser-window-focus',()=>{const item=Menu.getApplicationMenu()?.getMenuItemById('automaticUpdates');if(item)item.checked=updater.isAutomatic();});
   buildMenu();applyMarkdownMenu();updater.start();setTimeout(()=>{void inputMonitoringCheck.check().catch(()=>{});},4000).unref();
   const refreshRecents=async()=>{const all=await projectService.recents.read(),{isSealed}=require('./sealed-files.cjs'),files=all.files.map(x=>x.path),projects=all.projects.map(x=>x.path),sealed=await Promise.all([...files,...projects].map(async file=>await isSealed(file)?file:null));recentFiles.splice(0,recentFiles.length,...files);recentProjects.splice(0,recentProjects.length,...projects);recentSealed.clear();for(const file of sealed)if(file)recentSealed.add(file);rebuildMenu();};
   projectService.recents.onChange(refreshRecents);protect.onChange?.(()=>void refreshRecents().catch(()=>{}));refreshRecents();

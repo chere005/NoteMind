@@ -173,7 +173,7 @@ test('a menu shortcut pressed on the Welcome screen never acts on the hidden not
  const help=make();help.command('welcome')();assert.deepEqual(help.calls,['welcome']);
  const none=menuCommand({getWindow:()=>null,welcome:{},reveal(){assert.fail();}});none.command('new')();none.command('closeTab')();assert.equal(none.onScreen(),null);
  assert.match(source,/const \{command,send,onScreen\} = require\('\.\/menu-command\.cjs'\)\.menuCommand\(\{getWindow:\(\)=>win,welcome,reveal:revealWorkspace\}\);/);
- assert.match(source,/recentMenu\(recentFiles,file=>send\('file:open-request',file\)\)/);
+ assert.match(source,/recentMenu\(recentFiles,file=>openRecent\(file,file=>send\('file:open-request',file\)\)\)/);
  for(const item of ["'Close Window',click:()=>onScreen()?.close()","'Minimize',click:()=>onScreen()?.minimize()","'Zoom Window',click:()=>{const window=onScreen();"])assert.ok(source.includes(item),item);
 });
 

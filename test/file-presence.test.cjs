@@ -40,3 +40,14 @@ test('a disconnected Windows documents drive keeps its saved links',{skip:proces
  const stat=fake({'G:\\':'ENOENT','G:\\Notes\\Work':'ENOENT','C:\\Notes\\Gone':'ENOENT'});
  assert.deepEqual(await presence(['G:\\Notes\\Work','C:\\Notes\\Gone'],{stat}),{gone:['C:\\Notes\\Gone'],offline:['G:\\Notes\\Work']});
 });
+test('a recent file says whether it is gone or only its drive is away',async()=>{
+ const {recentState,isAway,awayText}=require('../src/main/file-presence.cjs'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-recent-')),here=path.join(dir,'Here.md');fs.writeFileSync(here,'x');
+ const drive={win32:[...'ZYXWVUTSRQPONMLKJIHG'].map(letter=>letter+':\\').find(name=>!fs.existsSync(name)),darwin:'/Volumes/NoteMind test, never mounted',linux:'/run/media/nobody/NoteMind test'}[process.platform];
+ try{
+  assert.deepEqual(await recentState(here),{exists:true});assert.deepEqual(await recentState(path.join(dir,'Gone.md')),{exists:false});
+  const away=path.join(drive,'Trip.md');assert.deepEqual(await recentState(away),{exists:false,away:true});
+  assert.deepEqual([await isAway(here),await isAway(path.join(dir,'Gone.md')),await isAway(away)],[false,false,true]);
+  assert.equal(awayText(away),'"Trip.md" is on a drive that is not connected.');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

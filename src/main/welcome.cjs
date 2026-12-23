@@ -1,8 +1,9 @@
-const {app,BrowserWindow,ipcMain,dialog}=require('electron'),path=require('node:path'),fs=require('node:fs/promises');
+const {app,BrowserWindow,ipcMain,dialog}=require('electron'),path=require('node:path');
 module.exports=function install(getMain,openPath,projectService,openProjectWindow,openWorkspaceWindow,readDocumentProjects){
  const {recents}=projectService;let window=null;
  const remember=(file,kind='file')=>recents.remember(file,kind);
  const reveal=()=>{const main=getMain();if(main){if(main.isMinimized())main.restore();main.show();main.focus();}window?.close();};
+ const {isAway,recentState}=require('./file-presence.cjs');
  const open=async file=>{
   if(await projectService.isProject(file)){await openProjectWindow(file);window?.close();return;}
   const doc=await openPath(file);
@@ -12,7 +13,7 @@ module.exports=function install(getMain,openPath,projectService,openProjectWindo
  };
  // A password protected file starts with NMSEAL (docs/NM-FORMAT-v2.md section 11.1): sealed-files.cjs reads its first bytes once.
  const sealed=file=>require('./sealed-files.cjs').isSealed(file);
- const rows=(list,kind)=>Promise.all(list.map(async x=>{const exists=await fs.access(x.path).then(()=>true,()=>false);return {path:x.path,name:path.basename(x.path,path.extname(x.path)),folder:path.dirname(x.path),kind:kind||path.extname(x.path).slice(1),exists,...(exists&&await sealed(x.path)?{sealed:true}:{})};}));
+ const rows=(list,kind)=>Promise.all(list.map(async x=>{const state=await recentState(x.path);return {path:x.path,name:path.basename(x.path,path.extname(x.path)),folder:path.dirname(x.path),kind:kind||path.extname(x.path).slice(1),...state,...(state.exists&&await sealed(x.path)?{sealed:true}:{})};}));
  ipcMain.handle('start-info',async()=>{
   const [all,found]=await Promise.all([recents.read(),readDocumentProjects().catch(()=>null)]);
   const projects=await Promise.all((found?.projects||[]).map(async project=>({...project,kind:'project',exists:true,discovered:true,...(await sealed(project.path)?{sealed:true}:{})})));
@@ -22,7 +23,8 @@ module.exports=function install(getMain,openPath,projectService,openProjectWindo
  });
  ipcMain.handle('start-workspace',reveal);
  ipcMain.handle('start-guide',()=>{getMain().webContents.send('menu:command','welcomeNote');reveal();});
- ipcMain.handle('start-open-path',(_,file)=>open(file));
+ // A file whose drive is away is looked for again; the page then reads its list anew.
+ ipcMain.handle('start-open-path',async(_,file)=>{if(!await isAway(file))await open(file);});
  ipcMain.handle('start-forget',(_,file)=>recents.forget(file));
  ipcMain.handle('start-open',async()=>{const r=await dialog.showOpenDialog(window||getMain(),{properties:['openFile'],filters:[{name:'Documents and projects',extensions:['nm','wm','nmpr','wmpr','md','txt','py','c','h','cc','cpp','cxx','hpp','hh','rs','docx','pdf']}]});if(!r.canceled)await open(r.filePaths[0]);});
  ipcMain.handle('start-new-project',async()=>{const project=await require('./new-project.cjs')({app,projectService});if(!project)return;await openWorkspaceWindow(project);window?.close();});

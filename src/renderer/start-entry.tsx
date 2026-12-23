@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import lockGlyph from "../shared/lock-glyph.js"
-type RecentRow={path:string;name:string;folder:string;kind:string;exists:boolean;discovered?:boolean;sealed?:boolean};
+type RecentRow={path:string;name:string;folder:string;kind:string;exists:boolean;away?:boolean;discovered?:boolean;sealed?:boolean};
 
 
 
@@ -11,13 +11,14 @@ const platform = (): string => (navigator.userAgent.includes("Mac") ? "darwin" :
 const KIND_WORDS: Record<RecentRow["kind"], string> = { nm: "nm", wm: "wm", md: "md", txt: "txt", project: "project" }
 
 function Row({ row, onOpen, onForget }: { row: RecentRow; onOpen(row: RecentRow): void; onForget(row: RecentRow): void }) {
+  const usable = row.exists || !!row.away, missing = row.away ? "drive not connected" : "not found"   // a drive may be back by now: opening looks again
   return (
     <div role="button" tabIndex={0} className={`start-row${row.exists ? "" : " missing"}`} data-start="row"
-         data-path={row.path} data-kind={row.kind} aria-disabled={!row.exists}
-         title={row.exists ? row.path : `${row.path} — not found`}
-         onClick={() => { if (row.exists) onOpen(row) }}
+         data-path={row.path} data-kind={row.kind} aria-disabled={!usable}
+         title={row.exists ? row.path : `${row.path} — ${missing}`}
+         onClick={() => { if (usable) onOpen(row) }}
          onKeyDown={(event) => {
-           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); if (row.exists) onOpen(row) }
+           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); if (usable) onOpen(row) }
            else if (!row.discovered && (event.key === "Delete" || event.key === "Backspace")) { event.preventDefault(); onForget(row) }
          }}>
       <span className="start-row-text">
@@ -26,7 +27,7 @@ function Row({ row, onOpen, onForget }: { row: RecentRow; onOpen(row: RecentRow)
           {row.sealed && <span className="lock-badge" data-start="lock" role="img" aria-label={lockGlyph.LABEL} title={lockGlyph.LABEL}
                                dangerouslySetInnerHTML={{ __html: lockGlyph.svg(12) }} />}
         </span>
-        <span className="start-row-folder">{row.exists ? row.folder : "not found"}</span>
+        <span className="start-row-folder">{row.exists ? row.folder : missing}</span>
       </span>
       <span className="start-row-kind" data-start="kind">{KIND_WORDS[row.kind]}</span>
       {!row.discovered && <button type="button" className="start-forget" data-start="forget" title="Remove from Recent" aria-label={`Remove ${row.name} from Recent`}

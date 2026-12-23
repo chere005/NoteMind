@@ -61,7 +61,7 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  }));
  ipcMain.handle('workspace-open-path',(_,file)=>outputWrite(()=>projectService.open(file)));
  ipcMain.handle('workspace-reload',(_,workspace)=>outputWrite(()=>projectService.reload(workspace)));
- ipcMain.handle('workspace-recent',async()=>{const all=await recents.read();return Promise.all(all.projects.map(async x=>({path:x.path,name:path.basename(x.path,path.extname(x.path)),exists:await fs.access(x.path).then(()=>true,()=>false)})));});
+ ipcMain.handle('workspace-recent',async()=>{const all=await recents.read();return Promise.all(all.projects.map(async x=>({path:x.path,name:path.basename(x.path,path.extname(x.path)),...await require('./file-presence.cjs').recentState(x.path)})));});
  ipcMain.handle('workspace-open',()=>outputWrite(async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile'],filters:[{name:'Project',extensions:['nmpr','wmpr','wm']}]});return result.canceled?null:projectService.open(result.filePaths[0]);}));
  ipcMain.handle('choose-files',async()=>{const result=await dialog.showOpenDialog(win(),{properties:['openFile','multiSelections'],filters:[{name:'Notepads and text files',extensions:['nm','wm','md','txt','py','c','h','cc','cpp','cxx','hpp','hh','rs']}]});return result.canceled?[]:result.filePaths.map(require('./path-key.cjs').physicalPath);});
  ipcMain.handle('workspace-seed', () => outputWrite(async()=>{

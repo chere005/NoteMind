@@ -24,6 +24,14 @@ dialog.showMessageBox = async (...args) => { const options = args.at(-1); report
 setTimeout(() => fail(Error('timed out')), 60000).unref();
 
 const steps = [];
+// A path on a drive that is not there: a letter without a drive, or a volume that is not mounted.
+const drive = process.platform === 'win32' ? [...'ZYXWVUTSRQPONMLKJIHG'].map(letter => letter + ':\\').find(name => !fs.existsSync(name)) : '/Volumes/NoteMind test, never mounted';
+const AWAY_NOTE = path.join(drive, 'Trip.md'), AWAY_PROJECT = path.join(drive, 'Plans.nmpr');
+if (scenario === 'recent') {
+  fs.mkdirSync(process.env.NOTEMIND_HOME, {recursive: true});
+  const entry = file => ({path: file, at: Date.now()});
+  fs.writeFileSync(path.join(process.env.NOTEMIND_HOME, 'recent.json'), JSON.stringify({files: [entry(AWAY_NOTE)], projects: [entry(AWAY_PROJECT)]}));
+}
 if (scenario === 'restart') {
   // As the installed app: the updater in place of electron-updater, whose installer ends NoteMind a second after it starts.
   Object.defineProperty(app, 'isPackaged', {value: true});
@@ -69,6 +77,39 @@ const scenarios = {
     check(await until(() => ready(w)), 'the page is ready');
     autoUpdater.emit('before-quit-for-update');
     for (const window of BrowserWindow.getAllWindows()) window.close();
+  },
+  // A recent file whose drive is away, from the menu and from Welcome, and a setting that another window changed.
+  async recent(w) {
+    const page = (window, script) => window.webContents.executeJavaScript(script);
+    const listed = menu => { const find = Menu.getApplicationMenu().items.find(entry => entry.label === menu).submenu.items.find(entry => entry.label === 'Open Recent'); return find.submenu.items; };
+    const said = () => page(w, "document.getElementById('status').textContent");
+    check(await until(() => ready(w)), 'the page is ready');
+    for (const [menu, file] of [['File', AWAY_NOTE], ['Projects', AWAY_PROJECT]]) {
+      const chosen = () => listed(menu).find(entry => entry.label === path.basename(file));
+      check(await until(chosen), menu + ' lists it');
+      w.close();
+      check(await until(() => welcome()?.isVisible() && !w.isVisible() && !w.webContents.isLoading()), 'back to Welcome');
+      check(await until(() => ready(w)), 'the hidden page is ready');
+      chosen().click();
+      const text = '"' + path.basename(file) + '" is on a drive that is not connected.';
+      check(await until(async () => w.isVisible() && !welcome() && await said() === text), menu + ' says that the drive is not connected: ' + await said());
+    }
+    w.close();
+    check(await until(() => welcome()?.isVisible()), 'Welcome again');
+    const rows = () => page(welcome(), "[...document.querySelectorAll('[data-start=row]')].map(row=>[row.dataset.path,row.querySelector('.start-row-folder').textContent,row.getAttribute('aria-disabled')])");
+    const row = async file => (await rows()).find(entry => entry[0] === file);
+    for (const file of [AWAY_NOTE, AWAY_PROJECT]) check(await until(async () => (await row(file))?.[1] === 'drive not connected'), 'Welcome says it of ' + path.basename(file));
+    await page(welcome(), "document.querySelector('[data-path=" + JSON.stringify(JSON.stringify(AWAY_NOTE)).slice(1, -1) + "]').click()");
+    await pause(500);
+    check(!!welcome() && !w.isVisible() && (await row(AWAY_NOTE))[1] === 'drive not connected', 'choosing it there looks again and leaves Welcome open');
+    const automatic = () => Menu.getApplicationMenu().getMenuItemById('automaticUpdates').checked;
+    check(automatic(), 'automatic checks are on');
+    for (const value of [false, true]) {
+      fs.writeFileSync(path.join(process.env.NOTEMIND_HOME, 'updates.json'), JSON.stringify({automatic: value}));
+      app.emit('browser-window-focus', {}, w);
+      check(automatic() === value, 'the menu shows what another window set');
+    }
+    app.quit();
   },
   async restart(w) {
     check(await until(() => ready(w)), 'the page is ready');

@@ -26,6 +26,10 @@ test('files opened together all open, menu shortcuts on Welcome act where they c
   assert.deepEqual(result.relaunched?.map(options => options.args), [['the app', late]], 'started once');
 });
 
+test('a recent file whose drive is away is said to be on a drive that is not connected, and the automatic check shows what another window set', {skip, timeout: 90000}, () => {
+  assert.equal(run('recent').code, 0);
+});
+
 test('Restart and Install on a Mac ends NoteMind instead of going back to Welcome', {skip, timeout: 90000}, () => {
   const result = run('squirrel');
   assert.equal(result.code, 0);

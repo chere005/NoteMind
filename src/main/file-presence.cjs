@@ -35,4 +35,8 @@ async function presence(files,options){
  }
  return result;
 }
-module.exports={presence,volumeOf,fileProbe};
+// For a list of recent files: whether one can be opened now, and if not, whether only its drive or share is away.
+const isAway=async(file,options)=>await fileProbe(options)(file)==='offline';
+const recentState=async file=>{const exists=await fs.access(file).then(()=>true,()=>false);return {exists,...(!exists&&await isAway(file)?{away:true}:{})};};
+const awayText=file=>'"'+path.basename(file)+'" is on a drive that is not connected.';
+module.exports={presence,volumeOf,fileProbe,isAway,recentState,awayText};
