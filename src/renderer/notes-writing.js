@@ -42,7 +42,7 @@
  // The browser's own insert put a fixed part at the end of a paragraph on a line of its own and left the caret inside it.
  function insertInline(html){
   if(!html)return;let range=tight(getSelection().getRangeAt(0));
-  if(!range.collapsed){if(blockOf(range.startContainer)===blockOf(range.endContainer))range.deleteContents();else{choose(range);document.execCommand('delete');range=getSelection().getRangeAt(0);}}
+  if(!range.collapsed){if(blockOf(range.startContainer)===blockOf(range.endContainer))range.deleteContents();else{choose(range);if(!window.NoteMindCode?.cutAcross())document.execCommand('delete');range=getSelection().getRangeAt(0);}}
   const element=()=>range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement,line=()=>{const p=document.createElement('p');p.append(placeholder());return p;};
   // Not inside a fixed part or code, which would hold it as plain characters.
   let locked;while((locked=element().closest('[contenteditable=false],code,pre'))&&rich.contains(locked)&&locked!==rich){
@@ -93,8 +93,8 @@
   });
  }
  // `options` go to the renderer: `footnoteLabels` names the footnotes whose definitions stand elsewhere in the note.
- function insertMarkdown(text,capturedRange=null,inline=false,options={}){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();if(inline)return NoteMindHistory.transaction(()=>{insertInline(render(text,{...options,inline:true}));richChanged=true;markDirty();decorate();});lineBelowNotes();insertBlocks(render(text,{...options,omitInlineFootnotes:true}));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
- function insertText(text){if(visual){restoreCaret();document.execCommand('insertText',false,text);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
+ function insertMarkdown(text,capturedRange=null,inline=false,options={}){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();if(inline)return NoteMindHistory.transaction(()=>{insertInline(render(text,{...options,inline:true}));richChanged=true;markDirty();decorate();});NoteMindHistory.transaction(()=>{const html=render(text,{...options,omitInlineFootnotes:true});window.NoteMindCode?.makeWay(html);lineBelowNotes();insertBlocks(html);richChanged=true;});}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
+ function insertText(text){if(visual){restoreCaret();window.NoteMindCode?.cutAcross();document.execCommand('insertText',false,text);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
 
  // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.
  const controlNode=n=>n?.nodeType===1&&n.hasAttribute('data-editor-control');
@@ -114,8 +114,9 @@
   const atEnd=!text(after),empty=atEnd&&!text(before),previous=leafBefore(range.startContainer,range.startOffset),blankLine=atEnd&&previous?.nodeName==='BR'&&block.contains(previous);
   if(!empty&&!blankLine){
    // Behind a drawing, or a picture and the button after it, the browser would break the line of the next block instead.
-   const box=range.startContainer;let to=box.nodeType===1?range.startOffset:0;while(controlNode(box.childNodes[to-1]))to--;const drawn=box.childNodes[to-1];
-   if(atEnd&&holds(drawn)){
+   const box=range.startContainer;let to=box.nodeType===1?range.startOffset:0;while(controlNode(box.childNodes[to-1]))to--;const drawn=box.childNodes[to-1],line=box.nodeType===1&&box.closest('p'),rest=line&&block.contains(line)&&document.createRange();
+   if(rest){rest.selectNodeContents(line);rest.setStart(range.startContainer,range.startOffset);}
+   if((atEnd||rest&&!text(rest))&&holds(drawn)){
     // A break already behind it holds the new line open; one more would show as another empty line.
     if(![...box.childNodes].slice(to).some(n=>n.nodeName==='BR'))drawn.after(document.createElement('br'));
     drawn.after(document.createElement('br'));selection.collapse(box,to+1);richChanged=true;markDirty();return true;

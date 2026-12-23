@@ -35,11 +35,21 @@ require('./helpers/editor-page.cjs')('review-fixes-paste-app', async (page, test
       page.equal(await page.saved(), 'Start\n\n' + table + '\n\nTail'); page.equal(await page.js(`getSelection().anchorNode.parentElement.closest('td,th')?.textContent??getSelection().anchorNode.textContent`), 'a', 'the caret');
     }
   });
-  await test('in a cell the table fills the cells, and the status line says that the text stayed out', async () => {
-    for (const [html, says] of [['<p>Before</p>' + small, /^Only the table was pasted/], [small, /^(?!Only)/]]) {
-      await page.open('| 1 | 2 |\n| --- | --- |\n| 3 | 4 |\n\nTail\n'); await page.js(`$('status').textContent='Ready';void 0`); await page.caret('1'); await paste(html, 'a\tb\nc\td');
-      const status = await page.js(`$('status').textContent`); page.equal(await page.saved(), table + '\n\nTail'); page.ok(says.test(status), status);
+  await test('in a cell the table fills the cells, and the text around it goes below that table, as the status line says', async () => {
+    const note = '| 1 | 2 |\n| --- | --- |\n| 3 | 4 |', put = /^The text around the table was put below it\.$/;
+    for (const [html, below, says] of [
+      ['<p>Before</p>' + small, '\n\nBefore', put], [small, '', /^Ready$/], ['<style>td{color:red}</style>' + small + '<p>&nbsp;</p>', '', /^Ready$/],
+      ['<h2>Title</h2><p>Before <b>bold</b></p>' + small + '<p>Between</p><table><tr><td>e</td></tr></table><ul><li>x</li></ul>', '\n\n## Title\n\nBefore **bold**\n\nBetween\n\n| e |\n| --- |\n\n-   x', put],
+      ['<b style="font-weight:normal;"><p>First</p>' + small + '<p>Last</p></b>', '\n\nFirst\n\nLast', put],
+    ]) {
+      await page.open(note + '\n\nTail\n'); await page.js(`$('status').textContent='Ready';void 0`); await page.caret('1'); await paste(html, 'a\tb\nc\td');
+      const status = await page.js(`$('status').textContent`); await page.keeps(table + below + '\n\nTail', html); page.ok(says.test(status), status);
+      await page.open(note + '\n\nTail\n'); await page.caret('1'); await paste(html, 'a\tb\nc\td'); page.equal(await page.js(`getSelection().anchorNode.parentElement.closest('td,th')?.textContent??getSelection().anchorNode.textContent`), 'a', 'the caret stays in the cell');
+      await undo(); page.equal(await page.saved(), note + '\n\nTail', 'after one Undo');
     }
+    // A table in a quote keeps that text in the quote.
+    await page.open('> ' + note.replace(/\n/g, '\n> ') + '\n\nTail\n'); await page.caret('1'); await paste('<p>Before</p>' + small, 'a\tb\nc\td');
+    await page.keeps('> ' + table.replace(/\n/g, '\n> ') + '\n> \n> Before\n\nTail', 'in a quote');
   });
   await test('pictures beside a table and in its cells come along to another note', async () => {
     const cells = '| a | b |\n| --- | --- |\n| c | ![p](img/a.png) |';

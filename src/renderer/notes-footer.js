@@ -68,9 +68,15 @@
  // Mutations include same-length replacements, folds, Undo and tab restores.
  new MutationObserver(update).observe(rich,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['class','data-editor-control','hidden']});
  rich.addEventListener('input',update);source.addEventListener('input',update);update();
- new MutationObserver(()=>{if(/^(Saved|Autosaved)\b/.test($('status').textContent))saved.textContent='Saved '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}).observe($('status'),{childList:true,characterData:true,subtree:true});
+ // A message about what an edit left out or did not do stays: the save that follows the edit at once would write over it unread.
+ let told=null,telling;
+ function tell(text){clearTimeout(telling);$('status').textContent=told=text;telling=setTimeout(()=>{told=null;},6000);}
+ new MutationObserver(()=>{
+  const text=$('status').textContent;if(/^(Saved|Autosaved)\b/.test(text))saved.textContent='Saved '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  if(told!==null&&text!==told){if(/^(Draft saved|Autosaved)$/.test(text))$('status').textContent=told;else told=null;}
+ }).observe($('status'),{childList:true,characterData:true,subtree:true});
  let savedTab=activeTab?.id;
- window.addEventListener('notemind-document',event=>{if(event.detail.activeId!==savedTab){savedTab=event.detail.activeId;saved.textContent='';update();}});
+ window.addEventListener('notemind-document',event=>{if(event.detail.activeId!==savedTab){savedTab=event.detail.activeId;saved.textContent='';told=null;update();}});
 
  let writing;
  function setZoom(percent,remember=true){
@@ -82,5 +88,5 @@
  window.addEventListener('notemind-command',e=>{if(e.detail==='zoomIn')step(1);if(e.detail==='zoomOut')step(-1);if(e.detail==='zoomReset')setZoom(100);});
  window.notemind.preferenceGet?.('view').then(view=>{if(view&&typeof view.zoom==='number')setZoom(view.zoom,false);}).catch(()=>{});
  window.addEventListener('unload',()=>{revision++;clearTimeout(timer);stopWorker();job=null;});
- window.NoteMindFooter={update,setZoom,get zoom(){return Number(zoom.value);}};
+ window.NoteMindFooter={update,setZoom,tell,get zoom(){return Number(zoom.value);}};
 })();

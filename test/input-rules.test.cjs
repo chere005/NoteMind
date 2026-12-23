@@ -84,3 +84,33 @@ test('``` and Enter after ```js or --- leave a line alone that holds more than t
   const t=page(html),walk=n=>n.nodeType===3&&n.data.startsWith('```')?n:Array.from(n.childNodes).map(walk).find(Boolean);assert.ok(R.blockRule(t.root,{node:walk(t.root),offset:3}),html);assert.equal(t.root.querySelectorAll('pre > code').length,1,html);
  }
 });
+test('beside a table, outside its cells, the caret gets a paragraph of its own on that side',()=>{
+ const html='<p>a</p><div class="notepad-table-scroll"><table><tbody><tr><td>x</td><td>y</td></tr></tbody></table></div><p>b</p>';
+ for(const [sel,offset,out] of [['div',0,'<p>a</p><p><br></p>BOX<p>b</p>'],['div',1,'<p>a</p>BOX<p><br></p><p>b</p>'],['table',0,'<p>a</p><p><br></p>BOX<p>b</p>'],['table',1,'<p>a</p>BOX<p><br></p><p>b</p>'],['tr',0,'<p>a</p><p><br></p>BOX<p>b</p>'],['tr',1,'<p>a</p>BOX<p><br></p><p>b</p>'],['tr',2,'<p>a</p>BOX<p><br></p><p>b</p>']]){
+  const p=page(html),box=p.root.querySelector('div').outerHTML,at=R.besideTable(p.root,{node:p.root.querySelector(sel),offset});
+  assert.equal(p.root.innerHTML,out.replace('BOX',box),sel+' '+offset);assert.equal(at.node.nodeName,'P');assert.equal(at.offset,0);assert.equal(at.node.innerHTML,'<br>');
+ }
+ // A table that has no box yet, and one inside a quote.
+ let p=page('<table><tbody><tr><td>x</td></tr></tbody></table>');assert.ok(R.besideTable(p.root,{node:p.root.querySelector('table'),offset:1}));assert.equal(p.root.lastChild.nodeName,'P');
+ p=page('<blockquote><div><table><tbody><tr><td>x</td></tr></tbody></table></div></blockquote>');assert.ok(R.besideTable(p.root,{node:p.root.querySelector('div'),offset:0}));assert.equal(p.root.innerHTML,'<blockquote><p><br></p><div><table><tbody><tr><td>x</td></tr></tbody></table></div></blockquote>');
+});
+test('in a cell, in other text and in a box without a table nothing is made',()=>{
+ const html='<p>a</p><div class="notepad-table-scroll"><table><tbody><tr><td>x<b>y</b></td></tr></tbody></table></div><div>plain</div>';
+ for(const [sel,offset] of [['td',0],['td',2],['b',0],['p',0],['div:last-child',0]]){const p=page(html);assert.equal(R.besideTable(p.root,{node:p.root.querySelector(sel),offset}),null,sel);assert.equal(p.root.innerHTML,html,sel);}
+ const p=page(html);assert.equal(R.besideTable(p.root,{node:p.root.querySelector('td').firstChild,offset:1}),null);assert.equal(R.besideTable(p.root,{node:p.root,offset:1}),null);assert.equal(p.root.innerHTML,html);
+});
+test('beside a drawing the caret gets a place in the line of the drawing, on the side it is on',()=>{
+ const D='<span class="graphics-pane" contenteditable="false"><img></span>',at=(html,sel,offset,side)=>{const p=page(html),got=R.besideDrawing(p.root,{node:p.root.querySelector(sel),offset},side),out=p.root.innerHTML.split(D).join('D');return got?[out,got.offset]:out;};
+ assert.deepEqual(at('<blockquote><p>'+D+'</p><p>b</p></blockquote>','p',1),['<blockquote><p>D<br></p><p>b</p></blockquote>',1]);
+ assert.deepEqual(at('<blockquote><p>'+D+'</p></blockquote>','p',0),['<blockquote><p><br>D</p></blockquote>',0]);
+ assert.deepEqual(at('<ul><li>'+D+'<ul><li>b</li></ul></li></ul>','li',1),['<ul><li>D<br><ul><li>b</li></ul></li></ul>',1]);
+ // Above sub-items Return needs a character to start a new item behind.
+ assert.deepEqual(at('<ul><li>'+D+'<ul><li>b</li></ul></li></ul>','li',1,'items'),['<ul><li>D\u200b<ul><li>b</li></ul></li></ul>',1]);
+ assert.equal(at('<ul><li>'+D+'</li></ul>','li',1,'items'),'<ul><li>D</li></ul>');
+ // A caret in the drawing itself, where a click can leave it, is behind it.
+ assert.deepEqual(at('<ul><li>'+D+'</li></ul>','span',0),['<ul><li>D<br></li></ul>',1]);
+ // The name of a callout stands before the line, not in it.
+ assert.deepEqual(at('<blockquote><p><span class="notemind-callout-label">Tip</span>'+D+'</p></blockquote>','p',1),['<blockquote><p><span class="notemind-callout-label">Tip</span><br>D</p></blockquote>',1]);
+ // One side only, text or a line end that is there already, and a caret in other text: nothing is made.
+ for(const [html,sel,offset,side] of [['<p>'+D+'</p>','p',0,'behind'],['<p>'+D+'</p>','p',1,'before'],['<p>'+D+' b</p>','p',1],['<p>a'+D+'</p>','p',1],['<p>'+D+'<br></p>','p',1],['<p>a</p>','p',1]])assert.equal(at(html,sel,offset,side),html.split(D).join('D'),html);
+});

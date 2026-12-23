@@ -43,3 +43,18 @@ test('the buffered Word writer leaves the same text for a missing picture',async
  const xml=zip.unpack(await exportWord({text:'Before ![logo](https://a.b/logo.png) after',assets:{}}))['word/document.xml'].toString();
  assert.deepEqual(words(xml),['Before logo (https://a.b/logo.png) after']);
 });
+// A picture of 400 by 300, to be resized.
+function picture(width,height){
+ const zlib=require('node:zlib'),chunk=(type,data)=>{const body=Buffer.concat([Buffer.from(type),data]),out=Buffer.alloc(body.length+8);out.writeUInt32BE(data.length,0);body.copy(out,4);out.writeUInt32BE(zlib.crc32(body)>>>0,body.length+4);return out;};
+ const head=Buffer.alloc(13),rows=Buffer.alloc((width*3+1)*height,200);head.writeUInt32BE(width,0);head.writeUInt32BE(height,4);head[8]=8;head[9]=2;for(let y=0;y<height;y++)rows[y*(width*3+1)]=0;
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',head),chunk('IDAT',zlib.deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]).toString('base64');
+}
+const sizes=xml=>[...xml.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"/g)].map(m=>[m[1]/9525,m[2]/9525]);
+test('a picture that was resized has that width in the Word file, and one that was not keeps its own',async t=>{
+ const wide=picture(400,300),assets={'img/a.png':wide,'img/b c.png':wide,'img/d.png':wide,'img/e.png':wide};
+ const {xml}=await run(t,{text:'![a](img/a.png)\n\n![b](img/b%20c.png)\n\n![d](img/d.png)\n\n- item\n\n  ![a](img/a.png)\n\n| x | y |\n| --- | --- |\n| ![e](img/e.png) | z |',assets,meta:{imageWidths:{'img/a.png':200,'img/b c.png':520,'img/e.png':100,'img/gone.png':300}}});
+ assert.deepEqual(sizes(xml),[[200,150],[520,390],[400,300],[200,150],[100,75]]);
+ // A width that is no width, and one wider than the page, leave the picture inside the page.
+ const odd=await run(t,{text:'![a](img/a.png)\n\n![d](img/d.png)',assets,meta:{imageWidths:{'img/a.png':'200','img/d.png':4000}}});
+ assert.deepEqual(sizes(odd.xml),[[400,300],[560,420]]);
+});

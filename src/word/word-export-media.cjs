@@ -252,7 +252,9 @@ async function exportInScope(doc, file, options, services, expected) {
     // Every image is now a checked private file; the final worker needs no raw descriptor.
     await require("../document/document-continuation.cjs").releaseDocumentInputs();
     const attachments = Object.fromEntries(Object.entries(doc.meta?.attachments || {}).map(([name, value]) => [name, {thumbnail: value?.thumbnail}]));
-    const packet = {text: doc.text, title: doc.title, assets: {}, meta: {attachments}};
+    // The width a picture was resized to goes with it, for the pictures that go into the file.
+    const imageWidths = Object.fromEntries(Object.entries(doc.meta?.imageWidths || {}).filter(([name, width]) => Object.hasOwn(images, name) && Number.isInteger(width)));
+    const packet = {text: doc.text, title: doc.title, assets: {}, meta: {attachments, imageWidths}};
     receipt = await (services.wordJobs || require("./word-export-jobs.cjs").jobs).run(packet, images, wireOptions, { file, spoolRoot: directory, expected }, {signal, onStarted:services.onPackage, beforeStart:async()=>{working=await waitWorking(storage,signal);link(working.signal);check(signal);}});
     const kept = damaged.filter((name) => images[name]);
     if (kept.length) (receipt.warnings ||= []).push("Damaged pictures, which may show only in part or not at all: " + require("./word-file.cjs").shortList(kept) + ".");

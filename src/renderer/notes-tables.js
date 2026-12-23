@@ -215,6 +215,12 @@
   function schedule() { if(!scheduled){scheduled=true;requestAnimationFrame(position);} }
   // Once the first table is taken out of a page: is anything to be seen left on it?
   function more(page) { page.querySelectorAll('script,style,template').forEach(n=>n.remove()); return !!page.querySelector('table')||/[^\s\u200b\ufeff]/.test(page.textContent); }
+  // What stands around the first table of a page, in its order, as Markdown.
+  function textAround(html) {
+    const page=new DOMParser().parseFromString(html,'text/html'),table=page.querySelector('table'),before=page.createRange(),after=page.createRange();
+    before.setStart(page.body,0);before.setEndBefore(table);after.setStartAfter(table);after.setEnd(page.body,page.body.childNodes.length);
+    return [before,after].map(range=>{const box=page.createElement('div');box.append(range.cloneContents());return window.NoteMindClipboard.markdownFromHtml(box.innerHTML);}).filter(Boolean).join('\n\n');
+  }
   function paste(event) {
     if(!visual)return false;
     const entry=target(anchor()),html=event.clipboardData.getData('text/html'),text=event.clipboardData.getData('text/plain');
@@ -239,14 +245,21 @@
     }
     const host=entry.closest('table'),rows=[...host.rows],startRow=selected?.axis==='column'?0:rows.indexOf(entry.parentElement),startColumn=selected?.axis==='row'?0:entry.cellIndex,width=Math.max(rows[0].children.length,startColumn+Math.max(...values.map(row=>row.length)));
     clearSelection();
+    // A cell holds one line, so the text around the table goes below the one its cells went into. What the app copied with its pictures would lose them there.
+    const rest=around&&!clip.holds(event)&&textAround(html);
+    if(rest){const holder=document.createElement('template');holder.innerHTML=render(rest,{omitInlineFootnotes:true});(host.closest('.notepad-table-scroll')||host).after(holder.content);}
     for(const row of rows)while(row.children.length<width)row.append(blank());
     while(host.rows.length<startRow+values.length)host.tBodies[0].append(newRow(width));
     values.forEach((row,y)=>row.forEach((value,x)=>host.rows[startRow+y].children[startColumn+x].innerHTML=value||'<br>'));
     focus(host.rows[startRow].children[startColumn]);
     if(own)clip.oneStep(()=>{changed();clip.settle(own);});else changed();
     if(around)$('status').textContent='Only the table was pasted. Paste outside a table to keep the text around it.';
+    if(around)NoteMindFooter.tell(rest?'The text around the table was put below it.':$('status').textContent);
     return true;
   }
+  // A key can come before the selection has reported that the caret left the table. The cell last used is not where the caret is then,
+  // and Return would add a row for the next words.
+  rich.addEventListener('keydown',()=>{if(active&&!valid(anchor())&&rich.contains(getSelection()?.anchorNode)){active=null;clearSelection();}},true);
   rich.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
     const entry=target(anchor());if(!entry)return;

@@ -74,3 +74,21 @@ test('numbers in the footnote style of a document from another program are read 
  files['word/document.xml']=Buffer.from(files['word/document.xml'].toString().replaceAll('_RefNmNote','_Ref12345'));await fs.writeFile(file,zip.pack(files));
  assert.equal((await importWordFile(file,{})).text,'Smith[\\[1\\]](#footnote-1) and Smith1.\n\n1.  Source. [↑](#footnote-ref-1)');
 });
+// streamXml is the reader that every document above 4 MiB takes: it had the number of a note named inside another join the text before it.
+test('a footnote named inside another stays a mark when a long Word export is opened again',async t=>{
+ for(const [text,wanted] of [
+  ['See Smith[^s] and[^t].\n\n[^s]: Source, see page 12[^t].\n\n[^t]: Second, cf. **5**[^s] and itself[^t].','See Smith[^1] and[^2].\n\n[^1]: Source, see page 12[^2].\n\n[^2]: Second, cf. **5**[^1] and itself[^2].'],
+  ['| Year |\n| --- |\n| 190[^t] |\n\nSmith[^s]\n\n[^s]: Page 12[^t] and 13[^s].\n\n    More, 14[^t].\n\n[^t]: Second.','| Year |\n| --- |\n| 190[^1] |\n\nSmith[^2]\n\n[^1]: Second.\n\n[^2]: Page 12[^1] and 13[^2].\n\n    More, 14[^1].'],
+  // A note that only another note names has no number in Word: its name stays as it was written.
+  ['Text[^1].\n\n[^1]: See [^deep] and 7.\n[^deep]: Only from a note.','Text[^1].\n\n[^1]: See \\[deep\\] and 7.\n\n    \\[deep\\] Only from a note.'],
+ ]){const {file}=await exported(t,text),back=await importWordFile(file,{streamXml:true});assert.equal(back.text,wanted);assert.deepEqual(back.warnings,[]);}
+});
+test('that reader leaves numbers in the footnote style of a document from another program as they are',async t=>{
+ const {file,files}=await exported(t,'Smith[^s] and[^t].\n\n[^s]: Source 12[^t].\n\n[^t]: Second.');
+ files['word/document.xml']=Buffer.from(files['word/document.xml'].toString().replaceAll('_RefNmNote','_Ref12345'));await fs.writeFile(file,zip.pack(files));
+ assert.equal((await importWordFile(file,{streamXml:true})).text,'Smith[^1] and[^2].\n\n[^1]: Source 122.\n\n[^2]: Second.');
+ // A number in that style that names no footnote of the text, in this app's own export, is text too.
+ const own=await exported(t,'Smith[^s].\n\n[^s]: Source.'),notes=own.files['word/footnotes.xml'].toString().replace('Source.','Source</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:t>7</w:t></w:r><w:r><w:t>.');
+ assert.notEqual(notes,own.files['word/footnotes.xml'].toString());own.files['word/footnotes.xml']=Buffer.from(notes);await fs.writeFile(own.file,zip.pack(own.files));
+ assert.equal((await importWordFile(own.file,{streamXml:true})).text,'Smith[^1].\n\n[^1]: Source7.');
+});

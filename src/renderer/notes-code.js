@@ -62,10 +62,77 @@
  // A selection that starts in code and ends below the block. What is left of its last line joins the code, and the browser would put breaks there
  // that code does not have. So the selection goes first, as with typing, and then the text goes into the code. A table does not go into code.
  function startsInCode(){const s=getSelection();if(!s?.rangeCount||s.isCollapsed)return false;const r=s.getRangeAt(0),block=n=>(n.nodeType===1?n:n.parentElement)?.closest('pre > code'),code=block(r.startContainer);return !!code&&rich.contains(code)&&block(r.endContainer)!==code;}
- function insertAcross(text){NoteMindHistory.transaction(()=>{document.execCommand('delete');const code=activeCode();if(code?.textContent)for(const br of code.querySelectorAll('br'))br.remove();if(code&&selection(code))insert(code,text);else if(text==='\n')document.execCommand('insertParagraph');else document.execCommand('insertText',false,text);});}
+ // Code has no place for a footnote, the address of a link, a picture or an attachment: a line that joins the code loses them.
+ const LINE='p,li,h1,h2,h3,h4,h5,h6',elementAt=n=>n.nodeType===1?n:n.parentElement;
+ const shown=text=>/[^\s\u200b]/.test(text),bareAddress=text=>text.replace(/^(?:mailto:|https?:\/\/)/i,''),named=a=>bareAddress(a.textContent)!==bareAddress(a.getAttribute('href'));
+ const holdsMore=range=>[...range.cloneContents().querySelectorAll('a[href],img,input,[contenteditable=false]:not([data-editor-control],.notemind-callout-label)')].some(n=>n.nodeName!=='A'||named(n));
+ // What is left of that last line joins the code when it is only words. A line that still holds more stays below the code as what it was, and the
+ // code keeps its head. False where nothing is lost: words that take the place of the whole code stay a line of text, and a table keeps its cells.
+ // With `always` the line stays below whatever it holds.
+ function cutAcross(always=false){
+  if(!visual||!startsInCode())return false;
+  const s=getSelection(),r=s.getRangeAt(0),code=elementAt(r.startContainer).closest('pre > code'),pre=code.parentNode,last=elementAt(r.endContainer),line=last.closest(LINE);
+  if(!line||!rich.contains(line)||last.closest('td,th,.notemind-footnotes'))return false;
+  const kept=document.createRange(),head=document.createRange(),between=document.createRange();kept.selectNodeContents(code);kept.setEnd(r.startContainer,r.startOffset);if(!kept.toString())return false;
+  kept.selectNodeContents(line);kept.setStart(r.endContainer,r.endOffset);
+  if(!always&&!holdsMore(kept))return false;
+  head.selectNodeContents(code);head.setStart(r.startContainer,r.startOffset);between.setStartAfter(pre);between.setEnd(r.endContainer,r.endOffset);
+  // The line end that closes the code stays, and a task keeps its box.
+  let end=code;while(end.lastChild)end=end.lastChild;if(end.nodeType===3&&end.data.endsWith('\n')&&head.comparePoint(end,end.length-1)>=0)head.setEnd(end,end.length-1);
+  const item=last.closest('li.task-item'),box=item&&!item.contains(pre)&&item.querySelector('input'),at=box&&box.parentNode;
+  between.deleteContents();head.deleteContents();if(box&&!box.isConnected)(at.isConnected?at:item).prepend(box);
+  for(let n=last;n!==line&&!n.textContent&&!n.querySelector('img,input,[contenteditable=false]');){const up=n.parentNode;n.remove();n=up;}
+  s.removeAllRanges();s.addRange(head);richChanged=true;return true;
+ }
+ // Makes way for what is put in as drawn (`html`). A picture, an attachment, a page break or a table has no place in code: it goes below the block and
+ // leaves the code as it is. Over a selection that ends below the code the browser itself puts a table there, and the text above it into the code.
+ function makeWay(html){
+  const holder=document.createElement('template');holder.innerHTML=html;const across=startsInCode(),solid=!!holder.content.querySelector('img,hr,[contenteditable=false]'+(across?'':',table'));
+  // A selection that ends in a table or in other code goes the browser's way, and then there is only a caret in the code.
+  if(across&&(solid||holder.content.children.length<2)&&!cutAcross(solid)&&solid)document.execCommand('delete');
+  if(!solid)return;
+  const s=getSelection(),n=s.rangeCount&&s.getRangeAt(0).startContainer,pre=n&&(n.nodeType===1?n:n.parentElement).closest('pre');if(!pre||!rich.contains(pre)||!pre.contains(s.getRangeAt(0).endContainer))return;
+  const line=document.createElement('p');line.append(document.createElement('br'));pre.after(line);s.collapse(line,0);
+ }
+ // Backspace at the start of the line below the code, and Delete at the end of the code, join the two in the same way. Such a line stays below, with
+ // a word why; Backspace goes to the end of the code. Only the line itself joins, up to a break, a list or the next block, and an empty block of
+ // code gives way to the line, which then keeps all it holds.
+ const PARTS=LINE+',ul,ol,pre,blockquote,table,hr,div',part=n=>n?.nodeType===1&&n.matches(PARTS);
+ function staysBelow(forward){
+  const s=getSelection();if(!visual||!s.rangeCount||!s.isCollapsed||!rich.contains(s.anchorNode))return false;
+  const {startContainer:at,startOffset:offset}=s.getRangeAt(0),between=document.createRange(),kept=document.createRange();let code,line;
+  if(forward){
+   code=elementAt(at).closest('pre > code');if(!code||!rich.contains(code))return false;
+   between.selectNodeContents(code);between.setStart(at,offset);if(!/^\n?$/.test(between.toString()))return false;
+   // In a list item words can stand beside the code, or first in the item, without a paragraph of their own.
+   const pre=code.parentNode,seen=n=>{while(n&&(n.nodeType===8||n.nodeType===3&&!shown(n.data)))n=n.nextSibling;return n;},next=seen(pre.nextSibling),beside=next&&!part(next);
+   line=beside?pre.parentNode:[...rich.querySelectorAll(LINE)].find(n=>code.compareDocumentPosition(n)===4&&!part(seen(n.firstChild)));if(!line)return false;
+   kept.selectNodeContents(line);if(beside)kept.setStartBefore(next);between.setStartAfter(pre);between.setEnd(kept.startContainer,kept.startOffset);
+  }else{
+   // Most presses stand behind words of their own line. They end here: from the code to the caret it can be the whole note.
+   if(at.nodeType===3&&shown(at.data.slice(0,offset)))return false;
+   line=elementAt(at).closest(LINE);if(!line||!rich.contains(line))return false;
+   const above=box=>[...box.querySelectorAll('pre > code')].findLast(n=>n.compareDocumentPosition(at)===4);
+   code=above(line);between.selectNodeContents(line);if(code)between.setStartAfter(code.parentNode);between.setEnd(at,offset);if(shown(between.toString()))return false;
+   code||=above(rich);if(!code)return false;
+   kept.selectNodeContents(line);kept.setStart(at,offset);between.setStartAfter(code.parentNode);between.setEnd(at,offset);
+  }
+  if(/^\n?$/.test(code.textContent.replace(/\u200b/g,''))||line.closest('td,th,.notemind-footnotes,[contenteditable=false]'))return false;
+  const edge=document.createRange(),end=[...line.querySelectorAll('br,'+PARTS)].find(n=>{edge.setStartBefore(n);return kept.compareBoundaryPoints(Range.START_TO_START,edge)<=0;});if(end)kept.setEndBefore(end);
+  const gap=between.cloneContents();gap.querySelectorAll('[data-editor-control],.notemind-callout-label').forEach(n=>n.remove());
+  if(shown(gap.textContent)||gap.querySelector('br,img,hr,table,pre,[contenteditable=false]')||!holdsMore(kept))return false;
+  if(!forward){let end=code;while(end.lastChild)end=end.lastChild;s.collapse(end,end.nodeType===3?end.length-(end.data.endsWith('\n')?1:0):0);}
+  NoteMindFooter.tell('Code holds plain text only, so that line stays below it.');return true;
+ }
+ // Deletes such a selection, for a key, a cut or a drag. False when the browser's own way is right.
+ function removeAcross(){return startsInCode()&&NoteMindHistory.transaction(()=>{if(!cutAcross())return false;rich.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContent'}));return true;});}
+ function insertAcross(text){NoteMindHistory.transaction(()=>{if(!cutAcross())document.execCommand('delete');const code=activeCode();if(code?.textContent)for(const br of code.querySelectorAll('br'))br.remove();if(code&&selection(code))insert(code,text);else if(text==='\n')document.execCommand('insertParagraph');else document.execCommand('insertText',false,text);});}
  rich.addEventListener('paste',e=>{const code=activeCode(),text=e.clipboardData.getData('text/plain'),inside=code&&selection(code);if(!text||!inside&&(!startsInCode()||/data-notemind-clip=|<table[\s>]/i.test(e.clipboardData.getData('text/html'))))return;e.preventDefault();e.stopImmediatePropagation();if(inside)insert(code,text.replace(/\r\n?/g,'\n'));else insertAcross(text.replace(/\r\n?/g,'\n'));},true);
- rich.addEventListener('beforeinput',e=>{if(e.isComposing)return;const code=activeCode();if(!code||!selection(code))return;if(e.inputType==='insertText'&&e.data?.includes('\n')){e.preventDefault();insert(code,e.data);}else if(['insertParagraph','insertLineBreak'].includes(e.inputType)){e.preventDefault();insert(code,'\n');}});
- rich.addEventListener('input',schedule);rich.addEventListener('compositionstart',()=>{composing=true;});rich.addEventListener('compositionend',()=>{composing=false;schedule();});
+ rich.addEventListener('beforeinput',e=>{if(e.isComposing)return;
+  if(e.cancelable&&!e.defaultPrevented&&/^delete/.test(e.inputType)&&(removeAcross()||/ward$/.test(e.inputType)&&staysBelow(/Forward$/.test(e.inputType)))){e.preventDefault();return;}
+  if(/^insert(?:Text|Paragraph|LineBreak)$/.test(e.inputType))cutAcross();
+  const code=activeCode();if(!code||!selection(code))return;if(e.inputType==='insertText'&&e.data?.includes('\n')){e.preventDefault();insert(code,e.data);}else if(['insertParagraph','insertLineBreak'].includes(e.inputType)){e.preventDefault();insert(code,'\n');}});
+ rich.addEventListener('input',schedule);rich.addEventListener('compositionstart',()=>{cutAcross();composing=true;});rich.addEventListener('compositionend',()=>{composing=false;schedule();});
 
  // ---------- Editing inside a code block (as Sublime Text): pairs, Cmd+D occurrences ----------
  const PAIRS={'(':')','[':']','{':'}','"':'"',"'":"'",'`':'`'},CLOSERS=new Set([')',']','}']),QUOTES=new Set(['"',"'",'`']),WORD=/[\p{L}\p{N}_]/u;
@@ -147,5 +214,5 @@
    if(!e.shiftKey&&point.anchor===point.focus&&PAIRS[text[at-1]]===text[at]&&'([{'.includes(text[at-1])){replaceRange(code,at,at,'\n'+indent+'    '+'\n'+indent,at+1+indent.length+4);return;}
    insert(code,'\n'+indent);}
  });
- window.NoteMindCode={decorate,paint,choose,info:code=>code&&rich.contains(code)?{lang:syntax.resolve(language(code)),text:code.textContent}:null,active:()=>{const code=activeCode();if(!code||!rich.contains(code))return null;const point=selection(code);if(!point||point.anchor!==point.focus)return null;return {code,lang:syntax.resolve(language(code)),text:code.textContent,offset:point.anchor};},replace:(code,start,end,text)=>replaceRange(code,start,end,text,start+text.length),multi:()=>multi&&{ranges:multi.ranges.map(r=>[...r])},runActive:()=>{const code=activeCode();return code&&rich.contains(code)&&runnable(code)?(runBlock(code),true):false;}};decorate();
+ window.NoteMindCode={cutAcross,makeWay,removeAcross,named,decorate,paint,choose,info:code=>code&&rich.contains(code)?{lang:syntax.resolve(language(code)),text:code.textContent}:null,active:()=>{const code=activeCode();if(!code||!rich.contains(code))return null;const point=selection(code);if(!point||point.anchor!==point.focus)return null;return {code,lang:syntax.resolve(language(code)),text:code.textContent,offset:point.anchor};},replace:(code,start,end,text)=>replaceRange(code,start,end,text,start+text.length),multi:()=>multi&&{ranges:multi.ranges.map(r=>[...r])},runActive:()=>{const code=activeCode();return code&&rich.contains(code)&&runnable(code)?(runBlock(code),true):false;}};decorate();
 })();

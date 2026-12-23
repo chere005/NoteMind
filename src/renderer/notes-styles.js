@@ -154,10 +154,21 @@
     for(let n=box.firstChild;n;n=n.nextSibling){if(gap(n)||n.nodeType===8)continue;if(tops.has(n)&&is(n,LINE+',ul,ol,blockquote,pre')&&!is(n,'[data-md-front]')){if(!run)all.push(run=[]);run.push(n);}else run=null;}
     return all;
   }
+  // Does the line of this leaf, up to the next break or the end of its block, hold a picture, a drawing or another fixed part?
+  const FIXED='img,[contenteditable=false]:not(sup,input,.notemind-callout-label,[data-editor-control])';
+  function pictured(leaf){
+    if(near(leaf,'pre'))return false;
+    for(const side of ['previousSibling','nextSibling'])for(let n=leaf;;){
+      while(n&&!n[side]){n=n.parentNode;if(n===rich||is(n,BLOCK))n=null;}
+      n=n&&n[side];if(!n||is(n,BLOCK+',br'))break;if(is(n,FIXED)||n.nodeType===1&&n.querySelector(FIXED))return true;
+    }
+    return false;
+  }
   function setBlocks(style,ends){
     const heading=/^h[1-6]$/.test(style),list=['ul','ol','task'].includes(style);
     let picked=covered(ends).filter(editable);if(!picked.length)return;
-    if(style==='pre'&&picked.some(n=>is(n,'img')||is(n,'[contenteditable=false]:not(sup,.notemind-callout-label)')))return;
+    // Code has no place for a picture: a line that holds one beside the text would lose it, so it stays what it is as well.
+    if(style==='pre'&&picked.some(n=>is(n,'img')||is(n,'[contenteditable=false]:not(sup,.notemind-callout-label)')||pictured(n)))return;
     // List items keep their list when the selection holds other text too.
     const mixed=picked.some(n=>near(n,'li'))&&picked.some(n=>!near(n,'li')),whole=mixed&&(style==='blockquote'||style==='pre');
     if(!whole){const code=new Set(picked.map(n=>near(n,'pre')).filter(Boolean));for(const pre of code)uncode(pre,ends);if(code.size)picked=covered(ends).filter(editable);}
@@ -181,8 +192,8 @@
         const [first]=run;let made;
         if(style==='blockquote'){made=make('blockquote');first.before(made);region(first,made);made.append(...run.flatMap(n=>is(n,'blockquote')?[...n.childNodes]:[is(n,LINE)?retag(n,'p'):n]));}
         else{
-          const mark='\ue000',held=collapsed&&caret&&first.contains(caret[0])&&caret[0].nodeType===3;if(held)caret[0].insertData(caret[1],mark);
-          const text=run.map(plain).join('\n'),at=held?text.indexOf(mark):-1;made=codeBlock(text.replace(mark,''));region(first,made);first.replaceWith(made);run.slice(1).forEach(n=>n.remove());
+          const linked=run.some(n=>[...n.querySelectorAll('a[href]')].some(a=>!fixed(a)&&NoteMindCode.named(a))),mark='\ue000',held=collapsed&&caret&&first.contains(caret[0])&&caret[0].nodeType===3;if(held)caret[0].insertData(caret[1],mark);
+          const text=run.map(plain).join('\n'),at=held?text.indexOf(mark):-1;made=codeBlock(text.replace(mark,''));region(first,made);first.replaceWith(made);run.slice(1).forEach(n=>n.remove());if(linked)NoteMindFooter.tell('Code holds plain text only, so the address of a link was left out.');
           const body=made.firstChild.firstChild||made.firstChild,size=body.nodeType===3?body.length:0;if(at>=0)ends=[{at:body,offset:at},{at:body,offset:at}];else if(!rich.contains(ends[0].at)||run.length>1||!collapsed)ends=[{at:body,offset:0},{at:body,offset:size}];
         }
       }

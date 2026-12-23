@@ -12,6 +12,7 @@
   const GRAPHIC = '.notemind-graphic[data-graphic]';
   const PICTURE = 'img[data-asset],' + GRAPHIC;
   const CONTROLS = 'button,a,input,select,textarea,[data-editor-control]';
+  const LINE = 'p,li,h1,h2,h3,h4,h5,h6';
   // Top-level blocks that are not Body paragraphs: a picture next to one of them has no Body line beside it.
   const SOLID = /^(H[1-6]|BLOCKQUOTE|PRE|UL|OL|TABLE|HR|FIGURE|DL)$/;
 
@@ -499,6 +500,17 @@
       deletePicture(image, selection);
     }, true);
 
+    // The same for every way to delete across a line end, also with Shift or Ctrl held.
+    document.addEventListener('beforeinput', event => {
+      const way = /^delete\w*(Backward|Forward)$/.exec(event.inputType)?.[1];
+      if (!way || event.defaultPrevented || event.isComposing || !event.cancelable || !editor.contains(event.target) || !editable()) return;
+      const image = drawingAcross(getSelection(), way === 'Backward' ? -1 : 1);
+      if (!image) return;
+      deleteDrawingAcross(image);
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+
     // The picture a deletion from the open gap takes: the one the gap sits beside in that direction.
     function gapPicture(direction) {
       if (gapJoin) return direction < 0 ? gapJoin.previous : gapJoin.next;
@@ -528,6 +540,8 @@
       if (direction < 0) { side.setStart(block, 0); side.setEnd(caret.startContainer, caret.startOffset); }
       else { side.setStart(caret.startContainer, caret.startOffset); side.setEnd(block, block.childNodes.length); }
       const passed = side.cloneContents();
+      // The app's own buttons in a code block are no text of it.
+      passed.querySelectorAll('[data-editor-control^="code-"]').forEach(node => node.remove());
       if (isImageBlock(block)) {
         if (passed.textContent.replace(/[\s\u200b]/g, '')) return null;
         const pictures = Array.from(passed.querySelectorAll('img[data-asset]'));
@@ -537,6 +551,55 @@
       }
       if (passed.textContent.replace(/[\s\u200b]/g, '') || passed.querySelector('img,table,hr,input,button')) return null;
       return edgePicture(neighbour(block, direction), direction);
+    }
+
+    // A drawing in a quote or a list item, or at the end of a line of text, has no caret position beside it, so Backspace from the line below (Delete
+    // from the line above) meets it across the line end. The browser then takes the drawing and joins the lines on both sides of it in one press.
+    // Returns that drawing when nothing else stands between it and the caret: the press takes the drawing only, as for one on a line of its own.
+    function drawingAcross(selection, direction) {
+      if (!selection.rangeCount || !selection.isCollapsed) return null;
+      const { startContainer: node, startOffset: offset } = selection.getRangeAt(0), back = direction < 0, seen = text => /[^\s\u200b]/.test(text);
+      // A table cell keeps what is outside it.
+      if (!editor.contains(node) || (node.nodeType === 1 ? node : node.parentElement).closest('td,th')) return null;
+      if (node.nodeType === 3 && seen(back ? node.data.slice(0, offset) : node.data.slice(offset))) return null;
+      const beside = from => {
+        for (let at = from; at && at !== editor; at = at.parentNode) if (back ? at.previousSibling : at.nextSibling) return back ? at.previousSibling : at.nextSibling;
+        return null;
+      };
+      let at = node.nodeType === 1 && node.childNodes[back ? offset - 1 : offset] || beside(node);
+      while (at && !(at.nodeType === 1 && at.matches('.graphics-pane'))) {
+        // The name of a callout and the box of a task stand before their line and are no text of it; the app's own buttons are none either.
+        const label = at.nodeType === 1 && (at.matches('[data-editor-control]') || !back && at.matches('.notemind-callout-label,input[type="checkbox"]'));
+        if (!label && (at.nodeType === 3 ? seen(at.data) : at.nodeType === 1 && at.matches('img,br,hr,input,table,button,[contenteditable="false"]'))) return null;
+        at = !label && at.nodeType === 1 && (back ? at.lastChild : at.firstChild) || beside(at);
+      }
+      // One in a folded section is not seen, so no key takes it (notes-typing.js opens the section).
+      return at && !at.closest('.heading-folded') && at.closest(LINE) && editor.contains(at.closest(LINE)) ? at.querySelector('img[data-asset]') : null;
+    }
+
+    function deleteDrawingAcross(image) {
+      const pane = pictureNode(image), line = pane.closest(LINE), box = line.parentNode;
+      root.NoteMindHistory.transaction(() => {
+        root.NoteMindPicture.clear();
+        // A link or a mark that held only the drawing goes with it.
+        for (let node = pane; node !== line;) {
+          const parent = node.parentNode;
+          node.remove();
+          if (parent.textContent || parent.childElementCount) break;
+          node = parent;
+        }
+        // An empty line goes with its drawing. The only line of a quote or an item stays, and so does the one that names a callout.
+        const label = line.querySelector('.notemind-callout-label'), rest = line.cloneNode(true);
+        rest.querySelectorAll('.notemind-callout-label,ul,ol,input[type="checkbox"],[data-editor-control]').forEach(node => node.remove());
+        if (!/[^\s\u200b]/.test(rest.textContent) && !rest.querySelector('img,br,[contenteditable="false"]')) {
+          const others = Array.from(box.children).some(node => node !== line && !node.matches('ul,ol,input,[data-editor-control]'));
+          if (line.tagName === 'LI' || label || !others) line.insertBefore(document.createElement('br'), Array.from(line.children).find(node => node.matches('ul,ol')) || null);
+          else line.remove();
+        }
+        richChanged = true;
+        forgetAssets(new Set([image.dataset.asset]));
+        markDirty();
+      });
     }
 
     function picturesInRange(range) {
@@ -549,7 +612,7 @@
       if (!pictures.length) return false;
       root.NoteMindHistory.transaction(() => {
         root.NoteMindPicture?.clear();
-        document.execCommand('delete');
+        if (!root.NoteMindCode?.removeAcross()) document.execCommand('delete');
         for (const image of pictures) {
           if (!image.isConnected) continue;
           const picture = pictureNode(image);
@@ -779,13 +842,14 @@
       open(boundaryPlace(nodes[index - 1], nodes[index] || tail), true);
     });
 
-    // Cut removes the selected picture, or the pictures inside the selected text, once the clipboard has them.
+    // Cut removes the selected picture, or the pictures inside the selected text, once the clipboard has them. False for other text, which the
+    // browser removes, unless its way would lose what is left of the last line (notes-code.js).
     return () => {
       if (!editable()) return false;
       const selection = getSelection();
       const picture = root.NoteMindPicture?.selected?.();
       if (picture && deletePicture(picture, selection)) return true;
-      return selection.rangeCount && !selection.isCollapsed ? deleteRange(selection.getRangeAt(0)) : false;
+      return !!selection.rangeCount && !selection.isCollapsed && (deleteRange(selection.getRangeAt(0)) || !!root.NoteMindCode?.removeAcross());
     };
   }
 

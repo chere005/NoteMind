@@ -278,6 +278,33 @@
   const p=rootEl.ownerDocument.createElement('p');rootEl.insertBefore(p,node);while(inline(p.nextSibling))p.appendChild(p.nextSibling);
   return caret;
  }
+ // ---------- beside a table ----------
+ // The arrow keys and a click beside a table can leave the caret in the box around it, outside every cell. What is typed there would stand bare in
+ // that box, and Return left a line break in the file. It gets a paragraph of its own on that side of the table: the caret in it, or null anywhere else.
+ function besideTable(rootEl,caret){
+  const node=caret&&caret.node;if(!within(rootEl,node)||node===rootEl||node.nodeType!==1||closest(rootEl,node,'TD,TH'))return null;
+  const table=node.nodeName==='TABLE'?node:node.nodeName==='DIV'?Array.from(node.childNodes).find(n=>n.nodeName==='TABLE'):closest(rootEl,node,'TABLE');
+  if(!table||node.nodeName!=='DIV'&&!/^(TABLE|THEAD|TBODY|TFOOT|TR)$/.test(node.nodeName))return null;
+  const box=table.parentNode.nodeName==='DIV'&&table.parentNode!==rootEl?table.parentNode:table,first=table.querySelector('td,th'),next=node.childNodes[caret.offset];
+  const p=newParagraph(rootEl.ownerDocument);box.parentNode.insertBefore(p,next&&(next===table||next===first||first&&next.contains(first))?box:box.nextSibling);return startOf(p);
+ }
+ // ---------- beside a drawing ----------
+ // A drawing fills its line, so the browser has no caret position beside one that stands in a quote, an item or a line of text: what is typed there
+ // went into the block below or above, before the checkbox of the next task or out of the quote. The line gets a place for it on that side: the caret
+ // there, or null when text or a line end is there already. `side` asks for one side only, 'before' or 'behind'. 'items' is for Return above the
+ // sub-items of an item, which starts a new item only behind a character: the place is one.
+ function besideDrawing(rootEl,caret,side=''){
+  let node=caret&&caret.node,offset=caret&&caret.offset;if(!within(rootEl,node))return null;
+  const drawn=n=>!!n&&n.nodeType===1&&n.classList.contains('graphics-pane'),block=n=>n.nodeType===1&&BLOCKS.split(',').includes(n.nodeName),doc=rootEl.ownerDocument;
+  for(let n=elementOf(node);n&&n!==rootEl;n=n.parentNode)if(drawn(n)){node=n.parentNode;offset=Array.from(node.childNodes).indexOf(n)+1;}
+  if(node===rootEl||!block(node))return null;
+  const next=(n,way)=>{while(n&&(n.nodeType===3&&!plain(n.data).trim()||n.nodeType===1&&n.hasAttribute('data-editor-control')))n=n[way];return n;};
+  const before=next(node.childNodes[offset-1],'previousSibling'),after=next(node.childNodes[offset],'nextSibling'),items=side==='items';
+  const behind=side!=='before'&&drawn(before)&&(items?!!after&&/^(UL|OL)$/.test(after.nodeName):!after||drawn(after)||block(after)),ahead=(!side||side==='before')&&drawn(after)&&(!before||before.nodeName==='INPUT'||isLabel(before));
+  if(!behind&&!ahead)return null;
+  const place=items?doc.createTextNode(ZWSP):doc.createElement('br');node.insertBefore(place,behind?before.nextSibling:after);
+  return items?{node:place,offset:1}:{node,offset:Array.from(node.childNodes).indexOf(place)};
+ }
  // ---------- ways out of a code block ----------
  const codeOf=pre=>pre.querySelector('code')||pre;
  function offsetIn(code,caret){
@@ -337,5 +364,5 @@
   if(last.nodeName==='P')return {node:last,offset:last.childNodes.length&&last.lastChild.nodeName==='BR'?0:last.childNodes.length};
   const p=newParagraph(rootEl.ownerDocument);rootEl.appendChild(p);return startOf(p);
  }
- return {blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,behindBox,itemBelow,deleteForward,keepHidden,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
+ return {besideTable,besideDrawing,blockRule,enterRule,inlineRule,enterOnEmptyItem,backspaceAtStart,behindBox,itemBelow,deleteForward,keepHidden,looseLine,newParagraph,outdent,itemToParagraph,codeArrow,codeEnter,afterLastBlock,paragraphAfter,textBefore,offsetIn,ZWSP};
 });

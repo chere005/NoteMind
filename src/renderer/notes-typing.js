@@ -15,20 +15,38 @@
  function firstLine(){if(!visual||!isBlank())return;const p=rules.newParagraph(document);rich.replaceChildren(p);put({node:p,offset:0});}
  function ownLine(){const c=!composing&&caret();if(c&&rules.looseLine(rich,c))put(c);}
  // What is typed or pasted before the checkbox of an item goes behind it, and Return over a selection that starts there keeps the box.
+ // Beside a table, outside its cells, and beside a drawing it goes into a line of its own.
  function pastBox(){const c=caret(),point=c&&rules.behindBox(rich,c);if(point)put(point);}
+ function ownLineBeside(sides=''){const c=caret(),point=c&&(rules.besideTable(rich,c)||rules.besideDrawing(rich,c,sides));if(point)put(point);return point;}
  function keepBox(){
   const s=getSelection(),r=visual&&s.rangeCount&&!s.isCollapsed&&rich.contains(s.anchorNode)?s.getRangeAt(0):null,point=r&&rules.behindBox(rich,{node:r.startContainer,offset:r.startOffset});
   if(point&&r.comparePoint(point.node,point.offset)===0)s.setBaseAndExtent(point.node,point.offset,r.endContainer,r.endOffset);
  }
- rich.addEventListener('paste',pastBox,true);
+ rich.addEventListener('paste',()=>{pastBox();ownLineBeside();},true);
+ // What is folded is not seen. Delete at the end of its heading, or Backspace at the start of the next one, would take all of it or draw visible
+ // text into it, so the section opens first and nothing goes. Sections folded inside it open too when they stand between the two.
+ function unfold(c,back){
+  let block=c.node;while(block!==rich&&block.parentNode!==rich)block=block.parentNode;
+  const folded=n=>!!n?.classList?.contains('heading-folded'),toggle=n=>n.querySelector?.('.heading-toggle[aria-expanded=false]'),beside=block!==rich&&block[back?'previousElementSibling':'nextElementSibling'];
+  if(!folded(beside)||folded(block)||(c.node.nodeType===1?c.node:c.node.parentElement).closest('td,th'))return false;
+  const rest=document.createRange();rest.selectNodeContents(block);if(back)rest.setEnd(c.node,c.offset);else rest.setStart(c.node,c.offset);
+  const left=rest.cloneContents();left.querySelectorAll('[data-editor-control]').forEach(n=>n.remove());
+  if(/[^\s\u200b]/.test(left.textContent)||left.querySelector((back?'br,':'')+'img,[contenteditable=false]'))return false;
+  let opened=false;
+  while(folded(beside)||folded(block)){let heading=back?beside:block;while(heading&&(folded(heading)||!toggle(heading)))heading=heading.previousElementSibling;if(!heading)break;toggle(heading).click();opened=true;}
+  if(!opened)return false;NoteMindFooter.tell('The collapsed section is open now. Nothing was deleted.');return true;
+ }
  rich.addEventListener('beforeinput',e=>{
-  if(/^insert/.test(e.inputType)){firstLine();if(!e.isComposing)pastBox();}
-  const way=/^delete\w*(Backward|Forward)$/.exec(e.inputType)?.[1],c=way&&!e.isComposing&&e.cancelable&&caret();if(!c)return;
+  if(/^insert/.test(e.inputType)){firstLine();if(!e.isComposing){pastBox();ownLineBeside(/Paragraph|Break/.test(e.inputType)?'behind':'');}}
+  const way=/^delete\w*(Backward|Forward)$/.exec(e.inputType)?.[1],c=way&&!e.isComposing&&e.cancelable&&!e.defaultPrevented&&caret();if(!c)return;
+  if(unfold(c,way==='Backward')){e.preventDefault();return;}
+  // Beside a drawing it is for the line there, not for a letter of the line next to it.
+  const beside=rules.besideDrawing(rich,c,way==='Forward'?'behind':'before');if(beside){put(beside);Object.assign(c,beside);}
   rules.keepHidden(rich,c,way==='Backward');
   const below=way==='Forward'&&rules.deleteForward(rich,c);
   if(below?.caret){e.preventDefault();apply(()=>below.caret);}
  },true);
- rich.addEventListener('compositionstart',()=>{composing=true;firstLine();pastBox();},true);
+ rich.addEventListener('compositionstart',()=>{composing=true;firstLine();pastBox();ownLineBeside();},true);
  rich.addEventListener('compositionend',()=>{composing=false;ownLine();releaseCaret();plainSpace();});
  // The browser keeps a space typed right behind a footnote, code or bold text unbreakable, also once a word follows it, and it makes the one
  // behind a checkbox so.
@@ -79,10 +97,16 @@
  rich.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey||!visual)return;
   if(e.key==='Enter'){pastBox();keepBox();}
-  const c=caret();if(!c)return;
+  let c=caret();if(!c)return;
+  // A click beside a drawing in a list can leave the caret in the drawing itself, where no key does anything. A character needs its place there before
+  // the browser looks for one: between the name of a callout and a drawing it finds none.
+  const drawing=c.node.nodeType===1&&c.node.closest('.graphics-pane');
+  if(drawing&&rich.contains(drawing)){c={node:drawing.parentNode,offset:[...drawing.parentNode.childNodes].indexOf(drawing)+1};put(c);}
+  if(e.key.length===1)ownLineBeside();
   if(e.key==='Enter'&&!e.shiftKey){
-   const point=rules.codeEnter(rich,c)||rules.enterRule(rich,c)||rules.enterOnEmptyItem(rich,c);
-   if(point){e.preventDefault();e.stopImmediatePropagation();apply(()=>point);}
+   const point=rules.besideTable(rich,c)||rules.codeEnter(rich,c)||rules.enterRule(rich,c)||rules.enterOnEmptyItem(rich,c);
+   if(point){e.preventDefault();e.stopImmediatePropagation();apply(()=>point);return;}
+   const item=rules.besideDrawing(rich,c,'items');if(item){hold=item.node;put(item);}
    // Between that control and the line end above the sub-items of an item the browser would only break the line. Behind a character it starts a new
    // item, and the character goes with the input that follows.
    else if(hold&&before(c)===hold&&hold.nextSibling?.nodeName==='BR'&&hold.parentNode.matches('li:not(.task-item)')){const text=document.createTextNode('\u200b');hold.replaceWith(text);hold=text;put({node:text,offset:1});}
@@ -91,6 +115,7 @@
   if(e.key==='Backspace'&&!e.shiftKey){
    // Behind freshly formatted text there is only the control that holds the caret: Backspace is for the text.
    if(hold&&before(c)===hold){const made=hold.previousSibling;hold.remove();hold=null;if(made)put({node:made,offset:made.childNodes.length});return;}
+   if(unfold(c,true)){e.preventDefault();e.stopImmediatePropagation();return;}
    const point=rules.backspaceAtStart(rich,c);
    if(point){e.preventDefault();e.stopImmediatePropagation();apply(()=>point);}
    return;
