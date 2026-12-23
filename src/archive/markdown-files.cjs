@@ -130,7 +130,8 @@ const destination=file=>encodeURI(file).replace(/[#?()]|&(?=#?\w+;)/g,c=>'%'+c.c
 const dataBytes=data=>typeof data==='string'?Buffer.from(data,'base64'):null;
 // Pictures the person inserted since the file was read (names that are not an existing identical file next to the .md) become ordinary
 // files in <name>.assets/ and their links are rewritten; everything else in the text is left exactly as it is.
-async function prepareMode(doc,file){
+// `made` gets the path of every picture file that was not there before, for a caller that has to take them away again.
+async function prepareMode(doc,file,{made=[]}={}){
  const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},fresh=[];
  for(const [name,data] of Object.entries(doc.assets||{})){
   if(name.endsWith('.json')||!imageName(name))continue;
@@ -145,6 +146,7 @@ async function prepareMode(doc,file){
   await fs.mkdir(path.join(dir,folder),{recursive:true});
   for(const name of fresh){
    const data=doc.assets[name],hash=await assetHashAsync({[name]:data},name),target=folder+'/'+path.basename(name,path.extname(name)).replace(/[^\p{L}\p{N}_.-]/gu,'-').slice(0,40)+'-'+hash.slice(0,10)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'');
+   if(!await fs.lstat(path.join(dir,target)).catch(()=>null))made.push(path.join(dir,target));
    await writeAsset(path.join(dir,target),data);mapping[name]=destination(target);assets[target]=data;
   }
   text=rewriteAll(text,mapping);

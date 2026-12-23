@@ -814,6 +814,47 @@ test('copies an earlier version left of a restored note cannot be read once that
   await h.store.restoreDeleted(entry.id,path.join(h.dir,'Back'+ext));assert.ok((await readable(h.dir,'quetzal')).includes(path.join(h.dir,'Back'+ext)),name);
  }
 });
+// A protected note saved without a password, on purpose. The disk is full when the file is put in place.
+const DOT='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+test('Save Unprotected that cannot write its file leaves nothing of a protected note readable, and the target as it was',async t=>{
+ const targets=['new.md','listed.md','unlisted.md','listed.txt','unlisted.txt','new.nm','listed.nm','open.nm','version1.nm','readonly.md','readonly.nm'];
+ for(const kind of ['Notepad','note'])for(const target of targets){
+  const h=await setup(t),{file,tab,salt}=await openedProtected(h,kind),name=kind+', '+target,out=path.join(h.dir,'out'),to=path.join(out,target),ext=path.extname(to),state=target.slice(0,-ext.length);await fsp.mkdir(out);
+  const {saveDocument}=mainSaveAs(h),picture=ext==='.txt'?{}:{'assets/p.png':DOT};h.picked=to;h.press='Save Unprotected';
+  if(state!=='new'){if(state==='version1')await fsp.writeFile(to,require('./helpers/nm-version1.cjs').writeVersion1('other words\n',{},{id:randomUUID()}));else if(ext==='.nm')await nmdoc.write({id:randomUUID(),text:'other words',meta:{},assets:{}},to,{workRoot:path.join(h.dir,'w')});else await fsp.writeFile(to,'other words\n');}
+  const own=['new','unlisted','version1'].includes(state)?null:await h.store.register({...(ext==='.nm'?{id:(await nmdoc.read(to)).id}:{}),path:to,text:'other words\n',assets:{}});
+  if(state==='open'){const session=await nmFiles.sessions().open(to);await session.applyDocument({...await session.document(),text:'other words, and more'});}
+  // Its password is not known here any more, or a .nm would keep it.
+  if(ext==='.nm'){await fsp.rename(file,file+'.away');seal.forget(salt);}
+  const typed={...tab,title:'Quetzal title',text:'quetzal typed'+(ext==='.txt'?'':'\n\n![P](assets/p.png)'),assets:picture,dirty:true},records=async()=>JSON.stringify((await h.store.readIndex()).records),before=await records();
+  const disk=()=>everyFile(out).map(at=>[path.relative(out,at),ext==='.nm'&&state==='open'?'':fs.readFileSync(at,'base64')]),there=disk(),rename=fsp.rename;let during=null;
+  if(state==='readonly')await fsp.chmod(to,0o444);   // a real fault, not a made one
+  const full=state==='readonly'?null:t.mock.method(fsp,'rename',async(from,at)=>{if(at!==to)return rename(from,at);during??=await readable(h.home,'quetzal');throw Object.assign(Error('no space left on device'),{code:'ENOSPC'});});
+  await assert.rejects(saveDocument({...typed},true,false),state==='readonly'?/read only|not permitted|permission denied/:/no space left/,name);full?.mock.restore();
+  if(full)assert.deepEqual(during,[],name+': also when NoteMind ends just then');assert.deepEqual([...await readable(h.home,'quetzal'),...await readable(h.home,'Quetzal'),...await readable(out,'quetzal')],[],name);
+  assert.deepEqual(disk(),there,name);assert.deepEqual(fs.readdirSync(out).sort(),state==='new'?[]:[target],name);assert.equal(await records(),before,name);
+  if(own)assert.equal(await h.store.loadDraft(own.id).catch(()=>null),null,name+': opening it shows the file');if(state==='open'){assert.equal(await textOf(to),'other words, and more',name);}
+  // The note is still protected and unsaved, and the same save works once the file can be written.
+  if(state==='readonly')await fsp.chmod(to,0o666);
+  const kept=await h.store.draft({...typed});assert.equal(kept.sealed,true,name);assert.deepEqual(copiesOf(h.store),[],name);
+  const saved=await saveDocument({...typed},true,false);assert.equal(saved.sealed,false,name);assert.equal(saved.path,to,name);assert.deepEqual([...saved.saveWarnings],[],name);assert.equal(await seal.sealedId(to),null,name);if(own)assert.equal(saved.id,own.id,name);
+  const record=await h.store.record(saved.id);assert.match(record.text,/^quetzal typed/,name);assert.equal(record.path,to,name);if(state==='version1'||ext!=='.nm'&&state!=='new')assert.equal(record.versions[0].label,'Before save',name);
+  if(ext==='.nm'){await nmFiles.sessions().closeAll();zipDropped(to);assert.match((await nmdoc.read(to)).text,/^quetzal typed/,name);const zip=require('../src/archive/nm-zip.cjs'),archive=await zip.openArchive(to),pictures=archive.entries.filter(entry=>/\.png$/.test(entry.name));try{assert.equal(pictures.length,1,name);assert.equal((await zip.readEntry(archive,pictures[0])).toString('base64'),DOT,name);}finally{await archive.close();}}
+  else{assert.match(fs.readFileSync(to,'utf8'),/^quetzal typed/,name);assert.equal(everyFile(out).filter(at=>at.endsWith('.png')).length,ext==='.md'?1:0,name);}
+  if(ext!=='.nm')assert.equal(await seal.sealedId(file),salt,name);
+ }
+});
+test('the .nm that is saved without a password is made in a folder nobody can read, which goes afterwards',async t=>{
+ const h=await setup(t),remove=fsp.rm,seen=[];t.mock.method(fsp,'rm',async(at,...rest)=>{if(path.basename(String(at)).startsWith('notemind-save-'))seen.push({at,files:everyFile(at).length,words:await readable(at,'quetzal')});return remove(at,...rest);});
+ const bytes=await nmFiles.unprotectedBytes({id:randomUUID(),text:'quetzal words',meta:{},assets:{'assets/p.png':DOT}},{}),file=path.join(h.dir,'Made.nm');await fsp.writeFile(file,bytes);
+ assert.equal((await nmdoc.read(file)).text,'quetzal words');assert.equal(seen.length,1);assert.ok(seen[0].files>0);assert.deepEqual(seen[0].words,[]);assert.equal(fs.existsSync(seen[0].at),false);assert.equal(seal.anyKeys(),false);
+});
+test('a folder is duplicated while a tab holds text of a note in it whose file is gone, and a refusal ends in one full stop',async t=>{
+ const h=await setup(t),{file,note}=await opened(h,'Notepad'),beside=path.join(h.folder,'Beside.nm');await nmdoc.write({id:randomUUID(),text:'beside',meta:{},assets:{}},beside,{workRoot:path.join(h.dir,'w')});
+ const other=await nmFiles.sessions().open(beside);await other.applyDocument({...await other.document(),text:'beside, edited'});await note.applyDocument({...await note.document(),text:'typed'});await fsp.rename(file,path.join(h.dir,'gone'));
+ await nmFiles.packOpenCopies(h.folder);zipDropped(beside);assert.equal((await nmdoc.read(beside)).text,'beside, edited');assert.equal(note.hasUnpacked,true);assert.equal(typedIn(note),'typed');
+ await nmdoc.write({id:randomUUID(),text:'another one',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});await assert.rejects(nmFiles.packOpenCopies(h.folder),/^Error: "Open\.nm" could not be saved before this change: The file was changed by something else\. Nothing was duplicated\.$/);
+});
 // ----- what was left of this area, also in 3.5.0 -----
 test('text typed into a protected file that took another name outside NoteMind is offered when its password is given there',async t=>{
  for(const kind of ['Notepad','project']){

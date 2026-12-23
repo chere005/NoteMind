@@ -14,6 +14,15 @@ const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dial
 const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,beforeOpen:file=>recoverer().beforeOpen(file),...options.sessions});
 const setPackMinutes=minutes=>{if(Number.isFinite(minutes)&&minutes>=1)packMinutes=minutes;};
 // After a successful Save As to another path the old path's working copy is closed without packing (its changes are in the new file).
+// The bytes of `doc` as a .nm without a password. They are made below a folder that is encrypted with a key nobody else has, so none of the text is
+// on disk in the clear, whatever happens here.
+const unprotectedBytes=async(doc,options)=>{
+ const nodeFsp=require('node:fs/promises'),root=await nodeFsp.realpath(await nodeFsp.mkdtemp(path.join(require('node:os').tmpdir(),'notemind-save-'))),salt=await seal.create(require('node:crypto').randomUUID());
+ try{
+  seal.cover(root,salt);const file=path.join(root,'copy.nm'),own=new NmSessions({workRoot:path.join(root,'open'),tempDirectory:root,setTimer:()=>null,clearTimer(){}});
+  const {session}=await own.save(doc,file,{...options,pack:true,replaceAll:true,interactive:false});await session.close({interactive:false});return await seal.fsp.readFile(file);
+ }finally{seal.uncover(root);seal.forget(salt);await nodeFsp.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:50}).catch(()=>{});}
+};
 const releaseAfterSaveAs=async(oldPath,newPath)=>{
  if(typeof oldPath!=='string'||!oldPath||keyOf(oldPath)===keyOf(newPath))return false;
  const old=sessions().get(oldPath);if(!old)return false;
@@ -31,9 +40,10 @@ const openCopies=source=>{
  return [...sessions().list(),...projectSessions().list()].filter(session=>inside(session.file));
 };
 // Before a file or folder is duplicated: every open note and project there is packed, so the copy holds everything typed. They stay open.
+// One whose file is gone is no part of the copy; its text stays in its tab.
 const packOpenCopies=async source=>{
- for(const session of openCopies(source))if(!session.readOnly)try{await session.pack({reason:'save',interactive:false});}
- catch(error){throw Error('"'+path.basename(session.file)+'" could not be saved before this change: '+(error?.message||error)+'. Nothing was duplicated.');}
+ for(const session of openCopies(source))if(!session.readOnly&&(!session.exists||fs.existsSync(session.file)))try{await session.pack({reason:'save',interactive:false});}
+ catch(error){throw Error('"'+path.basename(session.file)+'" could not be saved before this change: '+String(error?.message||error).replace(/\.$/,'')+'. Nothing was duplicated.');}
 };
 const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
  if(typeof source!=='string'||!source)return [];
@@ -72,4 +82,4 @@ const reopenMoved=async(settled,source,target)=>{
 };
 // Changes that could not go into their file when a tab closed or NoteMind quit are offered as a new document there and then.
 const offerKept=kept=>recoverer().kept(kept);
-module.exports={onEarlier,offerKept,packOpenCopies,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};
+module.exports={onEarlier,offerKept,packOpenCopies,unprotectedBytes,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};

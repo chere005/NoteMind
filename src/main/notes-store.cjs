@@ -257,6 +257,11 @@ class NotesStore {
   if(held)await this.seal(seal.containerOf(opened.path)).catch(()=>{});   // the library was busy when the file got its password (protect.cjs), or the app ended before
   return opened;
  }
+ // The document as `register` would return it, with nothing written: the library may not have the text before its file does. `listed`: its file has a record.
+ async preview(doc, options={}) {
+  const index=await this.readIndex(),had=new Set(Object.values(index.records).filter(record=>record.path&&!record.deleted&&!record.replaced&&keyPath(record.path)===keyPath(doc.path)).map(record=>record.id)),shown=await this.registerInIndex(index,doc,{...options,history:false});
+  return {doc:shown,listed:had.has(shown.id)};
+ }
  // The library's entry for one file, or nothing.
  async at(file) {
   const index=await this.readIndex(),key=keyPath(file),live=Object.values(index.records).filter(r=>r.path&&!r.deleted),found=recordAt(live,key);
@@ -604,6 +609,11 @@ class NotesStore {
   const noteId=doc.id,titleFallback=doc.title||'',expected=structuredClone(expectedRevision);
   const publish=/\.(md|markdown)$/i.test(file)?'publishMarkdownVersionFromFile':'publishVersionFromFile';
   return this.queueVersion(noteId,label,options=>archiveCodec[publish](file,{...options,noteId,titleFallback,expectedRevision:expected}));
+ }
+ // A version made for a save that did not happen.
+ async dropVersion(noteId,id) {
+  const dropped=await this.transaction(index=>{const record=index.records[noteId],left=record?.versions?.filter(version=>version.id!==id);if(!left||left.length===record.versions.length)return false;if(left.length)record.versions=left;else delete record.versions;return true;});
+  if(dropped)await fs.rm(require('./snapshot-store.cjs').manifestFile(this.root,id),{force:true});
  }
  async queueVersion(noteId,label,publishVersion) {
   // Keep calls for one note ordered, without holding the whole-library lock during hashing and asset I/O.

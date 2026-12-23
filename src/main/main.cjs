@@ -1052,12 +1052,15 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   // asked for. Without it the new file has none only when the person says so.
   const seal=require('../archive/nm-seal.cjs'),source=saveAs&&previousPath?seal.containerOf(previousPath):null,guarded=!!source&&(!!doc.sealed||seal.isProtected(previousPath));
   if(guarded&&!seal.coverOf(source))await require('./protect.cjs').open(source).catch(()=>{});
-  const sourceKey=source?seal.coverOf(source):null;
+  // `freed`: a protected note becomes a file without a password. Until that file is written nothing of the note is on disk in the clear: the library
+  // gets it afterwards, and a write that fails, or never ends, leaves the note protected and the library as it was.
+  const sourceKey=source?seal.coverOf(source):null;let freed=null;
   if(sourceKey||guarded){
    const own=['.nm','.wm'].includes(ext);
    if(!own||!sourceKey&&!await seal.sealedId(file)){
     const box={type:'warning',title:'Save Without Password',message:'Save "'+path.basename(file)+'" without password protection?',detail:own?'NoteMind does not have the password of "'+path.basename(source,path.extname(source))+'", so the new file cannot be protected with it.':'Only .nm files can be password protected.',buttons:['Save Unprotected','Cancel'],defaultId:1,cancelId:1,noLink:true},host=win&&!win.isDestroyed()?win:null;if((await(host?dialog.showMessageBox(host,box):dialog.showMessageBox(box))).response!==0)return null;
     doc={...doc,sealed:false};if(own)await seal.vacate(file);
+    if(keyPath(previousPath)!==key){freed={made:[],folder:null,own:null,version:null};if(own&&nmFiles.sessions().get(file))await nmFiles.sessions().get(file).pack({reason:'save',interactive:false});}   // what its own tab typed is in the file first
    }else if(!await seal.sealedId(file))seal.cover(file,sourceKey);   // the copy keeps the password; a file that has one of its own keeps that, open in a tab or not
   }else if(['.nm','.wm'].includes(ext)&&!doc.sealed&&!(previousPath&&keyPath(previousPath)===key))await seal.vacate(file);
   const archive=['.nm','.wm'].includes(ext);let previous=null,expected,held=null;
@@ -1071,9 +1074,25 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   let full=null;const wholeFile=async()=>full||(full=await require('../archive/nm-revision.cjs').fullRevision(file));
   if(!saveAs&&!held&&doc.revision&&(!expected||expected.sha256!==doc.revision)&&!(expected?.version===1&&(await wholeFile())?.sha256===doc.revision))throw Error('The file changed outside this window. Your draft is safe. Reload it or use Save As to keep both.');
   if(saveAs&&!expected)await notesStore.takeName(file,record=>record.id===doc.id);
-  const originalId=doc.id;doc=await notesStore.register({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(originalId&&doc.id!==originalId){delete doc.recoveryId;doc=require('../pdf/pdf-reference-reconcile.cjs').remapOwner(doc,originalId);}
-  if(expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected.version===1?await wholeFile():expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
-  if(isMd){if(wasNote)doc={...doc,text:require('../archive/markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};doc=await require('../archive/markdown-files.cjs').prepareMode(doc,file);}
+  const originalId=doc.id,registered=async(run,from)=>{doc=await run({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(from&&doc.id!==from){delete doc.recoveryId;doc=require('../pdf/pdf-reference-reconcile.cjs').remapOwner(doc,from);}};
+  const undo=async()=>{
+   for(const picture of freed.made)await fs.rm(picture,{force:true}).catch(()=>{});
+   if(freed.folder)await fs.rmdir(freed.folder).catch(()=>{});
+   if(freed.own)await notesStore.dropRecords([freed.own]).catch(()=>{});else if(freed.version)await notesStore.dropVersion(doc.id,freed.version).catch(()=>{});
+  };
+  if(!freed)await registered((...args)=>notesStore.register(...args),originalId);
+  else try{
+   const given=doc,look=async(...args)=>{const {doc:shown,listed}=await notesStore.preview(...args);freed.listed=listed;return shown;};await registered(look,originalId);
+   // The file that is replaced goes into its own history first, under its own name: one the library does not know yet is listed as it is.
+   if(expected&&!expected.nm){
+    if(!freed.listed){freed.own=await notesStore.register({path:file,text:previous?previous.toString('utf8'):'',meta:{},assets:{}},{adoptDraft:true});doc=given;await registered(look,originalId);}
+    const old={id:doc.id,title:(await notesStore.record(doc.id)).title};
+    if(archive||isMd)try{freed.version=await notesStore.versionFromFile(file,old,expected.version===1?await require('../archive/nm-revision.cjs').fullRevision(file):expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}
+    else freed.version=await notesStore.version({...old,text:previous.toString('utf8'),assets:{}},'Before save');
+   }
+  }catch(error){await undo();throw error;}
+  if(!freed&&expected&&!expected.nm){if(archive||isMd){try{await notesStore.versionFromFile(file,doc,expected.version===1?await wholeFile():expected,'Before save');}catch(error){if(!(archive&&await require('../archive/nm-document.cjs').kind(file)==='v2'))throw error;}}else await notesStore.version({text:previous.toString('utf8'),assets:{},id:doc.id,title:doc.title},'Before save');}previous=null;
+  if(isMd)try{if(wasNote)doc={...doc,text:require('../archive/markdown-metadata.cjs').serialize(doc.text,{frontMatter:doc.meta?.frontMatter},{}).text};if(freed){const folder=path.join(path.dirname(file),require('../archive/markdown-files.cjs').modeFolder(file));if(!await fs.lstat(folder).catch(()=>null))freed.folder=folder;}doc=await require('../archive/markdown-files.cjs').prepareMode(doc,file,{made:freed?.made});}catch(error){if(freed)await undo();throw error;}
   if(['.nm','.wm'].includes(ext))doc=await require('../archive/markdown-files.cjs').canonicalAsync(doc);
   let bytes,revision,prepared,committed=false,failure,readOnly=false;const saveWarnings=[];
   // Pictures and attachments this window never got from the note's file (NotesStore.draft): only a version 2 file keeps them by itself.
@@ -1081,7 +1100,10 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(unloaded.length&&expected&&previousPath&&keyPath(previousPath)===key){if(archive&&!expected.nm)throw Error('The pictures and attachments of this Notepad are not loaded, so it cannot be saved over its file. Close it and open it again.');}
   else{delete doc.unloadedAssets;if(unloaded.length)saveWarnings.push(unloaded.length+(unloaded.length===1?' picture or attachment is':' pictures and attachments are')+' only in "'+path.basename(previousPath||'the original file')+'", which could not be read');}
   try{
-   const codec=require('../archive/archive-codec.cjs');if(archive){const nmdoc=require('../archive/nm-document.cjs'),stamps=require('../archive/nm-revision.cjs');let deferred=false;
+   const codec=require('../archive/archive-codec.cjs');if(archive&&freed){
+    if(expected&&!expected.nm){const nmdoc=require('../archive/nm-document.cjs');await nmdoc.backupOriginal(file);}
+    bytes=await nmFiles.unprotectedBytes(doc,{readRaw:(descriptor,range)=>codec.readRawAsset(descriptor,range)});
+   }else if(archive){const nmdoc=require('../archive/nm-document.cjs'),stamps=require('../archive/nm-revision.cjs');let deferred=false;
     if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
     else{
      const raw=require('../archive/archive-codec.cjs'),saved=await require('../archive/nm-open-files.cjs').sessions().save(doc,file,{pack:!automatic,replaceAll:saveAs&&!!expected,readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)});
@@ -1092,10 +1114,16 @@ async function saveDocument(doc,saveAs=false,automatic=false){
     }
     if(saveAs)await require('../archive/nm-open-files.cjs').releaseAfterSaveAs(previousPath,file);   // the document now belongs to the new file
     if(!deferred&&revision&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}}else if(archive&&typeof codec.encodeFile==='function'){prepared=await require('../archive/prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=isMd?require('../archive/markdown-files.cjs').modeBytes(doc):Buffer.from(doc.text);revision=digest(bytes);}
-   if(!archive&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
-   try{if(archive){}else if(prepared){const receipt=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else if(isMd&&expected&&expected.sha256===revision&&expected.bytes===bytes.length){}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,expected);committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
+   if(!archive&&!freed&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
+   try{if(archive&&!freed){}else if(prepared){const receipt=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else if(isMd&&expected&&expected.sha256===revision&&expected.bytes===bytes.length){}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,archive&&expected?await wholeFile():expected);committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
+   if(archive&&freed){
+    // Its tab and the note go on with the new file: a working copy of what was there before is let go.
+    try{await nmFiles.sessions().get(file)?.close({discard:true});await nmFiles.sessions().open(file);await nmFiles.releaseAfterSaveAs(previousPath,file);}catch(error){saveWarnings.push('Working copy: '+error.message);}
+    revision=(await require('../archive/nm-revision.cjs').fileRevision(file).catch(()=>null))?.sha256;
+   }
+   if(freed)try{await registered((...args)=>notesStore.register(...args),doc.id);}catch(error){saveWarnings.push('Library: '+error.message);}
    if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);if(stamp)require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
-  }catch(error){failure=error;throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
+  }catch(error){failure=error;if(freed&&!committed)await undo();throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
   if(saveAs&&previousPath&&keyPath(previousPath)!==keyPath(file))await closeProjectNote(previousPath,file);
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;
   if(originalId&&doc.id!==originalId)try{
