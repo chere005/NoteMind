@@ -574,8 +574,8 @@ test('a file made by an earlier Keep Both keeps being one without a password whe
 function mainSaveAs(h){
  const source=fs.readFileSync(require.resolve('../src/main/main.cjs'),'utf8'),start=source.indexOf('const documentWrites=new Map();'),code=source.slice(start,source.indexOf("ipcMain.handle('save',",start));
  const {keyPath,physicalPath}=require('../src/main/path-key.cjs'),load=require('node:module').createRequire(require.resolve('../src/main/main.cjs')),protect={...load('./protect.cjs'),...h.protect};
- const dialog={showSaveDialog:async()=>({canceled:false,filePath:h.picked}),showMessageBox:async()=>{throw Error('no question is expected');}};
- return require('node:vm').runInNewContext(code+'\n({saveDocument})',{fs:fsp,path,keyPath,physicalPath,nmFiles,notesStore:h.store,notesIPC:{send(){}},notice(){},win:null,dialog,projectService:h.service,require:name=>name==='./protect.cjs'?protect:load(name)});
+ const dialog={showSaveDialog:async()=>({canceled:false,filePath:h.picked}),showMessageBox:async box=>{if(!h.press)throw Error('no question is expected');return {response:box.buttons.indexOf(h.press)};}};
+ return require('node:vm').runInNewContext(code+'\n({saveDocument})',{fs:fsp,path,keyPath,physicalPath,nmFiles,notesStore:h.store,notesIPC:{send(){}},notice(){},win:null,dialog,Buffer,digest:bytes=>require('node:crypto').createHash('sha256').update(bytes).digest('hex'),projectService:h.service,require:name=>name==='./protect.cjs'?protect:load(name)});
 }
 const textOf=async file=>{const session=await nmFiles.sessions().open(file);return (await session.document()).text;};
 // A protected Notepad or project note that this window has open, with its password given here.
@@ -595,6 +595,26 @@ test('Save As over a protected file that is open in another tab saves, and that 
   assert.equal(saved?.path,target,kind);assert.equal(await seal.sealedId(target),own,kind+': the password of the target');assert.notEqual(own,salt);
   await nmFiles.sessions().closeAll();await nmFiles.projectSessions().closeAll();zipDropped(target);
   assert.equal(await textOf(target),'source words, edited',kind);assert.equal(await seal.sealedId(target),own,kind+': after its working copy was packed');
+ }
+});
+test('a protected Notepad saved unprotected as a new file of another kind has no lock from then on',async t=>{
+ for(const kind of ['Notepad','note'])for(const name of ['Plain.md','Plain.txt']){
+  const h=await setup(t),{file,tab,salt}=await openedProtected(h,kind),{saveDocument}=mainSaveAs(h),target=path.join(h.folder,name),what=kind+' as '+name;
+  h.picked=target;h.press='Save Unprotected';const saved=await saveDocument({...tab,title:'Source',text:'plain words',dirty:true},true,false);
+  assert.deepEqual([saved.path,saved.sealed],[target,false],what);assert.equal(fs.readFileSync(target,'utf8'),'plain words',what);
+  assert.equal((await h.store.record(saved.id)).text,'plain words',what);assert.equal(await seal.sealedId(file),salt,what+': the file it came from keeps its password');
+ }
+});
+test('a protected Notepad saved as another .nm keeps its lock, whether the file is there yet or not',async t=>{
+ for(const kind of ['Notepad','note']){
+  const h=await setup(t),{file,tab,salt}=await openedProtected(h,kind),{saveDocument}=mainSaveAs(h);
+  h.picked=path.join(h.folder,'Copy.nm');const saved=await saveDocument({...tab,title:'Source',text:'quetzal words',dirty:true},true,false);
+  assert.equal(saved.sealed,true,kind);assert.equal(await seal.sealedId(h.picked),salt,kind);assert.deepEqual(holds(h.home,'quetzal'),[],kind);
+  // Not there and no key left: nothing says that it has no password.
+  await nmFiles.sessions().closeAll();await nmFiles.projectSessions().closeAll();seal.forgetAll();
+  for(const name of ['New.nm','New.wm','New.nmpr'])for(const at of name.endsWith('.nmpr')?[path.join(h.folder,name),nmproject.notePath(path.join(h.folder,name),randomUUID())]:[path.join(h.folder,name)])
+   assert.equal((await h.store.register({id:randomUUID(),path:at,text:'words',meta:{},assets:{},sealed:true})).sealed,true,at);
+  assert.equal((await h.store.register({...tab,path:tab.path,text:'words'})).sealed,true,kind+': locked');
  }
 });
 test('a protected tab that the eight-hour lock kept leaves nothing in the clear when its file is away or renamed',async t=>{

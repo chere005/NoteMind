@@ -149,7 +149,9 @@ class NotesStore {
    if(!doc.path)entry.recoveryRoot=this.recoveryRoot;index.records[id]=entry;
    // The library keeps a summary; the open document keeps every value (picture widths, drawing panes, front matter).
    const full=require('../archive/markdown-metadata.cjs').withDefaults({...(options.meta ?? doc.meta ?? previous.meta ?? {}),tags:meta.tags,pinned:meta.pinned,collapsed:meta.collapsed,attachments:meta.attachments});
-   return {...doc, id, title:entry.title, meta:full, created:entry.created,...(doc.sealed&&this.readsPlain(doc.path)?{sealed:false}:{})};   // its password was taken off outside NoteMind: it has a draft and a history again
+   // Its password was taken off outside NoteMind: it has a draft and a history again. Or it is saved as a kind of file that has none (.md, .txt), which may not be there yet.
+   const bare=typeof doc.path==='string'&&!/\.(nm|wm|nmpr)$/i.test(seal.containerOf(doc.path));
+   return {...doc, id, title:entry.title, meta:full, created:entry.created,...(doc.sealed&&(bare||this.readsPlain(doc.path))?{sealed:false}:{})};
  }
  // Whether the file behind a record's path is still there. A project's note has no file of its own: its project stands for it, also while its drive is away.
  async present(file) {
@@ -480,14 +482,6 @@ class NotesStore {
  async assetBytes(held) {return Buffer.from(typeof held==='string'?held:await require('../archive/lazy-assets.cjs').readAll(held),'base64');}
  // A recovery copy with its text as the app has it (without front matter), its pictures by content.
  async copyContents(file) {const words=await this.contents(file),{doc}=await archiveCodec.inspectFile(file,{files:'metadata'}),assets=[];for(const asset of words.assets){const held=/\.json$/i.test(asset.name)&&doc.assets?.[asset.name];assets.push(held?{name:asset.name,key:await strokesKey(await this.assetBytes(held))}:asset);}return {text:doc.text,assets};}
- // What a recovery copy holds, or a saved file: its words, and its pictures by their content. `id` is the note's in a project.
- async contents(file,id=null) {
-  const zip=require('../archive/nm-zip.cjs'),prefix=id?'notes/'+id+'/':'',archive=await zip.openArchive(file,{legacy:true});
-  try{
-   const text=archive.byName.get(prefix+'document.md');if(!text)throw Error('This file holds no text.');
-   return {text:(await zip.readEntry(archive,text)).toString('utf8'),assets:archive.entries.filter(entry=>entry.name.startsWith(prefix+'assets/')).map(entry=>({name:entry.name.slice(prefix.length),key:entry.crc+'|'+entry.size}))};
-  }finally{await archive.close();}
- }
  // Unsaved text of a protected note that only a recovery copy has (`folder`) becomes an unsaved Notepad of its own in this window: the note
  // itself is not opened from there any more. It takes the copy's own id, so that one which could not be removed does not make a second.
  async standAlone(folder,id,state,words) {

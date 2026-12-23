@@ -10,6 +10,7 @@ process.env.NOTEMIND_TEST_NO_PAD = '1';
 process.env.NOTEMIND_NO_WELCOME_HANDOFF = '1';
 process.env.NOTEMIND_LAUNCH_ARGS = '["the app"]';
 for (const key of ['NOTEMIND_ORIGIN', 'NOTEMIND_UPDATE_API', 'NOTEMIND_WORKSPACE_STARTED']) delete process.env[key];
+if (scenario === 'project') process.env.NOTEMIND_WORKSPACE_STARTED = String(process.hrtime.bigint());
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
 dialog.showErrorBox = () => {};
@@ -71,6 +72,12 @@ const scenarios = {
     check(await until(() => closed), 'Welcome is gone');
     check((await tabs()).length === kept.length, 'and no tab of the hidden window');
     app.quit();
+  },
+  // A project window closes, and while its process still saves the project is opened again: that process comes without a file.
+  async project(w) {
+    check(await until(() => ready(w)), 'the page is ready');
+    app.once('will-quit', () => { report.checks.push(w.isDestroyed() ? 'its window is gone' : 'its window is still there'); app.emit('second-instance', {}, ['NoteMind'], root); });
+    w.close();
   },
   // What Electron does on a Mac when an update is to be installed: it says so, closes every window, and only then asks to quit.
   async squirrel(w) {

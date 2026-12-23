@@ -168,14 +168,15 @@ app.on('will-quit',event=>{
 });
 app.on('quit',()=>quitNotice?.stop());
 // Files asked for while NoteMind is quitting. The NoteMind that brought one has ended already, so it is opened by a NoteMind
-// started after this one, or here when the quit is given up.
+// started after this one, or here when the quit is given up. '' stands for NoteMind itself: a project opened again while its closed
+// window still saves comes without a file, for the process and its data folder are the project's.
 const openAfterQuit=[];let startsAfterQuit=false;
 function openOnceQuit(file){
  openAfterQuit.push(file);if(startsAfterQuit)return;startsAfterQuit=true;
  // Asked for this late, it runs after the updater's own work at quit, which on Linux can rename the AppImage to start.
  app.once('quit',(_,code)=>{
   const args=!code&&openAfterQuit.length?require('./welcome-handoff.cjs').launchArgs(app):null;
-  if(args)app.relaunch({execPath:require('./window-process.cjs').selfExecutable(),args:[...args,...openAfterQuit]});
+  if(args)app.relaunch({execPath:require('./window-process.cjs').selfExecutable(),args:[...args,...openAfterQuit.filter(Boolean)]});
  });
 }
 // Keep editing: NoteMind stays, so nothing of this quit is left for the next one.
@@ -267,6 +268,7 @@ app.on('second-instance',(_,args,directory)=>{
   }
   const files=documentArgs(args);
   if(files.length){for(const file of files)receiveFile(file,directory);return;}
+  if(quitting){openOnceQuit(args.includes('--tour')?'--tour':'');return;}
   if(!win||win.isDestroyed())return;
   revealWorkspace();
   if(args.includes('--tour')){welcome.dispose();win.webContents.send('menu:command','welcomeNote');}

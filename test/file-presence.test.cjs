@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
-const assert=require('node:assert/strict');
-const {presence,volumeOf}=require('../src/main/file-presence.cjs');
+const assert=require('node:assert/strict'),os=require('node:os');
+const {presence,volumeOf,fileProbe}=require('../src/main/file-presence.cjs');
 
 const fail=code=>Object.assign(Error(code),{code});
 const fake=table=>async file=>{const outcome=table[file];if(outcome===undefined||outcome===true)return {};throw fail(outcome);};
@@ -28,12 +28,26 @@ test('volumeOf recognizes mounted volumes, Windows drives and network shares',()
  assert.equal(volumeOf('/Volumes/SPACE'),'/Volumes/SPACE');
  assert.equal(volumeOf('/opt/Volumes/x'),null);
  // Linux: where the desktop mounts a drive for its user, and a share opened in the file manager.
- assert.equal(volumeOf('/media/me/STICK/Trips/a.nm'),'/media/me/STICK');
+ assert.equal(volumeOf('/media/me/STICK/Trips/a.nm','me'),'/media/me/STICK');
  assert.equal(volumeOf('/run/media/me/STICK/a.nm'),'/run/media/me/STICK');
  assert.equal(volumeOf('/run/user/1000/gvfs/smb-share:server=nas,share=notes/a.nm'),'/run/user/1000/gvfs/smb-share:server=nas,share=notes');
  for(const file of ['/media/usb0/a.nm','/home/me/media/a/b/c.nm','/mnt/data/a.nm'])assert.equal(volumeOf(file),null);
  assert.equal(volumeOf('G:\\Shared\\NoteMind'),'G:\\');
  assert.equal(volumeOf('\\\\host\\share\\NoteMind'),'\\\\host\\share\\');
+});
+
+// /media/<user>/<drive> is a drive the desktop mounts; /media/data can be a disk that is always there, with ordinary folders in it.
+test('on Linux a folder deleted on a fixed disk under /media is gone, and a drive of the signed-in user that is away is not',async t=>{
+ const files=['/media/data/notes/a.nm','/media/me/STICK/a.nm','/run/media/me/STICK/a.nm'],stat=async file=>{if(file==='/media/data')return {};throw fail('ENOENT');};
+ const expected={gone:['/media/data/notes/a.nm'],offline:['/media/me/STICK/a.nm','/run/media/me/STICK/a.nm']};
+ assert.deepEqual(files.map(file=>volumeOf(file,'me')),[null,'/media/me/STICK','/run/media/me/STICK']);
+ // The name is asked of the system when none is given.
+ const probe=t.mock.method(os,'userInfo',()=>({username:'me'}));
+ for(const options of [{stat,user:'me'},{stat}]){const result={gone:[],offline:[]},look=fileProbe(options);for(const file of files)result[await look(file)].push(file);assert.deepEqual(result,expected);}
+ assert.ok(probe.mock.callCount()>0);
+ // Nobody to ask (no entry for this user): only what the system itself keeps for drives counts as one.
+ probe.mock.mockImplementation(()=>{throw fail('ENOENT');});
+ assert.deepEqual(files.map(file=>volumeOf(file)),[null,null,'/run/media/me/STICK']);
 });
 
 test('a disconnected Windows documents drive keeps its saved links',{skip:process.platform!=='win32'},async()=>{

@@ -67,3 +67,34 @@ test('a file in another encoding changes in its tags only',async t=>{
  const wide=Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from('<img src="New.assets/map.png">\r\n','utf16le')]);await fs.writeFile(to,wide);await copy(to,file,{move:true});
  assert.deepEqual(await fs.readFile(file),Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from('<img src="Übung.assets/map.png">\r\n','utf16le')]));
 });
+// A file renamed to a name whose folder is already there keeps its pictures in the folder it had: a move has to find that one by the tags alone.
+test('a move brings the pictures that only tags show, and not the folder that merely has the name of the file',async t=>{
+ for(const tag of ['<img src="Trip.assets/map.png" width="300">',"text <img src='./Trip.assets/map%2Epng'> text",'<video src="Trip.assets/map.png?x=1#t=2"></video>','<img src=Trip.assets/map.png>']){
+  const {dir,file}=await pics(t,'Trip.md',tag),old=path.join(dir,'Journey.assets'),next=path.join(dir,'Journey.md'),away=path.join(dir,'away'),to=path.join(away,'Journey.md');
+  await fs.mkdir(away);await fs.mkdir(old);await fs.writeFile(path.join(old,'old.png'),'of a deleted file');
+  await copy(file,next,{move:true});const took=await copy(next,to,{move:true});
+  assert.deepEqual(await names(dir),['Journey.assets','Journey.assets/old.png','Trip.assets','Trip.assets/map.png','away','away/Journey.md','away/Trip.assets','away/Trip.assets/map.png'],tag);
+  assert.equal(await fs.readFile(to,'utf8'),tag);
+  // Undo leaves nothing there.
+  await copy(to,next,{move:true,took});
+  assert.deepEqual(await names(dir),['Journey.assets','Journey.assets/old.png','Journey.md','Trip.assets','Trip.assets/map.png','away'],tag);
+ }
+});
+test('the folder in a tag is found however its name is written, and one named only in code stays',async t=>{
+ const latin=Buffer.concat([Buffer.from('caf\xe9 <img src="\xdcbung.assets/map.png"> \x93x\x94','latin1')]);
+ for(const [name,text,goes] of [['R&D 100%.assets','<img src="R&amp;D 100%.assets/map.png">',true],['R&D 100%.assets','<img src="R&D%20100%.assets/map.png">',true],['Übung.assets',latin,true],['Trip.assets','`<img src="Trip.assets/map.png">`',false]]){
+  const dir=await folder(t,'html'),file=path.join(dir,'Journey.md'),away=path.join(dir,'away');await fs.mkdir(away);await fs.mkdir(path.join(dir,name));await fs.writeFile(path.join(dir,name,'map.png'),PNG);await fs.writeFile(file,text);
+  await copy(file,path.join(away,'Journey.md'),{move:true});
+  assert.deepEqual((await names(away)).map(found=>found.normalize('NFC')),goes?['Journey.md',name,name+'/map.png']:['Journey.md'],String(text));
+ }
+});
+test('a file is not moved where the folder its tags lead into has other pictures',async t=>{
+ const dir=await folder(t,'html'),file=path.join(dir,'Journey.md'),away=path.join(dir,'away'),tag='<img src="Trip.assets/map.png">';
+ for(const place of [dir,away]){await fs.mkdir(path.join(place,'Trip.assets'),{recursive:true});await fs.writeFile(path.join(place,'Trip.assets','map.png'),place===dir?PNG:'another');}await fs.writeFile(file,tag);
+ const before=await names(dir);
+ await assert.rejects(copy(file,path.join(away,'Journey.md'),{move:true}),error=>error.code==='EEXIST'&&error.path===path.join(away,'Trip.assets'));
+ assert.deepEqual(await names(dir),before);assert.equal(await fs.readFile(file,'utf8'),tag);
+ // With the same picture there, it goes to that one.
+ await fs.writeFile(path.join(away,'Trip.assets','map.png'),PNG);await copy(file,path.join(away,'Journey.md'),{move:true});
+ assert.deepEqual(await names(dir),['Trip.assets','Trip.assets/map.png','away','away/Journey.md','away/Trip.assets','away/Trip.assets/map.png']);
+});

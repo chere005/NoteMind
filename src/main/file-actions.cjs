@@ -23,7 +23,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
  const absent=async target=>{try{await fs.lstat(target);throw Object.assign(Error('An item already exists at '+target),{code:'EEXIST'});}catch(e){if(e.code!=='ENOENT')throw e;}};
  // The same file reached by two spellings of its name (a case-only rename on macOS and Windows).
  const sameEntry=async(from,to)=>{try{const [a,b]=await Promise.all([fs.lstat(from),fs.lstat(to)]);return a.ino===b.ino&&a.dev===b.dev&&a.ino!==0;}catch{return false;}};
- // `trip` keeps which pictures folders the last move of a step took along: the way back takes those, whatever lies beside the file by then.
+ // `trip` keeps what the last move of a step took along or copied: the way back takes that, whatever lies beside the file by then.
  const move=async(from,to,trip={})=>{
   if(from!==to&&await sameEntry(from,to)){
    const temp=require('../archive/short-names.cjs').beside(to,'.'+crypto.randomUUID().slice(0,8)+'.rename','.');

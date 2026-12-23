@@ -32,7 +32,8 @@ const loaded=()=>{win.webContents.loading=false;win.webContents.emit('did-finish
 const quit=()=>{quitting=quitSent=quitHeard=true;};
 const flags=()=>({quitting,quitSent,quitHeard});
 const saveFailed=()=>sheetSaveFailed('Not everything could be saved.\\nNo room.');
-this.run={start,loaded,quit,flags,saveFailed};`,scope);
+const waiting=()=>openAfterQuit.length>0,closed=()=>{win.isDestroyed=()=>true;win.show=win.close=()=>{throw Error('Object has been destroyed');};};
+this.run={start,loaded,quit,flags,saveFailed,waiting,closed};`,scope);
  const opened=()=>sent.filter(([channel])=>channel==='file:open-request').map(([,file])=>path.basename(file));
  return {...scope.run,scope,app,opened,relaunches,calls,second:(...files)=>app.emit('second-instance',{},['NoteMind.exe','--allow-file-access-from-files',...files],path.resolve('there'))};
 }
@@ -100,6 +101,48 @@ test('and opens in this NoteMind when the quit is given up with Keep editing',as
  assert.deepEqual(main.relaunches,[],'it is not opened a second time');
  // Left over, they made the last window close without the Welcome screen, and kept the next Quit from the other windows of a Mac.
  assert.deepEqual({...main.flags()},{quitting:false,quitSent:false,quitHeard:false});
+});
+
+// The process of a project whose window is closed still packs it. Opening the project again starts a process without a file, which ends at once.
+test('a project opened again while its closed window still saves opens in a NoteMind started after it',async()=>{
+ const main=mainProcess();
+ await main.start();main.loaded();
+ main.quit();main.closed();
+ assert.equal(main.waiting(),false);
+ main.second();main.second();
+ assert.equal(main.waiting(),true,'an update waits for it (othersRunning)');
+ assert.deepEqual(main.relaunches,[],'not before everything is saved');
+ main.app.emit('quit',{},0);
+ assert.deepEqual(main.relaunches,[{execPath:'NoteMind.exe',args:['.']}],'once, with the data folder of this process');
+ // Together with a file it is one NoteMind too.
+ const both=mainProcess();
+ await both.start();both.loaded();both.quit();both.closed();both.second();both.second('Trip.nm');both.app.emit('quit',{},0);
+ assert.deepEqual(both.relaunches,[{execPath:'NoteMind.exe',args:['.',path.resolve('there','Trip.nm')]}]);
+ // The Welcome guide asked for at that moment comes with it.
+ const tour=mainProcess();
+ await tour.start();tour.loaded();tour.quit();tour.closed();tour.second('--tour');tour.app.emit('quit',{},0);
+ assert.deepEqual(tour.relaunches,[{execPath:'NoteMind.exe',args:['.','--tour']}]);
+ // The Welcome screen of another window that closes does not bring back a NoteMind that is ending, nor does a failed exit.
+ const other=mainProcess();
+ await other.start();other.loaded();other.quit();other.closed();other.second('--welcome');other.app.emit('quit',{},0);
+ assert.deepEqual(other.relaunches,[]);
+ const failed=mainProcess();
+ await failed.start();failed.loaded();failed.quit();failed.closed();failed.second();failed.app.emit('quit',{},1);
+ assert.deepEqual(failed.relaunches,[]);
+});
+test('and is only the window that stays when the quit is given up with Keep editing',async()=>{
+ const main=mainProcess();
+ await main.start();main.loaded();
+ main.quit();main.second();main.saveFailed();
+ await tick();await tick();
+ assert.equal(main.waiting(),false,'an update need not wait any more');
+ assert.deepEqual(main.opened(),[]);
+ main.quit();main.app.emit('quit',{},0);
+ assert.deepEqual(main.relaunches,[],'the next Quit ends NoteMind');
+ // While NoteMind runs, starting it again shows its window as before.
+ const running=mainProcess();
+ await running.start();running.loaded();running.calls.length=0;running.second();
+ assert.deepEqual(running.calls,['show']);assert.equal(running.waiting(),false);
 });
 
 // Restart and Install on a Mac: Electron tells that an update is to be installed, closes every window, and asks to quit after that.
