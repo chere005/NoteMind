@@ -11,7 +11,8 @@ app.disableHardwareAcceleration();
 const file = ext => path.join(dir, name + ext);
 const state = () => {
   const windows = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed()).map(w => ({title: w.getTitle(), visible: w.isVisible()}));
-  fs.writeFileSync(file('.state.json'), JSON.stringify({pid: process.pid, windows}));
+  // In one step: the test reads this file while it is being written.
+  fs.writeFileSync(file('.state.tmp'), JSON.stringify({pid: process.pid, windows})); fs.renameSync(file('.state.tmp'), file('.state.json'));
 };
 let first = null;
 app.on('browser-window-created', (_, w) => { first = first || w; });
