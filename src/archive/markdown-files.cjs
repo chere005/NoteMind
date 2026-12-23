@@ -489,7 +489,7 @@ async function restoreWithPictures(saved,target,from,listed){
  const home=path.resolve(path.dirname(target)),codec=textCodec(await fs.readFile(saved)),made=[];
  const found=await pictureFolders(codec.text,path.dirname(from),listed,codec.bytewise),copies=new Map(),apart=new Map(),there=file=>fs.lstat(file).then(()=>true,()=>false);
  for(const [folder,files] of found){
-  const one=new Map([[folder,files]]);let own=await bringing(one,from,home).catch(()=>null);   // also where the one there cannot be read
+  const one=new Map([[folder,files]]);const taken=await fs.stat(path.join(home,folder)).then(stat=>!stat.isDirectory(),()=>false);let own=taken?null:await bringing(one,from,home).catch(()=>null);   // also where the one there cannot be read, or is a file
   if(!own){
    const stem=folder.slice(0,-7);let free,i=2;do free=stem+' '+i++ +'.assets';while(await there(path.join(home,free))||[...found.keys(),...apart.values()].some(name=>fold(name)===fold(free)));
    apart.set(folder,free);own=await bringing(one,from,home,()=>free);
@@ -509,7 +509,8 @@ async function restoreWithPictures(saved,target,from,listed){
    const now=await pictureFolders(next,home,await fs.readdir(home),codec.bytewise);
    if([...apart].every(([folder,free])=>!now.has(folder)&&[...found.get(folder)].every(file=>now.get(free)?.has(file)))){
     const out=codec.encode(next);
-    try{await fs.writeFile(target,out,{flag:'wx',mode:(await fs.stat(saved)).mode});}catch(error){if(error.code!=='EEXIST')await fs.unlink(target).catch(()=>{});throw error;}
+    const {mode,atime,mtime}=await fs.stat(saved);
+    try{await fs.writeFile(target,out,{flag:'wx',mode});await fs.utimes(target,atime,mtime).catch(()=>{});}catch(error){if(error.code!=='EEXIST')await fs.unlink(target).catch(()=>{});throw error;}
     return out.length;
    }
   }

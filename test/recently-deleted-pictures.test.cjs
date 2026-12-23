@@ -156,3 +156,15 @@ test('a picture changed after the delete stops neither Undo nor Restore, and nei
   const names=await h.names(),now=await fs.readFile(plan,'utf8');for(let i=0;i<2;i++){await step(h,'redo');assert.equal(await h.exists(plan),false,what);await step(h,'undo');assert.deepEqual(await h.names(),names,what);assert.equal(await fs.readFile(plan,'utf8'),now);}
  }
 });
+
+test('a restored note keeps its date when its links changed, and a file with the name of its pictures folder is no obstacle',async t=>{
+ const then=new Date('2020-05-04T10:00:00Z');
+ for(const way of ['undo','restore'])for(const change of ['edited','file']){
+  const h=await room(t),what=way+' '+change,plan=h.at('Plan.md'),folder=h.at('Plan.assets'),map=path.join(folder,'map.png');
+  await h.put(map,'first');await h.md(plan,'![m](Plan.assets/map.png)\n');await fs.utimes(plan,then,then);const id=await h.trash(plan);
+  if(change==='edited')await fs.writeFile(map,'edited');else{await fs.rm(folder,{recursive:true});await fs.writeFile(folder,'a file');}
+  if(way==='undo')await step(h,'undo');else await h.store.restoreDeleted(id);
+  assert.deepEqual(await h.shown(plan),['first'],what);assert.equal(await fs.readFile(change==='edited'?map:folder,'utf8'),change==='edited'?'edited':'a file',what);
+  assert.equal((await fs.stat(plan)).mtime.getUTCFullYear(),2020,what);
+ }
+});

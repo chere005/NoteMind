@@ -242,6 +242,12 @@ require('./helpers/editor-page.cjs')('output-fixes-clipboard-app', async (page, 
     const text = '| A | B |\n| --- | --- |\n| here | ![cat](img/cat.png) |'; await note(text, {'img/cat.png': PNG}); await page.js(cell('here')); await paste();
     page.equal([await page.saved(), await files(), await page.js(`$('status').textContent`)], [text, ['img/cat.png'], 'Paste a table with at most 1,000 rows and 100 columns.']);
   });
+  await test('cells that go into a table complete leave no message about text around them', async () => {
+    await note('| A | B |\n| --- | --- |\n| Nut^[Zinc.] | 2 |\n| x | y |'); await page.js(row('2')); await take('copy');
+    await page.js(cell('x') + `;$('status').textContent='Ready';void 0`); await paste();
+    page.equal(/Only the table/.test(await page.js(`$('status').textContent`)), false, 'a message');
+    await page.keeps('| A | B |\n| --- | --- |\n| Nut^[Zinc.] | 2 |\n| Nut^[Zinc.] | 2 |');
+  });
   await test('footnotes in a moved table row stay footnotes', async () => {
     const tail = '\n\n[^1]: Zinc plated.';
     await note('| Part | Size |\n| --- | --- |\n| Bolt | big |\n| Nut[^1] | small^[Under 5 mm.] |' + tail + '\n');

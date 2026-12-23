@@ -35,6 +35,12 @@ require('./helpers/editor-page.cjs')('editor-fixes-edges-app', async (page, test
     await page.keeps('before\n\n```\nalpha\nbXY\nZ\n```\n\n' + rest + '\n\nafter', 'typing on in the code');
   });
 
+  await test('text copied with its footnotes in another window goes into the code with its lines, and the rest of the paragraph stays', async () => {
+    await open(CODE + 'paragraph words^[foot ee] end.'); await page.through('eta', 'paragraph');
+    await paste('one\ntwo', '<div data-notemind-clip="from-another-window"><p>one</p><p>two</p></div>'); await page.pause(60);
+    await page.keeps('before\n\n```\nalpha\nbone\ntwo\n```\n\nwords^[foot ee] end.');
+  });
+
   await test('such a selection takes whole blocks between, and a block it reaches the end of', async () => {
     const text = CODE + 'middle one\n\n- item two\n\n![pic](img/a.png)\n\nparagraph words^[foot ee] end.\n\nafter';
     for (const name of ['typing', 'Backspace', 'Delete']) {

@@ -127,7 +127,9 @@
  // Deletes such a selection, for a key, a cut or a drag. False when the browser's own way is right.
  function removeAcross(){return startsInCode()&&NoteMindHistory.transaction(()=>{if(!cutAcross())return false;rich.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContent'}));return true;});}
  function insertAcross(text){NoteMindHistory.transaction(()=>{if(!cutAcross())document.execCommand('delete');const code=activeCode();if(code?.textContent)for(const br of code.querySelectorAll('br'))br.remove();if(code&&selection(code))insert(code,text);else if(text==='\n')document.execCommand('insertParagraph');else document.execCommand('insertText',false,text);});}
- rich.addEventListener('paste',e=>{const code=activeCode(),text=e.clipboardData.getData('text/plain'),inside=code&&selection(code);if(!text||!inside&&(!startsInCode()||/data-notemind-clip=|<table[\s>]/i.test(e.clipboardData.getData('text/html'))))return;e.preventDefault();e.stopImmediatePropagation();if(inside)insert(code,text.replace(/\r\n?/g,'\n'));else insertAcross(text.replace(/\r\n?/g,'\n'));},true);
+ // Not plain text: a table, and what the app copied with its files, as long as this window has them. From another window only pictures are more.
+ const richer=e=>{const html=e.clipboardData.getData('text/html');return /<table[\s>]/i.test(html)||/data-notemind-clip=/.test(html)&&(/<img[\s>]/i.test(html)||!!window.NoteMindClipboard?.holds(e));};
+ rich.addEventListener('paste',e=>{const code=activeCode(),text=e.clipboardData.getData('text/plain'),inside=code&&selection(code);if(!text||!inside&&(!startsInCode()||richer(e)))return;e.preventDefault();e.stopImmediatePropagation();if(inside)insert(code,text.replace(/\r\n?/g,'\n'));else insertAcross(text.replace(/\r\n?/g,'\n'));},true);
  rich.addEventListener('beforeinput',e=>{if(e.isComposing)return;
   if(e.cancelable&&!e.defaultPrevented&&/^delete/.test(e.inputType)&&(removeAcross()||/ward$/.test(e.inputType)&&staysBelow(/Forward$/.test(e.inputType)))){e.preventDefault();return;}
   if(/^insert(?:Text|Paragraph|LineBreak)$/.test(e.inputType))cutAcross();
