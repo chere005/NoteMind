@@ -389,8 +389,42 @@ async function captureInScope(source,saved){
  return stat.isFile()?withFileLock(source,run):run();
 }
 // The raw copy taken by capture holds the exact bytes (old snapshots also carry a .notemind archive, which is no longer used).
-async function restoreInScope(saved,target){await fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true});}
-const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target)=>scopedAssets(()=>restoreInScope(saved,target));
+// A Markdown file restored to another folder (`from` is where it was) would leave its pictures behind: it gets copies of those it shows. Their
+// folder is never moved, for another file, or a newer one of the old name in Recently Deleted, may show pictures in it too.
+async function restoreInScope(saved,target,from){
+ const raw=()=>fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true}),{keyPath}=require('../main/path-key.cjs');
+ if(!from||!markdown(from)||!markdown(target)||keyPath(path.dirname(from))===keyPath(path.dirname(target))||(await fs.stat(saved)).isDirectory())return raw();
+ const listed=await fs.readdir(path.dirname(from)).catch(()=>[]);
+ return listed.some(name=>/\.assets$/i.test(name))?restoreWithPictures(saved,target,from,listed):raw();
+}
+async function restoreWithPictures(saved,target,from,listed){
+ const dir=path.dirname(from),home=path.resolve(path.dirname(target)),own=[modeFolder(from),sidecarFolder(from),legacyFolder(from)].map(fold),codec=textCodec(await fs.readFile(saved)),tags=htmlSources(codec.text).map(({start,end})=>'![](<'+codec.text.slice(start,end)+'>)').join('\n\n'),made=[],copies=new Map();
+ for(const text of [codec.text,tags])for(const [folder,shown] of await pictureFolders(text,dir,listed,codec.bytewise)){
+  // Its folder from an older NoteMind (notemind.json) also holds the ink of its drawings: all of it comes along.
+  const older=own.includes(fold(folder))&&await fs.stat(path.join(dir,folder,'notemind.json')).then(stat=>stat.isFile(),()=>false);
+  for(const file of older?await fs.readdir(path.join(dir,folder),{recursive:true}):shown){
+   const inside=path.normalize(file);if(inside.split(path.sep)[0]==='..'||path.isAbsolute(inside))continue;
+   const source=path.join(dir,folder,inside),to=path.join(home,folder,inside);if(!(await fs.stat(source).catch(()=>null))?.isFile())continue;
+   const held=await readExisting(to);
+   if(held===null)copies.set(to,source);
+   else if(!held.equals(await fs.readFile(source)))throw Object.assign(Error('The folder "'+folder+'" already exists there, and the pictures of this file need that name.'),{code:'EEXIST',path:to});
+  }
+ }
+ await absent(target);
+ try{
+  for(const [to,source] of copies){
+   await fs.mkdir(path.dirname(to),{recursive:true});
+   try{await fs.copyFile(source,to,require('node:fs').constants.COPYFILE_EXCL);made.push(to);}
+   catch(error){if(error.code!=='EEXIST'||!(await fs.readFile(to)).equals(await fs.readFile(source)))throw error;}   // one picture named in two ways
+  }
+  await fs.cp(saved,target,{force:false,errorOnExist:true});
+ }catch(error){
+  for(const file of made)await fs.unlink(file).catch(()=>{});
+  for(const to of copies.keys())for(let at=path.dirname(to);at!==home;at=path.dirname(at))await fs.rmdir(at).catch(()=>{});   // only what is empty goes
+  throw error;
+ }
+}
+const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target,from)=>scopedAssets(()=>restoreInScope(saved,target,from));
 module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,restore};
 module.exports.legacyFolder=legacyFolder;
 module.exports.remapMeta=remapMeta;

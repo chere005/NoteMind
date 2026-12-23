@@ -43,8 +43,10 @@
   return openingGuide;
  }
  async function quickReference(){
-  const file=await window.notemind.quickReference();
-  window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:file}));
+  // Opening a file clears the status line: what was said meanwhile (where the earlier reference went) is shown after it.
+  let said='';const stop=window.notemind.notes.onStatus(text=>{said=text;}),file=await window.notemind.quickReference().finally(stop);
+  if(!said){window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:file}));return;}
+  await openPathRequest(file);$('status').textContent=said;
  }
  window.addEventListener('notemind-command',e=>{if(e.detail==='welcomeNote')action(welcomeNote);if(e.detail==='shortcuts')action(shortcuts);if(e.detail==='quickReference')action(quickReference);});
  window.NoteMindHelp={shortcuts,quickReference,welcomeNote};

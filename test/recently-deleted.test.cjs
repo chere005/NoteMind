@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {hiddenCheck}=require('./helpers/hidden-check.cjs');
 
-test('Recently Deleted keeps a fresh same-path copy and clears only the confirmed entries', {
+test('Recently Deleted keeps a deleted copy when its Notepad is duplicated again and clears only the confirmed entries', {
  skip:process.platform==='darwin'?false:'the hidden app check needs the Mac app',
  timeout:65000,
 },()=>{

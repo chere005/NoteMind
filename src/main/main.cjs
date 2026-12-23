@@ -16,8 +16,15 @@ const dialogParent=()=>require('./protect.cjs').dialogParent(win&&!win.isDestroy
 const {NotesStore,digest,resolveTitleOf}=require('./notes-store.cjs');
 const notesStore=new NotesStore(path.join(process.env.NOTEMIND_HOME||app.getPath('userData'),'notes-library'),path.join(app.getPath('userData'),'note-recovery'),()=>defaultProjectFolder());
 /** Delete a Notepad the way NoteMind does: kept in Recently Deleted, moved to the Recycle Bin / Trash. */
-const trashNotepad=async file=>{const item=await notesStore.captureDeleted(file);await shell.trashItem(file);await notesStore.finishDeleted(item);return item.id;};
+const trashNotepad=async file=>{
+ const item=await notesStore.captureDeleted(file);
+ // A file the Recycle Bin refuses stays where it is, and the copy just made of it would never be listed or cleared.
+ try{await shell.trashItem(file);}catch(error){if(!await goneFile(file))await fs.rm(item.saved,{recursive:true,force:true}).catch(()=>{});throw error;}
+ await notesStore.finishDeleted(item);return item.id;
+};
 const fileActions=require('./file-actions.cjs')(path.join(app.getPath('userData'),'file-history'),trashNotepad,{
+ // A copy never takes the name of a note in Recently Deleted: that note and its versions stay.
+ recoverable:async file=>(await notesStore.deleted()).some(item=>item.path&&keyPath(item.path)===keyPath(file)),
  replaceDeletedAtPath:(target,onRetired)=>notesStore.replaceDeletedAtPath(target,onRetired),
  clearDeleted:(id,onRetired)=>notesStore.clearDeleted(id,onRetired),
  restoreDeleted:id=>notesStore.restoreDeleted(id)
@@ -733,9 +740,17 @@ ipcMain.on('sheets:flush-done',(event,packet)=>{if(!closeFlush.complete(event.se
 // A note of a container project is addressed by a virtual path that names no file: file operations never see one.
 const virtualNote=file=>typeof file==='string'&&!!require('../archive/nm-project.cjs').parseNotePath(file);
 const refuseNote=(file,remedy)=>{if(virtualNote(file))throw Error('This note belongs to a project. '+remedy);};
-const validName = name => typeof name === 'string' && name.trim() === name && name.length > 0 && name !== '.' && name !== '..' && !/[\\/:*?"<>|]/.test(name);
+const validName = name => typeof name === 'string' && name.trim() === name && name.length > 0 && name !== '.' && name !== '..' && !/[\\/:*?"<>|\u0000-\u001f]/.test(name);
+// A name for a new or renamed file or folder. NoteMind can make one that ends in a dot or is a device name of Windows, but Explorer and other
+// programs there could not open it.
+const checkName=(name,message)=>{
+ if(!validName(name))throw Error(message);
+ if(process.platform!=='win32')return;
+ if(name.endsWith('.'))throw Error('Windows cannot open a name that ends in a dot. Choose another name.');
+ if(/^(con|conin\$|conout\$|prn|aux|nul|(com|lpt)[1-9¹²³]) *(\.|$)/i.test(name))throw Error('Windows keeps the name "'+name.split('.')[0].trim()+'" for itself. Choose another name.');
+};
 
-ipcMain.handle('create-folder', (_, parent, name) => fileOperationRequests.run(async()=>{ if (!validName(name)) throw Error('Choose a valid folder name.'); const target = path.join(parent, name); return fileActions.create(target); }));
+ipcMain.handle('create-folder', (_, parent, name) => fileOperationRequests.run(async()=>{ checkName(name,'Choose a valid folder name.'); const target = path.join(parent, name); return fileActions.create(target); }));
 
 const projectContainsPath=(file,folder)=>{
  const relative=path.relative(keyPath(folder),keyPath(file));
@@ -765,7 +780,7 @@ async function projectContentFolder(project){
  throw Error('Open the project before adding files to it.');
 }
 ipcMain.handle('create-project-section',(_,projectId,name)=>fileOperationRequests.run(async()=>{
- if(!validName(name))throw Error('Choose a valid folder name.');
+ checkName(name,'Choose a valid folder name.');
  const project=(await projectService.registry.list()).find(item=>item.id===projectId);
  if(!project)throw Error('Open the project before adding a section to it.');
  return fileActions.create(path.join(await projectContentFolder(project),name),projectFilesAndFolders(project));
@@ -787,7 +802,7 @@ ipcMain.handle('copy-project-notepad',(_,source,fromId,toId,folder)=>fileOperati
 
 ipcMain.handle('rename-entry', (_, source, name) => fileOperationRequests.run(async()=>{
  refuseNote(source,'Rename it in the project list.');
- if (!validName(name)) throw Error('Choose a valid name.');
+ checkName(name,'Choose a valid name.');
  const target = path.join(path.dirname(source), name);
  if (source === target) return target;
  // A case-only change names the same file: it is renamed through a temporary name instead of being refused as "already exists".
@@ -809,6 +824,7 @@ ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async
  const ext=path.extname(source),stem=path.basename(source,ext);
  for(let i=1;i<10000;i++){
   const target=path.join(path.dirname(source),`${stem} copy${i===1?'':` ${i}`}${ext}`);
+  if(await fileActions.recoverable(target))continue;
   try{const copied=await fileActions.duplicate(source,target);notesIPC.send();return copied;}
   catch(error){if(error.code!=='EEXIST')throw error;}
  }
@@ -863,9 +879,19 @@ ipcMain.handle('welcome-note',(_,options)=>fileOperationRequests.run(async()=>{
   return file;
 }));
 ipcMain.handle('quick-reference',()=>fileOperationRequests.run(async()=>{
-  const file=path.join(projectHome,'NoteMind Quick Reference.nm'),version=app.getVersion();let current=null;
-  try{current=(await require('../archive/archive-codec.cjs').decode(await fs.readFile(file),{files:false})).meta?.quickReference;}catch{}
+  const file=path.join(projectHome,'NoteMind Quick Reference.nm'),version=app.getVersion();let current=null,own=false;
+  // As written here the file is replaced by a newer version's. Once saved in the app it is the person's note: it stays while the version is
+  // the same, it is open or it has a password, and goes to Recently Deleted before a newer one takes its place.
+  if(await require('../archive/nm-seal.cjs').sealedId(file))return file;
+  if(!await goneFile(file))try{current=(await require('../archive/archive-codec.cjs').decode(await fs.readFile(file),{files:false})).meta?.quickReference;}
+  catch{own=true;try{current=(await require('../archive/nm-document.cjs').read(file)).meta?.quickReference;}catch(error){if(error.syscall)throw error;}}
+  if(own&&nmFiles.sessions().get(file))return file;
   if(current!==version){
+    if(own){
+     await settleDocumentWrites(file);
+     try{await trashNotepad(file);}catch(error){if(await goneFile(file))throw error;return file;}   // the Recycle Bin refuses it: the one that is there opens
+     notesIPC.send();notice('Your earlier Quick Reference is in Recently Deleted.');
+    }
     const shortcuts=require('./shortcuts.cjs'),text=require('./quick-reference.cjs').markdown(shortcuts.markdown(shortcuts.list(Menu.getApplicationMenu())));
     const bytes=await require('../archive/archive-codec.cjs').encode({text,assets:{},title:'NoteMind Quick Reference',meta:{quickReference:version}}),temp=file+'.'+require('node:crypto').randomUUID()+'.tmp';
     await fs.mkdir(path.dirname(file),{recursive:true});try{await fs.writeFile(temp,bytes,{flag:'wx'});await fs.rename(temp,file);}finally{await fs.unlink(temp).catch(()=>{});}

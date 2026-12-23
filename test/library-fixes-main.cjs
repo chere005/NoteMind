@@ -26,12 +26,12 @@ async function library(t){
   cut(source,"ipcMain.handle('rename-entry',",'const ownsPadEvent='),
   cut(source,"ipcMain.handle('file-history',","ipcMain.handle('reveal-path',"),
   cut(source,'const documentWrites=',"ipcMain.handle('save',"),
-  'globalThis.exported={openPath,saveDocument,fileActions};',
+  'globalThis.exported={openPath,saveDocument,fileActions,trashNotepad};',
  ].join('\n'),context);
- const {openPath,saveDocument,fileActions}=context.exported;
+ const {openPath,saveDocument,fileActions,trashNotepad}=context.exported;
  relative('./project-ipc.cjs')({ipcMain,dialog,getWin:()=>null,nmFiles,projectService,notesStore:store});
  t.after(async()=>{for(const group of [nmFiles.projectSessions(),nmFiles.sessions()])for(const session of group.list())await session.close({discard:true}).catch(()=>{});nmFiles.configure();revisions.setResolver(null);revisions.clear();if(before===undefined)delete process.env.NOTEMIND_DATA;else process.env.NOTEMIND_DATA=before;await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
- const h={root,notes,store,nmFiles,projectService,dialogs,answers,shell,dialog,fileActions,open:openPath,save:saveDocument,run:(name,...args)=>handlers.get(name)(null,...args)};
+ const h={root,notes,store,nmFiles,projectService,dialogs,answers,shell,dialog,fileActions,trashNotepad,open:openPath,save:saveDocument,run:(name,...args)=>handlers.get(name)(null,...args)};
  // A new .nm in the notes folder (or at an absolute path), as the app saves it.
  h.note=async(name,text)=>{const file=path.resolve(notes,name);await fs.mkdir(path.dirname(file),{recursive:true});dialog.picked=file;return saveDocument({text,assets:{},meta:{}},true);};
  h.edit=(doc,text,options={})=>saveDocument({...doc,text},false,!!options.automatic);

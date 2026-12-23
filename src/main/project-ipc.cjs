@@ -3,7 +3,8 @@
 // exporting notes, and the first-save conversion of an older linking project. Everything goes through the project's one working copy
 // (nm-project-session.cjs); the renderer only ever sees listings and virtual note paths (<project.nmpr>/notes/<id>.nm).
 const fs=require('node:fs/promises'),path=require('node:path');
-const nmproject=require('../archive/nm-project.cjs'),migrate=require('../archive/nm-project-migrate.cjs');
+const nmproject=require('../archive/nm-project.cjs'),migrate=require('../archive/nm-project-migrate.cjs'),seal=require('../archive/nm-seal.cjs'),working=require('../archive/nm-working.cjs');
+const {keyPath}=require('./path-key.cjs');
 
 module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,projectService,notesStore=null,protect=null,run=job=>job()}){
  const sessions=()=>nmFiles.projectSessions();
@@ -38,7 +39,7 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   const listing=await run(async()=>(await open(file)).listing({query:typeof query==='string'?query:''}));
   if(await movedAway())return quiet;
   // An open protected project is covered by its key (nm-seal.cjs): the sidebar shows its lock without reading the file again.
-  return listing&&require('../archive/nm-seal.cjs').coverOf(file)?{...listing,sealed:true}:listing;
+  return listing&&seal.coverOf(file)?{...listing,sealed:true}:listing;
  });
  handle('project-new-note',async(_,file,parent=[],name)=>{
   const project=await open(file),id=await project.createNote({parent:address(parent),name:typeof name==='string'&&name.trim()?name.trim():undefined});
@@ -66,12 +67,38 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   return held;
  });
  // Import: notes (.nm, version 1 .nm, Markdown) become notes, folders become groups, anything else goes to files/<id>/<name>.
- const importPaths=async(file,paths,parent)=>{
-  if(!Array.isArray(paths)||!paths.length||!paths.every(item=>typeof item==='string'&&path.isAbsolute(item)))throw Error('Choose files to import.');
-  const project=await open(file),result=await project.importPaths(paths,{parent:address(parent||[])});
-  await project.pack({reason:'import',interactive:true,overwrite:false});
-  return result;
+ // Whether another window (a process of its own) has the project open: its working copy would find the file changed behind its back.
+ const inAnotherWindow=async file=>{
+  const key=keyPath(file),salt=await seal.sealedId(file);
+  for(const root of await projectService?.workFolders?.()||[])for(const {folder,state,lock} of working.listWorking(root)){
+   if(!lock?.live||lock.self)continue;
+   // A protected project's working copy is encrypted with the project's password, and so says which project it is of.
+   if(state?keyPath(state.source.path)===key:!!salt&&await seal.sealedId(path.join(folder,working.STATE_NAME))===salt)return true;
+  }
+  return false;
  };
+ const importNow=async(file,paths,parent)=>{
+  if(!Array.isArray(paths)||!paths.length||!paths.every(item=>typeof item==='string'&&path.isAbsolute(item)))throw Error('Choose files to import.');
+  // Open notes among them go in with the edits that are not in their files yet. One that cannot be saved now (another program changed its file)
+  // goes in as its file is: the person is told, and the tab keeps its text and saves again later.
+  const behind=[],chosen=paths.map(item=>keyPath(item)),inside=session=>chosen.some(at=>{const key=keyPath(session.file);return key===at||key.startsWith(at+path.sep);});
+  for(const session of nmFiles.sessions().list())if(!session.readOnly&&inside(session))try{await session.pack({reason:'save',interactive:false});}catch{behind.push(path.basename(session.file));session.schedule();}
+  // Add to Project of another window: that project is open here for the import only. A working copy kept from now on would miss what its own
+  // window writes later, and the next import would be made from it.
+  const visiting=!sessions().get(checked(file)),name='"'+path.basename(file,path.extname(file))+'"';
+  if(visiting&&!await fs.stat(file).then(()=>true,error=>error.code!=='ENOENT'))throw Error(name+' could not be found.');
+  if(visiting&&await inAnotherWindow(file))throw Error(name+' is open in another window. Drag the Notepad there, or close that window first.');
+  const project=await open(file);
+  try{
+   const result=await project.importPaths(paths,{parent:address(parent||[])});
+   await project.pack({reason:'import',interactive:true,overwrite:false});
+   if(behind.length)void ask({type:'info',title:'Import',message:behind.length===1?'"'+behind[0]+'" went into the project as it is on disk.':behind.length+' open Notepads went into the project as they are on disk.',detail:(behind.length===1?'':behind.slice(0,8).join(', ')+'\n\n')+'The changes in '+(behind.length===1?'its tab':'their tabs')+' could not be saved first, so they are not in the project. The '+(behind.length===1?'tab keeps':'tabs keep')+' them.',buttons:['OK'],noLink:true}).catch(()=>{});
+   return result;
+  }finally{if(visiting&&!project.notes.size&&!project.openFiles.size)await project.close({interactive:false}).catch(()=>{});}
+ };
+ // One after the other, so that none is made in a working copy another one is closing.
+ let importing=Promise.resolve();
+ const importPaths=(...args)=>importing=importing.catch(()=>{}).then(()=>importNow(...args));
  handle('project-import-paths',(_,file,paths,parent)=>importPaths(file,paths,parent));
  handle('project-import',async(_,file,parent,folders)=>{
   const picked=await dialog.showOpenDialog(host()||undefined,{title:folders?'Import Folder':'Import Files',properties:folders?['openDirectory','multiSelections']:['openFile','multiSelections']});

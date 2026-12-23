@@ -1,5 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
-module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clearDeleted,restoreDeleted}={}){
+// `recoverable`: whether Recently Deleted holds an item of that path. The copies that choose their own name pass such a name by.
+module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clearDeleted,restoreDeleted,recoverable=async()=>false}={}){
  const past=[],future=[];let pending=Promise.resolve();
  // The step the last Undo or Redo could not do. It is said once and tried once more; if it still fails it is left out, so the actions before it stay in reach.
  let refused=null;
@@ -72,7 +73,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
   return target;
  };
  return {
-  sameEntry,
+  sameEntry,recoverable,
   rename:(source,target)=>serial(async()=>{const trip={};await move(source,target,trip);record({label:'Move / Rename',touches:{undo:[target],redo:[source]},undo:()=>move(target,source,trip),redo:()=>move(source,target,trip)});return target;}),
   create:(target,project)=>serial(async()=>{
    await fs.mkdir(target);
@@ -87,6 +88,7 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
    const stem=path.basename(source,extension);
    for(let i=1;i<10000;i++){
     const target=path.join(folder,i===1?stem+extension:`${stem} (${i})${extension}`);
+    if(await recoverable(target))continue;
     try{return await duplicate(source,target,'Copy Notepad',project);}
     catch(error){if(error.code!=='EEXIST')throw error;}
    }

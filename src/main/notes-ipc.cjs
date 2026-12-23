@@ -41,7 +41,14 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  ipcMain.handle('notes-deleted',()=>store.deleted());
  ipcMain.handle('notes-deleted-paths',()=>store.deletedPaths());
  ipcMain.handle('notes-clear-deleted',async(_,id)=>{try{return (await clearDeleted(id)).length;}finally{send();}});
- ipcMain.handle('notes-restore-deleted',async(_,id,choose)=>{let alternate;if(choose){const item=(await store.deleted()).find(x=>x.id===id);if(!item)throw Error('Deleted item unavailable.');const result=await dialog.showSaveDialog(getWin(),{title:'Restore to…',defaultPath:item.path});if(result.canceled)return null;alternate=result.filePath;try{await fs.access(alternate);throw Error('Choose a new name. Restoring never overwrites an existing item.');}catch(e){if(e.code!=='ENOENT')throw e;}}const restored=await store.restoreDeleted(id,alternate);send();return restored;});
+ // The dialog has no file type (the item can be a folder), so a file keeps its ending here: without it NoteMind would neither list nor open it.
+ // One text file may become another kind of text file; a .nm is no text, so it and what becomes one keep theirs.
+ const restoredName=async(item,chosen)=>{
+  const ending=item.path?path.extname(item.path):'',text=/\.(md|markdown|txt|py|c|h|cc|cpp|cxx|hpp|hh|rs)$/i;
+  if(!ending||chosen.toLowerCase().endsWith(ending.toLowerCase())||text.test(ending)&&text.test(chosen))return chosen;
+  return await fs.stat(path.join(store.root,'deleted',item.id)).then(stat=>stat.isFile(),()=>false)?chosen+ending:chosen;
+ };
+ ipcMain.handle('notes-restore-deleted',async(_,id,choose)=>{let alternate;if(choose){const item=(await store.deleted()).find(x=>x.id===id);if(!item)throw Error('Deleted item unavailable.');const result=await dialog.showSaveDialog(getWin(),{title:'Restore to…',defaultPath:item.path});if(result.canceled)return null;alternate=await restoredName(item,result.filePath);try{await fs.access(alternate);throw Error('Choose a new name. Restoring never overwrites an existing item.');}catch(e){if(e.code!=='ENOENT')throw e;}}const restored=await store.restoreDeleted(id,alternate);send();return restored;});
  const filesPresence=files=>require('./file-presence.cjs').presence(files,{documents:store.documentsFolder?.()});
  // A file that is gone leaves the library quietly: its record is dropped, the sidebar refreshes, nothing pops up.
  ipcMain.handle('notes-forget-missing',async(_,file)=>{

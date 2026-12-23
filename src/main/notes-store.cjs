@@ -274,8 +274,8 @@ class NotesStore {
   if(rule.attachments) list=list.filter(r=>r.attachments?.length);
   if(rule.days) list=list.filter(r=>Date.parse(r.modified)>=Date.now()-Number(rule.days)*86400000);
   if(rule.checklists) list=list.filter(r=>/^\s*[-*+]\s+\[[ x]\]/im.test(r.text));
-  const query=String(filter.query || rule.query || '').trim().toLowerCase();
-  if(query) list=list.flatMap(r=>{const {text,at}=findText(r.text || '',query,{whole:body=>[r.title,body,(r.meta?.tags || []).join(' '),r.imageText || ''].join('\n')});return at<0 ? [] : [{...r,excerpt:text.slice(Math.max(0,at-55),at+query.length+100).replace(/\s+/g,' ')}];});
+  // What is typed looks inside a smart folder, whose own text rule still holds.
+  for(const query of new Set([rule.query,filter.query].map(value=>String(value || '').trim().toLowerCase()).filter(Boolean))) list=list.flatMap(r=>{const {text,at}=findText(r.text || '',query,{whole:body=>[r.title,body,(r.meta?.tags || []).join(' '),r.imageText || ''].join('\n')});return at<0 ? [] : [{...r,excerpt:text.slice(Math.max(0,at-55),at+query.length+100).replace(/\s+/g,' ')}];});
   const sort=filter.sort || index.sort;
   list.sort(sorter(sort));
   // `blank`: a draft nobody wrote in, named, tagged or put a picture in. Once its tab is closed the sidebar has no row for it.
@@ -752,7 +752,7 @@ class NotesStore {
    delete index.records[item.noteId].deleted;index.deleted=index.deleted.filter(x=>x.id!==id);return {draft:item.noteId};
   }
   const target=alternate || item.path;try{await fs.lstat(target);throw Error('An item already exists at '+target);}catch(e){if(e.code!=='ENOENT')throw e;}
-  await fs.mkdir(path.dirname(target),{recursive:true});await require('../archive/markdown-files.cjs').restore(item.saved,target);index.deleted=index.deleted.filter(x=>x.id!==id);
+  await fs.mkdir(path.dirname(target),{recursive:true});await require('../archive/markdown-files.cjs').restore(item.saved,target,item.path);index.deleted=index.deleted.filter(x=>x.id!==id);
   for(const r of Object.values(index.records))if(r.deleted===id){
    delete r.deleted;delete r.replaced;r.path=await this.restoredPath(r.path,item.path,target);let revision;
    // The files are back, so a draft that cannot be brought along must not turn the restore into an error. Its revision is the one its

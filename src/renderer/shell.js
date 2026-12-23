@@ -116,7 +116,9 @@
     return [{label:'All Notepads…',run:()=>window.NoteMindLibrary.library()},{label:'Pinned Notepads',run:()=>applyLibraryFilter({pinned:true})},{label:'Smart Folders…',run:()=>window.NoteMindLibrary.smartFolders()},{label:'Save Interval…',run:()=>window.NoteMindLibrary.saveInterval()},{label:'Compact File…',run:()=>window.notemind.compactFile()},{label:'Tags',submenu:tags},{label:'Sort Notepads',submenu:[['manual','Manual'],['title','Title'],['modified','Recently Edited'],['created','Recently Created']].map(([sort,label])=>({label,checked:librarySettings.sort===sort,run:async()=>{await window.notemind.notes.settings({sort});librarySettings.sort=sort;render();}}))},{label:'Recently Deleted…',run:()=>window.NoteMindLibrary.deleted()}];
   }
 
-  window.addEventListener('notemind-path-renamed',e=>{const {from,to}=e.detail;if(e.detail.tabsOnly)return;for(const w of workspaces){w.files=(w.files||[]).map(p=>movePath(p,from,to));w.excluded=(w.excluded||[]).map(p=>movePath(p,from,to));w.folders=w.folders.map(p=>movePath(p,from,to));w.order=window.sidebarOrder.remap(w.order||{},from,to);}roots=workspaces.find(w=>w.id===workspaceId).folders;const next=[...expanded].map(p=>movePath(p,from,to));expanded.clear();next.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();void refresh();});
+  // A renamed or moved file keeps its place in the hand-made order of the top rows.
+  const moveTop=(project,from,to)=>{if(project.topOrder)project.topOrder=project.topOrder.map(token=>window.sidebarOrder.isDraft(token)?token:movePath(token,from,to));};
+  window.addEventListener('notemind-path-renamed',e=>{const {from,to}=e.detail;if(e.detail.tabsOnly)return;for(const w of workspaces){w.files=(w.files||[]).map(p=>movePath(p,from,to));w.excluded=(w.excluded||[]).map(p=>movePath(p,from,to));w.folders=w.folders.map(p=>movePath(p,from,to));w.order=window.sidebarOrder.remap(w.order||{},from,to);moveTop(w,from,to);}roots=workspaces.find(w=>w.id===workspaceId).folders;const next=[...expanded].map(p=>movePath(p,from,to));expanded.clear();next.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();void refresh();});
 
   let workspaces = [{ id: 'default', name: 'Default Workspace', folders: [] }], workspaceId = 'default';
 
@@ -167,7 +169,8 @@
   // A protected project shows the lock after its name once its tree is listed (project-tree.js passes `sealed`).
   let sealedProject=null;
   function paintProjectLock(file){if(file!==undefined)sealedProject=file;const project=currentProject();window.NoteMindLock?.mark(byId('projectMenu'),!!project?.file&&!!sealedProject&&samePath(sealedProject,project.file),12);}
-  function persistProject(project){
+  // `added`: the save only adds these links to a project another window may have open, which then takes them in instead of meeting a conflict (workspaces.cjs put).
+  function persistProject(project,added){
     if(!registryReady||project.readOnly)return;
     const file=project.file;
     projectEdits.set(project.id,(projectEdits.get(project.id)||0)+1);
@@ -176,7 +179,7 @@
     const converting=file&&project.id!=='default'&&!project.container;
     const put=async()=>{
       if(converting&&project.container)return;
-      const items=await window.notemind.workspacePut(project);
+      const items=await window.notemind.workspacePut(project,false,added);
       const saved=items.find(item=>item.id===project.id);
       if(projectWrites.get(project.id)!==write&&!saved?.container)return;
       // The first save of a linking project wrote the container: from here on the project lists its own items.
@@ -291,7 +294,15 @@
     projectConflicts.delete(current.id);showWorkspace();await refresh();
     byId('status').textContent='Project reloaded from disk.';
   }
-  async function projectAddFiles(){for(const file of await window.notemind.chooseFiles())addWorkspaceFile(file);}
+  // A project file holds its own notes: what is added to it is copied in, never linked. `from`: true asks for folders, false for files, a list is the files themselves.
+  async function importToProject(project,from){
+    if(project.readOnly)throw Error('This project uses a newer format and is read only.');
+    const api=window.notemind.project;
+    await window.NoteMindNotes?.flush?.();   // an open Notepad goes in as it is on screen
+    if(!await(Array.isArray(from)?api.importPaths(project.file,from,[]):api.importDialog(project.file,[],from)))return;
+    byId('status').textContent='Imported into the project.';if(project===currentProject())render();
+  }
+  async function projectAddFiles(){const project=currentProject();if(project.container)return importToProject(project,false);for(const file of await window.notemind.chooseFiles())addWorkspaceFile(file);}
   async function workspaceMenu() {
 
     try {const shared=await window.notemind.workspaceList(); for(const w of shared){const i=workspaces.findIndex(x=>x.id===w.id);if(i<0)workspaces.push(w);else if(w.id!==workspaceId)workspaces[i]=w;}await forgetUnlisted(shared);rememberWorkspaces();}catch(error){byId('status').textContent=error.message;}
@@ -318,13 +329,13 @@
 
       '-',...(current.container?[{label:'Import Folder…',disabled:current.readOnly,run:()=>window.notemind.project.importDialog(current.file,[],true).then(()=>render())},{label:'Import Files…',disabled:current.readOnly,run:()=>window.notemind.project.importDialog(current.file,[],false).then(()=>render())}]:[{label:'Add Folder…',run:addFolder},{label:'Add Files…',run:projectAddFiles}]),
 
-      {label:'Keep Open Notepad in Project',disabled:!activePath||!!NoteMindNames.isProjectNote(activePath),run:()=>addWorkspaceFile(activePath)},
+      {label:'Keep Open Notepad in Project',disabled:!activePath||!!current.readOnly||!!NoteMindNames.isProjectNote(activePath),run:()=>current.container?importToProject(current,[activePath]).catch(error=>projectError(error,current)):addWorkspaceFile(activePath)},
 
       {label:'Hidden Items…',disabled:!current.excluded?.length,run:()=>showMenu(current.excluded.map(folder=>({label:'Show '+basename(folder),run:()=>{trackProject('Show Hidden Item',()=>{current.excluded=current.excluded.filter(p=>p!==folder);saveWorkspaces();});render();void refresh();}})),rect.left,rect.top-180)});
 
     if(projectConflicts.has(current.id))items.splice(items.findIndex(item=>item?.label==='Save Project As…'),0,{label:'Reload Project from Disk',run:()=>projectReload().catch(error=>projectError(error,current))});
     const others=workspaces.filter(w=>w.id!==workspaceId);
-    const addTo=async id=>{const w=workspaces.find(w=>w.id===id);if(!w||!activePath||w.readOnly)return;w.files||=[];if(!w.files.some(p=>samePath(p,activePath))){w.files.push(activePath);await persistProject(w);}};
+    const addTo=async id=>{const w=workspaces.find(w=>w.id===id);if(!w||!activePath)return;if(w.container||w.readOnly)return importToProject(w,[activePath]).catch(error=>{byId('status').textContent=error.message;});w.files||=[];if(!w.files.some(p=>samePath(p,activePath))){w.files.push(activePath);await persistProject(w,{files:[activePath]});}};
     const recents=recent.filter(r=>!current.file||!samePath(r.path,current.file));
     items.splice(items.findIndex(i=>i?.label==='Save Project As…'),0,{label:'Open Recent',submenu:recents.length?recents.map(r=>({label:r.name+(r.exists?'':' (not found)'),disabled:!r.exists,run:()=>openProject(r.path)})):[{label:'No Recent Projects',disabled:true}]});
     items.push({label:'Add to Project',disabled:!activePath||!!NoteMindNames.isProjectNote(activePath),submenu:others.length?others.map(w=>({label:w.name,run:()=>addTo(w.id)})):[{label:'No Other Projects',disabled:true}]});
@@ -350,7 +361,8 @@
     if(!project?.container||project.readOnly||!project.file||!folders.length)return;
     for(const folder of folders){
       // Imported (old-format notes become notes): the copy beside the .nmpr goes to the Trash.
-      try{await window.notemind.project.importPaths(project.file,[folder],[]);await window.notemind.trashEntry(folder).catch(()=>{});}
+      // A folder from anywhere else is the person's own and stays where it is.
+      try{await window.notemind.project.importPaths(project.file,[folder],[]);if(window.sidebarOrder.direct(folder,parentOf(project.file)))await window.notemind.trashEntry(folder).catch(()=>{});}
       catch{try{await window.notemind.project.newGroup(project.file,basename(folder),[]);}catch(error){byId('status').textContent=error.message;continue;}}
     }
     roots=project.folders=[];expanded.clear();contents.clear();saveWorkspaces();render();
@@ -487,6 +499,7 @@
     try{
       const {file,projectId}=JSON.parse(event.dataTransfer.getData(notepadDragType));
       if(projectId===workspaceId)return;
+      if(currentProject().container){await importToProject(currentProject(),[file]);return;}   // a copy beside the project file would show nowhere
       const copied=await window.notemind.copyProjectNotepad(file,projectId,workspaceId,target.folder);
       if(target.folder)expanded.add(target.folder);
       else addWorkspaceFile(copied,{recordHistory:false});
@@ -769,6 +782,8 @@
 
   async function addFolder() {
 
+    if (currentProject().container) return importToProject(currentProject(), true).catch(error => projectError(error));
+
     if (!window.notemind.chooseFolder) { byId('status').textContent = 'Folder browsing is unavailable.'; return; }
 
     try { const path = await window.notemind.chooseFolder(); if (!path) return; { const swallowed = window.sidebarOrder.swallowed(path, roots, currentProject().file ? parentOf(currentProject().file) : null); if (swallowed.length && !confirm('“' + basename(path) + '” contains ' + (swallowed.length === 1 ? '“' + basename(swallowed[0]) + '”, which is already in this project' : swallowed.length + ' folders already in this project') + '. Adding it would list everything inside it. Add it anyway?')) return; } trackProject('Add Folder to Project',()=>{if (!roots.some(root => samePath(root, path))) roots.push(path); expanded.add(path); unhide(path); saveWorkspaces();}); await refresh(); }
@@ -810,7 +825,14 @@
   window.addEventListener('notemind-protection',()=>{void refresh();});
 
   window.addEventListener('notemind-file-missing',()=>{void refresh();});
-  byId('sidebarRefresh').onclick = refresh;
+  // Refresh also shows the files another window added to the Default Workspace meanwhile (Add to Project): a save takes them in (workspaces.cjs put),
+  // before their rows show, so that one of them can be removed again at once.
+  async function takeAddedFiles(){
+    const project=currentProject();if(project.id!=='default'||project.readOnly)return;
+    const addition=(await window.notemind.workspaceList()).find(item=>item.id===project.id)?.fileRevision?.addition;
+    if(addition&&addition.base===(project.fileRevision?.hash??null)&&project===currentProject())await saveWorkspaces();
+  }
+  byId('sidebarRefresh').onclick = () => takeAddedFiles().catch(()=>{}).then(refresh);
   window.addEventListener('notemind-command',e=>{if(e.detail==='newSection')newSection().catch(error=>byId('status').textContent=error.message);});
 
   tree.addEventListener('contextmenu', event => { if (event.defaultPrevented) return; event.preventDefault(); const folder = sectionFolder(); const items = [{ label: 'New Notepad', run: newNotepad }, newSectionItem(folder), '-', { label: 'Add Folder…', run: addFolder }, { label: 'Show Folder in File Manager', disabled: !folder&&!inDefaultFolder(), run: () => window.notemind.revealPath(folder||projectFolder) }]; showMenu(items, event.clientX, event.clientY); });

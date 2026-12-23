@@ -7,7 +7,7 @@ const results=path.resolve('test-results');
 fs.mkdirSync(results,{recursive:true});
 const root=fs.realpathSync(fs.mkdtempSync(path.join(results,'recently-deleted-')));
 const folder=path.join(root,'Notepads'),bin=path.join(root,'Bin');
-const original=path.join(folder,'Research.nm'),copy=path.join(folder,'Research copy.nm');
+const original=path.join(folder,'Research.nm'),copy=path.join(folder,'Research copy.nm'),next=path.join(folder,'Research copy 2.nm');
 const longName='Trip notes and field observations from the afternoon walk along the old harbor and across the headland toward the lighthouse';
 const longFile=path.join(folder,longName+'.nm'),other=path.join(folder,'Notes to keep in Recently Deleted.nm');
 const assetName='assets/chart.svg',asset=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="4"/></svg>').toString('base64');
@@ -146,15 +146,21 @@ app.on('browser-window-created',(_,win)=>{
    check(updatedSource.text.includes(revision),'the source edit is saved before the second duplication');
 
    await rowAction({path:original},'Duplicate');
-   await wait(async()=>fs.existsSync(copy)&&await hasRow(copy)&&(await active()).path===copy,'same-path duplicate opens');
-   const second=await decodeAny(fs.readFileSync(copy)),selected=await active();
+   await wait(async()=>fs.existsSync(next)&&await hasRow(next)&&(await active()).path===next,'second duplicate opens');
+   const second=await decodeAny(fs.readFileSync(next)),selected=await active();
    check(second.id&&second.id!==first.id&&second.id!==updatedSource.id&&selected.id===second.id,
-    'the second duplicate reuses the path and opens under its fresh file identity');
+    'the second duplicate passes by the name of the one in Recently Deleted and opens under its fresh file identity');
    check(second.text===updatedSource.text&&second.assets[assetName]===asset,
     'the second duplicate contains the current source and embedded asset');
-   await wait(async()=>!(await deleted()).some(item=>item.id===trashed.id||item.path===copy),'superseded copy removed from Recently Deleted');
-   check((await js(()=>window.notemind.notes.list({}))).filter(item=>item.path===copy).map(item=>item.id).join()===second.id,
-    'only the live duplicate appears in the library for its reused path');
+   check(!fs.existsSync(copy)&&(await deleted()).some(item=>item.id===trashed.id&&item.path===copy),'the first duplicate stays in Recently Deleted');
+   check((await js(()=>window.notemind.notes.list({}))).filter(item=>item.path===next||item.path===copy).map(item=>item.id).join()===second.id,
+    'only the live duplicate appears in the library');
+   await openDeleted(1);
+   prior=await prepareConfirmation(true);
+   await clearRow(trashed.name);
+   await confirmation(prior,'first duplicate Clear');
+   await wait(async()=>!(await deleted()).length,'first duplicate cleared');
+   await js(()=>document.querySelector('dialog.recently-deleted[open]').close());
 
    for(const file of [longFile,other]){
     await wait(()=>hasRow(file),'saved Notepad available for Trash');
@@ -219,7 +225,7 @@ app.on('browser-window-created',(_,win)=>{
     const dialog=document.querySelector('dialog.recently-deleted[open]');
     return dialog?.querySelector('.notes-records').textContent.trim()==='No deleted items.'&&dialog.querySelector('[data-clear-deleted-all]').disabled;
    }),'empty Recently Deleted dialog');
-   check(fs.readdirSync(bin).length===3&&(await decodeAny(fs.readFileSync(copy))).id===second.id&&fs.existsSync(original),
+   check(fs.readdirSync(bin).length===3&&(await decodeAny(fs.readFileSync(next))).id===second.id&&fs.existsSync(original),
     'bulk Clear empties Recently Deleted without touching live Notepads or the OS Trash');
    await js(()=>document.querySelector('dialog.recently-deleted[open]').close());
    await openDeleted(0);

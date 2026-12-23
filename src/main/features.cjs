@@ -34,11 +34,12 @@ module.exports = function installFeatures(window, projectService, projectIpc = n
  let folderTimer;const folderWatch=require('./folder-watch.cjs').createFolderWatch({watch:require('node:fs').watch,onChange:()=>{clearTimeout(folderTimer);folderTimer=setTimeout(()=>{const w=win();if(w&&!w.isDestroyed())w.webContents.send('folders-changed');},150);}});
  ipcMain.handle('watch-folders',(_,folders,shallow=[])=>{folderWatch.set(folders,shallow);});
  app.on('will-quit',()=>{folderWatch.close();clearTimeout(folderTimer);});
- ipcMain.handle('workspace-put',(event,workspace,remove)=>outputWrite(async()=>{
+ // `added`: the links this save only adds, when the window that has the project open may be another one (Add to Project).
+ ipcMain.handle('workspace-put',(event,workspace,remove,added)=>outputWrite(async()=>{
   // The first save of a linking project writes the section 8.2 container instead (one full rewrite).
   const owner={owner:event?.sender?.id},held=!remove&&projectIpc?await projectIpc.asContainer(workspace):null;
   if(held)return registry.put(held,false,owner);
-  const items=await registry.put(workspace,remove,owner);
+  const items=await registry.put(workspace,remove,Array.isArray(added?.files)&&added.files.every(file=>typeof file==='string')?{...owner,added:{files:added.files}}:owner);
   if(remove||!projectIpc)return items;
   const registered=items.find(item=>item.id===workspace.id),converted=registered?.file?await projectIpc.convert({id:registered.id,file:registered.file,readOnly:registered.readOnly,container:registered.container}):null;
   if(!converted)return items;
