@@ -475,7 +475,8 @@ async function keepPictures(source,saved){
 }
 // The raw copy taken by capture holds the exact bytes (up to an old version .notemind was an archive, which is no longer used).
 // A Markdown file gets back the pictures kept with its copy. Without those, one restored to another folder (`from` is where it was) would leave
-// its pictures behind: it gets copies of those it shows. Where another picture has the name of one by now, nothing is restored or replaced. Their
+// its pictures behind: it gets copies of those it shows. A picture that is there is never replaced: where one
+// differs, those of the note go to a free folder beside it, and its links with them. Resolves to the size of the file when that changed it. The old
 // folder is never moved, for another file, or a newer one of the old name in Recently Deleted, may show pictures in it too.
 async function restoreInScope(saved,target,from){
  const raw=()=>fs.cp(saved,target,{recursive:true,force:false,errorOnExist:true}),{keyPath}=require('../main/path-key.cjs');
@@ -486,13 +487,31 @@ async function restoreInScope(saved,target,from){
 }
 async function restoreWithPictures(saved,target,from,listed){
  const home=path.resolve(path.dirname(target)),codec=textCodec(await fs.readFile(saved)),made=[];
- const copies=await bringing(await pictureFolders(codec.text,path.dirname(from),listed,codec.bytewise),from,home);
+ const found=await pictureFolders(codec.text,path.dirname(from),listed,codec.bytewise),copies=new Map(),apart=new Map(),there=file=>fs.lstat(file).then(()=>true,()=>false);
+ for(const [folder,files] of found){
+  const one=new Map([[folder,files]]);let own=await bringing(one,from,home).catch(()=>null);   // also where the one there cannot be read
+  if(!own){
+   const stem=folder.slice(0,-7);let free,i=2;do free=stem+' '+i++ +'.assets';while(await there(path.join(home,free))||[...found.keys(),...apart.values()].some(name=>fold(name)===fold(free)));
+   apart.set(folder,free);own=await bringing(one,from,home,()=>free);
+  }
+  for(const [to,source] of own)copies.set(to,source);
+ }
  await absent(target);
  try{
   for(const [to,source] of copies){
    await fs.mkdir(path.dirname(to),{recursive:true});
    try{await fs.copyFile(source,to,require('node:fs').constants.COPYFILE_EXCL);made.push(to);}
    catch(error){if(error.code!=='EEXIST'||!(await fs.readFile(to)).equals(await fs.readFile(source)))throw error;}   // one picture named in two ways
+  }
+  // A link that does not follow leaves the text as it was: it shows the picture that is there, and the note's own lies beside it.
+  let next=codec.text;for(const [folder,free] of apart)next=repoint(next,path.join(path.dirname(from),folder.slice(0,-7)+'.md'),path.join(home,free.slice(0,-7)+'.md'),codec.bytewise);
+  if(next!==codec.text){
+   const now=await pictureFolders(next,home,await fs.readdir(home),codec.bytewise);
+   if([...apart].every(([folder,free])=>!now.has(folder)&&[...found.get(folder)].every(file=>now.get(free)?.has(file)))){
+    const out=codec.encode(next);
+    try{await fs.writeFile(target,out,{flag:'wx',mode:(await fs.stat(saved)).mode});}catch(error){if(error.code!=='EEXIST')await fs.unlink(target).catch(()=>{});throw error;}
+    return out.length;
+   }
   }
   await fs.cp(saved,target,{force:false,errorOnExist:true});
  }catch(error){

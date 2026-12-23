@@ -45,18 +45,18 @@ test('a Markdown file restored into another folder takes its pictures along',asy
  }
 });
 
-test('a Markdown file restored into another folder whose pictures folder is there already is refused and leaves nothing behind',async t=>{
+test('a Markdown file restored into another folder where another picture has the name of its own shows its own, and replaces nothing',async t=>{
  const h=await setup(t),file=path.join(h.notes,'Trip.md'),kept=path.join(h.notes,'Kept');await fs.mkdir(path.join(h.notes,'Trip.assets'));await fs.mkdir(path.join(kept,'Trip.assets'),{recursive:true});
  await fs.writeFile(path.join(h.notes,'Trip.assets','p.png'),Buffer.from(PNG,'base64'));await fs.writeFile(path.join(kept,'Trip.assets','p.png'),'another picture');
  await fs.writeFile(file,'# Trip\n\n![P](Trip.assets/p.png)\n');await h.store.register(await h.open(file));await h.run('trash-entry',file);
  const untouched=async()=>{
-  assert.equal(await h.exists(path.join(kept,'Trip.md')),false);assert.equal((await h.store.deleted()).length,1);
   assert.deepEqual(await fs.readdir(path.join(kept,'Trip.assets')),['p.png']);assert.equal(await fs.readFile(path.join(kept,'Trip.assets','p.png'),'utf8'),'another picture');
   assert.ok(await h.exists(path.join(h.notes,'Trip.assets','p.png')));
  };
- await assert.rejects(restoreTo(h,path.join(kept,'Trip.md')),/already exists there/);await untouched();assert.equal(await h.exists(file),false);
+ const own=async()=>{const to=await restoreTo(h,path.join(kept,'Trip.md'));await untouched();assert.equal(await fs.readFile(to,'utf8'),'# Trip\n\n![P](Trip%202.assets/p.png)\n');assert.deepEqual(await fs.readFile(path.join(kept,'Trip 2.assets','p.png')),Buffer.from(PNG,'base64'));assert.deepEqual(await h.store.deleted(),[]);return to;};
+ const to=await own();assert.equal(await h.exists(file),false);
  // Also while another file has the old name.
- await fs.writeFile(file,'# A new trip\n');await assert.rejects(restoreTo(h,path.join(kept,'Trip.md')),/already exists there/);await untouched();
+ await fs.unlink(to);await fs.rm(path.join(kept,'Trip 2.assets'),{recursive:true});await fs.writeFile(file,'# Trip\n\n![P](Trip.assets/p.png)\n');await h.store.register(await h.open(file));await h.run('trash-entry',file);await fs.writeFile(file,'# A new trip\n');await own();
  assert.equal(await fs.readFile(file,'utf8'),'# A new trip\n');
 });
 

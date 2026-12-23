@@ -793,10 +793,11 @@ class NotesStore {
    }
   }
  }
+ // `length`: the size of a Markdown file whose links had to change (markdown-files.cjs restore).
  // All of the item has to be at `target`, each file with its full size, before its entry goes and its copy with it.
- async restoredWhole({saved,name},target) {
+ async restoredWhole({saved,name},target,length) {
   const size=file=>fs.stat(file).then(stat=>stat.size,()=>-1),files=(await fs.stat(saved)).isDirectory()?await fs.readdir(saved,{recursive:true}):[''];
-  for(const file of files)if((await fs.lstat(path.join(saved,file))).isFile()&&await size(path.join(target,file))!==await size(path.join(saved,file)))throw Error('"'+(name||'Untitled')+'" could not be restored completely. It is still in Recently Deleted.');
+  for(const file of files)if((await fs.lstat(path.join(saved,file))).isFile()&&await size(path.join(target,file))!==(length??await size(path.join(saved,file))))throw Error('"'+(name||'Untitled')+'" could not be restored completely. It is still in Recently Deleted.');
  }
  // The library's own copy goes once the item is back and the index says so: it is in the clear, also when the file gets a password later. It is queued
  // in that same write, so one that is in use now goes the next time (finishDeletedPurges).
@@ -818,7 +819,7 @@ class NotesStore {
    await this.restoredWhole(item,item.recoveryRoot);delete index.records[item.noteId].deleted;index.deleted=index.deleted.filter(x=>x.id!==id);return {draft:item.noteId};
   }
   const target=alternate || item.path;try{await fs.lstat(target);throw Error('An item already exists at '+target);}catch(e){if(e.code!=='ENOENT')throw e;}
-  await fs.mkdir(path.dirname(target),{recursive:true});await require('../archive/markdown-files.cjs').restore(item.saved,target,item.beside||item.path);await this.restoredWhole(item,target);index.deleted=index.deleted.filter(x=>x.id!==id);
+  await fs.mkdir(path.dirname(target),{recursive:true});const length=await require('../archive/markdown-files.cjs').restore(item.saved,target,item.beside||item.path);await this.restoredWhole(item,target,length);index.deleted=index.deleted.filter(x=>x.id!==id);
   for(const r of Object.values(index.records))if(r.deleted===id){
    const before=r.path;delete r.deleted;delete r.replaced;r.path=await this.restoredPath(r.path,item.path,target);let revision;
    // As after a rename: its password was entered here, and a tab that follows it there goes on with it.

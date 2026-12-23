@@ -110,9 +110,9 @@ test('a note restored beside the newer one keeps its pictures when that one is m
  }
 });
 test('a restored note never takes or replaces a different picture of the same name',async t=>{
- const h=await room(t),{file,id}=await h.both();await h.run('rename-entry',h.at('s2'),'s4');await h.put(h.at('s2','A.assets','old.png'),'something else');const before=await h.names();
- await assert.rejects(h.store.restoreDeleted(id),/"A\.assets" already exists there/);assert.deepEqual(await h.names(),before);assert.equal((await h.store.deleted()).length,1);assert.equal(await fs.readFile(h.at('s2','A.assets','old.png'),'utf8'),'something else');
- await h.store.restoreDeleted(id,h.at('s3','A.md'));assert.deepEqual(await h.shown(h.at('s3','A.md')),older);assert.equal(await h.exists(file),false);
+ const h=await room(t),{file,id}=await h.both();await h.run('rename-entry',h.at('s2'),'s4');await h.put(h.at('s2','A.assets','old.png'),'something else');
+ assert.equal(await h.store.restoreDeleted(id),file);assert.deepEqual(await h.shown(file),older);assert.equal(await fs.readFile(file,'utf8'),'Older\n\n![p](A%202.assets/old.png)\n');
+ assert.equal(await fs.readFile(h.at('s2','A.assets','old.png'),'utf8'),'something else');assert.deepEqual(await fs.readdir(h.at('s2','A 2.assets')),['old.png']);assert.deepEqual(await h.store.deleted(),[]);
 });
 test('the pictures come back when their folder was deleted, or something else took it away',async t=>{
  const ways={
@@ -132,13 +132,27 @@ test('pictures are kept with a deleted note only while it is in Recently Deleted
  const write=async()=>{await h.put(h.at('s2','A.assets','old.png'),OLD);await h.put(h.at('s2','A.assets','other.png'),'not shown');await h.put(h.at('s2','Shared.assets','deep','n.png'),NEW);await h.md(file,text);};
  await write();const id=await h.trash(file);assert.deepEqual((await fs.readdir(h.kept(id),{recursive:true})).map(name=>name.replaceAll('\\','/')).sort(),['A.assets','A.assets/old.png','Shared.assets','Shared.assets/deep','Shared.assets/deep/n.png']);
  await h.store.clearDeleted(id);assert.deepEqual(await left(),[]);
- // Undo of Move to Trash brings back what is missing. Where a picture was changed since, it stays as it is now, and the note its own until it is restored elsewhere.
+ // Undo of Move to Trash brings back what is missing. Where a picture was changed since, it stays as it is now, and the note shows its own.
  await write();await h.run('trash-entry',file);await fs.rm(h.at('s2','Shared.assets'),{recursive:true});await step(h,'undo');assert.equal(await fs.readFile(h.at('s2','Shared.assets','deep','n.png'),'utf8'),NEW.toString());assert.deepEqual(await left(),[]);
- const changed=await h.trash(file);await fs.writeFile(h.at('s2','A.assets','old.png'),'drawn on');await assert.rejects(step(h,'undo'),/"A\.assets" already exists/);assert.equal(await h.exists(file),false);
- await h.store.restoreDeleted(changed,h.at('s5','A.md'));assert.equal(await fs.readFile(h.at('s5','A.assets','old.png'),'utf8'),OLD.toString());assert.equal(await fs.readFile(h.at('s2','A.assets','old.png'),'utf8'),'drawn on');assert.deepEqual(await left(),[]);await write();
+ const changed=await h.trash(file);await fs.writeFile(h.at('s2','A.assets','old.png'),'drawn on');await step(h,'undo');assert.equal(await h.exists(h.kept(changed)),false);assert.equal(await fs.readFile(file,'utf8'),text.replace('A.assets/old','A%202.assets/old').replace('A.assets/none','A%202.assets/none'));
+ assert.equal(await fs.readFile(h.at('s2','A 2.assets','old.png'),'utf8'),OLD.toString());assert.equal(await fs.readFile(h.at('s2','A.assets','old.png'),'utf8'),'drawn on');assert.deepEqual(await left(),[]);await write();
  // The Recycle Bin refuses the file: nothing of it is kept.
  const bin=h.shell.trashItem;h.shell.trashItem=async()=>{throw Error('refused');};await assert.rejects(h.run('trash-entry',file),/refused/);h.shell.trashItem=bin;assert.deepEqual(await left(),[]);assert.ok(await h.exists(file));
  // A picture that cannot be copied does not stop the delete. No half of them is kept, and Restore uses the ones that are still there.
  const copyFile=fs.copyFile;t.mock.method(fs,'copyFile',(from,...rest)=>path.basename(from)==='n.png'?Promise.reject(Object.assign(Error('no space left'),{code:'ENOSPC'})):copyFile(from,...rest));
  const short=await h.trash(file);t.mock.restoreAll();assert.equal(await h.exists(h.kept(short)),false);await h.store.restoreDeleted(short,h.at('s3','A.md'));assert.equal(await fs.readFile(h.at('s3','Shared.assets','deep','n.png'),'utf8'),NEW.toString());
+});
+test('a picture changed after the delete stops neither Undo nor Restore, and neither picture is lost',async t=>{
+ const links=['![m](Plan.assets/map.png)','<img src="Plan.assets/map.png" width="80">','[m]: <Plan.assets/map.png>\n\n![m]'];
+ for(const link of links)for(const way of ['undo','restore','Plan 2.md','sub/Plan.md']){
+  const h=await room(t),what=link+' '+way,plan=h.at('Plan.md'),other=h.at('Other.md'),map=h.at('Plan.assets','map.png');await h.put(map,'first');await h.put(h.at('Plan.assets','same.png'),'same');
+  const text=link+' ![s](Plan.assets/same.png)\n';await h.md(plan,text);await h.md(other,'![m](Plan.assets/map.png)');const id=await h.trash(plan);await fs.writeFile(map,'edited');
+  if(way==='undo')await step(h,'undo');else await h.store.restoreDeleted(id,way==='restore'?undefined:h.at(way));
+  const back=['undo','restore'].includes(way)?plan:h.at(way);assert.deepEqual(await h.shown(back),['first','same'],what);assert.deepEqual(await h.shown(other),['edited'],what);assert.equal(await fs.readFile(map,'utf8'),'edited',what);
+  if(way==='sub/Plan.md')assert.equal(await fs.readFile(back,'utf8'),text);
+  assert.deepEqual(await fs.readdir(path.join(h.store.root,'deleted')),[],what);assert.equal((await h.open(back)).text,await fs.readFile(back,'utf8'),what);
+  if(way!=='undo')continue;
+  // Redo and Undo go on, and make no further folder.
+  const names=await h.names(),now=await fs.readFile(plan,'utf8');for(let i=0;i<2;i++){await step(h,'redo');assert.equal(await h.exists(plan),false,what);await step(h,'undo');assert.deepEqual(await h.names(),names,what);assert.equal(await fs.readFile(plan,'utf8'),now);}
+ }
 });
