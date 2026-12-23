@@ -46,12 +46,14 @@ const scenarios = {
     check(await until(() => ready(w)), 'the page is ready');
     w.close();
     check(await until(() => welcome()?.isVisible() && !w.isVisible() && !w.webContents.isLoading()), 'closing the window goes back to Welcome');
+    check(await until(() => ready(w)), 'the hidden page has its tabs again');   // it opens them one by one after it has loaded
     const before = (await tabs()).length;
     item('New Notepad').click();
     check(await until(async () => w.isVisible() && !welcome() && (await tabs()).length === before + 1), 'New Notepad on Welcome shows the window with the new Notepad');
     check(await until(() => ready(w)), 'the page is ready again');
     w.close();
     check(await until(() => welcome()?.isVisible() && !w.isVisible() && !w.webContents.isLoading()), 'and back to Welcome again');
+    check(await until(() => ready(w)), 'and once more');
     const kept = await tabs();
     app.once('will-quit', () => app.emit('second-instance', {}, ['NoteMind', note('Late')], root));
     let closed = false;
