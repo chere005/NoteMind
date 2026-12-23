@@ -40,7 +40,8 @@ async function layout(doc,{storage,measure}={}){
    header=Buffer.concat(parts);
   }else header=length?await storage.readRawAsset(data,{length}):new Uint8Array();
   let box=imageDimensions(header);
-  if(!box)box=await measure(conversionInput(data),mime(name));
+  // A damaged picture has no size and no pixels. The pages are shown without it, and the export names it.
+  if(!box)try{box=await measure(conversionInput(data),mime(name));}catch{}
   dimensions.set(name,box);
  }
  return html(doc,{dimensions});
@@ -50,7 +51,7 @@ async function images(doc,options,convert){
  // The dialog is approximately 320 CSS pixels wide. Bound the complete preview to four megapixels.
  const maxDimension=Math.max(16,Math.min(512,Math.floor(Math.sqrt(4*1024*1024/Math.max(1,entries.length))))),assets={};let bytes=0;
  for(const [name,data]of entries){
-  const image=await convert(conversionInput(data),mime(name),!!options?.clean,maxDimension,sourceDimensions(data,name));
+  let image;try{image=await convert(conversionInput(data),mime(name),!!options?.clean,maxDimension,sourceDimensions(data,name));}catch{continue;}
   const value=Buffer.isBuffer(image.data)?base64(image.data):image.data;
   bytes+=value.length;
   if(bytes>24*1024*1024)throw Error('This page contains too many pictures to preview. The full document can still be exported.');

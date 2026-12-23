@@ -105,7 +105,7 @@ export function PDFReferenceWorkspace({doc,active,onClose,colour,width,showEdito
  useEffect(()=>{const changed=()=>{const target=importer.current?.owner||importer.current?.active?.owner;if(target&&!refs.isOwnerOpen(target.tab))importer.current.cancel();};window.addEventListener('notemind-document',changed);return()=>window.removeEventListener('notemind-document',changed)},[]);
  const stepFind=direction=>{if(!matches.length)return;const next=(match+direction+matches.length)%matches.length;setMatch(next);void go(matches[next]);};
  const undo=async redo=>{try{await surface.current?.[redo?'redo':'undo']?.();}catch(error){setStatus(error.message);}};
- const exportPDF=async()=>{setBusy(true);try{await flush();await api.export(state.current.source.id);setStatus('');}catch(e){setStatus(e.message)}finally{setBusy(false)}};
+ const exportPDF=async()=>{setBusy(true);try{await flush();if(binding.current)await refs.fillStore(binding.current);await api.export(state.current.source.id);setStatus('');}catch(e){setStatus(e.message)}finally{setBusy(false)}};
  const previousPDF=previous=>{
   if(importer.current||closing.current||opening.current||owner.getSnapshot().busy||!state.current)return;
   const previousState=state.current,previousBinding=binding.current,serial=++request.current;setBusy(true);setLoading(true);clearReadSelection();setBox(null);

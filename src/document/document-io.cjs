@@ -2,7 +2,7 @@ const {app,BrowserWindow,ipcMain,dialog,shell}=require('electron');
 const path=require('node:path'),fs=require('node:fs/promises'),crypto=require('node:crypto');
 const {TextReader,available}=require('../ocr/ocr.cjs');
 const {importWord,printHtml}=require('../main/documents.cjs');
-const {mime,render,imageDimensions}=require('./document-renderer.cjs');
+const {mime,render,toMarkdown,imageDimensions}=require('./document-renderer.cjs');
 const {executeBytes,withInput,base64}=require('./document-worker-bytes.cjs');
 const {isRawAsset}=require('./document-asset-sessions.cjs');
 const codec=require('../archive/archive-codec.cjs');
@@ -41,10 +41,12 @@ async function convertIndexImageFile(file,type,options={},imageHost){
  }}catch(error){const data=candidate?.data;if(ArrayBuffer.isView(data)&&!data.byteOffset&&data.byteLength===data.buffer.byteLength)try{data.buffer.transfer?.(0)}catch{}throw error;}
  return convertImageFile(file,type,options,imageHost);
 }
+// A page's text is text, not Markdown: its characters stay characters and each line keeps its end, as when single pages are added.
+const pageText=text=>String(text).replace(/\r/g,'').split(/\n\s*\n/).map(part=>toMarkdown('<p>'+part.split('\n').map(line=>line.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c])).join('<br>')+'</p>').trim()).filter(Boolean).join('\n\n');
 async function importPDF(bytes,{mode='both',password,language='auto',signal,onProgress=()=>{}}={}){
  requireOpen();checkAbort(signal);onProgress('Reading PDF pages');const pages=await callCancelable('pdf',[bytes,password],signal),assets={},parts=[];
  for(const page of pages){checkAbort(signal);onProgress('Reading page '+page.page+' of '+pages.length);let text=page.text;if(mode!=='images'&&text.replace(/\s/g,'').length<15){const result=await reader.read(Buffer.isBuffer(page.image)?page.image:Buffer.from(page.image,'base64'),{language,signal});text=result.text;}
-  const name='assets/page-'+page.page+'.png';if(mode!=='text')assets[name]=Buffer.isBuffer(page.image)?base64(page.image):page.image;parts.push('## Page '+page.page+'\n\n'+(mode!=='text'?'![Page '+page.page+']('+name+')\n\n':'')+(mode!=='images'?text:''));
+  const name='assets/page-'+page.page+'.png';if(mode!=='text')assets[name]=Buffer.isBuffer(page.image)?base64(page.image):page.image;parts.push('## Page '+page.page+'\n\n'+(mode!=='text'?'![Page '+page.page+']('+name+')\n\n':'')+(mode!=='images'?pageText(text):''));
  }return {path:null,text:parts.join('\n\n---\n\n'),assets,warnings:[]};
 }
 async function importWordPath(file,{signal,admitDocument,expectedRevision}={}){
@@ -59,8 +61,10 @@ async function exportFile(doc,file,options={}){
  requireOpen();checkAbort(options.signal);const finish=beginExport();try{const ext=path.extname(file).toLowerCase();let bytes;
  if(ext==='.docx'){const receipt=await require('../word/word-export-media.cjs').exportWordWithMedia(doc,file,options,{storage:codec,convertImageFile,tempRoot:app.getPath?.('temp')||require('node:os').tmpdir()});if(receipt.warnings?.length&&typeof options.onWarning==='function')try{await options.onWarning(receipt);}catch(error){if(!receipt.committed)throw error;receipt.warnings.push('The Word document was saved, but its warning could not be shown: '+(error?.message||String(error)));}return receipt.file;}
  if(ext!=='.pdf')throw Error('Choose .docx or .pdf.');const target=require('../main/path-key.cjs').physicalPath(file),guard=require('../main/guarded-write.cjs'),expected=await guard.fingerprintFile(target);checkAbort(options.signal);requireOpen();
- bytes=await renderPDF(doc,options);
- try{await guard.replaceIfUnchanged(target,bytes,expected,{beforeCommit:()=>checkAbort(options.signal)});}catch(error){if(!error.notemindFileCommitted||typeof options.onWarning!=='function')throw error;const receipt={file,committed:true,warnings:[error.message]};try{await options.onWarning(receipt);}catch(observerError){receipt.warnings.push('The PDF was saved, but its warning could not be shown: '+(observerError?.message||String(observerError)));}}return file;}finally{finish();}
+ const damaged=[];bytes=await renderPDF(doc,options,damaged);
+ const warnings=damaged.length?['Damaged pictures, which the PDF cannot show: '+require('../word/word-file.cjs').shortList(damaged)+'.']:[];
+ try{await guard.replaceIfUnchanged(target,bytes,expected,{beforeCommit:()=>checkAbort(options.signal)});}catch(error){if(!error.notemindFileCommitted||typeof options.onWarning!=='function')throw error;warnings.unshift(error.message);}
+ if(warnings.length&&typeof options.onWarning==='function'){const receipt={file,committed:true,warnings};try{await options.onWarning(receipt);}catch(observerError){receipt.warnings.push('The PDF was saved, but its warning could not be shown: '+(observerError?.message||String(observerError)));}}return file;}finally{finish();}
 }
 async function previewFile(file,password){
  requireOpen();const bytes=await require('../main/read-limited.cjs').readLimited(file,150*1024*1024,'Open files up to 150 MB.');const ext=path.extname(file).toLowerCase();
@@ -69,15 +73,19 @@ async function previewFile(file,password){
  const type=mime(file);if(!type)throw Error('Choose a PDF, Word document, or image.');const image=await call('image',bytes,type);if(Buffer.isBuffer(image.data))image.data=base64(image.data);return {kind:'image',pages:[{...image,image:image.data,page:1,text:'',blocks:[]}]};
 }
 const publicPages=pages=>pages.map(page=>({...page,image:Buffer.isBuffer(page.image)?base64(page.image):page.image}));
-async function renderPDF(doc,options){
+// `damaged` receives the pictures the page could not read, each as its description and name.
+async function renderPDF(doc,options,damaged=[]){
  const {geometry,printOptions,pictureCompression}=require('../pdf/pdf-options.cjs');
  const layout=require('../print/page-layout.js');
- const cleanImage=options.clean?(input,type,dimensions)=>queueCall('image',[input,type,true,undefined,dimensions],options.signal):undefined;
+ // A picture that cannot be converted goes in as it is: one damaged picture must not cost the whole document.
+ const convert=args=>queueCall('image',args,options.signal).catch(()=>{checkAbort(options.signal);requireOpen();return null;});
+ const cleanImage=options.clean?(input,type,dimensions)=>convert([input,type,true,undefined,dimensions]):undefined;
  const compression=pictureCompression(options);
  const compressImage=compression?async(input,type,dimensions,name)=>{
   const resized=!doc.meta?.graphicsPanes?.[name]&&!doc.assets?.[name+'.json'];
   const length=typeof input==='string'?Buffer.byteLength(input,'base64'):input.byteLength??input.bytes;
-  const image=await queueCall('image',[input,type,!!options.clean,compression.pixels(doc.meta?.imageWidths?.[name],resized),dimensions,compression.quality],options.signal);
+  const image=await convert([input,type,!!options.clean,compression.pixels(doc.meta?.imageWidths?.[name],resized),dimensions,compression.quality]);
+  if(!image)return null;
   const data=Buffer.isBuffer(image.data)?image.data:Buffer.from(image.data,'base64');
   // A JPEG already saved smaller than this goes in untouched rather than losing quality twice.
   return type==='image/jpeg'&&!options.clean&&data.length>=length?null:{data};
@@ -99,11 +107,14 @@ async function renderPDF(doc,options){
    // Export HTML requests every original from the outset. Promoting lazy
    // images after load can leave Chromium waiting for its print timeout.
    checkAbort(signal);
-   await wait(w.webContents.executeJavaScript(`(async()=>{
-    await Promise.all(Array.from(document.images,image=>image.decode()));
+   const unread=await wait(w.webContents.executeJavaScript(`(async()=>{
+    const unread=new Set();
+    await Promise.all(Array.from(document.images,image=>image.decode().catch(()=>unread.add((image.alt.trim()||'Image')+' ('+image.getAttribute('data-asset')+')'))));
     await document.fonts.ready;
     (${layout})(document,${JSON.stringify(geometry(options))},false);
+    return [...unread];
    })()`));
+   if(Array.isArray(unread))damaged.push(...unread);
    checkAbort(signal);
    return await wait(w.webContents.printToPDF(printOptions(options)));
   }finally{
@@ -114,11 +125,13 @@ async function renderPDF(doc,options){
 }
 let documentWindow=()=>null,wordPreviews=null,disposal=null,quitWaiting=null,quitReady=false;
 async function printDocument(doc,options={},owner){requireOpen();if(!doc||typeof doc.text!=='string')throw Error('Invalid document');if(options.preview)return require('../print/print-preview.cjs').layout(doc,{storage:codec,measure:(data,type)=>call('dimensions',data,type)});const prepared=await require('../print/print-images.cjs').preparePrint({...doc,assets:doc.assets||{},meta:doc.meta||{}},options.clean,(...args)=>call('image',...args));requireOpen();if(!Object.values(prepared.assets).some(value=>isRawAsset(value)||ArrayBuffer.isView(value)))return printHtml(prepared);const lease=await printLeases.open(owner,prepared);try{return printHtml(prepared,{files:true,imageUrl:lease.url}).replace('<meta charset=', '<meta name="notemind-print-assets" content="'+lease.token+'"><meta charset=')}catch(error){await printLeases.release(owner,lease.token);throw error}}
+// A title as a file name: Windows refuses these characters, and a slash would name a folder.
+const fileName=title=>String(title||'').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim()||'Untitled';
 // Where an export's Save panel starts: beside the document, named like it. A note of a project has no file: it starts in the project file's folder, named after the note.
 async function exportDefault(snapshot,format){
  const project=typeof snapshot.path==='string'?require('../archive/nm-project.cjs').parseNotePath(snapshot.path):null;
- if(project){const held=require('../archive/nm-open-files.cjs').projectSessions().get(project.file),listed=held?await require('../main/project-note.cjs').noteName(held,project.id):null,stem=String(listed||snapshot.projectNote?.name||snapshot.title||'').replace(/[\\/:*?"<>|]/g,'-').trim()||'Untitled';return path.join(path.dirname(project.file),stem+'.'+format);}
- return (snapshot.path?snapshot.path.replace(/\.[^.]+$/, ''):snapshot.title||'Untitled')+'.'+format;
+ if(project){const held=require('../archive/nm-open-files.cjs').projectSessions().get(project.file),listed=held?await require('../main/project-note.cjs').noteName(held,project.id):null,stem=fileName(listed||snapshot.projectNote?.name||snapshot.title);return path.join(path.dirname(project.file),stem+'.'+format);}
+ return (snapshot.path?snapshot.path.replace(/\.[^.]+$/, ''):fileName(snapshot.title))+'.'+format;
 }
 async function exportDocument(doc,format,options={},owner){requireOpen();if(!['docx','pdf'].includes(format))throw Error('Unsupported export');const snapshot={...structuredClone({...doc,assets:undefined}),assets:{...doc.assets}},controller=new AbortController(),stop=()=>controller.abort(),finish=beginExport();exportsActive.add(controller);owner?.once?.('destroyed',stop);options.signal?.addEventListener('abort',stop,{once:true});try{if(owner?.isDestroyed?.()||options.signal?.aborted)stop();checkAbort(controller.signal);const choice=await dialog.showSaveDialog(documentWindow(),{title:format==='docx'?'Export Word document':'Export PDF',defaultPath:await exportDefault(snapshot,format),filters:[{name:format==='docx'?'Word document':'PDF document',extensions:[format]}]});checkAbort(controller.signal);requireOpen();if(choice.canceled)return null;
  // Native Save dialogs can accept a typed extension outside the selected filter.

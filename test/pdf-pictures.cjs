@@ -29,6 +29,14 @@ app.whenReady().then(async()=>{
   check(small.pages===1&&plain.pages===2,'Smaller pictures share a page');
   check(cleaned.list.length===2&&cleaned.list.every(p=>p.filter==='/DCTDecode'),'Background removal and compression work together');
   check(sized.pages===1&&sized.list[0].width===1400&&sized.list[0].filter==='/FlateDecode','A picture size alone leaves the pixels as they are');
+  // One picture that is no picture: the rest of the note still reaches the file, and the picture is named.
+  const broken={title:'Broken',path:null,text:'Before\n\n![Shot](assets/shot.png)\n\n![Torn page](assets/torn.png)\n\nAfter',assets:{'assets/shot.png':doc.assets['assets/shot.png'],'assets/torn.png':Buffer.from('this is no picture')},meta:{}};
+  for(const [name,options]of [['broken-plain',{}],['broken-light',{compression:'light'}],['broken-clean',{clean:true}]]){
+   const file=path.join(root,name+'.pdf'),warned=[];await io.exportFile(broken,file,{...options,onWarning:receipt=>{warned.push(...receipt.warnings);}});const saved=await pictures(file);
+   // Chromium draws its own small mark where the damaged picture stands.
+   check(saved.list.filter(p=>p.width>32).length===1&&saved.pages>=1,name+': the good picture is in the PDF ('+JSON.stringify(saved.list)+')');
+   check(warned.join('|')==='Damaged pictures, which the PDF cannot show: Torn page (assets/torn.png).',name+': the damaged picture is named ('+warned.join('|')+')');
+  }
   report.ok=true;
  }catch(error){report.ok=false;report.error=error.stack;}
  finish();

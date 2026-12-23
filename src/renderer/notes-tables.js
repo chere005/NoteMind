@@ -140,10 +140,12 @@
     return rows.map(row=>[...row.children]);
   }
   function clipboardData(whole=false) {
-    const values=matrix(whole);
-    return {text:values.map(row=>row.map(td=>td.innerText.replace(/\n/g,' ')).join('\t')).join('\n'),html:tableHtml(values.map(row=>row.map(td=>td.innerHTML)))};
+    const values=matrix(whole),html=tableHtml(values.map(row=>row.map(td=>td.innerHTML)));
+    // Pictures, attachments and footnotes of the cells go along as from a selection: the page names the record of them.
+    const token=window.NoteMindClipboard.keep(new DOMParser().parseFromString(html,'text/html').body);
+    return {text:values.map(row=>row.map(td=>td.innerText.replace(/\n/g,' ')).join('\t')).join('\n'),html:token?'<div data-notemind-clip="'+token+'">'+html+'</div>':html,token};
   }
-  async function copy(whole=false) { await window.notemind.copyTable(clipboardData(whole)); }
+  async function copy(whole=false) { const {text,html}=clipboardData(whole); await window.notemind.copyTable({text,html}); }
   function clearContents() {
     const list=selectedEntries(); if(!list.length)return;
     if(list.every(td=>!td.textContent.trim()&&!td.querySelector('img'))) { const axis=selected.axis; action(axis==='row'?'deleteRow':'deleteColumn',list[0]); }
@@ -220,11 +222,16 @@
     if(!table && (!entry||!text.includes('\t')))return false;
     // Round-trip external markup through the Markdown allowlist before inserting it.
     let values;
-    if(table) { const box=parsed.createElement('div');box.appendChild(table);const safe=new DOMParser().parseFromString(NoteMindDocument.render(NoteMindDocument.toMarkdown(window.NoteMindClipboard.foreign(box))),'text/html').querySelector('table'); if(!safe)return false; values=[...safe.rows].map(row=>[...row.children].map(td=>td.innerHTML)); }
+    const clip=window.NoteMindClipboard,own=entry&&table?clip.freshTable(event):null;
+    // Cells this app copied with their files: the files go into this note first, then the cells are drawn with them.
+    if(own) { if(table.rows.length>1000||[...table.rows].some(row=>row.cells.length>100)){$('status').textContent='Paste a table with at most 1,000 rows and 100 columns.';return true;}
+      try{if(Object.keys(own.assets).length||own.attachments.length)window.NoteMindNotes.addFilesFor(window.NoteMindNotes.captureInsertion(),own);}catch(error){event.preventDefault();$('status').textContent=error.message;return true;}
+      const safe=new DOMParser().parseFromString(render(own.markdown,{footnoteLabels:own.marks}),'text/html').querySelector('table'); if(!safe)return false; values=[...safe.rows].map(row=>[...row.children].map(td=>td.innerHTML)); }
+    else if(table) { const box=parsed.createElement('div');box.appendChild(table);const safe=new DOMParser().parseFromString(NoteMindDocument.render(NoteMindDocument.toMarkdown(window.NoteMindClipboard.foreign(box))),'text/html').querySelector('table'); if(!safe)return false; values=[...safe.rows].map(row=>[...row.children].map(td=>td.innerHTML)); }
     else values=textValues(text);
     if(!values.length||values.length>1000||Math.max(...values.map(row=>row.length))>100){$('status').textContent='Paste a table with at most 1,000 rows and 100 columns.';return true;}
     event.preventDefault();
-    const clip=window.NoteMindClipboard,around=table&&more(parsed.body);
+    const around=table&&more(parsed.body);
     if(!entry){
       // What the app copied with its pictures, or a page with more on it than this table, goes in whole.
       if(table&&(clip.holds(event)?clip.paste(event):around&&clip.insertHtml(html)))return true;
@@ -235,7 +242,8 @@
     for(const row of rows)while(row.children.length<width)row.append(blank());
     while(host.rows.length<startRow+values.length)host.tBodies[0].append(newRow(width));
     values.forEach((row,y)=>row.forEach((value,x)=>host.rows[startRow+y].children[startColumn+x].innerHTML=value||'<br>'));
-    focus(host.rows[startRow].children[startColumn]);changed();
+    focus(host.rows[startRow].children[startColumn]);
+    if(own)clip.oneStep(()=>{changed();clip.settle(own);});else changed();
     if(around)$('status').textContent='Only the table was pasted. Paste outside a table to keep the text around it.';
     return true;
   }
@@ -267,7 +275,7 @@
   rich.addEventListener('beforeinput',event=>{if(selected&&['insertText','insertCompositionText'].includes(event.inputType)){const list=selectedEntries();list.forEach(td=>td.innerHTML='<br>');clearSelection();focus(list[0]);}});
   document.addEventListener('pointerdown',event=>{if(!rich.contains(event.target)&&!controls.contains(event.target)&&!event.target.closest('#toolbar,[role=menu]')){clearSelection();active=null;schedule();}});
   document.addEventListener('selectionchange',()=>{if(valid(anchor()))active=anchor();else if(document.activeElement===rich){active=null;clearSelection();}$('insertTable').classList.toggle('selected',!!target());$('insertTable').title=target()?'Table actions':'Insert table';schedule();});
-  for(const type of ['copy','cut'])rich.addEventListener(type,event=>{if(!selected)return;const data=clipboardData();event.preventDefault();event.clipboardData.setData('text/plain',data.text);event.clipboardData.setData('text/html',data.html);if(type==='cut')clearContents();});
+  for(const type of ['copy','cut'])rich.addEventListener(type,event=>{if(!selected)return;const data=clipboardData();event.preventDefault();event.clipboardData.setData('text/plain',data.text);event.clipboardData.setData('text/html',data.html);if(type==='cut'){if(data.token)void window.NoteMindClipboard.ownCut(data.token).catch(()=>{});clearContents();if(data.token)window.NoteMindReferences?.refreshFootnotes();}});
   document.addEventListener('scroll',schedule,true);window.addEventListener('resize',schedule);
   new ResizeObserver(schedule).observe(editor);
   const button=document.createElement('button');button.id='insertTable';button.title='Insert table';button.setAttribute('aria-label','Table');button.innerHTML='<svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="15" height="13" rx="1.5"/><path d="M1.5 9h15M9 2.5v13"/></svg>';button.onclick=add;$('toolbar').insertBefore(button,$('insertImage'));

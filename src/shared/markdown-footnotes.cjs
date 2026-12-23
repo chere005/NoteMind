@@ -60,7 +60,7 @@ function tail(state){
   if(inside)current.push(token);
   return !inside;
  });
- if(!notes.list?.length)return;
+ if(!notes.list?.length||state.env.footnoteMarksOnly)return;
  state.tokens.push(new state.Token('footnote_block_open','',1));
  notes.list.forEach((note,id)=>{
   const open=new state.Token('footnote_open','',1);open.meta={id,label:note.label,source:sources[':'+note.label]};state.tokens.push(open);

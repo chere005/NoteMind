@@ -67,7 +67,33 @@
   const box=blockOf(range.startContainer),last=holder.content.lastChild,empty=box!==rich&&bare(box)&&[...box.querySelectorAll('br')].filter(n=>blockOf(n)===box).at(-1);
   range.insertNode(holder.content);if(empty)empty.remove();const rest=last.nextSibling;if(rest?.nodeType===3&&!rest.length)rest.remove();caretAfter(last);
  }
- function insertMarkdown(text,capturedRange=null,inline=false){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();if(inline)return NoteMindHistory.transaction(()=>{insertInline(render(text,{inline:true}));richChanged=true;markDirty();decorate();});document.execCommand('insertHTML',false,render(text,{omitInlineFootnotes:true}));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
+ // Behind the list of footnotes at the end of the page the browser inserts nothing, without a word: a line of its own takes what comes.
+ function lineBelowNotes(){
+  const {rangeCount}=getSelection(),range=rangeCount?getSelection().getRangeAt(0):null;if(!range?.collapsed||range.startContainer!==rich)return;
+  const seen=[...rich.childNodes].map((n,at)=>[n,at]).filter(([n])=>n.nodeType===1),before=seen.findLast(([,at])=>at<range.startOffset);
+  if(before!==seen.at(-1)||!before?.[0].matches('section[contenteditable=false]'))return;
+  const line=document.createElement('p');line.append(placeholder());rich.append(line);caretAt(line,0);
+ }
+ // Where the first or the last of several lines joins the line at the caret, the browser drops a fixed part of it (a footnote number, an
+ // attachment, a missing picture) and the words after it. A sign stands for each fixed part until the lines are in.
+ function insertBlocks(html){
+  const holder=document.createElement('template');if(html.includes('contenteditable="false"'))holder.innerHTML=html;
+  const fixed=[...holder.content.querySelectorAll('[contenteditable=false]')].filter(n=>!n.parentElement?.closest('[contenteditable=false]')&&n.closest('p,h1,h2,h3,h4,h5,h6,li,td,th'));
+  if(!fixed.length)return document.execCommand('insertHTML',false,html);
+  NoteMindHistory.transaction(()=>{
+   fixed.forEach((n,at)=>n.replaceWith('\uFDD0'+at+'\uFDD1'));document.execCommand('insertHTML',false,holder.innerHTML);
+   const walk=document.createTreeWalker(rich,4),texts=[];while(walk.nextNode())if(walk.currentNode.data.includes('\uFDD0'))texts.push(walk.currentNode);
+   let last=null;
+   for(let text of texts)for(let found;(found=/\uFDD0(\d+)\uFDD1/.exec(text.data))&&fixed[found[1]];){
+    const before=text,sign=text.splitText(found.index),part=fixed[found[1]];text=sign.splitText(found[0].length);
+    // Lines that end in a fixed part leave the caret in its sign.
+    if(getSelection().anchorNode===sign)last=part;sign.replaceWith(part);for(const n of [before,text])if(!n.length)n.remove();
+   }
+   if(last)caretAfter(last);richChanged=true;
+  });
+ }
+ // `options` go to the renderer: `footnoteLabels` names the footnotes whose definitions stand elsewhere in the note.
+ function insertMarkdown(text,capturedRange=null,inline=false,options={}){if(visual){rich.focus();if(capturedRange&&rich.contains(capturedRange.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(capturedRange.cloneRange());}else restoreCaret();if(inline)return NoteMindHistory.transaction(()=>{insertInline(render(text,{...options,inline:true}));richChanged=true;markDirty();decorate();});lineBelowNotes();insertBlocks(render(text,{...options,omitInlineFootnotes:true}));richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
  function insertText(text){if(visual){restoreCaret();document.execCommand('insertText',false,text);richChanged=true;}else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');markDirty();decorate();}
 
  // Return in a heading or quote starts a new line in the same style; Return on an empty line there leaves it for a Body paragraph.

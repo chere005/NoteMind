@@ -25,6 +25,31 @@
  // An HTML-only clipboard (no plain text beside it) becomes Markdown; pictures, scripts and styles are left out.
  // Google Docs puts a whole page into a <b> of normal weight, which is no bold.
  function markdownFromHtml(html){const parsed=new DOMParser().parseFromString(html,'text/html');parsed.querySelectorAll('b[style*="font-weight:normal"]').forEach(n=>n.replaceWith(...n.childNodes));parsed.querySelectorAll('script,style,img,iframe,object,link,meta').forEach(n=>n.remove());parsed.querySelectorAll('[data-image-source]').forEach(n=>n.removeAttribute('data-image-source'));return NoteMindDocument.toMarkdown(foreign(codeLines(parsed.body))).trim();}
+ // Plain text says nothing of raised and lowered characters, so 10 to the 5th would come in as 105. Where the HTML beside it raises or lowers
+ // some, the same characters of the text are written so. The lines of the HTML are looked up in the text one after the other, as a list or
+ // a table adds signs of its own there; a line that is not found stays as it is.
+ function raisedText(text,html){
+  if(!text||!/<su[bp][\s>]|vertical-align:\s*su(?:b|per)/i.test(html))return text;
+  const page=new DOMParser().parseFromString(html,'text/html').body,walk=page.ownerDocument.createTreeWalker(page,5),lines=[],bare=value=>value.replace(/[\s\u200b\ufeff]/g,'');let block=null;
+  const height=node=>{const at=node.nodeName==='SUP'?'super':node.nodeName==='SUB'?'sub':node.style?.verticalAlign;return at==='super'||at==='sub'?at:'';};
+  while(walk.nextNode()){
+   const node=walk.currentNode;if(node.nodeType===1){if(node.nodeName==='BR')block=null;continue;}
+   const letters=bare(node.data),parent=node.parentElement;if(!letters||parent.closest('script,style'))continue;
+   const own=parent.closest('p,div,li,td,th,h1,h2,h3,h4,h5,h6,pre,blockquote,dt,dd,caption,body');if(own!==block){lines.push({text:'',raised:[]});block=own;}
+   const line=lines.at(-1),from=line.text.length;line.text+=letters;
+   let box=parent;while(box!==page&&!height(box))box=box.parentElement;
+   if(box===page||box.querySelector('a,img')||box.closest('a,[data-notemind-footnote],[data-footnote-label]'))continue;
+   const last=line.raised.at(-1);if(last?.box===box)last.to=line.text.length;else line.raised.push({box,from,to:line.text.length});
+  }
+  const places=[];let letters='';for(let i=0;i<text.length;i++)if(bare(text[i])){letters+=text[i];places.push(i);}
+  let out='',copied=0,cursor=0,missed=0;
+  for(const line of lines){
+   const near=letters.slice(cursor,cursor+16+line.text.length).indexOf(line.text),at=near>=0?cursor+near:line.text.length>=12&&missed<100?letters.indexOf(line.text,cursor):-1;
+   if(at<0){missed++;continue;}cursor=at+line.text.length;
+   for(const {box,from,to} of line.raised){const first=places[at+from],end=places[at+to-1]+1;out+=text.slice(copied,first)+NoteMindDocument.raised(text.slice(first,end),height(box)==='super');copied=end;}
+  }
+  return out+text.slice(copied);
+ }
  // Pictures from one Notepad's paste or drop go in one at a time, in order; a paste that arrives while an earlier one is still
  // reading continues at the earlier one's insertion point instead of capturing the same stale caret.
  const flights=new Map(),handled=new WeakSet();
@@ -43,8 +68,8 @@
   return run.finally(()=>{if(--flight.count===0&&flights.get(tab)===flight)flights.delete(tab);});
  }
 
- // Copying a selection that holds pictures keeps them: the clipboard names a record of the selection's Markdown and assets,
- // and pasting copies those assets into the target Notepad under fresh names.
+ // Copying a selection that holds pictures, attachments or footnotes keeps them: the clipboard names a record of the selection's
+ // Markdown and assets, and pasting copies those assets into the target Notepad under fresh names.
  const clipType='application/x-notemind-clip',clips=new Map();
  const hasPicture=()=>!!window.NoteMindPicture?.selected?.();
  function clipRange(){
@@ -55,23 +80,81 @@
   const range=selection.getRangeAt(0);
   return rich.contains(range.commonAncestorContainer)?range:null;
  }
+ // Where Markdown names the file `name`: the address ends at the bracket or, before a title, at a space.
+ const literal=text=>text.replace(/[\\^$.*+?()[\]{}|]/g,'\\$&');
+ const address=name=>{const link=NoteMindDocument.md.normalizeLink(name);return new RegExp('\\(<?(?:'+[...new Set([name,link,link.replace(/[()]/g,'\\$&')])].map(literal).join('|')+')>?(?=[)\\s])','g');};
+ // The footnote marks [^label] of a text; what stands in code is none.
+ const eachMark=(text,run)=>text.replace(/(`+)(?!`)[^]*?[^`]\1(?!`)|\[\^([^\]\s]+)\]/g,(all,ticks,label)=>ticks?all:run(label)??all);
+ const decoded=value=>{try{return decodeURIComponent(value||'');}catch{return value||'';}};
+ // The Markdown of `holder` and its footnotes. A mark [^label] says nothing without its definition, which stands elsewhere in the note, and
+ // another note may use the same label. So the definitions go along, and until it is pasted each mark has a name of its own. `standard`
+ // is the Markdown for a Markdown file, which has no underline, highlight or colour and knows no footnote in the text itself, ^[…].
+ function written(holder,token){
+  const part=holder.cloneNode(true),marks=[...part.querySelectorAll('sup[data-footnote-label]')],inline=[...part.querySelectorAll('sup[data-notemind-footnote]')],notes=new Map(),HIDDEN='notemind-source:';
+  const defined=new Map(marks.length||inline.length?[...rich.querySelectorAll('li[data-footnote-source]')].map(item=>[item.getAttribute('data-footnote-label'),item.getAttribute('data-footnote-source')]):[]);
+  const name=label=>{
+   if(!notes.has(label)){if(!defined.has(label))return null;const source=defined.get(label),note={name:token+'-'+notes.size,label,source};notes.set(label,note);note.body=named(source.slice(source.indexOf(']:')+2));}
+   return notes.get(label).name;
+  },named=text=>eachMark(text,label=>{const own=name(label);return own&&'[^'+own+']';});
+  for(const mark of marks){const own=name(mark.getAttribute('data-footnote-label'));if(own)mark.setAttribute('data-footnote-label',own);}
+  for(const mark of inline)mark.setAttribute('data-notemind-footnote',encodeURIComponent(named(decoded(mark.getAttribute('data-notemind-footnote')))));
+  // A definition that lies in this part itself comes from the record too, or it would go in twice.
+  if(defined.size){
+   const walk=part.ownerDocument.createTreeWalker(part,128),comments=[];while(walk.nextNode())if(walk.currentNode.data.startsWith(HIDDEN))comments.push(walk.currentNode);
+   for(const comment of comments){
+    let lines='\n'+decoded(comment.data.slice(HIDDEN.length))+'\n';
+    for(const [label,source] of defined)if(lines.includes('\n'+source+'\n')){name(label);lines=lines.replace('\n'+source+'\n','\n');}
+    if(lines.trim())comment.data=HIDDEN+encodeURIComponent(lines.slice(1,-1)).replace(/-/g,'%2D');else comment.remove();
+   }
+  }
+  const write=()=>NoteMindDocument.toMarkdown(part.innerHTML).trim(),markdown=write(),beyond=[...part.querySelectorAll('mark,u,ins,.nm-color')];let standard=markdown;
+  const own=inline.map((mark,index)=>({name:token+'-t'+index,inline:true,body:' '+decoded(mark.getAttribute('data-notemind-footnote')).replace(/\s*\n\s*/g,' ')}));
+  if(own.length||beyond.length){
+   for(const node of beyond)node.replaceWith(...node.childNodes);
+   inline.forEach((mark,index)=>{mark.removeAttribute('data-notemind-footnote');mark.setAttribute('data-footnote-label',own[index].name);});
+   standard=write();
+  }
+  return {markdown,standard,notes:[...notes.values(),...own]};
+ }
+ // Makes the record of `holder`, a copy of a part of the page, and gives its token. The visible text of a page says nothing of a
+ // picture, of an attachment's file or of what a footnote says; a part with none of them needs no record and gets none.
+ function keep(holder){
+  const images=[...holder.querySelectorAll('img[data-asset]')].filter(image=>!image.closest('.attachment-card')),cards=[...holder.querySelectorAll('.attachment-card[data-attachment]')];
+  const own=list=>[...new Set(list)].filter(name=>Object.hasOwn(doc.assets,name)),names=own(images.map(image=>image.getAttribute('data-asset'))),files=own(cards.map(card=>card.getAttribute('data-attachment')));
+  if(!names.length&&!files.length&&!holder.querySelector('sup[data-notemind-footnote],sup[data-footnote-label]'))return null;
+  holder.querySelectorAll('[data-editor-control],button').forEach(node=>node.remove());
+  const token=crypto.randomUUID(),{markdown,standard,notes}=written(holder,token),inNotes=notes.map(note=>note.body).join('\n');
+  // A footnote can name a file as well.
+  if(inNotes.includes('('))for(const name of Object.keys(doc.assets))if(!names.includes(name)&&!files.includes(name)&&address(name).test(inNotes))(NoteMindDocument.mime(name)?names:files).push(name);
+  const attachments=Object.fromEntries(files.map(name=>[name,{...doc.meta?.attachments?.[name]}])),details=Object.values(attachments);
+  const sidecars=names.map(name=>name+'.json').filter(name=>Object.hasOwn(doc.assets,name)),ink=details.flatMap(info=>Object.values(info.reference?.pages||{}).map(page=>page?.asset)),all=[...names,...sidecars,...files,...own([...details.map(info=>info.thumbnail),...ink])];
+  const panes={},widths={};
+  for(const name of names){const pane=doc.meta?.graphicsPanes?.[name],width=doc.meta?.imageWidths?.[name];if(pane)panes[name]={...pane};if(width)widths[name]=width;}
+  // Spaces at the ends of a piece of a line belong to it.
+  const edge=(node,space)=>node?.nodeType===3&&space.test(node.data)?' ':'';
+  clips.set(token,{markdown,standard,notes,edges:[edge(holder.firstChild,/^[ \u00a0]/),edge(holder.lastChild,/[ \u00a0]$/)],assets:window.NoteMindDocumentSync?.copyAssets?window.NoteMindDocumentSync.copyAssets(doc.assets,all):Object.fromEntries(all.map(name=>[name,doc.assets[name]])),names,panes,widths,attachments,note:doc.id});
+  while(clips.size>8)clips.delete(clips.keys().next().value);
+  return token;
+ }
+ // `content`, taken out of `node` with `range`, in a copy of that node. A numbered list starts at the first item copied, so item 3 stays 3.
+ function within(node,content,range){
+  const shell=node.cloneNode(false);shell.append(content);
+  if(node.tagName==='OL'){
+   const items=[...node.children].filter(item=>item.tagName==='LI'),first=items.findIndex(item=>range.intersectsNode(item));
+   if(first>0)shell.setAttribute('start',String((parseInt(node.getAttribute('start'),10)||1)+first));
+  }
+  return shell;
+ }
  function copyPictures(event){
   if(event.defaultPrevented||!visual||rich.contentEditable!=='true')return false;
   const range=clipRange();if(!range)return false;
-  const holder=document.createElement('div');holder.appendChild(range.cloneContents());
-  const images=[...holder.querySelectorAll('img[data-asset]')].filter(image=>!image.closest('.attachment-card'));
-  if(!images.length)return false;
-  const names=[...new Set(images.map(image=>image.getAttribute('data-asset')))].filter(name=>Object.hasOwn(doc.assets,name));
-  if(!names.length)return false;
-  const sidecars=names.map(name=>name+'.json').filter(name=>Object.hasOwn(doc.assets,name)),all=[...names,...sidecars];
-  const panes={},widths={};
-  for(const name of names){const pane=doc.meta?.graphicsPanes?.[name],width=doc.meta?.imageWidths?.[name];if(pane)panes[name]={...pane};if(width)widths[name]=width;}
-  holder.querySelectorAll('[data-editor-control],button').forEach(node=>node.remove());
-  const markdown=NoteMindDocument.toMarkdown(holder.innerHTML).trim(),token=crypto.randomUUID();
-  clips.set(token,{markdown,assets:window.NoteMindDocumentSync?.copyAssets?window.NoteMindDocumentSync.copyAssets(doc.assets,all):Object.fromEntries(all.map(name=>[name,doc.assets[name]])),names,panes,widths});
-  while(clips.size>8)clips.delete(clips.keys().next().value);
-  // What goes to other programs holds what is seen; the hidden lines stay with the record.
-  const seen=dropComments(holder.cloneNode(true)),plain=NoteMindDocument.toMarkdown(seen.innerHTML).trim().replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\n{3,}/g,'\n\n').trim();
+  // Items of a list and cells of a table are nothing without it.
+  let part=range.cloneContents();for(let node=range.commonAncestorContainer;/^(?:[UO]L|TABLE|TBODY|THEAD|TR)$/.test(node.nodeName);node=node.parentNode)part=within(node,part,range);
+  const holder=document.createElement('div');holder.appendChild(part);
+  const token=keep(holder);if(!token)return false;
+  // What goes to other programs holds what is seen; the hidden lines stay with the record. Without a picture that is the text the
+  // browser itself would copy.
+  const seen=dropComments(holder.cloneNode(true)),plain=[...holder.querySelectorAll('img[data-asset]')].some(image=>!image.closest('.attachment-card'))?NoteMindDocument.toMarkdown(seen.innerHTML).trim().replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\n{3,}/g,'\n\n').trim():getSelection().toString();
   event.clipboardData.setData('text/plain',plain);
   event.clipboardData.setData('text/html','<div data-notemind-clip="'+token+'">'+seen.innerHTML+'</div>');
   event.clipboardData.setData(clipType,token);
@@ -84,23 +167,74 @@
   for(const [name,data] of Object.entries(clip.assets))if(sync?.isRef?.(data))
    clip.assets[name]=await sync.withAssetBytes(clip.assets,name,{},bytes=>NoteMindGraphics.bytesBase64(bytes));
  }
- function insertClip(clip,target=window.NoteMindNotes.captureInsertion()){
-  const sync=window.NoteMindDocumentSync,assets={},graphics=[];let markdown=clip.markdown;
+ // The footnotes of `clip` that `markdown` names, for the note `into`: with their labels there, and the definitions that note does not have yet.
+ function footnotes(clip,markdown,into){
+  const marks=[],definitions=[],used=[],find=text=>{for(const note of clip.notes)if(!used.includes(note)&&text.includes('[^'+note.name+']')){used.push(note);find(note.body);}};find(markdown);
+  if(!clip.notes.length)return {markdown,marks,definitions};
+  const here=(into===doc?currentText():into.text).replace(/\r\n?/g,'\n'),same=!!into.id&&into.id===clip.note,labels=new Map();
+  // The list on the page can still hold a footnote whose mark is gone; its label is not free, as saving takes the text from that list.
+  const taken=new Set([...Array.from(here.matchAll(/\[\^([^\]\s]+)\]/g),match=>match[1]),...(into===doc&&visual?Array.from(rich.querySelectorAll('li[data-footnote-source]'),item=>item.getAttribute('data-footnote-label')):[])]);
+  const has=note=>same?here.includes('[^'+note.label+']:'):('\n'+here+'\n').includes('\n'+note.source+'\n');
+  // One that was cut along with the text around it goes back in, as other marks may need it.
+  for(const note of same?clip.notes:[])if(!note.inline&&!has(note))find('[^'+note.name+']');
+  let next=1;
+  for(const note of used){
+   let label=note.label;
+   if(note.inline||!has(note)){if(note.inline||taken.has(label)&&!same){while(taken.has(String(next)))next++;label=String(next);}taken.add(label);definitions.push(note);}
+   labels.set(note.name,label);marks.push(label);
+  }
+  const relabel=text=>{for(const [name,label] of labels)text=text.split('[^'+name+']').join('[^'+label+']');return text;};
+  return {markdown:relabel(markdown),marks,definitions:definitions.map(note=>relabel('[^'+note.name+']:'+note.body))};
+ }
+ // What a record adds to the note `into`: its files under fresh names, and its Markdown and footnotes with those names. With `table` only
+ // its first table.
+ function fresh(clip,into=doc,table=false){
+  const sync=window.NoteMindDocumentSync,assets={},graphics=[],attachments=[];
+  let whole=window.NoteMindMode?.of(into)?clip.standard:clip.markdown;if(table)whole=/^\|.*(?:\n\|.*)*/m.exec(whole)?.[0]||whole;
+  const {markdown,marks,definitions}=footnotes(clip,whole,into),texts=[markdown,...definitions];
+  const named=name=>{const extension=/\.[^./]+$/.exec(name)?.[0]||'',stem=name.replace(/^.*\//,'').replace(/\.[^.]+$/,'').replace(/^\d+-\d+-/,'').replace(/[^a-zA-Z0-9._-]/g,'-')||'image';return 'assets/'+Date.now()+'-'+(serial++)+'-'+stem+extension;};
+  const carry=(name,next)=>{const data=assets[next]=clip.assets[name],chunks=sync?.assetChunks?.(clip.assets,name);if(chunks)sync.hint(assets,next,data,chunks);};
+  // Gives the file its new name where the texts name it, or null when none does.
+  const point=name=>{const next=named(name),place=address(name);let found=false;for(const index of texts.keys())texts[index]=texts[index].replace(place,()=>{found=true;return '('+next;});return found?next:null;};
   for(const name of clip.names){
-   const extension=/\.[^./]+$/.exec(name)?.[0]||'',stem=name.replace(/^.*\//,'').replace(/\.[^.]+$/,'').replace(/^\d+-\d+-/,'').replace(/[^a-zA-Z0-9._-]/g,'-')||'image';
-   const next='assets/'+Date.now()+'-'+(serial++)+'-'+stem+extension;
-   for(const suffix of ['','.json'])if(Object.hasOwn(clip.assets,name+suffix)){
-    const data=assets[next+suffix]=clip.assets[name+suffix],chunks=sync?.assetChunks?.(clip.assets,name+suffix);
-    if(chunks)sync.hint(assets,next+suffix,data,chunks);
-   }
-   for(const form of new Set([name,NoteMindDocument.md.normalizeLink(name)]))markdown=markdown.split('('+form+')').join('('+next+')');
+   const next=point(name);if(!next)continue;
+   for(const suffix of ['','.json'])if(Object.hasOwn(clip.assets,name+suffix))carry(name+suffix,next+suffix);
    if(clip.panes[name]||clip.widths[name])graphics.push({name:next,pane:clip.panes[name],width:clip.widths[name]});
   }
-  const alone=!/\S/.test(markdown.replace(/!\[[^\]]*\]\([^)]*\)/g,''));
-  return window.NoteMindNotes.insertMarkdownFor(target,alone?'\n\n'+markdown+'\n\n':markdown,{assets,graphics,inline:!alone&&!/\n/.test(markdown)});
+  // An attachment keeps its file in the note it was copied in. Any other note gets a copy of the file, of its preview and of what was
+  // written on its pages; from then on each note has its own.
+  for(const [name,{reference,inkId,...info}] of Object.entries(clip.attachments)){
+   if(into.id&&into.id===clip.note&&Object.hasOwn(into.assets,name))continue;
+   const next=point(name),preview=info.thumbnail,pages={};if(!next)continue;carry(name,next);delete info.thumbnail;
+   if(preview&&Object.hasOwn(clip.assets,preview)){info.thumbnail=named(preview);carry(preview,info.thumbnail);}
+   for(const [number,page] of Object.entries(reference?.pages||{}))if(page&&Object.hasOwn(clip.assets,page.asset)){const asset='assets/pdf-ink-'+crypto.randomUUID()+'.json';carry(page.asset,asset);pages[number]={asset,revision:page.revision};}
+   if(Object.keys(pages).length)info.reference={version:1,id:crypto.randomUUID(),sourceHash:reference.sourceHash,pages};
+   attachments.push({name:next,info});
+  }
+  return {markdown:texts[0],marks,definitions:texts.slice(1),assets,graphics,attachments};
+ }
+ // After a part with footnotes went into the note: the definitions it lacks go to its end, and the page is drawn again, as the numbers and
+ // the list of footnotes belong to all of it. Footnotes of the text itself only need their own list made again.
+ function settle({marks,definitions}){
+  if(visual&&!marks.length){window.NoteMindReferences?.refreshFootnotes();return;}
+  const text=visual?currentText():source.value,start=text.trimEnd().length,line=text.includes('\r\n')?'\r\n':'\n';
+  // Saving finds the definition of a mark in the old list as well, when the mark came back to its note.
+  definitions=definitions.filter(definition=>!('\n'+text.replace(/\r\n?/g,'\n')+'\n').includes('\n'+definition+'\n'));
+  const added=definitions.length?('\n\n'+definitions.join('\n\n')+(/\n$/.test(text)?'\n':'')).replace(/\n/g,line):text.slice(start);
+  if(!visual){if(definitions.length){source.setRangeText(added,start,text.length,'preserve');markDirty();}return;}
+  doc.text=text.slice(0,start)+added;
+  window.NoteMindHistory.keepCaret(()=>{refreshEditor();window.NoteMindWriting.decorate();});markDirty();
+ }
+ const oneStep=run=>window.NoteMindHistory?.transaction?window.NoteMindHistory.transaction(run):run();
+ function insertClip(clip,target=window.NoteMindNotes.captureInsertion()){
+  const part=fresh(clip,target?.tab?.doc),{markdown,marks:footnoteLabels,assets,graphics,attachments}=part,alone=!/\S/.test(markdown.replace(/!\[[^\]]*\]\([^)]*\)/g,''));
+  // Part of a line goes into the line; a heading, a list and the like are blocks of their own.
+  const blocks=alone||/\n/.test(markdown)?[]:NoteMindDocument.md.parse(markdown,{notemindFootnotes:[]}),inline=blocks.length===3&&blocks[0].type==='paragraph_open';
+  return oneStep(()=>{const done=window.NoteMindNotes.insertMarkdownFor(target,alone?'\n\n'+markdown+'\n\n':inline?clip.edges[0]+markdown+clip.edges[1]:markdown,{assets,graphics,attachments,inline,footnoteLabels});settle(part);return done;});
  }
  rich.addEventListener('copy',event=>{copyPictures(event);});
- rich.addEventListener('cut',event=>{if(!copyPictures(event))return;void ownCut([...clips.values()].at(-1)).catch(()=>{});window.NoteMindImageGaps?.removeSelection?.();});
+ // Text without a picture in it is removed as the browser's own cut would remove it.
+ rich.addEventListener('cut',event=>{if(!copyPictures(event))return;void ownCut([...clips.values()].at(-1)).catch(()=>{});if(window.NoteMindImageGaps?.removeSelection?.()===false&&!getSelection().isCollapsed){document.execCommand('delete');richChanged=true;markDirty();}window.NoteMindReferences?.refreshFootnotes();});
  const insertHtml=html=>{const markdown=markdownFromHtml(html);if(markdown)window.NoteMindWriting.insertMarkdown(markdown);return !!markdown;};
  const clipOf=data=>clips.get(/data-notemind-clip="([\w-]+)"/.exec(data.getData('text/html'))?.[1]||data.getData(clipType));
  // True when the clipboard was handled here; plain text and single tables stay with the editor's own paste.
@@ -108,9 +242,12 @@
   const data=event.clipboardData,text=data.getData('text/plain'),html=data.getData('text/html'),images=[...data.files].filter(file=>types[file.type]);
   if(handled.has(event))return true;
   const clip=clipOf(data);
-  if(clip){handled.add(event);try{insertClip(clip);}catch(error){say(error.message);}return true;}
+  // A file that is no note holds plain text only; for a picture the reason is said.
+  if(clip&&(clip.names.length||!doc.path||/\.(?:nm|wm|md|markdown)$/i.test(doc.path))){handled.add(event);try{insertClip(clip);}catch(error){say(error.message);}return true;}
   if(!text&&images.length){handled.add(event);queueImages(images).catch(error=>say(error.message));return true;}
   if(!text&&html)return insertHtml(html);
+  const kept=visual?raisedText(text,html):text;
+  if(kept!==text){handled.add(event);document.execCommand('insertText',false,kept);richChanged=true;markDirty();return true;}
   return false;
  }
  function caretAt(event){const range=document.caretRangeFromPoint?.(event.clientX,event.clientY);if(range&&rich.contains(range.startContainer)){const selection=getSelection();selection.removeAllRanges();selection.addRange(range);}}
@@ -128,7 +265,7 @@
   event.preventDefault();
   const text=event.dataTransfer.getData('text/plain'),html=event.dataTransfer.getData('text/html');
   if(event.currentTarget===rich)caretAt(event);
-  if(text){if(visual)document.execCommand('insertText',false,text);else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');richChanged=visual||richChanged;markDirty();}
+  if(text){if(visual)document.execCommand('insertText',false,raisedText(text,html));else source.setRangeText(text,source.selectionStart,source.selectionEnd,'end');richChanged=visual||richChanged;markDirty();}
   else if(html)insertHtml(html);
  }
  const native=action=>{(visual?rich:source).focus();return window.notemind.editNative(action).catch(error=>say(error.message));};
@@ -185,12 +322,7 @@
   let content=range.cloneContents();
   for(let node=range.commonAncestorContainer;node&&node!==rich;node=node.parentNode){
    if(node.nodeType!==1)continue;
-   const shell=node.cloneNode(false);shell.append(content);content=shell;
-   // A numbered list starts at the first item copied, so item 3 stays 3.
-   if(node.tagName==='OL'){
-    const items=[...node.children].filter(item=>item.tagName==='LI'),first=items.findIndex(item=>range.intersectsNode(item));
-    if(first>0)shell.setAttribute('start',String((parseInt(node.getAttribute('start'),10)||1)+first));
-   }
+   content=within(node,content,range);
   }
   const holder=document.createElement('div');holder.append(content);
   holder.querySelectorAll('[data-editor-control],button').forEach(node=>node.remove());
@@ -252,5 +384,5 @@
  }
  rich.addEventListener('contextmenu',editorMenu);
  source.addEventListener('contextmenu',editorMenu);
- window.NoteMindClipboard={held:()=>[...clips.values()].map(clip=>clip.assets),paste,holds:event=>!!clipOf(event.clipboardData),insertHtml,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
+ window.NoteMindClipboard={keep,ownCut:token=>ownCut(clips.get(token)),freshTable:event=>{const clip=clipOf(event.clipboardData);return clip?fresh(clip,doc,true):null;},settle,oneStep,held:()=>[...clips.values()].map(clip=>clip.assets),paste,holds:event=>!!clipOf(event.clipboardData),insertHtml,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
 })();

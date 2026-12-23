@@ -130,12 +130,13 @@ class XMLSpool {
     this.removed = true;
   }
 }
+// XML also has no place for U+FFFE and U+FFFF; some PDF viewers leave U+FFFE in copied text where a word was hyphenated.
 function escaped(writer, value, attribute = false) {
   value = String(value);
   for (let at = 0; at < value.length; ) {
     let end = Math.min(value.length, at + 16384);
     if (end < value.length && value.charCodeAt(end - 1) >= 55296 && value.charCodeAt(end - 1) <= 56319) end--;
-    let text = value.slice(at, end).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "\uFFFD").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
+    let text = value.slice(at, end).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "\uFFFD").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
     if (attribute) text = text.replace(/\n/g, "&#xA;").replace(/\r/g, "&#xD;").replace(/\t/g, "&#x9;");
     writer.write(text);
     at = end;
@@ -302,7 +303,9 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
           }
         } else if (type === "link_close") link = null;
         else if (type === "text" || type === "code_inline") run2(writer, type === "code_inline" ? { ...style, code: true } : style, token.content, link);
-        else if (type === "softbreak" || type === "hardbreak") run2(writer, style, "", link, true);
+        // A line end inside a paragraph is a space, as on the page and in the PDF; only a written break starts a new line.
+        else if (type === "softbreak") run2(writer, style, " ", link);
+        else if (type === "hardbreak") run2(writer, style, "", link, true);
         else if (type === "image") {
           const src = token.attrGet("src");
           if (media.has(resolveAssetName(src, images))) image2(writer, src, token.content, 560, link);
@@ -456,7 +459,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
     }
     let heading = 0, cell = false, alignment = "", table = null;
     let lists = [], quotes = []; // A quote is the colour of its edge.
-    let paragraphs = 0;
+    let paragraphs = 0, tableEnd = -1;
     streamMarkdown(doc.text, (token) => {
       const type = token.type, writer = table?.first || target();
       // An item that is empty or starts with something other than text still shows its number or bullet, on a line of its own.
@@ -512,6 +515,8 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
         paragraphs++;
       } else if (type === "table_open") {
         if (table) throw Error("Nested Word tables are unsupported.");
+        // Word joins two tables with nothing between them into one.
+        if (tableEnd === paragraphs && !note) writer.write("<w:p/>");
         table = { first: new RowBuffer(owner), columns: 0 };
       } else if (type === "tr_open") writer.write('<w:tr><w:trPr><w:tblHeader w:val="off"/></w:trPr>');
       else if (type === "th_open" || type === "td_open") {
@@ -530,6 +535,7 @@ async function wordStreamPackage(doc, images, options, { spoolRoot, check = () =
         // A footnote has to end in a paragraph.
         target().write("</w:tbl>" + (note ? "<w:p/>" : ""));
         table = null;
+        if (!note) tableEnd = paragraphs;
       }
     }, { check, env, consumeInline: true });
     writeNotes(true);
