@@ -475,7 +475,9 @@ test('text left by a crash stays in its copy after the password is given, until 
 });
 test('a crash in one note of a project leaves its text also when the note has another number in the library, or the project is read only',async t=>{
  const {openNote}=require('../src/main/project-note.cjs'),h=await setup(t),{file,doc}=await unsaved(h,'note','saved words'),copy=path.join(h.folder,'Copy.nmpr');
- await fsp.copyFile(file,copy);const at=nmproject.notePath(copy,doc.id),kept=await h.store.draft({...doc,path:at,text:'typed in the copy',dirty:true});assert.notEqual(kept.id,doc.id);
+ // As Explorer and Finder copy: with the file's time, whose millisecond is part of its revision. copyFile keeps it only on Windows.
+ await fsp.copyFile(file,copy);const time=(Math.floor((await fsp.stat(file)).mtimeMs)+.5)/1000;await fsp.utimes(copy,time,time);
+ const at=nmproject.notePath(copy,doc.id),kept=await h.store.draft({...doc,path:at,text:'typed in the copy',dirty:true});assert.notEqual(kept.id,doc.id);
  const again=await openNote({file:copy,id:doc.id},{notesStore:h.store,nmFiles,recover:true});assert.deepEqual([again.text,again.dirty],['typed in the copy',true]);
  // Another window has the project: here it is read only, and what was typed is kept in the copy alone.
  const {id}=(await nmFiles.projectSessions().open(file)).project;await nmFiles.projectSessions().closeAll();
