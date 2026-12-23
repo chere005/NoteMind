@@ -25,10 +25,18 @@ const releaseAfterSaveAs=async(oldPath,newPath)=>{
 // follows, so the pictures Undo can bring back wait for it, and a project with files open in other programs is packed but stays open: those
 // programs go on saving into its working folder. Returns the files settled that a window has open.
 const waiting=new Map();   // settled file -> the folder that stepped aside
+const openCopies=source=>{
+ const base=keyOf(source),inside=file=>{const key=keyOf(file);return key===base||key.startsWith(base+path.sep);};
+ return [...sessions().list(),...projectSessions().list()].filter(session=>inside(session.file));
+};
+// Before a file or folder is duplicated: every open note and project there is packed, so the copy holds everything typed. They stay open.
+const packOpenCopies=async source=>{
+ for(const session of openCopies(source))if(!session.readOnly)try{await session.pack({reason:'save',interactive:false});}
+ catch(error){throw Error('"'+path.basename(session.file)+'" could not be saved before this change: '+(error?.message||error)+'. Nothing was duplicated.');}
+};
 const settleOpenCopies=async(source,{leaveMissing=false,reopen=false}={})=>{
  if(typeof source!=='string'||!source)return [];
- const base=keyOf(source),inside=file=>{const key=keyOf(file);return key===base||key.startsWith(base+path.sep);};
- let live=[...sessions().list(),...projectSessions().list()].filter(session=>inside(session.file));
+ let live=openCopies(source);
  if(leaveMissing)live=live.filter(session=>fs.existsSync(session.file));
  // A program that has one of a project's files open goes on writing into the working folder, which is deleted unless the project stays open.
  for(const session of live)for(const {shown} of session.openFiles?.values()||[])if(await working.inUse(shown,{remove:!reopen}))throw Error('"'+path.basename(shown)+'" from the project "'+path.basename(session.file,path.extname(session.file))+'" is open in another program. Close it there first. Nothing was moved.');
@@ -63,4 +71,4 @@ const reopenMoved=async(settled,source,target)=>{
 };
 // Changes that could not go into their file when a tab closed or NoteMind quit are offered as a new document there and then.
 const offerKept=kept=>recoverer().kept(kept);
-module.exports={onEarlier,offerKept,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};
+module.exports={onEarlier,offerKept,packOpenCopies,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};

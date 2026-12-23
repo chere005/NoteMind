@@ -9,7 +9,7 @@ const sealed=file=>raw.readFileSync(file).subarray(0,8).equals(seal.MAGIC);
 async function fixture(t){
  const root=await folder(t,'protected'),file=path.join(root,'Note.nm'),other=path.join(root,'Other'),handlers=new Map(),asked=[],answers=[];await fs.mkdir(other);
  const options={workRoot:path.join(root,'open'),setTimer:()=>null,clearTimer:()=>{}},sessions=new NmSessions(options),recovery=createRecovery({workRoot:options.workRoot,dialog:{showMessageBox:async()=>({response:0})}});
- const nmFiles={sessions:()=>sessions,projectSessions:()=>({list:()=>[],get:()=>null}),recoverer:()=>recovery};
+ const nmFiles={sessions:()=>sessions,projectSessions:()=>({list:()=>[],get:()=>null}),recoverer:()=>recovery,packOpenCopies:async file=>{await sessions.get(file)?.pack({reason:'save',interactive:false});}};
  const protect=require('../src/main/protect.cjs').createProtect({ask:async(info,submit)=>{asked.push(info.mode);const values=answers.shift();return values?(await submit(values)).value??null:null;},nmFiles,userData:()=>path.join(root,'data')});
  t.after(async()=>{await sessions.closeAll().catch(()=>{});seal.forgetAll();});
  await sessions.save({id:'protected-note',text:'# Plans\n\n'+SECRET+'\n',meta:{},assets:{}},file,{pack:true});await sessions.closeAll();

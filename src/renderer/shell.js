@@ -363,7 +363,11 @@
       // Imported (old-format notes become notes): the copy beside the .nmpr goes to the Trash.
       // A folder from anywhere else is the person's own and stays where it is.
       try{await window.notemind.project.importPaths(project.file,[folder],[]);if(window.sidebarOrder.direct(folder,parentOf(project.file)))await window.notemind.trashEntry(folder).catch(()=>{});}
-      catch{try{await window.notemind.project.newGroup(project.file,basename(folder),[]);}catch(error){byId('status').textContent=error.message;continue;}}
+      // An empty folder becomes an empty group. Any other failure is said: the folder stays where it is.
+      catch(failed){
+        if(!/nothing to import/i.test(failed.message)){byId('status').textContent=`"${basename(folder)}" is not in the project yet: ${failed.message}`;continue;}
+        try{await window.notemind.project.newGroup(project.file,basename(folder),[]);}catch(error){byId('status').textContent=error.message;continue;}
+      }
     }
     roots=project.folders=[];expanded.clear();contents.clear();saveWorkspaces();render();
   }

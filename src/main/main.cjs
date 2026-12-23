@@ -851,7 +851,7 @@ ipcMain.handle('duplicate-entry', (_, source) => fileOperationRequests.run(async
  refuseNote(source,'Duplicate it from the project list.');
  if(/\.(nm|wm)$/i.test(source))await require('./protect.cjs').open(source);   // asked for its password first (docs/NM-FORMAT-v2.md 11.2)
  await settleDocumentWrites(source);
- await require('../archive/nm-open-files.cjs').sessions().get(source)?.pack({reason:'save',interactive:false});   // an open .nm: its unpacked edits go into the file the copy is made from
+ await require('../archive/nm-open-files.cjs').packOpenCopies(source);   // the unpacked edits of an open note or project, or of those in a folder, go into the files the copy is made from
  const ext=path.extname(source),stem=path.basename(source,ext);
  for(let i=1;i<10000;i++){
   const target=path.join(path.dirname(source),`${stem} copy${i===1?'':` ${i}`}${ext}`);

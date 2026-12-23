@@ -251,6 +251,7 @@ class ProjectSession extends Session{
  // Take notes (`.nm`, `.wm`, Markdown) and other files into the project in one pack. `entries` = [{path, groups:[...], note}], at
  // `parent` (a group address). Returns {notes:[ids], files:[refs], replaced:n}.
  importEntries(entries,{parent=[]}={}){
+  let dropped=null;
   return this.enqueue(async()=>{
    this.assertWritable();
    const prepared=[],notes=entries.filter(entry=>entry.note),others=entries.filter(entry=>!entry.note);
@@ -279,7 +280,8 @@ class ProjectSession extends Session{
     }
     this.pendingRaw=raw;
     await this.commit();committed=true;
-    await this.packNow({reason:'import',interactive:true,overwrite:false});
+    // Discarded with the working copy when the person answered the conflict that way: there is nothing left to roll back.
+    dropped=await this.packNow({reason:'import',interactive:true,overwrite:false});if(dropped?.discarded)return null;
     return {notes:ids.map(item=>item.id),files:refs,replaced:sources.items.filter(item=>item.replaced).length};
    }catch(error){
     this.project=before;this.pendingRaw=null;
@@ -289,7 +291,12 @@ class ProjectSession extends Session{
     for(const item of sources?.items||[])await rmQuiet(path.join(this.folder,'notes',item.id));
     throw error;
    }finally{await sources?.close();for(const item of prepared)await item.cleanup();}
-  });
+  }).then(result=>{this.assertAdded(dropped);return result;});
+ }
+ // What was to be added went with a working copy that was given up: another program had changed the project, and the person answered
+ // Discard Mine or Save As Another File.
+ assertAdded(packed){
+  if(packed?.discarded)throw Error('Nothing was added: "'+path.basename(this.file,path.extname(this.file))+'" was changed outside NoteMind'+(packed.file?', so your version was saved as "'+path.basename(packed.file)+'"':' and your unsaved changes were discarded')+'. Add it again to put it into the project.');
  }
  async importPaths(paths,options={}){
   const entries=await imports.collect(paths);

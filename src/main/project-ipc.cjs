@@ -43,7 +43,7 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
  });
  handle('project-new-note',async(_,file,parent=[],name)=>{
   const project=await open(file),id=await project.createNote({parent:address(parent),name:typeof name==='string'&&name.trim()?name.trim():undefined});
-  await project.pack({reason:'new',interactive:true,overwrite:false});
+  project.assertAdded(await project.pack({reason:'new',interactive:true,overwrite:false}));
   return {id,path:nmproject.notePath(project.file,id)};
  });
  handle('project-new-group',async(_,file,name,parent=[])=>(await open(file)).newGroup(String(name||'New Group'),{parent:address(parent)}));
