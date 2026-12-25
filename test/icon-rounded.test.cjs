@@ -30,10 +30,14 @@ const corners=image=>[[0,0],[image.width-1,0],[0,image.height-1],[image.width-1,
 
 test('every frame of the Windows icon has transparent corners',()=>{
  const frames=decodeIco(fs.readFileSync(path.join(root,'src/assets/icon.ico')));
- assert.deepEqual([16,24,32,48,256].filter(size=>!frames.some(f=>f.width===size)),[],'missing ICO sizes');
+ assert.deepEqual([16,20,24,32,40,48,256].filter(size=>!frames.some(f=>f.width===size)),[],'missing ICO sizes');
  for(const frame of frames)assert.ok(corners(frame).every(a=>a<=CORNER_ALPHA_MAX),`the ${frame.width}px frame has opaque corners (${corners(frame)}); use the rounded cut`);
  const master=decodePng(fs.readFileSync(path.join(root,'src/assets/icon.png')));
  assert.ok(corners(master).every(a=>a<=CORNER_ALPHA_MAX),'src/assets/icon.png has opaque corners');
+});
+
+test('the Windows windows use the icon file, which has the size each display scale needs',()=>{
+ for(const file of['main.cjs','welcome.cjs'])assert.match(fs.readFileSync(path.join(root,'src/main',file),'utf8'),/process\.platform==='win32'\?'icon\.ico':'icon\.png'/,file);
 });
 
 test('the mark is the rounded cut and draws the suite short M',()=>{
