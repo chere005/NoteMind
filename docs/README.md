@@ -3,6 +3,7 @@
 | Document | What it is | Status |
 | --- | --- | --- |
 | [../README.md](../README.md) | Product overview, build and run | Current |
+| [GUIDE.md](GUIDE.md) | Every feature, the file types and where data is kept (the README's former long text) | Current |
 | [NM-FORMAT-v2.md](NM-FORMAT-v2.md) | The file format: `.nm`, `.nmpr`, Markdown mode, stroke databases, version 1 reading and conversion. The only normative description | Current |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Process model, the `src/` folders, workers, build outputs | Current |
 | [RELEASING.md](RELEASING.md) | Signing, notarizing, publishing, installing and updating (Mac and Windows) | Current |
