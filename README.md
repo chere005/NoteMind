@@ -2,6 +2,8 @@
 
 Bringing paper notes and a Wacom tablet to Markdown files. A desktop notepad with a visual and Markdown editor, a project sidebar, and drawing and camera panes beside the page.
 
+![NoteMind: a note about watching the Moon, with a table and a checklist, beside a pen sketch of it](docs/screenshots/moon-note-and-sketch.webp)
+
 ## Quick start / Install
 
 Download the [latest release](https://github.com/chere005/NoteMind/releases/latest). It updates itself.
