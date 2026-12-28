@@ -326,8 +326,9 @@
  }
  const plural=(count,one)=>count===1?'1 '+one:count+' '+one+'s',titleOf=(clip,name)=>clip.attachments[name]?.title||name.split('/').pop(),listed=names=>names.slice(0,4).join(', ')+(names.length>4?' and '+(names.length-4)+' more':'');
  const pagesOf=info=>Object.values(info?.reference?.pages||{}).filter(Boolean).length;
- // What was written on a file and is not in the record, because this version could not read it.
- const unreadInk=clip=>[...clip.names.filter(name=>clip.panes[name]?.ink&&!Object.hasOwn(clip.assets,name+'.json')).map(name=>'a drawing'),...Object.entries(clip.attachments).filter(([,info])=>(info.inkId||info.reference?.id)&&!info.reference?.pages||Object.values(info.reference?.pages||{}).some(page=>page&&!Object.hasOwn(clip.assets,page.asset))).map(([name])=>titleOf(clip,name))];
+ // What was written on a file and is not in the record, because this version could not read it. What a PDF names as `notShown` goes along with it
+ // into another Notepad: saving that one takes it from the note it was copied from.
+ const unreadInk=clip=>[...clip.names.filter(name=>clip.panes[name]?.ink&&!Object.hasOwn(clip.assets,name+'.json')).map(name=>'a drawing'),...Object.entries(clip.attachments).filter(([,info])=>(info.inkId||info.reference?.id)&&!info.reference?.pages&&!window.NoteMindInkNotShown.hiddenInk(info)||Object.values(info.reference?.pages||{}).some(page=>page&&!Object.hasOwn(clip.assets,page.asset))).map(([name])=>titleOf(clip,name))];
  const holdsFiles=file=>!file||/\.(?:nm|wm|md|markdown)$/i.test(file);
  // What a paste of `clip` into the note `into` leaves behind, in lines for the question; null when it cannot go on at all. `cell` is a paste
  // into a table.
@@ -336,6 +337,7 @@
   if(unread.length)lines.push('What was written on '+listed(unread)+' could not be read and stays in the file of the note it was copied from.');
   if(late.length)lines.push('The newest marks on '+listed(late.map(name=>titleOf(clip,name)))+' could not be copied.');
   if(plain){
+   const hidden=window.NoteMindInkNotShown.places(window.NoteMindInkNotShown.inkNotShown({meta:{attachments:clip.attachments}}));if(hidden)lines.push('Marks that this version cannot show are not in the PDF: '+hidden+'.');
    const drawings=clip.names.filter(name=>Object.hasOwn(clip.assets,name+'.json')).length,marked=Object.entries(clip.attachments).filter(([,info])=>pagesOf(info));
    if(drawings)lines.push((drawings===1?'The drawing becomes a picture; its strokes':'The '+drawings+' drawings become pictures; their strokes')+' can no longer be edited.');
    for(const [name,info] of marked)lines.push('The marks on '+plural(pagesOf(info),'page')+' of '+titleOf(clip,name)+' are drawn into the PDF and can no longer be edited.');

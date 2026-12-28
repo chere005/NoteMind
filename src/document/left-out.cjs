@@ -30,6 +30,7 @@ function leftOut(doc,format,{shown,damaged=[],source=doc,markdownMode=false}={})
  if(files.size)lines.push('Attached files, only their names: '+shortList([...files.values()])+'.');
  if(linked.size)lines.push('Pictures attached as links, only their names: '+shortList([...linked])+'.');
  if(missing.size)lines.push('Pictures that are not in the note or cannot be shown, only their descriptions: '+shortList([...missing])+'.');
+ const hidden=require('../shared/ink-not-shown.js'),ink=hidden.places(hidden.inkNotShown(source));if(ink)lines.push('Marks on PDFs that this version cannot show: '+ink+'.');
  if(damaged.length)lines.push((format==='pdf'?'Damaged pictures: ':'Damaged pictures, which may show only in part: ')+shortList(damaged)+'.');
  if(unread.length)lines.push('Timeline lines that could not be read: '+shortList(unread)+'.');
  if(unused.length)lines.push('Footnotes that nothing refers to: '+shortList(unused)+'.');

@@ -54,9 +54,7 @@ function openBytes(bytes,{directory=os.tmpdir()}={}){
 // `notShown` of a PDF, {ink, pages}: the database that holds ink this version cannot show, and the pages it is on (none given: all of it). It is
 // there while the document is open, goes along with a copy of the PDF, and is not saved.
 const inkOf=info=>ink.validInkId(info?.reference?.id)?info.reference.id:ink.validInkId(info?.inkId)?info.inkId:null;
-const hiddenInk=info=>ink.validInkId(info?.notShown?.ink)?{id:info.notShown.ink,pages:Array.isArray(info.notShown.pages)?info.notShown.pages:null}:null;
-// The ink of the PDFs of a document that is not shown, for whoever makes something from it: [{key,title,page}], `page` null for all of a PDF.
-const inkNotShown=doc=>Object.entries(doc?.meta?.attachments||{}).flatMap(([key,info])=>{const hidden=hiddenInk(info);return hidden?(hidden.pages||[null]).map(page=>({key,title:info.title||key.split('/').pop(),page})):[];});
+const {hiddenInk,inkNotShown}=require('../shared/ink-not-shown.js');
 // Every database a document names, once for each drawing and PDF.
 const inkNames=doc=>[...Object.values(doc.meta?.graphicsPanes||{}).map(pane=>pane?.ink),...Object.values(doc.meta?.attachments||{}).flatMap(info=>[inkOf(info),hiddenInk(info)?.id===inkOf(info)?null:hiddenInk(info)?.id])].filter(ink.validInkId);
 const newerPage=(page,title)=>Object.assign(Error('Page '+page+' of "'+title+'" has ink of a newer NoteMind, so it cannot be changed here. Nothing was saved. Undo what was written on that page, or update NoteMind.'),{code:'NEWER_STROKES'});

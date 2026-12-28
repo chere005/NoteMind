@@ -28,6 +28,16 @@ for(const [format,name]of [['pdf','Plan.pdf'],['docx','Plan.docx']]){
   assert.equal(f.asked.length,1);assert.match(f.asked[0].detail,/second text of footnotes written twice: a\./);assert.equal(String(await f.read()),'previous');
  });
 }
+test('marks of a newer version on a PDF are named by title and page, and nothing is said without any',async t=>{
+ const note=notShown=>({...structuredClone(whole),meta:{attachments:{'assets/r.pdf':{title:'r.pdf',...(notShown?{notShown}:{})}}}});
+ for(const [format,name]of [['pdf','Plan.pdf'],['docx','Plan.docx']])for(const [notShown,says]of [[{ink:'kept-1',pages:[2,5]},/Marks on PDFs that this version cannot show: pages 2, 5 of r\.pdf\./],[{ink:'kept-1'},/cannot show: r\.pdf\./],[null,null]]){
+  const f=await documentFiles(t,name),result=await f.io.exportDocument(note(notShown),format,{});
+  if(!says){assert.equal(result,f.target);assert.deepEqual(f.asked,[]);continue;}
+  assert.equal(result,null,format);assert.equal(f.asked.length,1);assert.equal(f.asked[0].before,true);assert.equal(f.asked[0].buttons[f.asked[0].defaultId],'Cancel');assert.match(f.asked[0].detail,says);assert.equal(String(await f.read()),'previous');
+ }
+ const {places}=require('../src/shared/ink-not-shown.js');assert.equal(places([]),'');assert.equal(places([{key:'a',title:'a.pdf',page:2},{key:'b',title:'a.pdf',page:null},{key:'a',title:'a.pdf',page:3}]),'pages 2, 3 of a.pdf; a.pdf');
+ assert.match(places(Array.from({length:20},(_,n)=>({key:'a',title:'a.pdf',page:n+1}))),/^pages 1, 2, 3, 4, 5, 6, 7, 8 and 12 more of a\.pdf$/);
+});
 test('docx: every timeline line that could not be read is named; the PDF prints the first ones itself',async t=>{
  const rows=Array.from({length:7},(_,at)=>'stray line '+(at+1)),doc={title:'Plan',text:'```timeline\n- 2025-03: First\n'+rows.join('\n')+'\n```',assets:{},meta:{}};
  const word=await documentFiles(t,'Plan.docx');await word.io.exportDocument(structuredClone(doc),'docx',{});assert.equal(word.asked.length,1);assert.match(word.asked[0].detail,/Timeline lines that could not be read: .*stray line 1[;.]/);assert.equal(String(await word.read()),'previous');
