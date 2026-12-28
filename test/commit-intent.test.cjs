@@ -24,7 +24,7 @@ test('reopening after a committed save and failed clean recovery adopts only the
  store.draft=async value=>{if(value.dirty===false&&failClean){failClean=false;throw Object.assign(Error('clean recovery unavailable'),{code:'EIO'});}return draft(value);};
  const context={fs,path,Buffer,Uint8Array,digest,physicalPath:value=>value,keyPath:value=>value,notesStore:store,notesIPC:{send(){}},notepadFormat:format,dialog:{showMessageBox:async()=>({response:1})},win:null,settleDocumentWrites:async()=>{},titleOf:()=> 'Receipt note',Promise,Map,require:relative};
  vm.runInNewContext(mainSource.slice(mainSource.indexOf('const documentWrites='),mainSource.indexOf("ipcMain.handle('save',")),context);
- const saved=await context.saveDocument({...doc,text:'Committed latest writing'},false,true);assert.equal(saved.recoverySaved,false);assert.match(saved.saveWarnings[0],/clean recovery unavailable/);
+ const saved=await context.saveDocument({...doc,text:'Committed latest writing'},false,true);assert.equal(saved.recoverySaved,false);assert.match(saved.saveWarnings[0],/^Recovery: NoteMind's own data folder cannot be written \(EIO\)\.$/);
  const committed=await fs.readFile(file);assert.equal((await decodeAny(committed)).text,'Committed latest writing');
  context.notesStore=new NotesStore(path.join(root,'library'));
  vm.runInNewContext(mainSource.slice(mainSource.indexOf('async function checkExternalFile('),mainSource.indexOf("ipcMain.handle('open',")),context);

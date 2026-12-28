@@ -14,6 +14,8 @@ const table=[
  [wrap('x',"Error: EACCES: permission denied, open '/r/Refused.md.44a3b44a-2f84-439a-9ae0-1729c878bd01.tmp'"),'NoteMind is not allowed to change "Refused.md".'],
  [wrap('x',"Error: EEXIST: file already exists, link '/a/b' -> '/a/Plan.nm'"),'"Plan.nm" already exists.'],
  [wrap('x',"Error: ENOSPC: no space left on device, write '/a/b.nm'"),'The disk is full.'],
+ [wrap('x','Error: ENOSPC: no space left on device, write'),'The disk is full.'],
+ [wrap('x','Error: EIO: i/o error, fsync'),'The file could not be read or written (EIO).'],
  [wrap('x',"Error: EBUSY: resource busy or locked, rename '/a/b.nm'"),'"b.nm" is in use by another app.'],
  [wrap('x',"Error: EROFS: read-only file system, open '/a/b.nm'"),'This disk is read only.'],
  [wrap('x',"Error: EIO: i/o error, read '/a/b.nm'"),'"b.nm" could not be read or written (EIO).'],

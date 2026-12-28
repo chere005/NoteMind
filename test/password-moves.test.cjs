@@ -1083,3 +1083,12 @@ test('the password window says when it is the earlier password that it asks for'
   assert.equal($('title').textContent,title);
  }
 });
+test('a protected Notepad saved beside its file, because the disk of the data folder is full, is nowhere in the clear',async t=>{
+ const h=await setup(t),{saveBeside}=require('../src/archive/nm-save-beside.cjs'),id=randomUUID(),plain=path.join(h.folder,'Secret.nm');
+ await nmFiles.sessions().save({id,text:'first',meta:{},assets:{}},plain,{pack:true});await nmFiles.sessions().closeAll();const file=await h.answer(plain,set);await nmFiles.sessions().closeAll();
+ const session=await nmFiles.sessions().open(file),revision=session.revision,rm=fsp.rm,seen=[];
+ t.mock.method(fsp,'rm',async(at,...rest)=>{if(/\.notemind-save-/.test(at)&&fs.existsSync(at)&&!/open/.test(path.relative(h.folder,at)))seen.push(everyFile(at).length,holds(at,'needle words').length);return rm(at,...rest);});
+ const saved=await saveBeside({id,text:'first and needle words',meta:{},assets:{'assets/p.png':PNG},revision},file,{sessions:nmFiles.sessions()});t.mock.restoreAll();
+ assert.ok(saved.packed);assert.ok(seen.length);assert.equal(seen.filter((_,at)=>at%2).reduce((sum,n)=>sum+n,0),0);assert.deepEqual(holds(h.dir,'needle words'),[]);assert.deepEqual(fs.readdirSync(h.folder),[path.basename(file)]);
+ assert.equal(await seal.sealedId(file),seal.coverOf(file));assert.ok(seal.coverOf(file));const kept=await nmdoc.read(file,{assets:'inline'});assert.equal(kept.text,'first and needle words');assert.equal(kept.assets['assets/p.png'],PNG);
+});

@@ -6,13 +6,13 @@ const plainError=(original,channel)=>{
  let name=original?.name==='AbortError'?'AbortError':'Error';
  const klass=/^([A-Za-z]*(?:Error|Conflict)):\s*/.exec(text);
  if(klass){name=klass[1];text=text.slice(klass[0].length);}
- const node=/^(E[A-Z0-9]+): [^,]+, \w+ '(.*)'(?: -> '.*')?$/s.exec(text);
+ const node=/^(E[A-Z0-9]+): [^,]+, \w+(?: '(.*)'(?: -> '.*')?)?$/s.exec(text);
  if(node){
-  const [,code,file]=node,last=(file.replace(/[\\/]+$/,'').split(/[\\/]/).pop()||'').replace(/\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$|\.[0-9a-f]{8}\.tmp$|\.tmp$/i,''),base=/\.nmpr[\\/]notes[\\/][^\\/]+$/i.test(file)?'this note':'"'+last+'"';
+  const [,code,file='']=node,last=(file.replace(/[\\/]+$/,'').split(/[\\/]/).pop()||'').replace(/\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$|\.[0-9a-f]{8}\.tmp$|\.tmp$/i,''),base=!last?'The file':/\.nmpr[\\/]notes[\\/][^\\/]+$/i.test(file)?'this note':'"'+last+'"';
   if(code==='ENOENT'||code==='ENOTDIR')text=base+' is no longer there.';
   else if(code==='EACCES'||code==='EPERM')text='NoteMind is not allowed to change '+base+'.';
   else if(code==='EEXIST'||code==='ENOTEMPTY')text=base+' already exists.';
-  else if(code==='ENOSPC')text='The disk is full.';
+  else if(code==='ENOSPC'||code==='EDQUOT')text='The disk is full.';
   else if(code==='EBUSY'||code==='ETXTBSY')text=base+' is in use by another app.';
   else if(code==='EROFS')text='This disk is read only.';
   else text=base+' could not be read or written ('+code+').';
