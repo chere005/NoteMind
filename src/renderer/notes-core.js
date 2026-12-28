@@ -102,16 +102,16 @@
   if(edit===(tab.editVersion||0))tab.doc.title=kept.title;
   if(saveFile&&tab.dirty&&snap.path){try{
    const saved=await api.autosave({...snap,id:kept.id,recoveryId:kept.recoveryId,otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)});try{retryRecovery=!!requireDurable&&(saved.recoverySaved===false||saved.saveWarnings?.some(warning=>/^Recovery:/.test(warning)));
-   for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
+   tab.heldBack=null;for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
    if(edit===(tab.editVersion||0)){const rewritten=saved.text!==snap.text;Object.assign(tab.doc,saved);tab.dirty=false;const closing=closingDrafts.get(tab);if(closing&&closing.editVersion===edit)setClosingSaved(closing,saved);if(tab===activeTab){dirty=false;if(rewritten)redraw();else refreshEditor({contentChanged:false});}}
    else if(!closingDrafts.has(tab))adoptDraft(tab,assertDraftDurable(await draftCurrent(tab)));
    if(edit===(tab.editVersion||0)&&saved.recoverySaved)tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);
    const missing=!!saved.fileMissing,readOnly=!!saved.fileReadOnly;delete tab.doc.fileMissing;delete tab.doc.fileReadOnly;tab.saveError=saved.saveWarnings?.join('; ')||null;if(tab===activeTab)$('status').textContent=tab.saveError?'Saved · '+tab.saveError:missing?'"'+NoteMindNames.name(tab.doc)+'" is missing on disk; changes kept. Use Save As.':readOnly?'"'+NoteMindNames.name(tab.doc)+'" is read only; changes are kept but are not in the file. Use Save As.':'Autosaved';
    }finally{window.NoteMindDocumentSync?.releaseDocument?.(saved);}
-  }catch(error){const committed=adoptCommitted(tab,error);retryRecovery ||=!!requireDurable&&committed;tab.saveError=committed?error.message:noDraft(tab,error);if(tab===activeTab)$('status').textContent=committed?error.message:tab.doc.sealed?'Not saved · '+tab.saveError:'Draft recovered locally · '+error.message;}}
+  }catch(error){const committed=adoptCommitted(tab,error);tab.heldBack=committed?null:heldBack(error);retryRecovery ||=!!requireDurable&&committed;tab.saveError=committed?error.message:noDraft(tab,error);if(tab===activeTab)$('status').textContent=committed?error.message:tab.doc.sealed?'Not saved · '+tab.saveError:'Draft recovered locally · '+error.message;}}
   else if(tab===activeTab&&tab.dirty&&!tab.doc.sealed)$('status').textContent='Draft saved';
   if(retryRecovery&&tabs.includes(tab)){const latestEdit=tab.editVersion||0;await withDurable(tab,captureDurable(tab),async latest=>{const saved=assertDraftDurable(await api.draft(latest));adoptDraft(tab,saved);tab.draftStamp=latestEdit===(tab.editVersion||0)?JSON.stringify([latestEdit,latest.path,latest.revision,latest.visual]):null;});}
-  });
+  }).finally(()=>{if(tab===activeTab)showHeldBack();});
  }
  function reopenClosing(next){for(const job of closingDrafts.values()){const tab=job.tab;if(next.id&&next.id===tab.doc.id||next.path&&tab.doc.path&&notePathKey(next.path)===notePathKey(tab.doc.path)){job.reopened=true;return tab;}}return null;}
  const closeStamp=tab=>JSON.stringify([tab.editVersion||0,tab.visual,tab.doc.id,tab.doc.path,tab.doc.revision,tab.doc.recoveryId]);
@@ -139,6 +139,8 @@
  async function flushAll(options){
   await flush(options);
   for(const tab of tabs.filter(tab=>tab.dirty&&tab.doc.sealed&&tab.doc.path&&!tab.unavailable&&!tab.placeholder))if(!await saveSealed(tab))throw Error('The last changes to "'+NoteMindNames.name(tab.doc)+'" are in no file. '+(tab.saveError||''));
+  const behind=options?.requireDurable?tabs.filter(lagging):[];   // the window closes; a scan of camera pages only wants the drafts
+  if(behind.length)throw Error(behind.map(tab=>'"'+NoteMindNames.name(tab.doc)+'" does not have your latest changes. '+tab.heldBack).join('\n')+'\nThey are only in a recovered draft.');
  }
  async function flushTarget(target,{requireDurable=false}={}){
   const tab=target?.tab;if(!tab)throw Error('The original Notepad is no longer open.');if(startupRun&&!ready)await startupRun;let joining=closingDrafts.get(tab);
@@ -167,8 +169,8 @@
   if(tab.unavailable&&!await reopenUnavailable(tab)){if(!tabs.includes(tab))return false;if(!saveAs||tab.unavailable?.unread)editable(tab);}   // Save As keeps the text that is shown
   clearTimeout(timer);try{return await serial(async()=>{
   await persist(tab,false);const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
-  let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,...(into?{saveInto:into}:{}),otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){adoptCommitted(tab,error);throw error}if(!saved){if(tab===activeTab&&tab.dirty&&tab.doc.sealed)$('status').textContent='Not saved';return false;}try{
-  for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
+  let saved;try{saved=await (window.NoteMindDocumentSync?.save||window.notemind.save)({...snap,...(into?{saveInto:into}:{}),otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)},saveAs)}catch(error){if(!adoptCommitted(tab,error)&&heldBack(error)){tab.heldBack=heldBack(error);if(tab===activeTab)showHeldBack();}throw error}if(!saved){if(tab===activeTab&&tab.dirty&&tab.doc.sealed)$('status').textContent='Not saved';return false;}try{
+  tab.heldBack=null;for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
   // The page stays as it is, with the caret in it, unless saving changed the text or the kind of file.
   if(edit===(tab.editVersion||0)){const changed=saved.text!==snap.text||saved.path!==snap.path||!!tab.unavailable;Object.assign(tab.doc,saved);tab.dirty=false;const closing=closingDrafts.get(tab);if(closing&&closing.editVersion===edit)setClosingSaved(closing,saved);if(tab===activeTab){dirty=false;doc=tab.doc;if(changed)redraw();else refreshEditor({contentChanged:false});}}
   if(tab.unavailable&&!saved.unloadedAssets){tab.unavailable=null;delete tab.doc.unloadedAssets;showUnavailable();}
@@ -176,7 +178,7 @@
   if(saveAs)for(const other of resolveReplacedTabs(tab,saved.path))await persist(other,false).catch(error=>{other.saveError=error.message;});   // a Notepad of its own from now on, and the library has it at once
   tab.placeholder=false;if(edit!==(tab.editVersion||0)||!saved.recoverySaved)adoptDraft(tab,await draftCurrent(tab));else tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);await session();
   if(tab.unavailable)await reopenUnavailable(tab);   // saved over its own file, where its pictures still are: they are shown again
-  updateTitle();window.dispatchEvent(new CustomEvent('notemind-keep-file',{detail:saved.path}));tab.saveError=saved.saveWarnings?.join('; ')||null;$('status').textContent=tab.saveError?'Saved · '+tab.saveError:'Saved';return true;
+  if(tab===activeTab)showHeldBack();updateTitle();window.dispatchEvent(new CustomEvent('notemind-keep-file',{detail:saved.path}));tab.saveError=saved.saveWarnings?.join('; ')||null;$('status').textContent=tab.saveError?'Saved · '+tab.saveError:'Saved';return true;
   }finally{window.NoteMindDocumentSync?.releaseDocument?.(saved);}
   });
  });}catch(error){
@@ -221,8 +223,22 @@
   for(const element of [rich,source,$('toolbar')])element.inert=on;
   source.readOnly=on;rich.contentEditable=on?'false':'true';
  }
+ // A .md or text file that cannot hold what was put into its tab (keep-check.cjs) is not written, so nothing typed since is in it either. The tab says so
+ // for as long as that is the case, and closing or quitting says it once more.
+ const heldBack=error=>/Not saved: "[^]* cannot keep everything\.[^]*/.exec(error?.message||'')?.[0]||null;
+ const lagging=tab=>!!tab?.heldBack&&tab.dirty&&!!tab.doc.path&&!tab.unavailable;
+ let heldBackNotice=null;
+ function showHeldBack(){
+  const on=lagging(activeTab);if(!on){if(heldBackNotice)heldBackNotice.style.display='none';return;}
+  if(!heldBackNotice){
+   const box=heldBackNotice=document.createElement('div'),text=document.createElement('span'),button=document.createElement('button');button.type='button';button.textContent='Save As…';button.title='Save everything in this tab as a new file';button.onclick=()=>action(()=>saveTab(activeTab,true),{asked:true});
+   box.id='heldBackNotice';box.setAttribute('role','status');Object.assign(box.style,{alignItems:'center',gap:'8px',padding:'8px 12px',background:'var(--wm-chrome)',color:'var(--wm-text)',borderBottom:'1px solid var(--wm-rule)',font:'13px/1.4 system-ui,-apple-system,sans-serif'});text.style.flex='1';
+   box.append(text,button);rich.parentElement.before(box);
+  }
+  heldBackNotice.firstChild.textContent='The latest changes are not in the file. '+activeTab.heldBack;heldBackNotice.style.display='flex';
+ }
  // Called by activateTab after every switch.
- function tabShown(){showUnavailable();if(ready&&activeTab.unavailable)void reopenUnavailable(activeTab);}
+ function tabShown(){showUnavailable();showHeldBack();if(ready&&activeTab.unavailable)void reopenUnavailable(activeTab);}
  // Opens the file of an unavailable tab in place. True when the tab is an ordinary one again.
  function reopenUnavailable(tab){
   const held=tab.unavailable;if(!held||!tabs.includes(tab))return Promise.resolve(!held);

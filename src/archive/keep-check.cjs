@@ -109,6 +109,9 @@ function cannotHold(doc,file,{bytes,known}={}){
 }
 // The list for a dialog: the first ones by name, the rest counted.
 function describe(lost,{most=12}={}){const lines=lost.map(item=>'• '+item.text);return lines.length<=most?lines.join('\n'):[...lines.slice(0,most-1),'• and '+(lines.length-most+1)+' more'].join('\n');}
-// Why an autosave or a plain Save, which never ask, did not write.
+// What stops an autosave or a plain Save, which never ask. Not a picture that goes back to its own size: that was said when it was put in, and
+// refusing would keep every word typed after it out of the file.
+const refusing=lost=>lost.filter(({kind})=>kind!=='width');
+// Why they did not write. The window knows it by its first words (notes-core.js).
 function refusal(lost,file){return 'Not saved: '+quoted(path.basename(file))+' cannot keep everything. '+lost[0].text+(lost.length>1?' (and '+(lost.length-1)+' more)':'')+'. Use Save As: a .nm keeps it all.';}
-module.exports={cannotHold,roles,kindOf,fileName,describe,refusal,labels,imageName,bare,decoded};
+module.exports={cannotHold,roles,kindOf,fileName,describe,refusing,refusal,labels,imageName,bare,decoded};

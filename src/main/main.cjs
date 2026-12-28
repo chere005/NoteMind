@@ -1077,8 +1077,8 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   const chosen=saveAs||!previousPath,own=!!previousPath&&keyPath(previousPath)===key,original=doc;
   if(!saveAs&&(doc.otherOpenPaths||[]).some(other=>keyPath(other)===key))throw Error('That file is already open in another tab.');
   if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
-  const keep=require('../archive/keep-check.cjs'),known=archive?null:await markdownFiles.rolesOf(doc),lost=keep.cannotHold(doc,own?previousPath:file,{known});let agreed=!lost.length;
-  if(lost.length&&!chosen)throw Error(keep.refusal(lost,file));
+  const keep=require('../archive/keep-check.cjs'),known=archive?null:await markdownFiles.rolesOf(doc),lost=keep.cannotHold(doc,own?previousPath:file,{known}),refusing=chosen?[]:keep.refusing(lost);let agreed=!lost.length||!chosen;
+  if(refusing.length)throw Error(keep.refusal(refusing,file));
   // A .md that becomes a Notepad: what of its links the Notepad will not hold is named as Convert names it.
   if(archive&&wasMd&&chosen){
    const left=[],taken=await markdownFiles.withLinkedFiles(doc,path.dirname(previousPath),{dir:path.dirname(file),left}),box=left.length&&markdownFiles.leftQuestion(left,previousPath,'Save'),host=win&&!win.isDestroyed()?win:null;
@@ -1110,8 +1110,9 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   // With PDFs whose marks have to be drawn in, this is where one that cannot be stops the save.
   const flat=isMd?await markdownFiles.flattenMarked(original,known):{};
   // What the new file cannot keep stays whole somewhere: in the Notepad's own file, with the last words typed, or, when it has none, in its recovery
-  // copy and its version history. The new file is then a note of its own, so that nothing reduced is written over them.
-  const whole=lost.length&&!archive?original:null;
+  // copy and its version history. The new file is then a note of its own, so that nothing reduced is written over them. A save that does not ask
+  // has nothing to lose but a size (keep-check.cjs refusing).
+  const whole=lost.length&&chosen&&!archive?original:null;
   const inFile=whole?await keepWhole(whole,{present,sealed:guarded}):true;if(!inFile&&!own)doc={...doc,id:require('node:crypto').randomUUID()};
   let previous=null,expected,held=null;
   // A .nm is judged by the section 7.2 stamp (size, time, central-directory hash), never by a hash of the whole file; a file this

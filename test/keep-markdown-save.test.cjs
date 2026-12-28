@@ -1,7 +1,7 @@
 'use strict';
 // A Notepad saved as Markdown keeps what is attached to it, or says what a .md cannot hold before anything is written.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {setup,fullNote,pageStreams,tree,sha,b64,PNG,SVG}=require('./helpers/main-save.cjs');
+const {sheet,stroke,setup,fullNote,pageStreams,tree,sha,b64,PNG,SVG}=require('./helpers/main-save.cjs');
 
 test('Save As .md: the PDF with its marks, the file, the drawing and the picture are there when the .md is opened again',async t=>{
  const h=await setup(t),note=await fullNote(),doc=await h.write('Trip.nm',note.doc),file=h.at('Trip.md'),before=tree(h.folder);
@@ -129,4 +129,15 @@ test('a note of a project saved as Markdown: the project keeps all of it, with w
   await h.nmFiles.projectSessions().closeAll();const again=await h.nmFiles.projectSessions().open(file),kept=await (await again.openNote(id)).document();
   assert.equal(/Last words/.test(kept.text),press!=='Cancel');assert.equal(Object.keys(kept.assets).length,Object.keys(note.doc.assets).length);await h.nmFiles.projectSessions().closeAll();
  }
+});
+test('a picture with a size of its own does not keep the words typed after it out of a .md; strokes do, and that is said',async t=>{
+ const h=await setup(t),file=h.at('N.md');fs.writeFileSync(file,'one\n');const doc=await h.openMarkdown(file),sized={...doc,text:'one\n\n![p](assets/p.png)\n\ntyped after\n',assets:{'assets/p.png':b64(PNG)},meta:{...doc.meta,imageWidths:{'assets/p.png':120}},dirty:true};
+ for(const automatic of [true,false]){
+  // As the window does it: its draft first, whose number the save has to find again.
+  const draft=await h.store.draft({...sized,recoveryId:undefined}),now=await h.saveDocument(automatic?{...sized,recoveryId:draft.recoveryId}:{...sized,recoveryId:draft.recoveryId,text:sized.text+'and more\n',revision:require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex')},false,automatic);assert.match(fs.readFileSync(file,'utf8'),automatic?/typed after\n$/:/and more\n$/);assert.deepEqual(fs.readFileSync(h.linked(file)[Object.keys(h.linked(file))[0]]),PNG);assert.equal(now.meta.imageWidths?.['assets/p.png'],undefined);
+ }
+ assert.equal(h.asked.length,0);assert.deepEqual((await h.store.versions(doc.id)).filter(item=>item.label===require('../src/main/notes-store.cjs').WHOLE_VERSION),[]);const before=fs.readFileSync(file);
+ await assert.rejects(h.saveDocument({...sized,revision:require('node:crypto').createHash('sha256').update(before).digest('hex'),assets:{...sized.assets,'assets/d.svg':b64(SVG),'assets/d.svg.json':b64(sheet([stroke(.1)]))},text:sized.text+'![D](assets/d.svg)\n'},false,true),/Not saved: "N\.md" cannot keep everything\. The drawing "D"/);assert.deepEqual(fs.readFileSync(file),before);
+ // Save As still names the size.
+ await h.saveAs({...sized,path:null,revision:undefined},h.at('Other.md'));assert.match(h.asked[0].detail,/chosen size of "p"/);
 });

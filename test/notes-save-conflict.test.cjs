@@ -15,6 +15,7 @@ function fixture(choice,extra={}){
  const context={
   activeTab:tab,
   adoptCommitted(){},
+  heldBack:()=>null,showHeldBack(){},
   api:{},
   clearTimeout(){},
   crypto,

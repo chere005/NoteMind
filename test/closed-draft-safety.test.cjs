@@ -341,3 +341,17 @@ test('a protected tab that could not finish closing does not come back as a draf
   assert.equal(h.c.tabs.includes(h.a),!sealed);assert.equal(h.c.tabs.some(tab=>tab.doc.path===null),!sealed);assert.match(h.elements.status.textContent,/The library is busy\./);
  }
 });
+// A .md whose tab has something the file cannot hold (keep-check.cjs) is not written: that stays in view until it is, and closing and quitting say it.
+test('a tab whose file is held back says so until it is saved, at closing and at quitting too',async()=>{
+ const why='Not saved: "A.md" cannot keep everything. The drawing "D" becomes a picture and can no longer be edited. Use Save As: a .nm keeps it all.';
+ const h=await fixture(),asked=[],placed=[],element=()=>({style:{},children:[],setAttribute:noop,append(...items){this.children.push(...items);},get firstChild(){return this.children[0];},before(box){placed.push(box);}});
+ h.c.document.createElement=element;h.c.rich.parentElement=element();h.c.NoteMindNames={name:doc=>doc.id+'.md'};h.c.confirm=text=>{asked.push(text);return false;};h.a.doc.path='/fixture/A.md';
+ h.hooks.autosave=()=>{throw Error(why);};h.edit(h.a,'typed after the drawing');await h.notes.flush();
+ assert.equal(placed.length,1);const [box]=placed,shown=()=>box.style.display==='flex';assert.ok(shown());assert.ok(box.firstChild.textContent.includes(why)&&/latest changes are not in the file/.test(box.firstChild.textContent));assert.equal(box.children[1].textContent,'Save As…');
+ h.elements.status.textContent='something else';h.edit(h.a,'more');assert.ok(shown(),'typing does not take it away');
+ h.c.activateTab(h.b);h.notes.tabShown();assert.ok(!shown());h.c.activateTab(h.a);h.notes.tabShown();assert.ok(shown());
+ await h.c.closeTab(h.a);assert.match(asked[0],/^Close this Notepad\? Its file does not have your latest changes\. Not saved: "A\.md"[^]*They remain in recovered drafts\.$/);
+ const promises=[];h.listeners['camera-flush']({detail:{promises,requireDurable:true}});await assert.rejects(promises[0],/^Error: Your notes could not be saved\.\n"A\.md" does not have your latest changes\. Not saved: /);assert.equal(h.stored.get('A').text,'more');
+ const scan=[];h.listeners['camera-flush']({detail:{promises:scan}});await scan[0];   // reading camera pages does not wait for that file
+ h.hooks.autosave=null;h.edit(h.a,'the drawing is gone');await h.notes.flush();assert.ok(!shown());const quiet=[];h.listeners['camera-flush']({detail:{promises:quiet,requireDurable:true}});await quiet[0];
+});

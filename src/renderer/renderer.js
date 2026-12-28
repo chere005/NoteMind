@@ -144,7 +144,7 @@ function closeTab(tab,{confirmed=false}={}) {
   tab.closeChoice=pending;return pending;
  }
  const index=tabs.indexOf(tab),before=tabs[index-1],after=tabs[index+1];
- if(!confirmed&&tab.dirty&&!confirm('Close this Notepad? Its changes remain in recovered drafts.'))return Promise.resolve(false);
+ if(!confirmed&&tab.dirty&&!confirm('Close this Notepad? '+(tab.heldBack&&tab.doc.path?'Its file does not have your latest changes. '+tab.heldBack+'\n\nThey':'Its changes')+' remain in recovered drafts.'))return Promise.resolve(false);
  const notes=window.NoteMindNotes;let captured;
  try{captured=notes?.snapshot?notes.snapshot(tab):{...tab.doc,assets:window.NoteMindDocumentSync?.copyAssets(tab.doc.assets)||{...tab.doc.assets},meta:structuredClone(tab.doc.meta||{}),dirty:tab.dirty,visual:tab.visual};}
  catch(error){tab.saveError=error.message;$('status').textContent='Could not close Notepad: '+error.message;return Promise.resolve(false);}
