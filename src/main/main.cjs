@@ -1187,6 +1187,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    if(saveAs&&seal.isProtected(previousPath))await notesStore.removeRecovery(originalId);   // the text it kept is in the new file
    await notesStore.draftSaved(originalId,file);
   }catch{}   // at worst the draft it was stays listed
+  if(isMd){const gone=await markdownFiles.newlyGone(file,placed);if(gone.length)saveWarnings.push(gone.map(name=>'"'+name+'"').join(', ')+(gone.length>1?' are':' is')+' no longer on disk. This tab still shows '+(gone.length>1?'them':'it')+'; Save As .nm keeps '+(gone.length>1?'them':'it'));}
   // The history of the new file starts with everything, where nothing else but a recovery copy has it.
   if(!inFile&&doc.id!==originalId)try{await notesStore.version({...whole,id:doc.id,path:null},WHOLE_VERSION);}catch(error){saveWarnings.push('History: '+error.message);}
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+error.message);}

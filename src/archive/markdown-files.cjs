@@ -286,7 +286,7 @@ async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[],o
   if(spot){
    const last=seen.get(name),stamp=await stampOf(spot),still=!!stamp&&last?.stamp===stamp;
    if(stamp&&(raw&&still&&last.sha256===await hashOf(data)||await sameBytes(spot,data))){if(!still)see(seen,name,await hashOf(data),stamp);stay({stamp});continue;}
-   if(own&&last&&!doc.restoredVersion&&last.had.has(await hashOf(data))){stay(stamp?{theirs:true}:{gone:true});continue;}
+   if(own&&last&&!doc.restoredVersion&&last.had.has(await hashOf(data))){stay(stamp?{theirs:true}:{gone:true,linked:shown.has(name)});continue;}
    // A picture of a version that is restored comes back at its link. assets/ is where a Notepad has what was put in.
    if(!stamp&&!from&&doc.restoredVersion&&!/^assets\//.test(name)&&shown.has(name)&&!await fs.lstat(spot).then(()=>true,()=>false)&&places.within(await fs.realpath(dir),(await places.reach(spot,dir)).real||path.sep)){
     for(let at=path.dirname(spot);!await fs.lstat(at).then(()=>true,()=>false);at=path.dirname(at))made.unshift(at);
@@ -311,6 +311,12 @@ async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[],o
  // What a .md has no place for is not carried on in the window either; tags and the like of a file are in the library.
  const meta=doc.meta?require('./markdown-metadata.cjs').withDefaults(Object.fromEntries(['tags','pinned','collapsed'].filter(key=>Object.hasOwn(doc.meta,key)).map(key=>[key,doc.meta[key]]))):doc.meta;
  return {...doc,text,assets,...(meta?{meta}:{}),mode:'markdown',...(doc.restoredVersion?{restoredVersion:false}:{})};
+}
+// The pictures of `placed` that another program deleted while the .md still links to them, by name, each time once: the window has their last copy.
+async function newlyGone(file,placed){
+ const seen=await seenIn(file),names=[];
+ for(const {asset,gone,linked} of placed){const last=gone&&linked&&seen.get(asset);if(last&&!last.told){last.told=true;names.push(path.basename(keep().decoded(asset)));}}
+ return names;
 }
 // The last look before a file is written: each asset of `doc` is on disk with the bytes it has to have (read again when this save wrote it or it is not the
 // file it was a moment ago), or on the list the person agreed to, or deleted by the person in another program, or nothing of a person's (an empty page of marks, a preview NoteMind made). Anything else is a mistake here, and the save stops.
@@ -816,7 +822,7 @@ async function restoreWithPictures(saved,target,from,listed){
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target,from)=>scopedAssets(()=>restoreInScope(saved,target,from));
 module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,keepPictures,restore};
 module.exports.legacyFolder=legacyFolder;
-Object.assign(module.exports,{storable,restored,restoredOlder,follow,withLinkedFiles,leftText,leftQuestion,rolesOf,strokeBytes,flattenMarked,checkKept,placeFile,linkTarget,linkTo,destination});
+Object.assign(module.exports,{storable,restored,restoredOlder,follow,withLinkedFiles,leftText,leftQuestion,rolesOf,strokeBytes,flattenMarked,checkKept,newlyGone,placeFile,linkTarget,linkTo,destination});
 module.exports.remapMeta=remapMeta;
 module.exports.remapAttributes=remapAttributes;
 module.exports.assetMapping=assetMapping;

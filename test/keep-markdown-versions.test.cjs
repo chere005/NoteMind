@@ -40,7 +40,12 @@ test('a picture another program changed keeps its link and its new bytes at the 
 test('a picture deleted in another program stays deleted at the next autosave',async t=>{
  const {h,file,pic,doc,save}=await shown(t);fs.rmSync(h.at('pics'),{recursive:true});let now=await save(doc,'![a](pics/a.png)\nmore\n');
  assert.equal(fs.readFileSync(file,'utf8'),'![a](pics/a.png)\nmore\n');assert.deepEqual(fs.readdirSync(h.folder),['N.md']);
- now=await save(now,'![a](pics/a.png)\nand more\n');assert.deepEqual(fs.readdirSync(h.folder),['N.md']);
+ // It is said, once: the tab has the last copy.
+ const said=['"a.png" is no longer on disk. This tab still shows it; Save As .nm keeps it'];assert.deepEqual([...now.saveWarnings],said);
+ now=await save(now,'![a](pics/a.png)\nand more\n');assert.deepEqual(fs.readdirSync(h.folder),['N.md']);assert.deepEqual([...now.saveWarnings],[]);
+ // Back and deleted again, it is said again; without a link to it there is nothing to say.
+ fs.mkdirSync(h.at('pics'));fs.writeFileSync(pic,PNG);now=await save(now,'![a](pics/a.png)\nback\n');assert.deepEqual([...now.saveWarnings],[]);
+ fs.rmSync(h.at('pics'),{recursive:true});now=await save(now,'![a](pics/a.png)\ngone\n');assert.deepEqual([...now.saveWarnings],said);
  // The version of before brings it back.
  const versions=await h.store.versions(doc.id),old=await h.store.versionDoc(doc.id,versions.find(item=>item.label==='Autosaved').id);now=await save({...now,...old,id:now.id,path:now.path,revision:now.revision},old.text);assert.deepEqual(fs.readFileSync(pic),PNG);assert.equal(now.restoredVersion,false);
 });
