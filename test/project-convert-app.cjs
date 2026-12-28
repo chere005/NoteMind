@@ -117,10 +117,15 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
           // A row redrawn under the pointer gets a dragenter, not the dragover that accepts files, and the drop is then lost. A real drag
           // keeps sending dragover, so send it until the page has had one.
           const send = type => dbg.sendCommand('Input.dispatchDragEvent', {type, ...point, data});
-          await js(() => { for (const type of ['dragenter', 'dragover', 'dragleave']) window.addEventListener(type, () => { window.lastDrag = type; }, true); });
-          await send('dragEnter');
-          await until('the sidebar to accept the drag', async () => { await send('dragOver'); return js(() => window.lastDrag === 'dragover'); });
-          await send('drop');
+          await js(() => { for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) window.addEventListener(type, () => { window.lastDrag = type; }, true); });
+          // The sidebar may redraw between the last dragover and the drop, too: then the browser gives the page no drop at all. The person would drag
+          // again, and so does this, until the page has had one drop.
+          await until('the page to get the drop', async () => {
+            await send('dragEnter');
+            await until('the sidebar to accept the drag', async () => { await send('dragOver'); return js(() => window.lastDrag === 'dragover'); });
+            await send('drop'); await pause(100);
+            return js(() => window.lastDrag === 'drop');
+          });
         } finally { dbg.detach(); }
         await until('the dropped note in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.textContent.includes('Dropped note'))));
         check(true, 'dropping a .nm on the sidebar imports it');
