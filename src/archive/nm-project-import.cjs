@@ -26,12 +26,13 @@ function rewriteLinks(text,map){
 }
 // A readable `.nm` source: a version 2 file as it is; a version 1 file, a Markdown file or a legacy `.wm` document converted into a
 // temporary version 2 file. {file, cleanup, left}. `left`: what of it does not come along, [{path, reason}]. Rejects anything that is not a note.
-async function prepareNote(file,{tempRoot=os.tmpdir()}={}){
+// `project`: the project file it goes into, from where the links of a Markdown file that stay links lead back.
+async function prepareNote(file,{tempRoot=os.tmpdir(),project=null}={}){
  const nmdoc=require('./nm-document.cjs');
  if(isMarkdown(file)){
-  const missed=[],doc=await require('./markdown-files.cjs').noteFromMarkdown(file,{left:missed}),why={large:'that is too large for a note',unreadable:'that could not be read',html:'that is in an <img> tag, which a note shows as text'};
+  const missed=[],doc=await require('./markdown-files.cjs').noteFromMarkdown(file,{left:missed,dir:project&&path.dirname(nmproject.notePath(project,'note'))}),why={outside:'that is not in its folder',special:'that is not an ordinary file',large:'that is too large for a note',unreadable:'that could not be read',html:'that is in an <img> tag, which a note shows as text'};
   // A link to a file that is not there any more leaves nothing behind.
-  const left=[...new Map(missed.filter(item=>why[item.why]).map(item=>[item.url,{path:path.resolve(path.dirname(file),item.name),reason:'a file "'+path.basename(file)+'" links to '+why[item.why]}])).values()];
+  const left=[...new Map(missed.filter(item=>why[item.why]).map(item=>[item.url,{path:item.file||path.resolve(path.dirname(file),item.name),reason:'a file "'+path.basename(file)+'" links to '+why[item.why],...(item.file&&item.why!=='html'?{whole:true}:{})}])).values()];
   return {...await convert(doc,tempRoot),left};
  }
  const kind=await nmdoc.kind(file);
@@ -44,7 +45,7 @@ async function prepareNote(file,{tempRoot=os.tmpdir()}={}){
  throw Error(path.basename(file)+' is not a NoteMind note.');
 }
 // What does not come along, one line each, for the question before anything is written.
-const listLeft=(left,most=20)=>left.slice(0,most).map(item=>path.basename(item.path)+': '+item.reason).join('\n')+(left.length>most?'\nand '+(left.length-most)+' more':'');
+const listLeft=(left,most=20)=>left.slice(0,most).map(item=>(item.whole?item.path:path.basename(item.path))+': '+item.reason).join('\n')+(left.length>most?'\nand '+(left.length-most)+' more':'');
 const leftOut=left=>Object.assign(Error('Nothing was imported, for this would be left out:\n'+listLeft(left)),{code:'LEFT_OUT',left});
 async function convert(doc,tempRoot){
  const dir=await fsp.mkdtemp(path.join(tempRoot,'notemind-import-')),target=path.join(dir,'note.nm');

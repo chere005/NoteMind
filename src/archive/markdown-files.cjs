@@ -54,8 +54,8 @@ async function restoredOlder(doc,file,{lifted=false}={}){
  const codec=require('./markdown-metadata.cjs'),names=Object.create(null),dir=path.dirname(file);let text=lifted?codec.serialize(doc.text,doc.meta).text:doc.text;
  const current=await fs.readFile(file).then(bytes=>textCodec(bytes).text,()=>'');
  for(const url of references(current))try{
-  const found=await linkTarget(url,dir);if(!found?.stat.isFile()||found.suffix||found.stat.size>require('./archive-limits.cjs').ENTRY_BYTES)continue;
-  const hash=crypto.createHash('sha256').update(await fs.readFile(found.file)),ink=await fs.readFile(found.file+'.json').catch(()=>null);if(ink)hash.update('\0').update(ink);
+  const found=await linkTarget(url,dir);if(!found?.inside||!found.stat.isFile()||found.suffix||found.stat.size>require('./archive-limits.cjs').ENTRY_BYTES)continue;
+  const hash=crypto.createHash('sha256').update(await fs.readFile(found.real)),ink=await ownFile(found.file+'.json',dir).then(sheet=>sheet&&fs.readFile(sheet.real)).catch(()=>null);if(ink)hash.update('\0').update(ink);
   names['assets/'+hash.digest('hex').slice(0,16)+path.extname(url).toLowerCase().replace(/[^.a-z0-9]/g,'')]??=url;
  }catch{}
  const known=Object.fromEntries(Object.entries(names).filter(([name])=>Object.hasOwn(doc.assets||{},name)));if(Object.keys(known).length)text=rewriteAll(text,known);
@@ -97,7 +97,7 @@ async function read(file,text){
  const codecMeta=require('./markdown-metadata.cjs'),source=text,legacy=Object.keys(metadata).length&&!codecMeta.current(metadata.meta)?'markdown':undefined;
  let parsed=codecMeta.read(source,metadata.meta||{},{id:metadata.id,legacy});text=parsed.text;
  const links=references(text),refs=new Set([...links,...links.map(url=>url+'.json'),...Object.keys(parsed.meta.attachments||{}),...Object.values(parsed.meta.attachments||{}).map(i=>i?.thumbnail).filter(Boolean),...require('./markdown-metadata.cjs').referencedAssets(parsed.meta),...(metadata.extraAssets||[])]);
- for(const url of refs){if(typeof url!=='string'||/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(url))continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
+ for(const url of refs){const at=places.place(url,base);if(!at?.file||at.absolute||at.never)continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
   try{
    const requested=path.resolve(base,decoded),admitted=await require('./archive-version-source.cjs').linkedAssetPath(requested,{root:base});if(!admitted)continue;const target=admitted.file,name='assets/linked'+path.extname(decoded).toLowerCase().replace(/[^.a-z0-9]/g,''),maximum=/\.json$/i.test(decoded)?GRAPHICS_BYTES:ENTRY_BYTES;
    if(admitted.bytes>maximum||total+admitted.bytes>TOTAL_BYTES)continue;
@@ -132,7 +132,7 @@ const imageName=name=>/\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(name);
 async function readMode(file,text){
  const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0;
  for(const url of imageUrls(text)){
-  if(typeof url!=='string'||/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(url))continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
+  const at=places.place(url,base);if(!at?.file||at.absolute||at.never)continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
   if(!imageName(decoded))continue;
   try{
    const requested=path.resolve(base,decoded),admitted=await require('./archive-version-source.cjs').linkedAssetPath(requested,{root:base});if(!admitted)continue;
@@ -152,7 +152,7 @@ async function legacyCompanion(file){
  return false;
 }
 // A file as a link destination: nothing in its name ends the link or reads as something else.
-const destination=file=>encodeURI(file).replace(/[#?()]|&(?=#?\w+;)/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+const destination=file=>encodeURI(file).replace(/[#?()]|&(?=#?\w+;)|(?<=^[^/]*):/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 // The strokes a document holds (drawings, marks on PDFs) as bytes, for keep-check.cjs: {name -> Buffer}.
 async function strokeBytes(doc){
  const out=new Map();
@@ -200,18 +200,21 @@ async function sameFile(a,b){
  try{if((await x.stat()).size!==(await y.stat()).size)return false;const one=Buffer.allocUnsafe(1024*1024),two=Buffer.allocUnsafe(1024*1024);for(let at=0;;){const [p,q]=await Promise.all([x.read(one,0,one.length,at),y.read(two,0,two.length,at)]);if(p.bytesRead!==q.bytesRead||!one.subarray(0,p.bytesRead).equals(two.subarray(0,q.bytesRead)))return false;if(!p.bytesRead)return true;at+=p.bytesRead;}}
  finally{await Promise.all([x.close(),y.close()]);}
 }
-const elsewhere=url=>typeof url!=='string'||!url||/^(?:[a-z][a-z0-9+.-]*:|\/|\\|#|\?)/i.test(url);
-// What the link `url` in a file in `dir` leads to on this disk: {file, stat, suffix}, null for an address, a page of its own or a dead link.
+const places=require('./markdown-links.cjs');
+// What the link `url` in a file in `dir` leads to (markdown-links.cjs).
 async function linkTarget(url,dir){
- if(elsewhere(url))return null;
- for(const [part,suffix] of [[url,''],[url.replace(/[?#].*$/,''),(/[?#].*$/.exec(url)||[''])[0]]]){
-  const plain=keep().decoded(part);if(!part||plain.includes('\0'))continue;
-  try{const file=path.resolve(dir,plain);return {file,stat:await fs.stat(file),suffix};}catch(error){if(!['ENOENT','ENOTDIR','ENAMETOOLONG','EINVAL'].includes(error.code))throw Error('"'+path.basename(plain)+'", which the text links to, could not be read ('+error.code+'), so nothing was saved.');}
- }
- return null;
+ try{return await places.follow(url,dir);}catch(error){if(!error.code)throw error;throw Error('"'+path.basename(keep().decoded(url))+'", which the text links to, could not be read ('+error.code+'), so nothing was saved.');}
 }
-// A link to `file` from a text in `dir`: relative, or an address where no relative path leads there (another drive).
-function linkTo(file,dir){const way=path.relative(dir,file);return path.isAbsolute(way)?require('node:url').pathToFileURL(file).href:destination(way.split(path.sep).join('/')||'.');}
+// What is at `file` when it really is in `dir` or below, as {real, stat}, else null; ownFile: only when it is an ordinary file.
+async function ownEntry(file,dir){
+ const at=places.judge(path.relative(path.resolve(dir),path.resolve(file)),dir);if(at.absolute||at.never)return null;
+ const found=await places.reach(at.file,dir).catch(()=>null);return found?.stat&&places.within(await fs.realpath(dir),found.real)?found:null;
+}
+const ownFile=async(file,dir)=>{const found=await ownEntry(file,dir);return found?.stat.isFile()?found:null;};
+// Where the picture `name` of a .md in `dir` is, as its link says, or null: not in that folder.
+const spotOf=(name,dir)=>{const at=places.place(name,dir);return at?.file&&!at.absolute&&!at.never&&places.within(path.resolve(dir),at.file)?at.file:null;};
+// A link to `file` from a text in `dir`: relative, or an address where no relative path leads there (another drive, or a text without a folder).
+function linkTo(file,dir){const way=dir?path.relative(dir,file):file;return path.isAbsolute(way)?require('node:url').pathToFileURL(file).href:destination(way.split(path.sep).join('/')||'.');}
 const NOTES=/\.(md|markdown|nm|wm|nmpr|wmpr)$/i;
 // The links of the text of a .md that was in `from` and goes to `dir`, so that each still leads somewhere: {url -> link}. A file that lay with the old
 // .md (in its folder or below) comes along into `folder`; notes, folders and what is elsewhere stay, and the link leads back to them.
@@ -219,9 +222,8 @@ const NOTES=/\.(md|markdown|nm|wm|nmpr|wmpr)$/i;
 async function movedLinks(urls,from,dir,folder,{made=[],placed=[],skip=()=>false}={}){
  const mapping=Object.create(null);
  for(const url of urls){
-  if(skip(url))continue;const found=await linkTarget(url,from);if(!found)continue;
-  const way=path.relative(from,found.file),inside=way&&way!=='..'&&!way.startsWith('..'+path.sep)&&!path.isAbsolute(way);
-  if(inside&&found.stat.isFile()&&!NOTES.test(found.file)){const name=await placeFile(path.join(dir,folder),keep().fileName(path.basename(found.file)),null,{from:found.file,made});placed.push({file:path.join(dir,folder,name),from:found.file});mapping[url]=destination(folder+'/'+name)+found.suffix;}
+  if(skip(url))continue;const found=await linkTarget(url,from);if(!found||found.absolute)continue;   // an absolute one leads there from anywhere
+  if(found.inside&&found.stat.isFile()&&!NOTES.test(found.file)){const name=await placeFile(path.join(dir,folder),keep().fileName(path.basename(found.file)),null,{from:found.real,made});placed.push({file:path.join(dir,folder,name),from:found.real});mapping[url]=destination(folder+'/'+name)+found.suffix;}
   else mapping[url]=linkTo(found.file,dir)+found.suffix;
  }
  return mapping;
@@ -245,12 +247,9 @@ async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[]}=
  for(const [name,{role}] of known){
   if(role!=='picture'&&role!=='file')continue;
   const data=flat[name]||doc.assets[name];let there=null;
-  if(!elsewhere(name)&&!flat[name]){const target=path.resolve(dir,keep().decoded(name)),way=path.relative(dir,target);if(way!=='..'&&!way.startsWith('..'+path.sep)&&!path.isAbsolute(way)&&await matchesAsset(target,data).then(()=>true,()=>false))there=target;}
+  const spot=flat[name]?null:spotOf(name,dir);if(spot&&(await fs.stat(spot).catch(()=>null))?.isFile()&&await matchesAsset(spot,data).then(()=>true,()=>false))there=spot;
   // A file that is missing at its link comes back there (a version that is restored, a picture deleted outside). assets/ is where a Notepad has what was put in.
-  if(!there&&!from&&!elsewhere(name)&&!flat[name]&&!/^assets\//.test(name)){
-   const target=path.resolve(dir,keep().decoded(name)),way=path.relative(dir,target);
-   if(way!=='..'&&!way.startsWith('..'+path.sep)&&!path.isAbsolute(way)&&!await fs.lstat(target).then(()=>true,()=>false)&&shown.has(name)){for(let at=path.dirname(target);!await fs.lstat(at).then(()=>true,()=>false);at=path.dirname(at))made.unshift(at);await fs.mkdir(path.dirname(target),{recursive:true});await writeAsset(target,data);made.unshift(target);there=target;}
-  }
+  if(!there&&!from&&spot&&!/^assets\//.test(name)&&shown.has(name)&&!await fs.lstat(spot).then(()=>true,()=>false)&&places.within(await fs.realpath(dir),(await places.reach(spot,dir)).real||path.sep)){for(let at=path.dirname(spot);!await fs.lstat(at).then(()=>true,()=>false);at=path.dirname(at))made.unshift(at);await fs.mkdir(path.dirname(spot),{recursive:true});await writeAsset(spot,data);made.unshift(spot);there=spot;}
   if(there){placed.push({asset:name,file:there,data});if(role==='picture')assets[name]=doc.assets[name];continue;}
   let wanted;
   if(role==='file')wanted=keep().fileName(name,infos[name]);
@@ -283,23 +282,27 @@ async function checkKept(doc,placed,{known,agreed=[]}={}){
  for(const item of placed)if(item.from&&!await fs.stat(item.file).then(stat=>stat.isFile(),()=>false))throw Error('"'+path.basename(item.from)+'" could not be copied, so nothing was saved.');
 }
 const modeBytes=doc=>Buffer.from(doc.text,'utf8');
-// A Notepad holds what its text links to: every local file a link in `doc` (its text as it is in the folder `from`) leads to becomes an attachment, also one
-// outside that folder. Links to notes and folders stay links; with `dir`, the folder the Notepad goes to, they lead back from there.
-// `left` gets what could not be taken in: {url, name, why: 'missing' | 'large' | 'unreadable' | 'html'}.
-async function withLinkedFiles(doc,from,{dir=null,left=[]}={}){
+// A Notepad holds what its text links to: every file a link in `doc` (its text as it is in the folder `from`) leads to becomes an attachment when it really
+// is in that folder or below. What is outside it nobody chose: such a link, and one to a note or a folder, stays a link, and leads back from `dir`,
+// the folder the Notepad goes to (null: it has none yet).
+// `left` gets what is not taken in: {url, name, file, why: 'outside' | 'missing' | 'large' | 'unreadable' | 'special' | 'html'}, `file` the whole path.
+async function withLinkedFiles(doc,from,{dir=from,left=[]}={}){
  const {ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES}=require('./archive-limits.cjs'),codec=require('./archive-codec.cjs'),assets={...doc.assets},attachments={...doc.meta?.attachments},mapping=Object.create(null),shown=keep().labels(doc.text);
  const size=data=>typeof data==='string'?Math.floor(data.length*3/4):data?.bytes||0;let total=Object.values(assets).reduce((sum,data)=>sum+size(data),0);
  for(const url of references(doc.text)){
-  if(Object.hasOwn(assets,url)||elsewhere(url))continue;
-  const name=path.basename(keep().decoded(url.replace(/[?#].*$/,'')))||url,leave=why=>left.push({url,name,why});let found;
+  if(Object.hasOwn(assets,url))continue;const at=places.place(url,from);if(!at)continue;
+  const name=path.basename(keep().decoded(url.replace(/[?#].*$/,'')))||url,leave=(why,file)=>left.push({url,name,why,...(file?{file}:{})});let found;
   try{found=await linkTarget(url,from);}catch{leave('unreadable');continue;}
-  if(!found){leave('missing');continue;}
+  if(!found){if(!at.absolute)leave('missing');continue;}   // /docs/page is a place on a website as often as one on a disk
   let taken=false;
-  if(found.stat.isFile()&&!NOTES.test(found.file)){
+  if(!found.never&&found.stat.isDirectory()||NOTES.test(found.file)){}
+  else if(found.never||!found.inside)leave('outside',found.file);
+  else if(!found.stat.isFile())leave('special',found.file);
+  else{
    if(found.stat.size>(/\.json$/i.test(found.file)?GRAPHICS_BYTES:ENTRY_BYTES)||total+found.stat.size>TOTAL_BYTES)leave('large');
    else try{
-    const real=await fs.realpath(found.file),kind='assets/linked'+path.extname(found.file).toLowerCase().replace(/[^.a-z0-9]/g,'');
-    let data;if(codec.hasRawAssetScope())data=await codec.importRawAssetFile(real,{name:kind,root:path.dirname(real)});
+    const {real}=found,kind='assets/linked'+path.extname(found.file).toLowerCase().replace(/[^.a-z0-9]/g,'');
+    let data;if(codec.hasRawAssetScope())data=await codec.importRawAssetFile(real,{name:kind,root:await fs.realpath(from)});
     else{const bytes=await require('../main/read-limited.cjs').readLimited(real,ENTRY_BYTES,'The linked file is too large.');require('./archive-limits.cjs').validateEntry(kind,bytes);data=bytes.toString('base64');}
     // A link that names a page or a line of the file (report.pdf#page=2) keeps that part; the attachment has the name the library would give it.
     let name=url;if(found.suffix){name='assets/'+(await assetHashAsync({[url]:data},url)).slice(0,16)+path.extname(found.file).toLowerCase().replace(/[^.a-z0-9]/g,'');mapping[url]=name+found.suffix;}
@@ -308,15 +311,15 @@ async function withLinkedFiles(doc,from,{dir=null,left=[]}={}){
     if(!imageName(found.file))attachments[name]={...attachments[name],title:attachments[name]?.title||shown.get(url)?.find(Boolean)||path.basename(found.file)};
    }catch(error){if(/^ARCHIVE_RAW/.test(error.code||''))throw error;leave('unreadable');}
   }
-  if(!taken&&dir&&path.relative(from,dir))mapping[url]=linkTo(found.file,dir)+found.suffix;
+  if(!taken&&!found.absolute&&(!dir||path.relative(from,dir)))mapping[url]=linkTo(found.file,dir)+found.suffix;
  }
  // A Notepad shows an <img> tag as text: its file stays where it is.
- const tags=Object.create(null);for(const url of new Set(htmlUrls(doc.text))){const found=await linkTarget(url,from).catch(()=>null);if(!found)continue;left.push({url,name:path.basename(found.file),why:'html'});if(dir&&path.relative(from,dir))tags[url]=linkTo(found.file,dir)+found.suffix;}
+ const tags=Object.create(null);for(const url of new Set(htmlUrls(doc.text))){const found=await linkTarget(url,from).catch(()=>null);if(!found)continue;left.push({url,name:path.basename(found.file),why:'html',file:found.file});if(!found.absolute&&(!dir||path.relative(from,dir)))tags[url]=linkTo(found.file,dir)+found.suffix;}
  return {...doc,text:Object.keys(mapping).length?rewriteAll(rewriteHtml(doc.text,tags),mapping):rewriteHtml(doc.text,tags),assets,meta:{...doc.meta,...(Object.keys(attachments).length?{attachments}:{})}};
 }
 // Convert to NoteMind note (§8.1 rule 6), also for Import and for a .md that joins a project: the legacy reader supplies a version 1 companion's
-// metadata and ink, and every local file the text links to comes along. The .md and its folder are not touched.
-async function noteFromMarkdown(file,{left=[],dir=null}={}){
+// metadata and ink, and every file in its folder that the text links to comes along. The .md and its folder are not touched.
+async function noteFromMarkdown(file,{left=[],dir=path.dirname(file)}={}){
  const {readLimited}=require('../main/read-limited.cjs'),codec=textCodec(await readLimited(file,200*1024*1024,'The Markdown file is too large.'));
  if(codec.bytewise)throw Error('"'+path.basename(file)+'" is not UTF-8 text. Some of its characters would be lost in a Notepad. Save it as UTF-8 first.');
  const doc=await read(file,codec.text),linked=new Set(references(doc.text)),inks=new Set(require('./markdown-metadata.cjs').referencedAssets(doc.meta));
@@ -326,7 +329,7 @@ async function noteFromMarkdown(file,{left=[],dir=null}={}){
 }
 // What `left` says, for a dialog.
 function leftText(left){
- const why={missing:'was not found',large:'is too large for a Notepad',unreadable:'could not be read',html:'is in an <img> tag, which a Notepad shows as text'},lines=[...new Map(left.map(item=>[item.url,'• "'+item.name+'" '+why[item.why]])).values()];
+ const why={missing:'was not found',large:'is too large for a Notepad',unreadable:'could not be read',html:'is in an <img> tag, which a Notepad shows as text',outside:'is not in the folder of the Markdown file',special:'is not an ordinary file'},whole=['outside','special'],lines=[...new Map(left.map(item=>[item.url,'• "'+(whole.includes(item.why)?item.file:item.name)+'" '+why[item.why]])).values()];
  return lines.length>12?[...lines.slice(0,11),'• and '+(lines.length-11)+' more'].join('\n'):lines.join('\n');
 }
 
@@ -458,7 +461,7 @@ async function pictureFolders(text,dir,listed,bytewise){
  for(const url of [...references(text),...htmlSources(text).map(({start,end})=>entities(text.slice(start,end)))]){
   const part=unpercent(url).split(process.platform==='win32'?/[\\/]/:'/');while(part[0]==='.')part.shift();if(part.length<2)continue;
   const names=[part[0]],file=part.slice(1).join('/');if(bytewise&&!/[^\x00-\xff]/.test(part[0])){const raw=Buffer.from(part[0],'latin1');names.push(raw.toString('utf8'),new TextDecoder('windows-1252').decode(raw));}
-  for(const name of names)if(/\.assets$/i.test(name))for(const at of new Set([file,file.replace(/[?#].*$/,'')]))if(await fs.stat(path.join(dir,name,at)).then(()=>true,()=>false)){const folder=asListed(name,listed);if(folder)found.set(folder,(found.get(folder)||new Set()).add(at));}
+  for(const name of names)if(/\.assets$/i.test(name))for(const at of new Set([file,file.replace(/[?#].*$/,'')]))if(await ownEntry(path.join(dir,name,at),dir)){const folder=asListed(name,listed);if(folder)found.set(folder,(found.get(folder)||new Set()).add(at));}
  }
  return found;
 }
@@ -477,7 +480,7 @@ async function bringing(found,from,home,named=folder=>folder){
   const all=!shown||own.includes(fold(folder))&&await fs.stat(path.join(dir,folder,'notemind.json')).then(stat=>stat.isFile(),()=>false);
   for(const file of all?await fs.readdir(path.join(dir,folder),{recursive:true}):shown){
    const inside=path.normalize(file);if(inside.split(path.sep)[0]==='..'||path.isAbsolute(inside))continue;
-   const source=path.join(dir,folder,inside),to=path.join(home,named(folder),inside);if(!(await fs.stat(source).catch(()=>null))?.isFile())continue;
+   const to=path.join(home,named(folder),inside),source=all?path.join(dir,folder,inside):(await ownFile(path.join(dir,folder,inside),dir))?.real;if(!source||!(await fs.stat(source).catch(()=>null))?.isFile())continue;
    const held=await readExisting(to);
    if(held===null)copies.set(to,source);
    else if(!held.equals(await fs.readFile(source)))throw refused(path.join(home,named(folder)));
@@ -487,11 +490,11 @@ async function bringing(found,from,home,named=folder=>folder){
 }
 // `text` of a .md that goes from `source` to another folder: its links and <img> tags to files that stay lead back to them. Not those into the pictures
 // folders in `along`, which go with it, and not a dead link, which may find its file at the new place. Resolves to {text, files}: what they lead to.
-async function relinked(text,source,target,along){
- const from=path.dirname(source),dir=path.dirname(target),taken=new Set([...along].map(fold)),mapping=Object.create(null),files=new Set();
+async function relinked(text,source,target,[own,...along]){
+ const from=path.dirname(source),dir=path.dirname(target),taken=new Set(along.map(fold)),mapping=Object.create(null),files=new Set();
  for(const url of new Set([...references(text),...htmlUrls(text)])){
-  let first=keep().decoded(url);while(/^\.[\\/]/.test(first))first=first.slice(2);if(taken.has(fold(first.split(process.platform==='win32'?/[\\/]/:'/')[0])))continue;
-  const found=await linkTarget(url,from).catch(()=>null);if(!found)continue;
+  let first=keep().decoded(url);while(/^\.[\\/]/.test(first))first=first.slice(2);const folder=fold(first.split(process.platform==='win32'?/[\\/]/:'/')[0]);if(folder===fold(own))continue;
+  const found=await linkTarget(url,from).catch(()=>null);if(!found||found.absolute||found.inside&&taken.has(folder))continue;
   if(path.relative(found.file,source))files.add(found.file);
   mapping[url]=path.relative(found.file,source)?linkTo(found.file,dir)+found.suffix:destination(path.basename(target))+found.suffix;
  }
@@ -499,10 +502,10 @@ async function relinked(text,source,target,along){
 }
 // The .md at `file` links to `from`, which is at `to` now: the link follows it. Nothing else in the file changes, and it keeps its date.
 async function follow(file,from,to){
- const bytes=await fs.readFile(file),codec=textCodec(bytes),{keyPath}=require('../main/path-key.cjs'),dir=path.dirname(file),mapping=Object.create(null),gone=keyPath(from);
+ const bytes=await fs.readFile(file),codec=textCodec(bytes),{keyPath,pathText}=require('../main/path-key.cjs'),dir=path.dirname(file),mapping=Object.create(null),gone=keyPath(from);
  for(const url of new Set([...references(codec.text),...htmlUrls(codec.text)])){
-  if(elsewhere(url)&&!/^file:/i.test(url))continue;const part=url.replace(/[?#].*$/,'');let at;try{at=/^file:/i.test(part)?require('node:url').fileURLToPath(part):path.resolve(dir,keep().decoded(part));}catch{continue;}
-  const key=keyPath(at);if(key===gone||key.startsWith(gone+path.sep))mapping[url]=linkTo(path.join(to,path.relative(from,at)),dir)+url.slice(part.length);
+  const part=url.replace(/[?#].*$/,''),place=places.place(part,dir);if(!place?.file||place.never||place.absolute&&!/^file:/i.test(url))continue;
+  const at=place.file,there=await places.reach(at,dir).catch(()=>null);if(!there||there.never)continue;const key=pathText(there.real);if(key===gone||key.startsWith(gone+path.sep))mapping[url]=linkTo(path.join(to,path.relative(from,at)),dir)+url.slice(part.length);
  }
  if(!Object.keys(mapping).length)return;
  const out=codec.encode(rewriteAll(rewriteHtml(codec.text,mapping),mapping));if(out.equals(bytes))return;

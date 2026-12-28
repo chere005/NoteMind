@@ -260,7 +260,7 @@ class ProjectSession extends Session{
    let sources=null,committed=false;const before=this.project;this.project=structuredClone(before);const made=[];
    try{
     for(const entry of entries)if(await seal.sealedId(entry.path))throw Error(path.basename(entry.path)+' is password protected. Remove its password before adding it to a project.');
-    for(const entry of notes)prepared.push({entry,...await imports.prepareNote(entry.path,{tempRoot:this.manager.tempDirectory})});
+    for(const entry of notes)prepared.push({entry,...await imports.prepareNote(entry.path,{tempRoot:this.manager.tempDirectory,project:this.file})});
     left=[...left,...prepared.flatMap(item=>item.left||[])];
     const ask=imports.worthAsking(left);if(ask&&!confirm)throw imports.leftOut(left);
     if(ask&&!await confirm(left)){this.project=before;return null;}
