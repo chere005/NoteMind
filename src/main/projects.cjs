@@ -9,7 +9,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
  const workspaces=require('./workspaces.cjs'),recents=require('./recents.cjs')(path.join(home,'recent.json'));
  const defaultFile=path.join(home,'Default Workspace.nmpr'),registry=workspaces.store(root,defaultFile,migrationDir);
  // The library lists a container project's notes under the project file's path: its owner moves those records with the file.
- let moveRecords=(from,to,move)=>move(),copyRecords=async()=>{};
+ let moveRecords=(from,to,move)=>move(),copyRecords=(from,to,place)=>place();
  // Open Recent is a convenience: a list another app holds for a moment must not turn a project that was made, saved or opened into an error.
  const remember=file=>recents.remember(file,'project').catch(()=>{});
  const isProjectFile=file=>/\.(nmpr|wmpr)$/i.test(file);
@@ -315,8 +315,9 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
    if(!workspaces.sameFile(file,source)){
     await require('../archive/nm-open-files.cjs').projectSessions().get(source)?.pack();
     const temp=require('../archive/short-names.cjs').beside(file,'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp');
-    try{await fs.copyFile(source,temp);await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
-    await copyRecords(source,file).catch(()=>{});   // the project is saved: without them its notes are listed when they are opened
+    let placed=false;const place=async()=>{await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});placed=true;};
+    // The history of its notes is copied before the copy gets its name. After that the project is saved: its notes are listed when they are opened.
+    try{await fs.copyFile(source,temp);await copyRecords(source,file,place).catch(error=>{if(!placed)throw error;});}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
    }
    saved=await workspaces.readProject(file,{id});
   }

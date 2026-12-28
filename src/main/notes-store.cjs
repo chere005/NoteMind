@@ -161,13 +161,17 @@ class NotesStore {
  // Save Project As: each note of the copy at `to` starts with a record of its own and the history its note at `from` has now, whichever
  // project its id was first listed for. A note nobody opened here has no record in either project: the copy's gets an empty one, or whichever
  // is opened first would be taken for the one the other was copied from.
- async copyProject(from,to) {
-  if(await seal.sealedId(to))return this.seal(to);   // the copy it replaces may have had no password: what was kept of that one goes
-  const moved=mover(from,to),{records}=await this.readIndex(),live=Object.values(records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[];
+ // `place` puts the copy in its place, once the history is there: a version that cannot be copied stops it, and the message says of which notes.
+ async copyProject(from,to,place=async()=>{}) {
+  if(await seal.sealedId(from)){await place();return this.seal(to);}   // the copy it replaces may have had no password: what was kept of that one goes
+  const moved=mover(from,to),{records}=await this.readIndex(),live=Object.values(records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[],lost=[];
+  const undo=async()=>{for(const record of made)await this.purgeNoteFiles(record.id,{...notePurge(record),roots:[]}).catch(()=>{});};
   for(const {recoveryRoot,...record} of live){
-   const target=!record.sealed&&moved(record.path);
-   if(target&&!taken.has(keyPath(target)))made.push({...record,id:randomUUID(),path:target,versions:await this.copyVersions(record.versions||[])});
+   const target=!record.sealed&&moved(record.path);if(!target||taken.has(keyPath(target)))continue;
+   const failed=[],versions=await this.copyVersions(record.versions||[],{failed});if(failed.length)lost.push(record.title||'Untitled');made.push({...record,id:randomUUID(),path:target,versions});
   }
+  if(lost.length){await undo();throw Error('The version history of '+lost.slice(0,3).map(title=>'"'+title+'"').join(', ')+(lost.length>3?' and '+(lost.length-3)+' more':'')+' could not be copied, so the project was not copied.');}
+  try{await place();}catch(error){await undo();throw error;}
   const own=new Set([...taken,...made.map(r=>keyPath(r.path))]),notes=await this.knownProjects?.notes(to).catch(()=>null);
   for(const id of notes?.keys()||[]){
    const target=projects().notePath(to,id);
@@ -175,15 +179,16 @@ class NotesStore {
   }
   if(!made.length)return;
   try{await this.transaction(index=>{for(const record of made)index.records[record.id]=record;});}
-  catch(error){for(const record of made)await this.purgeNoteFiles(record.id,{...notePurge(record),roots:[]}).catch(()=>{});throw error;}
+  catch(error){await undo();throw error;}
  }
- // The same versions under new ids. Version files are never written again, so a second name for each is enough; one that cannot be had is left out and stays with the first note.
- async copyVersions(versions) {
+ // The same versions under new ids. Version files are never written again, so a second name for each is enough. One whose file is gone is no version
+ // any more; `failed` gets each other one that cannot be had. It stays with the first note.
+ async copyVersions(versions,{failed=[]}={}) {
   const copies=[],file=({id,storage})=>path.join(this.root,'versions',id+(storage==='snapshot-v1'?'.snapshot.json':'.wm'));
   for(let at=0;at<versions.length;at+=24)copies.push(...await Promise.all(versions.slice(at,at+24).map(async version=>{
    if(!validId(version.id))return null;
    const copy={...version,id:randomUUID()};
-   return fs.link(file(version),file(copy)).catch(()=>fs.copyFile(file(version),file(copy),1)).then(()=>copy,()=>null);
+   return fs.link(file(version),file(copy)).catch(()=>fs.copyFile(file(version),file(copy),1)).then(()=>copy,async error=>{if(error.code!=='ENOENT'||await fs.stat(file(version)).then(()=>true,gone=>gone.code!=='ENOENT'))failed.push(version);return null;});
   })));
   return copies.filter(Boolean);
  }
