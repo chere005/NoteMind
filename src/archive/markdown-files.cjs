@@ -595,7 +595,7 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
     // Its links to files that stay lead back to them. Taken back unchanged, the text is what it was before, byte for byte.
     if(unchanged){leads=took.leads||[];if(leads.length&&took.before&&out===bytes)out=took.before;}
     else{const next=await relinked(text,source,target,[own,...links.keys()]);leads=next.files;if(next.text!==text)out=codec.encode(now?repoint(next.text,source,now.slice(0,-7)+'.md',codec.bytewise):next.text);}
-   }}
+   }else if(away){const next=await relinked(text,source,target,[own]);if(next.text!==text)out=codec.encode(now?repoint(next.text,source,target,codec.bytewise):next.text);}}
   // exFAT and FAT32 give an empty file a new number at its new name; one empty file is as good as another.
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&(!publication.bytes||stat.ino===publication.ino)&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
   if([...companions.map(item=>item.from),...others].some(from=>{const inside=path.relative(keyPath(from),keyPath(path.dirname(target)));return !/^\.\.(?:[\\/]|$)/.test(inside)&&!path.isAbsolute(inside);}))throw Error('A file cannot be moved into the folder of its own pictures.');
