@@ -5,6 +5,23 @@
  const choose=(label,name,list)=>'<label>'+label+' <select data-k="'+name+'">'+list.map(([value,text])=>'<option value="'+value+'">'+text+'</option>').join('')+'</select></label>';
  const toggle=(label,name)=>'<label class="pdf-toggle"><input type="checkbox" data-k="'+name+'"> '+label+'</label>';
  const captureDocument=()=>window.NoteMindDocumentSync?.capture({...doc,text:currentText()})||structuredClone({...doc,text:currentText()});
+ // What is still on its way into the note, the newest strokes of an open drawing and of an open PDF, goes in before the note is read.
+ // True at once when there is nothing on its way: the export then holds the note as it is at the click.
+ function prepare(){
+  const promises=[];window.dispatchEvent?.(new CustomEvent('notemind-flush-drawings',{detail:{tabId:activeTab.id,promises}}));
+  return !promises.length&&!window.NoteMindPDFReferences?.hasPending?.(activeTab)||settle(activeTab,promises);
+ }
+ async function settle(tab,promises){
+  const drawings=await Promise.allSettled(promises);if(!tabs.includes(tab))return false;
+  if(drawings.some(result=>result.status==='rejected'||!result.value)&&!confirm('The newest strokes of the open drawing could not be put into this Notepad.\n\nExport without them?'))return false;
+  await window.NoteMindPDFReferences?.prepareImport?.(tab);if(activeTab!==tab)activateTab(tab);return true;
+ }
+ // Properties of the note are never part of the page. The options say so, as asking each time would stop every note that has a tag.
+ function propertiesNote(kind,value=doc){
+  const tags=value.meta?.tags||[],top=value.meta?.frontMatter,front=typeof top==='string'?!!top.trim():!!top&&Object.keys(top).length>0||!!globalThis.NoteMindMode?.markdown?.()&&NoteMindDocument.markdownMode.layout(value.text).bodyStart>0;
+  const names=[...(tags.length?['tags ('+tags.slice(0,6).join(', ')+(tags.length>6?', …':'')+')']:[]),...(front?['properties at the top of the note']:[])];
+  if(!names.length)return null;const line=document.createElement('p');line.className='notes-muted';line.textContent='Not in the '+kind+': '+names.join(' and ')+'.';return line;
+ }
  async function dialog(snapshot){
   const ownsSnapshot=snapshot===undefined;if(ownsSnapshot)snapshot=captureDocument();
   try{return await new Promise(resolve=>{
@@ -19,6 +36,7 @@
     +toggle('Page numbers (1 / N)','pageNumbers')+toggle('Remove picture backgrounds','clean')+toggle('Open after export','open')
     +'</div><div class="pdf-preview"><div class="pdf-frame"><div class="pdf-sheet"><iframe sandbox="allow-same-origin" scrolling="no" title="PDF page preview"></iframe><div class="pdf-folio"></div></div></div><div class="pdf-paging"><button data-back title="Previous page" aria-label="Previous page">‹</button><span class="pdf-note" role="status"></span><button data-forward title="Next page" aria-label="Next page">›</button></div></div></div>'
     +'<div class="dialog-actions"><button data-cancel title="Cancel PDF export">Cancel</button><button data-go title="Choose where to save the PDF">Export…</button></div>';
+   const properties=propertiesNote('PDF',snapshot);if(properties)d.querySelector('.pdf-controls').append(properties);
    const value=options(),fields=[...d.querySelectorAll('[data-k]')],frame=d.querySelector('.pdf-frame'),sheet=d.querySelector('.pdf-sheet'),iframe=d.querySelector('iframe'),folio=d.querySelector('.pdf-folio'),note=d.querySelector('.pdf-note');
    for(const field of fields){if(field.type==='checkbox')field.checked=!!value[field.dataset.k];else field.value=value[field.dataset.k];}
    const read=()=>{const next={};for(const field of fields)next[field.dataset.k]=field.type==='checkbox'?field.checked:field.value;return next;};
@@ -167,12 +185,12 @@
   });}finally{if(ownsSnapshot)window.NoteMindDocumentSync?.releaseDocument?.(snapshot);}
  }
  async function exportPdf(){
-  const snapshot=captureDocument();try{const chosen=await dialog(snapshot);if(!chosen)return;
+  const ready=prepare();if(ready!==true&&!await ready)return;const snapshot=captureDocument();try{const chosen=await dialog(snapshot);if(!chosen)return;
   $('status').textContent='Exporting…';
   const file=await (window.NoteMindDocumentSync?window.NoteMindDocumentSync.call('exportDocument',snapshot,'pdf',chosen):window.notemind.exportDocument(snapshot,'pdf',chosen));
   $('status').textContent=file?'Exported '+file:'Ready';
   }finally{window.NoteMindDocumentSync?.releaseDocument?.(snapshot);}
  }
  window.addEventListener('notemind-command',e=>{if(e.detail==='exportPDF')action(exportPdf,{asked:true});});
- window.NoteMindPdf={dialog,exportPdf};
+ window.NoteMindPdf={dialog,exportPdf,prepare,propertiesNote};
 })();

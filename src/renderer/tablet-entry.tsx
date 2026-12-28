@@ -381,6 +381,14 @@ const sheetsSnapshot=()=>{const kept=liveSheets.current.filter(s=>!s.private);re
   return update;
  };
 
+ // An export reads the note: strokes that are only on an open sheet of one of its drawings go into it first.
+ useEffect(()=>{
+  const flush=event=>{for(const {page:chosen,loaded} of liveSheets.current){
+   if(chosen.target?.tabId!==event.detail.tabId||loaded===false&&!hasPendingInkMutations(chosen))continue;
+   event.detail.promises.push((async()=>{await (chosen===page.current?surface.current?.flush?.():flushInkMutations(chosen));const now=await currentSheetSignature(chosen);return !now||now.item.saved===now.signature||await saveOriginal(chosen);})());
+  }};
+  window.addEventListener('notemind-flush-drawings',flush);return()=>window.removeEventListener('notemind-flush-drawings',flush);
+ });
  useEffect(()=>{
   const linkedDrawing=()=>showing&&source==='tablet'&&!documentId&&!overviewOpen&&!!page.current.target;
   const ownsFocus=target=>target?.closest?.('.tablet-pane')||document.querySelector('main')?.hidden||wacomScreen&&!document.hasFocus();
