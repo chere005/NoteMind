@@ -17,7 +17,7 @@
   if(!tabs.includes(tab)||!Object.hasOwn(tab.doc.assets,name))throw Error('The original attachment is no longer available.');
   const info=tab.doc.meta?.attachments?.[name]||{},marked=pages(info.reference).length;
   if(!marked){
-   if(/\.pdf$/i.test(name)&&(info.inkId||info.reference?.id)&&!info.reference?.pages&&!confirm('The marks on this PDF could not be read, so they are not in the copy.\n\nSave the original PDF?'))return null;
+   if(/\.pdf$/i.test(name)&&(info.inkId||info.reference?.id)&&!info.reference?.pages&&!await window.NoteMindAsk({title:'Save Attachment',message:'The marks on this PDF could not be read, so they are not in the copy.',go:'Save Original PDF…'}))return null;
    return save(title(),tab.doc.assets[name],{assets:tab.doc.assets,assetName:name});
   }
   const choice=await choose(title().split('/').pop(),marked);if(!choice)return null;
