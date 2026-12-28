@@ -7,7 +7,7 @@ for (const full of [false, true]) test(full ? "NoteMind's own disk is full: the 
   for (const end of ['tab', 'window', 'quit', 'update']) await t.test(end, () => {
     const root = path.join(app, 'test-results', 'keep-unsaved-' + (full ? 'full-' : '') + end + '-' + Date.now()); fs.mkdirSync(root, {recursive: true});
     // Pictures are only opened while 2 GB are free, so the small disk has a little more than that.
-    const disk = full && process.platform === 'darwin' && ['tab', 'quit'].includes(end), data = path.join(root, 'data'), hdiutil = (...args) => cp.spawnSync('hdiutil', args, {encoding: 'utf8'});
+    const disk = full && process.platform === 'darwin' && ['tab', 'quit'].includes(end), data = path.join(root, 'data'), hdiutil = (...args) => cp.spawnSync('hdiutil', args, {encoding: 'utf8', windowsHide: true});
     try {
       if (disk) { fs.mkdirSync(data); for (const args of [['create', '-size', '2700m', '-fs', 'HFS+', '-volname', 'keep-unsaved', '-quiet', path.join(root, 'disk.dmg')], ['attach', '-nobrowse', '-quiet', '-mountpoint', data, path.join(root, 'disk.dmg')]]) { const made = hdiutil(...args); assert.equal(made.status, 0, made.stderr); } }
       for (const phase of ['a', 'b']) {
