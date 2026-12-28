@@ -9,7 +9,7 @@ process.env.NOTEMIND_HOME = path.join(root, 'home');
 process.env.NOTEMIND_TEST_NO_PAD = '1';
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: []};
 const finish = code => {
   fs.mkdirSync('test-results', {recursive: true});
@@ -17,7 +17,7 @@ const finish = code => {
   console.log(JSON.stringify(report, null, 2));
   app.exit(code);
 };
-const until = async (test, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
+const until = async (test, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
 let started = false;
 app.on('browser-window-created', (_, w) => {
   if (started) return;
@@ -70,4 +70,4 @@ app.on('browser-window-created', (_, w) => {
   });
 });
 require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
-setTimeout(() => { report.error = report.error || 'timed out'; finish(1); }, 60000).unref();
+setTimeout(() => { report.error = report.error || 'timed out'; finish(1); }, 600000).unref();

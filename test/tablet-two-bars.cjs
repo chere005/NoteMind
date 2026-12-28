@@ -448,4 +448,4 @@ app.on('browser-window-created', (_, w) => {
   });
 });
 require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 120000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

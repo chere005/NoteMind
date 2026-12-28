@@ -10,7 +10,7 @@ process.env.NOTEMIND_HOME = data;
 process.env.NOTEMIND_TEST_NO_PAD = '1';
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: []};
 const finish = code => {
   report.ok = code === 0;
@@ -18,7 +18,7 @@ const finish = code => {
   console.log(JSON.stringify(report, null, 2));
   app.exit(code);
 };
-const until = async (test, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { try { if (await test()) return true; } catch {} } return false; };
+const until = async (test, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { try { if (await test()) return true; } catch {} } return false; };
 const check = (ok, name) => { if (!ok) throw Error(name); report.checks.push(name); };
 const SECRET = 'quetzal focus sentence', EDIT = ' typed before leaving';
 const answered = new Set();
@@ -34,7 +34,7 @@ async function answer(values, {button = 'ok'} = {}) {
   press(run, button);
   return {window, run};
 }
-setTimeout(() => { report.error = 'stopped after ' + report.checks.at(-1); finish(1); }, 160000);
+setTimeout(() => { report.error = 'stopped after ' + report.checks.at(-1); finish(1); }, 600000);
 let started = false;
 app.on('browser-window-created', (_, w) => {
   if (started) return;

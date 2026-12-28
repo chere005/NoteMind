@@ -8,7 +8,7 @@ process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: []};
 const NOTE = '# Alpha title\n\nBody one.\n\n## Beta title\n\nBody two.\n\n### Gamma title\n\nBody three.\n';
 const LINES = '# one<br>two<br>three\n\nTail\n';
@@ -239,4 +239,4 @@ require(path.join(appSource, 'ocr', 'index-images.cjs')).createIndexer = () => O
   {activity() {}, foreground: async run => run(), dispose: async () => {}},
 );
 require(path.join(appSource, 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 80000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

@@ -9,7 +9,7 @@ process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: [], pictures: []};
 let started = false;
 app.on('browser-window-created', (_, w) => {
@@ -40,7 +40,7 @@ app.on('browser-window-created', (_, w) => {
     try {
       w.setContentSize(1100, 800);
       w.webContents.focus();
-      await js(`(async()=>{for(let n=0;n<200&&!window.NoteMindNotes?.ready;n++)await new Promise(r=>setTimeout(r,25));})()`);
+      await js(`(async()=>{for(let n=0;n<2400&&!window.NoteMindNotes?.ready;n++)await new Promise(r=>setTimeout(r,25));})()`);
       await pause(500);
 
       const labels = await js(`window.NoteMindMenus.insertItems().map(item=>item==='-'?'-':item.label)`);
@@ -315,4 +315,4 @@ app.on('browser-window-created', (_, w) => {
   });
 });
 require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 60000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

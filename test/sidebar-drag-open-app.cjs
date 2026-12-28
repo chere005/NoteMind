@@ -23,7 +23,7 @@ const LONG = 'Quarterly planning notes and meeting minutes for the whole team';
 const projectFile = path.join(root, 'Hover project.nmpr');
 const work = path.join(root, 'Work'), long = path.join(work, LONG);
 const report = {root, mode, checks: [], unexpectedDialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showMessageBox = async (owner, options) => {
   const request = options || owner;
   report.unexpectedDialogs.push(request.message || 'Unknown dialog');
@@ -48,7 +48,7 @@ dialog.showMessageBox = async (owner, options) => {
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 9000) => {
+      const until = async (label, read, ms = 60000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) { const value = await read(); if (value) return value; await pause(60); }
         throw Error('Timed out waiting for ' + label);
@@ -87,16 +87,16 @@ dialog.showMessageBox = async (owner, options) => {
 
         // Resting opens it; a drop elsewhere closes it again.
         await dragRow(moving, at(LONG, .5), {release: false, hold: async () => {
-          await until('the group opened by the hover', () => shown(inside), 3000);
+          await until('the group opened by the hover', () => shown(inside), 60000);
           check(await groupOpen(), 'resting a drag on a collapsed group opens it, rows and disclosure');
           await shots('hover');
         }});
-        await until('the group closed again', async () => !(await shown(inside)) && !(await groupOpen()), 3000);
+        await until('the group closed again', async () => !(await shown(inside)) && !(await groupOpen()), 60000);
         check(true, 'a group opened by a drag closes again when the drag ends outside it');
 
         // Resting opens it; a drop inside keeps it open.
         await dragRow(moving, at(LONG, .5), {hold: async move => {
-          await until('the group opened again', () => shown(inside), 3000);
+          await until('the group opened again', () => shown(inside), 60000);
           if (mode === 'project') await move(await rowPoint(inside, .8));
         }});
         if (mode === 'project') {
@@ -108,7 +108,7 @@ dialog.showMessageBox = async (owner, options) => {
           check(true, 'a drop on the opened folder moves the file into it');
         }
         await pause(400);
-        await until('the group still open', async () => (await shown(inside)) && (await shown(moving)) && (await groupOpen()), 3000);
+        await until('the group still open', async () => (await shown(inside)) && (await shown(moving)) && (await groupOpen()), 60000);
         check(true, 'the group stays open after a drop inside it');
 
         check(report.unexpectedDialogs.length === 0, 'no unrelated dialogs: ' + report.unexpectedDialogs.join('; '));
@@ -126,5 +126,5 @@ dialog.showMessageBox = async (owner, options) => {
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 80000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

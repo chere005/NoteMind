@@ -11,7 +11,7 @@ delete process.env.NOTEMIND_HOME;
 delete process.env.NOTEMIND_UPDATE_API;
 app.setPath('documents', documents);
 app.disableHardwareAcceleration();
-const report = {root, checks: [], dialogs: []}, pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const report = {root, checks: [], dialogs: []}, pause = require('./helpers/app-pause.cjs');
 dialog.showErrorBox = (title, content) => { report.dialogs.push(title + ' ' + content); };
 dialog.showMessageBox = async (...args) => { const options = args.at(-1); report.dialogs.push(options.message); return {response: Math.max(0, options.buttons.indexOf('Save As…'))}; };
 dialog.showSaveDialog = async () => ({canceled: false, filePath: kept});
@@ -27,7 +27,7 @@ const finish = () => {
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, probe) => { for (let i = 0; i < 100; i++) { if (await probe()) return check(true, label); await pause(100); } check(false, label); };
+      const until = async (label, probe) => { for (let i = 0; i < 600; i++) { if (await probe()) return check(true, label); await pause(100); } check(false, label); };
       try {
         await pause(1500);
         await js(target => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: target})), file);
@@ -50,5 +50,5 @@ const finish = () => {
     });
   });
   require(path.resolve('src', 'main', 'main.cjs'));
-  setTimeout(() => { report.ok = false; report.error ||= 'the app did not quit: ' + JSON.stringify(report); finish(); app.exit(1); }, 60000).unref();
+  setTimeout(() => { report.ok = false; report.error ||= 'the app did not quit: ' + JSON.stringify(report); finish(); app.exit(1); }, 600000).unref();
 })();

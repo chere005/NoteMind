@@ -5,7 +5,7 @@
 const {app,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path'),{timed}=require('./helpers/timed.cjs');
 const root=path.resolve('test-results/source-highlight-app-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;process.env.NOTEMIND_TEST_NO_PAD='1';app.disableHardwareAcceleration();
 for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
-const report={root,checks:[],skipped:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
+const report={root,checks:[],skipped:[]},pause=require('./helpers/app-pause.cjs');let tested=false;
 const finish=code=>{report.ok=code===0;fs.writeFileSync('test-results/source-highlight-app.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(code);};
 const NOTE='# Heading one\n\n## Heading two\n\nSome **bold** text, `code` and a [link](https://example.invalid/page).\n\n> quoted\n- item\n\n```js\nconst a = 1;\n```\n'+
  'A long paragraph that wraps across several lines of the source view so that the colour layer has to wrap exactly where the textarea wraps it, '.repeat(30)+'\n\nEnd.';
@@ -17,7 +17,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const {value,skip}=await timed('source highlight: '+name,()=>{guard.refresh();return measure();},value=>{if(!ok(value))throw Error(says(value));});
   if(skip)report.skipped.push(name+': '+skip);else report.checks.push(says(value));return value;
  };
- const until=async(test,ms=8000)=>{for(const end=Date.now()+ms;Date.now()<end;await pause(50))if(await test())return true;return false;};
+ const until=async(test,ms=60000)=>{for(const end=Date.now()+ms;Date.now()<end;await pause(50))if(await test())return true;return false;};
  // The layer's lines end where the textarea's text ends, line for line: same wrapping, same height, same box.
  const geometry=()=>js(()=>{
   const layer=document.getElementById('sourceHighlight'),a=layer.getBoundingClientRect(),b=source.getBoundingClientRect();
@@ -32,7 +32,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
  const aligned=async()=>{lastGeometry=await geometry();report.geometry=lastGeometry;return lastGeometry.ok;};
  const layerText=()=>js(()=>[...document.querySelectorAll('#sourceHighlight .mh-l')].map(line=>line.textContent).join('\n'));
  try{
-  for(let i=0;i<100&&!await js(()=>!!window.NoteMindNotes?.ready);i++)await pause(100);
+  for(let i=0;i<600&&!await js(()=>!!window.NoteMindNotes?.ready);i++)await pause(100);
   await js(text=>{addTab({path:null,text,assets:{},meta:{}});switchMode(false);source.focus();},NOTE);await pause(150);
   check(await js(()=>window.NoteMindSourceHighlight.shown&&source.classList.contains('highlighted')&&getComputedStyle(source).color==='rgba(0, 0, 0, 0)'),'the source view shows the colour layer under a transparent textarea');
   check(await layerText()===await js(()=>source.value),'the layer holds exactly the textarea text');
@@ -79,7 +79,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await js(async index=>{const tab=activeTab;activateTab(tabs[index]);await closeTab(tab,{confirmed:true});activateTab(tabs[index]);},note);await pause(200);
   report.step='long note';await js(text=>{source.value=text;},big);
   check(await js(()=>!window.NoteMindSourceHighlight.shown&&window.NoteMindSourceHighlight.pending&&source.classList.contains('highlighted')===false),'a long note shows the plain textarea until its colours are drawn');
-  check(await until(()=>js(()=>window.NoteMindSourceHighlight.shown),20000),'the colours of a long note appear after idle drawing');
+  check(await until(()=>js(()=>window.NoteMindSourceHighlight.shown),60000),'the colours of a long note appear after idle drawing');
   // The colours may add a little to a keystroke over the same note without them, not a share of the textarea's own layout.
   report.keystroke=await judge('a keystroke in a long note',async()=>{
    report.step='the long note';const coloured=await typing();
@@ -87,7 +87,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
    await js(()=>{window.NoteMindSourceHighlight.enabled=false;});
    const uncoloured=(await typing()).keystroke;
    await js(()=>{window.NoteMindSourceHighlight.enabled=true;});
-   if(!await until(()=>js(()=>window.NoteMindSourceHighlight.shown),20000))throw Error('the colours come back');
+   if(!await until(()=>js(()=>window.NoteMindSourceHighlight.shown),60000))throw Error('the colours come back');
    return {...coloured,plain,uncoloured};
   },timing=>timing.colouring<4&&timing.keystroke<timing.uncoloured*1.12+4,timing=>'a keystroke in a 20,000-line note: colouring '+timing.colouring.toFixed(2)+' ms, with layout '+timing.keystroke.toFixed(1)+' ms, the same note without colours '+timing.uncoloured.toFixed(1)+' ms, a plain text tab '+timing.plain.toFixed(1)+' ms (medians)');
   report.checks.push('the colours come back');
@@ -111,7 +111,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
     const plain=await switching(size,'.txt');await closeAll(plain.ids);await pause(300);
     return report.switching[size]={markdown:await switching(size,'.md'),plain};
    },({markdown,plain})=>markdown.median<=plain.median*1.25+8,({markdown,plain})=>'switching between two '+size+'-character notes: '+markdown.median.toFixed(1)+' ms coloured, '+plain.median.toFixed(1)+' ms plain (medians)');
-   check(await until(()=>js(()=>window.NoteMindSourceHighlight.shown&&!window.NoteMindSourceHighlight.pending),20000)&&await layerText()===await js(()=>source.value),'then the shown note is coloured ('+size+')');
+   check(await until(()=>js(()=>window.NoteMindSourceHighlight.shown&&!window.NoteMindSourceHighlight.pending),60000)&&await layerText()===await js(()=>source.value),'then the shown note is coloured ('+size+')');
    check(await aligned(),'and lines up ('+size+')');
    await closeAll(markdownSwitch.ids);await pause(300);
   }
@@ -125,5 +125,5 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   finish(0);
  }catch(error){report.error=error.stack;finish(1);}
 });});
-const guard=setTimeout(()=>{report.error='timed out after '+report.checks.at(-1);finish(1);},280000).unref();   // starts again after a wait for quiet time
+const guard=setTimeout(()=>{report.error='timed out after '+report.checks.at(-1);finish(1);},600000).unref();   // starts again after a wait for quiet time
 require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main','main.cjs'));

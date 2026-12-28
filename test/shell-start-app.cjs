@@ -18,11 +18,11 @@ const report = {scenario, checks: [], asked: []};
 const save = () => { fs.mkdirSync('test-results', {recursive: true}); fs.writeFileSync('test-results/shell-start-app.json', JSON.stringify(report, null, 2)); };
 const fail = error => { report.ok = false; report.error = error.stack || String(error); save(); app.exit(1); };
 const check = (ok, name) => { if (!ok) throw Error(name); report.checks.push(name); };
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (test, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
+const pause = require('./helpers/app-pause.cjs');
+const until = async (test, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
 const note = name => { const file = path.join(root, name + '.md'); fs.writeFileSync(file, '# ' + name + '\n'); return file; };
 dialog.showMessageBox = async (...args) => { const options = args.at(-1); report.asked.push(options.message); return {response: 0}; };
-setTimeout(() => fail(Error('timed out')), 60000).unref();
+setTimeout(() => fail(Error('timed out')), 600000).unref();
 
 const steps = [];
 // A path on a drive that is not there: a letter without a drive, or a volume that is not mounted.

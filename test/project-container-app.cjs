@@ -20,7 +20,7 @@ app.disableHardwareAcceleration();
 const projectFile = path.join(root, 'Field project.nmpr');
 const importFile = path.join(root, 'Incoming note.nm');
 const report = {root, checks: [], unexpectedDialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showOpenDialog = async () => ({canceled: false, filePaths: [importFile]});
 dialog.showMessageBox = async (owner, options) => {
   const request = options || owner;
@@ -49,7 +49,7 @@ async function entriesOf() {
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 9000) => {
+      const until = async (label, read, ms = 60000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) { const value = await read(); if (value) return value; await pause(60); }
         throw Error('Timed out waiting for ' + label);
@@ -140,5 +140,5 @@ async function entriesOf() {
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 40000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

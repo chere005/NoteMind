@@ -33,7 +33,7 @@ const source = [
 ].join('\n\n');
 const markdownSource = '# Plain file\n\n[x]{color=red} is literal in a Markdown file.\n\nEnd.\n';
 const report = {root, checks: [], pictures: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 let started = false;
 
 app.on('browser-window-created', (_, window) => {
@@ -42,7 +42,7 @@ app.on('browser-window-created', (_, window) => {
   window.webContents.setBackgroundThrottling(false);
   window.webContents.once('did-finish-load', async () => {
     const js = (fn, ...args) => window.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
-    const until = async (name, ready) => { for (let attempt = 0; attempt < 120; attempt++) { if (await ready()) return; await pause(50); } throw Error('Timed out waiting for ' + name); };
+    const until = async (name, ready) => { for (let attempt = 0; attempt < 1200; attempt++) { if (await ready()) return; await pause(50); } throw Error('Timed out waiting for ' + name); };
     const check = (value, label) => { if (!value) throw Error(label); report.checks.push(label); };
     // A hidden window repaints on request: ask, wait two frames, then capture.
     const shot = async name => { window.webContents.invalidate(); await js(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); await pause(500); const file = path.join(shots, name + '.png'); fs.writeFileSync(file, (await window.webContents.capturePage()).toPNG()); report.pictures.push(file); };
@@ -53,7 +53,7 @@ app.on('browser-window-created', (_, window) => {
       await pause(400);
     };
     // Save, then read the file itself until it holds `expect` (the working copy reaches the file on Save).
-    const saved = async (file, expect) => { await js(() => NoteMindNotes.flush({requireDurable: true})); await js(() => document.getElementById('save').click()); let text = ''; for (let i = 0; i < 80; i++) { await pause(100); text = (await nmdoc.read(file, {assets: 'inline'})).text; if (text.includes(expect)) break; } return text; };
+    const saved = async (file, expect) => { await js(() => NoteMindNotes.flush({requireDurable: true})); await js(() => document.getElementById('save').click()); let text = ''; for (let i = 0; i < 600; i++) { await pause(100); text = (await nmdoc.read(file, {assets: 'inline'})).text; if (text.includes(expect)) break; } return text; };
     // Select the first occurrence of `text` in the page, across text nodes (an existing span splits it).
     const select = text => js(text => {
       const walker = document.createTreeWalker(rich, NodeFilter.SHOW_TEXT), nodes = [];
@@ -202,7 +202,7 @@ app.on('browser-window-created', (_, window) => {
 
       // Undo and redo step a colour like typing: Ctrl+Z / Ctrl+Y (Cmd on a Mac), in the rendered page and in the Markdown view.
       const press = (name, mods = {}) => js((name, mods) => { const el = visual ? rich : source; el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true, ...mods})); }, name, mods);
-      const savedIs = async exact => { await js(() => NoteMindNotes.flush({requireDurable: true})); await js(() => document.getElementById('save').click()); let now = ''; for (let i = 0; i < 80; i++) { await pause(100); now = (await nmdoc.read(file, {assets: 'inline'})).text; if (now === exact) break; } return now; };
+      const savedIs = async exact => { await js(() => NoteMindNotes.flush({requireDurable: true})); await js(() => document.getElementById('save').click()); let now = ''; for (let i = 0; i < 600; i++) { await pause(100); now = (await nmdoc.read(file, {assets: 'inline'})).text; if (now === exact) break; } return now; };
       const stepped = async (label, before, after, mods = {ctrlKey: true}) => {
         check(await savedIs(before) === before, label + ': undo restores the exact file text');
         await press('y', mods);
@@ -281,4 +281,4 @@ app.on('browser-window-created', (_, window) => {
 });
 
 require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 120000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

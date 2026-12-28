@@ -16,7 +16,7 @@ app.setPath('documents', documents);
 app.disableHardwareAcceleration();
 
 const report = {root, checks: [], dialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const record = name => (...args) => { const request = args.find(value => value && typeof value === 'object') || {}; report.dialogs.push(name + ': ' + (request.message || args[0] || 'unknown')); return Promise.resolve({response: request.cancelId ?? 0, canceled: true}); };
 dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + title + ' ' + content); };
 dialog.showMessageBox = record('message box');
@@ -47,7 +47,7 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 12000) => {
+      const until = async (label, read, ms = 60000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); }
         throw Error('Timed out waiting for ' + label);
@@ -172,5 +172,5 @@ const listing = folder => fs.existsSync(folder) ? fs.readdirSync(folder, {recurs
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 60000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

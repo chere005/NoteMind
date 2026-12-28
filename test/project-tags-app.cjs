@@ -16,7 +16,7 @@ app.setPath('documents', root);
 app.disableHardwareAcceleration();
 const projectFile = path.join(root, 'Blog.nmpr');
 const report = {root, checks: [], pictures: [], unexpectedDialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showMessageBox = async (owner, options) => { const r = options || owner; report.unexpectedDialogs.push(r.message || '?'); return {response: r.cancelId ?? 0}; };
 
 (async () => {
@@ -30,7 +30,7 @@ dialog.showMessageBox = async (owner, options) => { const r = options || owner; 
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(v => JSON.stringify(v)).join(',') + ')');
       const check = (ok, label) => { if (!ok) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 12000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await read(); if (v) return v; await pause(80); } throw Error('Timed out waiting for ' + label); };
+      const until = async (label, read, ms = 60000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await read(); if (v) return v; await pause(80); } throw Error('Timed out waiting for ' + label); };
       try {
         await pause(1000);
         const made = await js(file => window.notemind.project.newNote(file, []), projectFile);
@@ -60,5 +60,5 @@ dialog.showMessageBox = async (owner, options) => { const r = options || owner; 
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 50000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

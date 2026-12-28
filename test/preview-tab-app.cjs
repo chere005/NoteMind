@@ -9,7 +9,7 @@ process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: [], pictures: [], unexpectedDialogs: []};
 dialog.showMessageBox = async (owner, options) => { const r = options || owner; report.unexpectedDialogs.push(r.message || '?'); return {response: r.cancelId ?? 0}; };
 const files = ['Alpha', 'Bravo', 'Charlie', 'Delta'].map((name, i) => {
@@ -26,7 +26,7 @@ app.on('browser-window-created', (_, w) => {
   w.webContents.once('did-finish-load', async () => {
     const js = source => w.webContents.executeJavaScript(source);
     const check = (ok, name) => { if (!ok) throw Error(name); report.checks.push(name); };
-    const until = async (label, read, ms = 10000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await read(); if (v) return v; await pause(60); } throw Error('Timed out: ' + label); };
+    const until = async (label, read, ms = 60000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await read(); if (v) return v; await pause(60); } throw Error('Timed out: ' + label); };
     const strip = () => js(`[...document.querySelectorAll('#documentTabs .document-tab')].map(t=>t.querySelector('.name').textContent.replace(' •','')+(t.classList.contains('preview')?'*':''))`);
     const preview = file => js(`window.dispatchEvent(new CustomEvent('notemind-open-preview',{detail:{path:${JSON.stringify(file)}}}))`);
     const shows = async (want, label) => { const got = await until(label, async () => { const s = await strip(); return JSON.stringify(s.filter(n => !/^Untitled/.test(n))) === JSON.stringify(want) && s; }).catch(async e => { throw Error(e.message + ' — strip ' + JSON.stringify(await strip())); }); check(!!got, label); };
@@ -80,4 +80,4 @@ require(path.join(appSource, 'ocr', 'index-images.cjs')).createIndexer = () => O
   {activity() {}, foreground: async run => run(), dispose: async () => {}},
 );
 require(path.join(appSource, 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 70000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

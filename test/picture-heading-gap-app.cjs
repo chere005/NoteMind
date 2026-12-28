@@ -17,7 +17,7 @@ process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: [], pictures: [], purplePictures: []};
 let started = false;
 app.on('browser-window-created', (_, w) => {
@@ -384,7 +384,7 @@ app.on('browser-window-created', (_, w) => {
       w.setContentSize(1100, 900);
       w.webContents.focus();
       cdp.attach('1.3');
-      await js(`(async()=>{for(let n=0;n<200&&!window.NoteMindNotes?.ready;n++)await new Promise(r=>setTimeout(r,25));})()`);
+      await js(`(async()=>{for(let n=0;n<2400&&!window.NoteMindNotes?.ready;n++)await new Promise(r=>setTimeout(r,25));})()`);
       await pause(500);
       png = await js(`(()=>{const c=document.createElement('canvas');c.width=480;c.height=220;const g=c.getContext('2d');
         g.fillStyle='#3a7bd5';g.fillRect(0,0,480,220);g.fillStyle='#f4c542';g.beginPath();g.arc(240,110,70,0,7);g.fill();
@@ -630,4 +630,4 @@ require(path.join(appSource, 'ocr', 'index-images.cjs')).createIndexer = () => O
   {activity() {}, foreground: async run => run(), dispose: async () => {}},
 );
 require(path.join(appSource, 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 90000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

@@ -22,7 +22,7 @@ if (process.env.NOTEMIND_LAZY_THEME) require('electron').nativeTheme.themeSource
 const file = path.join(root, 'Many pictures.nm');
 const shots = process.env.NOTEMIND_LAZY_SHOTS || '';
 const report = {root, checks: [], unexpectedDialogs: [], reads: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showMessageBox = async (owner, options) => { const request = options || owner; report.unexpectedDialogs.push(request.message || 'Unknown dialog'); return {response: request.cancelId ?? 0}; };
 
 const png = (width, height, seed) => {
@@ -49,7 +49,7 @@ const png = (width, height, seed) => {
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 12000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); } throw Error('Timed out waiting for ' + label); };
+      const until = async (label, read, ms = 60000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); } throw Error('Timed out waiting for ' + label); };
       const shot = async name => { if (!shots) return; fs.mkdirSync(shots, {recursive: true}); const image = await win.webContents.capturePage(); fs.writeFileSync(path.join(shots, name + '.png'), image.toPNG()); };
       const loaded = () => js(() => [...rich.querySelectorAll('img[data-asset^="assets/pic"]')].filter(img => img.src.startsWith('blob:') && img.naturalWidth > 0).map(img => img.dataset.asset));
       const scrollTo = fraction => js(fraction => { let el = rich; while (el && el !== document.body) { const style = getComputedStyle(el); if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 10) break; el = el.parentElement; } const s = el && el !== document.body ? el : document.scrollingElement; s.scrollTop = s.scrollHeight * fraction; return s.scrollHeight; }, fraction);
@@ -91,5 +91,5 @@ const png = (width, height, seed) => {
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 50000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

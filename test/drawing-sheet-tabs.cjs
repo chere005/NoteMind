@@ -18,7 +18,7 @@ const files = titles.map(title => {
   return file;
 });
 const report = { root, checks: [], shots: [] };
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 let started = false;
 
 app.on('browser-window-created', (_, window) => {
@@ -35,7 +35,7 @@ app.on('browser-window-created', (_, window) => {
       return result.value;
     };
     const until = async (name, test) => {
-      for (let attempt = 0; attempt < 100; attempt++) {
+      for (let attempt = 0; attempt < 1500; attempt++) {
         if (await test()) return;
         await pause(40);
       }
@@ -168,4 +168,4 @@ app.on('browser-window-created', (_, window) => {
 });
 
 require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 45000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

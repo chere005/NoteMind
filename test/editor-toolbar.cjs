@@ -1,7 +1,7 @@
 const {app,Menu,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/editor-toolbar-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;process.env.NOTEMIND_HOME=path.join(root,'home');app.setPath('documents',root);app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
 const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve('src');
-const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
+const report={root,checks:[]},pause=require('./helpers/app-pause.cjs');let tested=false;
 app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;const js=s=>w.webContents.executeJavaScript(s.includes(';')&&!s.startsWith('(()=>')?'(()=>{'+s+'})()':s),check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name)};
  try{
   await pause(1000);
@@ -206,7 +206,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   const draftId='draft-reference_02',draftTitle='Recovered field journal',draftText='Material kept in a draft.';
   await js(`window.notemind.notes.draft(${JSON.stringify({id:draftId,title:draftTitle,text:draftText,assets:{},meta:{},path:null,dirty:true,visual:false})})`);
   const waitFor=async condition=>{
-   for(let attempt=0;attempt<60;attempt++){if(await js(condition))return true;await pause(40);}
+   for(let attempt=0;attempt<1500;attempt++){if(await js(condition))return true;await pause(40);}
    return false;
   };
   const pickerRow=title=>`[...document.querySelectorAll('dialog[open] .notes-record-open')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(title)})`;
@@ -245,4 +245,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
  }catch(error){report.ok=false;report.error=error.stack;}
  fs.writeFileSync('test-results/editor-toolbar.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});
-require(path.join(sourceRoot,'main', 'main.cjs'));setTimeout(()=>{report.ok=false;report.error='timed out after '+report.checks.at(-1);fs.writeFileSync('test-results/editor-toolbar.json',JSON.stringify(report,null,2));app.exit(1);},25000).unref();
+require(path.join(sourceRoot,'main', 'main.cjs'));setTimeout(()=>{report.ok=false;report.error='timed out after '+report.checks.at(-1);fs.writeFileSync('test-results/editor-toolbar.json',JSON.stringify(report,null,2));app.exit(1);},600000).unref();

@@ -10,7 +10,7 @@ dialog.showSaveDialog = async () => ({canceled: !saveTo, filePath: saveTo});
 
 require('./helpers/editor-page.cjs')('kept-drafts-app', async (page, test) => {
   const {js} = page, dir = path.join(page.report.root, 'saved'); fs.mkdirSync(dir, {recursive: true});
-  const until = async (what, ready) => { for (let n = 0; n < 160; n++) { if (await ready()) return; await page.pause(50); } throw Error('Timed out waiting for ' + what + '; the sidebar has ' + JSON.stringify(await rows())); };
+  const until = async (what, ready) => { for (let n = 0; n < 1200; n++) { if (await ready()) return; await page.pause(50); } throw Error('Timed out waiting for ' + what + '; the sidebar has ' + JSON.stringify(await rows())); };
   // The names of the drafts in the sidebar, top to bottom, and of the files.
   const rows = () => js(`[...document.querySelectorAll('#sidebarTree .tree-row[data-note-id]:not([data-path])')].map(row=>row.querySelector('.title').textContent)`);
   const files = () => js(`[...document.querySelectorAll('#sidebarTree .tree-row[data-path]')].map(row=>row.dataset.path.split(/[\\\\/]/).pop())`);

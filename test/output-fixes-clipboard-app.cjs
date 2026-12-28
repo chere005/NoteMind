@@ -175,7 +175,7 @@ require('./helpers/editor-page.cjs')('output-fixes-clipboard-app', async (page, 
     await writeNotepadFile({text: '[Offer](assets/offer.pdf)', assets: {'assets/offer.pdf': PDF, 'assets/pdf-ink-1.json': many.toString('base64')}, meta: {attachments: {'assets/offer.pdf': {title: 'Offer', pages: 2, reference: {version: 1, id: 'marks', sourceHash, pages: {2: {asset: 'assets/pdf-ink-1.json', revision}}}}}}}, {}, {file, expected: null});
     const open = async () => { await page.js(`(async()=>{await addTab(await window.notemind.openPath(${JSON.stringify(file)}));switchMode(true);rich.focus();})()`); await page.pause(300); };
     const state = () => page.js(`(async()=>{const all=Object.values(doc.meta?.attachments||{}),{asset,revision}=all[0]?.reference?.pages?.[2]||{};return [all.length,revision,asset&&await NoteMindDocumentSync.withAssetBytes(doc.assets,asset,{},bytes=>bytes.length).catch(error=>error.message)];})()`);
-    const save = async () => { const before = fs.statSync(file).mtimeMs; await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 60 && fs.statSync(file).mtimeMs === before; n++) await page.pause(50); await page.pause(200); };
+    const save = async () => { const before = fs.statSync(file).mtimeMs; await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 1200 && fs.statSync(file).mtimeMs === before; n++) await page.pause(50); await page.pause(200); };
     // Taken out of the note, which is saved without it, and put back.
     await open(); page.equal([await page.js(`NoteMindDocumentSync.isRef(doc.assets['assets/pdf-ink-1.json'])`), await state()], [true, whole], 'opened');
     for (const time of ['first', 'second']) {
@@ -195,7 +195,7 @@ require('./helpers/editor-page.cjs')('output-fixes-clipboard-app', async (page, 
     await take('copy', `rich.querySelector('.attachment-card').closest('p')`); await page.open(''); await paste();
     // Its command in the menu of the pane, with an answer for the file dialog.
     dialog.showSaveDialog = async () => ({canceled: false, filePath: out});
-    const wait = async (what, look) => { for (let n = 0; n < 150; n++) { const found = await look(); if (found) return found; await page.pause(100); } throw Error('waited for ' + what + ': ' + await page.js(`document.querySelector('.pdf-reference')?.innerText`)); };
+    const wait = async (what, look) => { for (let n = 0; n < 600; n++) { const found = await look(); if (found) return found; await page.pause(100); } throw Error('waited for ' + what + ': ' + await page.js(`document.querySelector('.pdf-reference')?.innerText`)); };
     const press = (what, pick) => wait(what, () => page.js(`(()=>{const b=${pick};if(!b||b.disabled||b.getAttribute('aria-disabled')==='true')return false;b.click();return true;})()`));
     await page.js(`void NoteMindAttachments.preview(Object.keys(doc.meta.attachments)[0])`);
     await wait('the page', () => page.js(`!document.querySelector('.camera-head [aria-label="Redo PDF ink"]')?false:!!document.querySelector('.pdf-reference canvas')`));

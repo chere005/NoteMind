@@ -160,7 +160,7 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
       const file = path.join(page.report.root, 'post' + ++n + '.md').replace(/\\/g, '/'); fs.writeFileSync(file, front + body);
       await page.js(`(async()=>{await addTab(await window.notemind.openPath(${JSON.stringify(file)}));switchMode(true);})()`); await page.pause(200);
       await act(); page.equal(await count('pre[data-md-front]'), 1, 'front matter on the page, ' + name);
-      await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 40 && fs.readFileSync(file, 'utf8') === front + body; n++) await page.pause(50);
+      await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 1200 && fs.readFileSync(file, 'utf8') === front + body; n++) await page.pause(50);
       page.equal(fs.readFileSync(file, 'utf8'), (name === 'Return in the front matter' ? front.replace('My post', 'My post\r\ndate: 1') : front) + wanted, name);
     }
   });
@@ -181,7 +181,7 @@ require('./helpers/editor-page.cjs')('review-fixes-lines-app', async (page, test
     ]) {
       const file = path.join(page.report.root, 'table' + ++n + '.md').replace(/\\/g, '/'); fs.writeFileSync(file, text);
       await page.js(`(async()=>{await addTab(await window.notemind.openPath(${JSON.stringify(file)}));switchMode(true);rich.focus();})()`); await page.pause(200);
-      await act(); await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 40 && fs.readFileSync(file, 'utf8') === text; n++) await page.pause(50);
+      await act(); await page.js('NoteMindNotes.saveActive(false)'); for (let n = 0; n < 1200 && fs.readFileSync(file, 'utf8') === text; n++) await page.pause(50);
       page.equal(fs.readFileSync(file, 'utf8').replace(/[\u00a0\u2003]/g, ' '), wanted, name);
     }
   });

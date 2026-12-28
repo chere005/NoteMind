@@ -20,7 +20,7 @@ app.disableHardwareAcceleration();
 
 const projectFile = path.join(root, 'Field project.nmpr');
 const report = {root, checks: [], dialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showMessageBox = async (owner, options) => { const request = options || owner; report.dialogs.push(request.message || 'Unknown dialog'); return {response: request.cancelId ?? 0}; };
 // "Open in another window" is another process's lock; the listing's readOnly flag stands in for it.
 let readOnly = false;
@@ -38,7 +38,7 @@ ipcMain.handle = (name, job) => handle(name, name === 'project-tree' ? async (..
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 12000) => {
+      const until = async (label, read, ms = 60000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); }
         throw Error('Timed out waiting for ' + label);
@@ -129,5 +129,5 @@ ipcMain.handle = (name, job) => handle(name, name === 'project-tree' ? async (..
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 60000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

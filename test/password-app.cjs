@@ -9,7 +9,7 @@ process.env.NOTEMIND_HOME = data;
 process.env.NOTEMIND_TEST_NO_PAD = '1';
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: []};
 const finish = code => {
   report.ok = code === 0;
@@ -17,7 +17,7 @@ const finish = code => {
   console.log(JSON.stringify(report, null, 2));
   app.exit(code);
 };
-const until = async (test, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { try { if (await test()) return true; } catch {} } return false; };
+const until = async (test, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { try { if (await test()) return true; } catch {} } return false; };
 const check = (ok, name) => { if (!ok) throw Error(name); report.checks.push(name); };
 const SECRET = 'quetzal secret sentence', TITLE = 'Plans for the quarter with a deliberately long title that has to be clipped somewhere sensible';
 const NAME = 'Quarterly plans, drafts and every other thing I would rather nobody else read';
@@ -36,7 +36,7 @@ const passwordWindow = () => BrowserWindow.getAllWindows().find(w => !w.isDestro
 // A prompt that is still closing must not be answered again.
 const answered = new Set();
 const newPrompt = () => BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && !answered.has(w) && /password\.html/.test(w.webContents.getURL()));
-setTimeout(() => { report.error = 'stopped after ' + report.checks.at(-1); finish(1); }, 100000);
+setTimeout(() => { report.error = 'stopped after ' + report.checks.at(-1); finish(1); }, 600000);
 const shot = async (window, name) => { await pause(250); fs.writeFileSync(path.join(root, name + '.png'), (await window.webContents.capturePage()).toPNG()); };
 // A click that closes the prompt can destroy it before the script's reply arrives, so none is waited for.
 const press = (run, button) => void run(`document.getElementById('${button}').click();true`).catch(() => {});

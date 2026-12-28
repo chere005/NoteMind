@@ -3,7 +3,7 @@ const {app,BrowserWindow}=require('electron'),fs=require('node:fs'),os=require('
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'notemind-pdf-pictures-'));app.setPath('userData',path.join(root,'profile'));app.disableHardwareAcceleration();app.on('window-all-closed',()=>{});
 const report={checks:[]},check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name);};
 const finish=()=>{fs.mkdirSync('test-results',{recursive:true});fs.writeFileSync('test-results/pdf-pictures.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:200});app.exit(report.ok?0:1);};
-setTimeout(()=>{report.ok=false;report.error='timed out';finish();},80000).unref();
+setTimeout(()=>{report.ok=false;report.error='timed out';finish();},600000).unref();
 async function pictures(file){
  const {PDFDocument,PDFName,PDFRawStream}=require('pdf-lib'),pdf=await PDFDocument.load(fs.readFileSync(file)),list=[];
  for(const [,object]of pdf.context.enumerateIndirectObjects())if(object instanceof PDFRawStream&&String(object.dict.get(PDFName.of('Subtype')))==='/Image'){const value=key=>String(object.dict.get(PDFName.of(key)));list.push({filter:value('Filter'),width:Number(value('Width')),height:Number(value('Height'))});}

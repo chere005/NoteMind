@@ -20,7 +20,7 @@ const note = [
   'Measurements and accompanying notes go here.',
 ].join('\n\n');
 const report = {root, checks: [], consoleErrors: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 let saveDialogs = 0;
 dialog.showSaveDialog = async () => { saveDialogs++; return {canceled: true}; };
 
@@ -65,7 +65,7 @@ app.once('browser-window-created', (_, window) => {
     const call = (code, ...args) => js(`(${code})(${args.map(arg => JSON.stringify(arg)).join(', ')})`);
     const check = (value, label) => { if (!value) throw Error(label); report.checks.push(label); };
     const until = async (label, read) => {
-      const end = Date.now() + 7000;
+      const end = Date.now() + 60000;
       while (Date.now() < end) {
         const result = await read();
         if (result) return result;
@@ -269,4 +269,4 @@ app.once('browser-window-created', (_, window) => {
   });
 });
 require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 50000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

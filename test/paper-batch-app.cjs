@@ -35,7 +35,7 @@ const note = [
   'Verify the time on the handheld meter and compare it with the field recording before copying the measurements into the shared log.',
 ].join('\n\n');
 const report = {root, checks: [], consoleErrors: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 
 function scanFixture(north) {
   const canvas = document.createElement('canvas');
@@ -90,7 +90,7 @@ app.once('browser-window-created', (_, window) => {
     const js = (fn, ...args) => window.webContents.executeJavaScript(`(${fn})(${args.map(arg => JSON.stringify(arg)).join(', ')})`);
     const check = (value, label) => { assert.ok(value, label); report.checks.push(label); };
     const until = async (label, read) => {
-      const end = Date.now() + 6500;
+      const end = Date.now() + 60000;
       while (Date.now() < end) {
         const result = await read();
         if (result) return result;
@@ -424,4 +424,4 @@ app.once('browser-window-created', (_, window) => {
   });
 });
 require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 50000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

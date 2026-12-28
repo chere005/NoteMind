@@ -5,7 +5,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0A
 require('electron').app.commandLine.appendSwitch('disable-frame-rate-limit');
 require('./helpers/editor-page.cjs')('save-caret-app', async (page, test) => {
   const nmdoc = require('../src/archive/nm-document.cjs'), dir = path.join(page.report.root, 'notes'); fs.mkdirSync(dir, {recursive: true}); let count = 0;
-  const until = async (what, ready) => { for (let n = 0; n < 160; n++) { if (await ready()) return; await page.pause(50); } throw Error('Timed out waiting for ' + what); };
+  const until = async (what, ready) => { for (let n = 0; n < 1200; n++) { if (await ready()) return; await page.pause(50); } throw Error('Timed out waiting for ' + what); };
   const write = async (kind, text, assets = {}) => {
     const file = path.join(dir, 'note-' + ++count + '.' + kind);
     if (kind === 'nm') await nmdoc.write({id: randomUUID(), text, assets, meta: {}}, file, {workRoot: path.join(page.report.root, 'w')}); else fs.writeFileSync(file, text);

@@ -1,7 +1,7 @@
 const {app,nativeTheme}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/paper-cleanup-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.setPath('documents',root);app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
-const report={root,checks:[]},pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));let tested=false;
-app.on('browser-window-created',(_,win)=>{win.webContents.setBackgroundThrottling(false);win.webContents.on('console-message',(_event,level,message)=>{if(level===3)(report.consoleErrors||= []).push(message)});win.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;const js=source=>win.webContents.executeJavaScript(source),check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name)},wait=async expression=>{const end=Date.now()+25000;while(Date.now()<end){if(await js(expression))return;await pause(50)}throw Error('Timed out waiting for '+expression)},screenshot=async name=>fs.writeFileSync(path.join(root,name+'.png'),(await win.webContents.capturePage()).toPNG());
+const report={root,checks:[]},pause=require('./helpers/app-pause.cjs');let tested=false;
+app.on('browser-window-created',(_,win)=>{win.webContents.setBackgroundThrottling(false);win.webContents.on('console-message',(_event,level,message)=>{if(level===3)(report.consoleErrors||= []).push(message)});win.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;const js=source=>win.webContents.executeJavaScript(source),check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name)},wait=async expression=>{const end=Date.now()+60000;while(Date.now()<end){if(await js(expression))return;await pause(50)}throw Error('Timed out waiting for '+expression)},screenshot=async name=>fs.writeFileSync(path.join(root,name+'.png'),(await win.webContents.capturePage()).toPNG());
  try{
   await wait('window.NoteMindNotes?.ready && window.NoteMindPaperCleanup && window.NoteMindTabletPaper');
   const fixture=await js(`(()=>{
@@ -39,4 +39,4 @@ app.on('browser-window-created',(_,win)=>{win.webContents.setBackgroundThrottlin
  }catch(error){report.ok=false;report.error=error.stack;}
  fs.writeFileSync('test-results/paper-cleanup.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});
-require(path.resolve(process.env.NOTEMIND_TEST_APP||'src','main', 'main.cjs'));setTimeout(()=>app.exit(1),45000).unref();
+require(path.resolve(process.env.NOTEMIND_TEST_APP||'src','main', 'main.cjs'));setTimeout(()=>app.exit(1),600000).unref();

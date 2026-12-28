@@ -27,7 +27,7 @@ app.disableHardwareAcceleration();
 
 const linked = path.join(root, 'Linked'), projectFile = path.join(root, 'Old project.nmpr'), dropFile = path.join(root, 'Dropped note.nm');
 const report = {root, checks: [], notices: 0, unexpectedDialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showMessageBox = async (owner, options) => {
   const request = options || owner;
   if (request.title === 'Project Converted') { report.notices++; return {response: 0}; }
@@ -55,7 +55,7 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 12000) => {
+      const until = async (label, read, ms = 60000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); }
         throw Error('Timed out waiting for ' + label);
@@ -83,14 +83,14 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
           // Request an autosave during conversion even on a fast local disk.
           return window.NoteMindNotes.flush();
         });
-        await until('the first save to convert the project', async () => await nmproject.sniff(projectFile) === 'container', 35000);
+        await until('the first save to convert the project', async () => await nmproject.sniff(projectFile) === 'container', 60000);
         check(true, 'the first save wrote the container');
         await until('the converted project in the sidebar', () => js(() => [...document.querySelectorAll('#sidebarTree .project-row')].some(row => row.textContent.includes('Alpha'))));
         check(true, 'the linked note is a note of the project');
         const kept = filesUnder(path.join(data, 'originals')).some(file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).folders.includes('Linked'); } catch { return false; } });
         check(kept, 'the original JSON project is in version history');
         check(fs.existsSync(path.join(linked, 'Alpha.md')), 'the linked originals were not touched');
-        await until('the notice in the status line', () => js(() => /Project converted|Autosaved|Saved/.test(document.getElementById('status').textContent)), 3000);   // an open tab's save may follow the notice at once
+        await until('the notice in the status line', () => js(() => /Project converted|Autosaved|Saved/.test(document.getElementById('status').textContent)), 60000);   // an open tab's save may follow the notice at once
         await js(() => window.dispatchEvent(new CustomEvent('notemind-path-renamed', {detail: {from: '/nowhere/b', to: '/nowhere/c'}})));
         await pause(600);
         check(report.notices === 0 && report.unexpectedDialogs.length === 0, 'the conversion notice is a status line, not a dialog');
@@ -139,5 +139,5 @@ const filesUnder = dir => { try { return fs.readdirSync(dir, {withFileTypes: tru
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 90000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

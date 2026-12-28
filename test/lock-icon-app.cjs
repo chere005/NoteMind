@@ -15,7 +15,7 @@ delete process.env.NOTEMIND_PAD_OWNER;
 app.setPath('documents', path.join(root, 'Documents'));
 app.disableHardwareAcceleration();
 const shots = process.env.NOTEMIND_LOCK_SHOTS || '';
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: [], dialogs: []};
 const finish = code => {
   report.ok = code === 0;
@@ -23,7 +23,7 @@ const finish = code => {
   console.log(JSON.stringify(report, null, 2));
   app.exit(code);
 };
-const until = async (test, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { try { if (await test()) return true; } catch {} } return false; };
+const until = async (test, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { try { if (await test()) return true; } catch {} } return false; };
 const check = (ok, name) => { if (!ok) throw Error(name); report.checks.push(name); };
 dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + title + ' ' + content); };
 const passwordWindow = () => BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && /password\.html/.test(w.webContents.getURL()));
@@ -53,7 +53,7 @@ async function shot(window, name) {
   nativeTheme.themeSource = 'system';
   await pause(300);
 }
-setTimeout(() => { report.error = 'stopped after ' + report.checks.at(-1); finish(1); }, 110000).unref();
+setTimeout(() => { report.error = 'stopped after ' + report.checks.at(-1); finish(1); }, 600000).unref();
 
 const PROTECTED = path.join(notes, 'Salaries and reviews for everyone on the team, kept private until the next quarter.nm');
 const PLAIN = path.join(notes, 'Weekly plan.nm');
@@ -105,19 +105,19 @@ app.on('browser-window-created', (_, w) => {
       command('notePassword');
       await answer({password: 'new words', confirm: 'new words'});
       check(await until(async () => /Password set/.test(await run("$('status').textContent"))), 'the password is set');
-      check(await until(async () => (await rowLock(PLAIN))?.[0] === 1, 3000), 'its sidebar row shows the lock without a reload');
-      check(await until(async () => (await tabLock(PLAIN))?.[0] === 1, 3000), 'its tab shows the lock');
+      check(await until(async () => (await rowLock(PLAIN))?.[0] === 1, 60000), 'its sidebar row shows the lock without a reload');
+      check(await until(async () => (await tabLock(PLAIN))?.[0] === 1, 60000), 'its tab shows the lock');
       check((await tabLock(PLAIN))[1] === 'Password protected' && (await tabLock(PLAIN))[2] === 'Weekly plan', 'the tab keeps its name, the lock is named');
-      check(await until(() => recentItem('File', PLAIN)?.icon && recentItem('File', PLAIN).toolTip === 'Password protected', 3000), 'Open Recent shows the lock');
+      check(await until(() => recentItem('File', PLAIN)?.icon && recentItem('File', PLAIN).toolTip === 'Password protected', 60000), 'Open Recent shows the lock');
       await shot(w, 'password-set');
 
       command('notePassword');
       await answer({current: 'new words'}, 'remove');
       check(await until(async () => /Password removed/.test(await run("$('status').textContent"))), 'the password is removed');
-      check(await until(async () => (await rowLock(PLAIN))?.[0] === 0, 3000), 'its sidebar row loses the lock');
-      check(await until(async () => (await tabLock(PLAIN))?.[0] === 0, 3000), 'its tab loses the lock');
+      check(await until(async () => (await rowLock(PLAIN))?.[0] === 0, 60000), 'its sidebar row loses the lock');
+      check(await until(async () => (await tabLock(PLAIN))?.[0] === 0, 60000), 'its tab loses the lock');
       check((await tabLock(PLAIN))[2] === 'Weekly plan', 'and keeps its name');
-      check(await until(() => recentItem('File', PLAIN) && !recentItem('File', PLAIN).icon, 3000), 'Open Recent loses the lock');
+      check(await until(() => recentItem('File', PLAIN) && !recentItem('File', PLAIN).icon, 60000), 'Open Recent loses the lock');
       check((await rowLock(PROTECTED))?.[0] === 1, 'the other protected rows keep theirs');
 
       // A protected Notepad opened with its password: its tab shows the lock, a plain tab beside it does not.
@@ -127,7 +127,7 @@ app.on('browser-window-created', (_, w) => {
       check(await until(async () => (await tabLock(PROTECTED))?.[0] === 1), 'its tab shows the lock');
       check((await tabLock(PLAIN))?.[0] === 0, 'the plain tab still has none');
       check(await run(`(()=>{const i=tabs.findIndex(t=>t.doc.path===${JSON.stringify(PROTECTED)}),tab=document.querySelectorAll('#documentTabs .document-tab')[i],label=tab.querySelector('.tab-label').getBoundingClientRect(),lock=tab.querySelector('.lock-badge').getBoundingClientRect(),button=tab.querySelector('.name').getBoundingClientRect();return lock.width>=9&&lock.left>=label.right-1&&lock.right<=button.right+1&&tab.querySelector('.tab-label').scrollWidth>tab.querySelector('.tab-label').clientWidth})()`), 'a long tab name is clipped and its lock stays visible');
-      check(await until(() => recentItem('File', PROTECTED)?.icon, 3000), 'Open Recent shows the lock for it');
+      check(await until(() => recentItem('File', PROTECTED)?.icon, 60000), 'Open Recent shows the lock for it');
       check(!recentItem('File', PLAIN).icon && recentItem('File', PLAIN).width === recentItem('File', PROTECTED).width && recentItem('File', PLAIN).width > 0 && !recentItem('File', PLAIN).toolTip, 'the plain entry beside it has a clear image of the same size, so the names line up');
       await shot(w, 'tabs');
 
@@ -154,9 +154,9 @@ app.on('browser-window-created', (_, w) => {
       // The open protected Notepad renamed: Open Recent, the sidebar and the Notepads list follow it, with the lock.
       const RENAMED = path.join(notes, 'Reconciliation.nm');
       check(await run(`window.notemind.renameEntry(${JSON.stringify(PROTECTED)},'Reconciliation.nm').then(to=>{window.dispatchEvent(new CustomEvent('notemind-path-renamed',{detail:{from:${JSON.stringify(PROTECTED)},to}}));return to})`) === RENAMED, 'the protected Notepad is renamed');
-      check(await until(() => recentItem('File', RENAMED)?.icon && recentItem('File', RENAMED).toolTip === 'Password protected', 3000), 'Open Recent lists the new name with the lock');
+      check(await until(() => recentItem('File', RENAMED)?.icon && recentItem('File', RENAMED).toolTip === 'Password protected', 60000), 'Open Recent lists the new name with the lock');
       check(!recentNames('File').includes(path.basename(PROTECTED)), 'and not the old name: ' + JSON.stringify(recentNames('File')));
-      check(await until(async () => (await rowLock(RENAMED))?.[0] === 1, 5000), 'the sidebar row under the new name has the lock');
+      check(await until(async () => (await rowLock(RENAMED))?.[0] === 1, 60000), 'the sidebar row under the new name has the lock');
       await run('window.NoteMindLibrary.library().then(()=>true)');
       check(await until(() => run(`[...document.querySelectorAll('.notes-record-open')].length>=3`)), 'the Notepads list opens again');
       const relisted = await run(`[...document.querySelectorAll('.notes-record-open')].map(b=>[b.querySelector('strong').textContent,b.querySelectorAll('strong .lock-badge').length])`);

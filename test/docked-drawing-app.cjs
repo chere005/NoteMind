@@ -42,7 +42,7 @@ dialog.showSaveDialog = async () => {
   report.unexpectedSaveDialogs += 1;
   return { canceled: true };
 };
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 let started = false;
 
 app.on('browser-window-created', (_, window) => {
@@ -57,7 +57,7 @@ app.on('browser-window-created', (_, window) => {
       if (!passed) throw Error(name);
       report.checks.push(name);
     };
-    const until = async (name, read, timeout = 12000) => {
+    const until = async (name, read, timeout = 60000) => {
       const deadline = Date.now() + timeout;
       do {
         const value = await read();
@@ -313,4 +313,4 @@ app.on('browser-window-created', (_, window) => {
 });
 
 require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 75000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

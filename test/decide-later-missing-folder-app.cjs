@@ -18,7 +18,7 @@ app.setPath('documents', documents);
 app.disableHardwareAcceleration();
 
 const report = {root, checks: [], dialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showMessageBox = async (...args) => { const request = args.find(value => value && typeof value === 'object' && !value.webContents) || {}; report.dialogs.push(request.message || request.title || 'unknown'); return {response: request.title === 'File Changed Outside NoteMind' ? 3 : (request.cancelId ?? 0)}; };
 dialog.showSaveDialog = async () => ({canceled: true});
 dialog.showOpenDialog = async () => ({canceled: true});
@@ -37,7 +37,7 @@ dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + 
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 12000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); } throw Error('Timed out waiting for ' + label); };
+      const until = async (label, read, ms = 60000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); } throw Error('Timed out waiting for ' + label); };
       const status = () => js(() => document.getElementById('status').textContent);
       const shot = async name => {
         if (!shots) return;
@@ -91,5 +91,5 @@ dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + 
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 50000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

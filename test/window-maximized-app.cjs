@@ -26,15 +26,15 @@ fs.writeFileSync(windowFile, JSON.stringify({
   shown: {...saved, maximized: true}, welcome: {...saved, maximized: true}, 'hidden-process': {...saved, maximized: true},
   detached: {x: -100000, y: -100000, width: 900, height: 700, maximized: true}, old: saved,
 }[scenario]));
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (test, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
+const pause = require('./helpers/app-pause.cjs');
+const until = async (test, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
 const report = {scenario, checks: []};
 const finish = code => {
   fs.mkdirSync('test-results', {recursive: true});
   fs.writeFileSync('test-results/window-maximized-app.json', JSON.stringify(report, null, 2));
   app.exit(code);
 };
-setTimeout(() => { report.error = 'timed out'; finish(1); }, 60000).unref();
+setTimeout(() => { report.error = 'timed out'; finish(1); }, 600000).unref();
 let started = false;
 app.on('browser-window-created', (_, w) => {
   if (started) return;

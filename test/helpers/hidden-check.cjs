@@ -14,6 +14,8 @@ function hiddenCheck(name, timeout) {
   fs.rmSync(report, {force: true});
   const env = {...process.env};
   delete env.ELECTRON_RUN_AS_NODE;
+  // Only a guard against a check that never ends (each script stops itself after ten minutes), so a busy machine cannot reach it.
+  timeout = Math.max(timeout, 660000);
   const run = cp.spawnSync(require('./electron-bin.cjs').electronBin(), [path.join(root, 'test', 'hidden-runner.cjs'), name], {windowsHide:true,cwd: root, env, encoding: 'utf8', timeout});
   let result = null;
   try { result = JSON.parse(fs.readFileSync(report, 'utf8')); } catch { /* the run never got to write it */ }

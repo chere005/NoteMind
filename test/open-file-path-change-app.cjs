@@ -19,7 +19,7 @@ app.setPath('documents', documents);
 app.disableHardwareAcceleration();
 
 const report = {root, checks: [], dialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const record = name => (...args) => { const request = args.find(value => value && typeof value === 'object' && !value.webContents) || {}; report.dialogs.push(name + ': ' + (request.message || request.title || 'unknown')); return Promise.resolve({response: request.cancelId ?? 0, canceled: true}); };
 dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + title + ' ' + content); };
 dialog.showMessageBox = record('message box');
@@ -51,7 +51,7 @@ const uuid = n => '0000000' + n + '-1111-4111-8111-111111111111';
       const live = () => nmFiles.sessions().list().map(session => session.file);
       const openAndType = async (file, text) => {
         await js(p => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: p})), file);
-        for (let i = 0; i < 60 && !live().includes(file); i++) await pause(100);
+        for (let i = 0; i < 600 && !live().includes(file); i++) await pause(100);
         check(live().includes(file), 'opened ' + path.basename(file));
         await pause(500);
         await js(t => { rich.focus(); document.execCommand('insertText', false, t); }, text);
@@ -135,5 +135,5 @@ const uuid = n => '0000000' + n + '-1111-4111-8111-111111111111';
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 90000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

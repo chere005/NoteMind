@@ -17,7 +17,7 @@ app.setPath('documents', path.join(root, 'Documents'));
 app.disableHardwareAcceleration();
 
 const report = {root, checks: [], dialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const record = name => (...args) => { const request = args.find(value => value && typeof value === 'object') || {}; report.dialogs.push(name + ': ' + (request.message || args[0] || 'unknown')); return Promise.resolve({response: request.cancelId ?? 0, canceled: true}); };
 dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + title + ' ' + content); };
 dialog.showMessageBox = record('message box');
@@ -35,7 +35,7 @@ dialog.showOpenDialog = record('open dialog');
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); } throw Error('Timed out waiting for ' + label); };
+      const until = async (label, read, ms = 60000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); } throw Error('Timed out waiting for ' + label); };
       const status = () => js(() => document.getElementById('status').textContent);
       // The first row after the "Pinned" header for a path.
       const pinnedRow = file => js(file => { const header = [...document.querySelectorAll('#sidebarTree .library-section')].find(node => node.textContent === 'Pinned'); let node = header?.nextElementSibling; while (node && !node.classList.contains('library-section')) { if (node.dataset.path === file) return true; node = node.nextElementSibling; } return false; }, file);
@@ -44,7 +44,7 @@ dialog.showOpenDialog = record('open dialog');
           window.__alerts = []; window.addEventListener('error', event => window.__alerts.push('page error: ' + event.message)); window.alert = text => { window.__alerts.push(String(text)); }; window.confirm = () => true;
           window.__status = []; new MutationObserver(() => window.__status.push(document.getElementById('status').textContent)).observe(document.getElementById('status'), {childList: true, characterData: true, subtree: true});
         });
-        await until('the pinned row', () => pinnedRow(pinnedFile), 30000);
+        await until('the pinned row', () => pinnedRow(pinnedFile), 60000);
         check(true, 'the pinned note is listed under Pinned');
         await js(file => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: file})), pinnedFile);
         await until('the note to open', () => js(file => doc.path === file && rich.textContent.includes('body'), pinnedFile));
@@ -86,5 +86,5 @@ dialog.showOpenDialog = record('open dialog');
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 70000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

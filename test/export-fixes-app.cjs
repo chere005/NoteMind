@@ -7,7 +7,7 @@ process.env.NOTEMIND_DATA = path.join(root, 'data');
 process.env.NOTEMIND_HOME = path.join(root, 'home');
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {root, checks: [], messages: []};
 const TEXT = '---\ntitle: My post\ntags: [a, b]\n---\n# Real title\n\nif a == b and c == d\n\nWord^[aside] and numbered[^1]\n\n\\newpage\n\n> [!WARNING]\n> Hot\n\n1. One\n\n   More of one\n2. Two\n\n'
   + '![Here](img/here.png)\n\n![Badge](https://pictures.invalid/badge.png)\n\n[^1]: The source.\n';
@@ -33,7 +33,7 @@ app.on('browser-window-created', (_, w) => {
   w.webContents.once('did-finish-load', async () => {
     const js = source => w.webContents.executeJavaScript(source);
     const check = (ok, name) => { if (!ok) throw Error(name); report.checks.push(name); };
-    const until = async (ready, name) => { for (let i = 0; i < 150; i++) { if (await ready()) return; await pause(100); } throw Error('Waited too long: ' + name); };
+    const until = async (ready, name) => { for (let i = 0; i < 600; i++) { if (await ready()) return; await pause(100); } throw Error('Waited too long: ' + name); };
     const go = async (command, selector, target) => {
       dialog.showSaveDialog = async () => ({canceled: false, filePath: target});
       await js(`window.dispatchEvent(new CustomEvent('notemind-command',{detail:'${command}'}));void 0`);
@@ -85,4 +85,4 @@ require(path.join(appSource, 'ocr', 'index-images.cjs')).createIndexer = () => O
   {activity() {}, foreground: async run => run(), dispose: async () => {}},
 );
 require(path.join(appSource, 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 80000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

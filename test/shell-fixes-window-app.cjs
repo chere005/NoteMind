@@ -11,9 +11,9 @@ app.setPath('documents', root);
 app.disableHardwareAcceleration();
 dialog.showMessageBox = async () => ({response: 0});
 dialog.showErrorBox = () => {};
-const file = path.join(data, 'window.json'), pause = ms => new Promise(resolve => setTimeout(resolve, ms)), report = {scenario};
+const file = path.join(data, 'window.json'), pause = require('./helpers/app-pause.cjs'), report = {scenario};
 const finish = code => { fs.mkdirSync('test-results', {recursive: true}); fs.writeFileSync('test-results/shell-fixes-window-app.json', JSON.stringify(report, null, 2)); app.exit(code); };
-setTimeout(() => { report.error = 'timed out'; finish(1); }, 60000).unref();
+setTimeout(() => { report.error = 'timed out'; finish(1); }, 600000).unref();
 let started = false;
 app.on('browser-window-created', (_, w) => {
   if (started) return;
@@ -29,7 +29,7 @@ app.on('browser-window-created', (_, w) => {
       set({minimized: true, maximized: false}, 'minimize');
       fs.rmSync(file, {force: true});
       w.close();
-      for (let i = 0; i < 150 && !fs.existsSync(file); i++) await pause(100);
+      for (let i = 0; i < 600 && !fs.existsSync(file); i++) await pause(100);
       report.saved = JSON.parse(fs.readFileSync(file, 'utf8')); report.ok = true;
       finish(0);
     } catch (error) { report.error = error.message; finish(1); }

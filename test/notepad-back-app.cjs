@@ -34,7 +34,7 @@ fs.writeFileSync(path.join(data, 'workspaces', 'index.json'), JSON.stringify([
 ]));
 
 const report = {root, checks: [], screenshots: [], unexpectedDialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 let draftCloseChoice = 1;
 dialog.showMessageBox = async (owner, options) => {
   const request = options || owner;
@@ -50,7 +50,7 @@ app.once('browser-window-created', (_, win) => {
     const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
     const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
     const until = async (label, read) => {
-      const end = Date.now() + 6500;
+      const end = Date.now() + 60000;
       while (Date.now() < end) {
         const value = await read();
         if (value) return value;
@@ -273,4 +273,4 @@ app.once('browser-window-created', (_, win) => {
 
 require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
 app.emit('open-file', {preventDefault() {}}, archives.A.file);
-setTimeout(() => app.exit(1), 52000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

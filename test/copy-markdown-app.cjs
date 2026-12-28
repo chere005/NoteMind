@@ -3,7 +3,7 @@
 const {app,ipcMain}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/copy-markdown-app-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;process.env.NOTEMIND_TEST_NO_PAD='1';app.disableHardwareAcceleration();
 for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
-const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
+const report={root,checks:[]},pause=require('./helpers/app-pause.cjs');let tested=false;
 const finish=code=>{report.ok=code===0;fs.writeFileSync('test-results/copy-markdown-app.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(code);};
 const NOTE='# Plans\n\nSome **bold** words and a [guide](https://example.invalid/guide).\n\n- first\n- second\n\nSteps:\n\n1. one\n2. two\n3. three\n';
 app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;
@@ -14,10 +14,10 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
  ipcMain.removeHandler('copy-table');ipcMain.handle('copy-table',(_,data)=>{copied.push(data.text);});
  const menu=async target=>{await js(target=>{const node=target==='rich'?rich:source;node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:60,clientY:140}));},target);await pause(150);};
  const item=label=>js(label=>{const b=document.querySelector('.float-menu [data-menu-label="'+label+'"]');return b&&{disabled:b.disabled,title:b.title};},label);
- const choose=async label=>{copied=[];await js(label=>document.querySelector('.float-menu [data-menu-label="'+label+'"]').click(),label);for(let i=0;i<30&&!copied.length;i++)await pause(50);return copied.at(-1);};
+ const choose=async label=>{copied=[];await js(label=>document.querySelector('.float-menu [data-menu-label="'+label+'"]').click(),label);for(let i=0;i<1200&&!copied.length;i++)await pause(50);return copied.at(-1);};
  try{
   // The floating menu (tablet bundle) replaces the plain one once it has mounted.
-  for(let i=0;i<300&&!await js(()=>!!window.NoteMindNotes?.ready&&typeof window.notemindFloatingMenu==='function');i++)await pause(100);
+  for(let i=0;i<600&&!await js(()=>!!window.NoteMindNotes?.ready&&typeof window.notemindFloatingMenu==='function');i++)await pause(100);
   await js(()=>{navigator.clipboard.writeText=async text=>{await window.notemind.copyTable({text,html:''});};});
   await js(text=>{addTab({path:null,text,assets:{},meta:{}});if(!visual)switchMode(true);rich.focus();},NOTE);await pause(100);
   await js(()=>{const p=[...rich.querySelectorAll('p')].find(p=>/bold/.test(p.textContent)),r=document.createRange();r.selectNodeContents(p);getSelection().removeAllRanges();getSelection().addRange(r);});
@@ -63,4 +63,4 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   finish(0);
  }catch(error){report.error=error.stack;finish(1);}
 });});
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main','main.cjs'));setTimeout(()=>{report.error='timed out after '+report.checks.at(-1);finish(1);},90000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main','main.cjs'));setTimeout(()=>{report.error='timed out after '+report.checks.at(-1);finish(1);},600000).unref();

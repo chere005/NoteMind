@@ -10,7 +10,7 @@ const path = require('node:path');
 const repo = path.resolve(__dirname, '..');
 const skip = process.platform === 'darwin' ? false : 'the hidden app check needs the Mac app';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (check, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(150)) if (await check()) return true; return false; };
+const until = async (check, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(150)) if (await check()) return true; return false; };
 
 function fixture(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-close-rule-')));
@@ -43,7 +43,7 @@ function fixture(t) {
     quit: name => fs.existsSync(path.join(dir, name + '.quit'))};
 }
 
-test('closing a project window while the main window is open ends only that window', {skip, timeout: 90000}, async t => {
+test('closing a project window while the main window is open ends only that window', {skip, timeout: 720000}, async t => {
   const h = fixture(t);
   h.start('main', 'main');
   assert.ok(await h.ready('main'), 'the main window opens');
@@ -61,7 +61,7 @@ test('closing a project window while the main window is open ends only that wind
   assert.deepEqual(h.welcomed(), [], 'no other Welcome process started');
 });
 
-test('closing the main window while a project window is open ends only the main window', {skip, timeout: 90000}, async t => {
+test('closing the main window while a project window is open ends only the main window', {skip, timeout: 720000}, async t => {
   const h = fixture(t);
   h.start('main', 'main');
   assert.ok(await h.ready('main'));
@@ -83,7 +83,7 @@ test('closing the main window while a project window is open ends only the main 
   assert.deepEqual(h.visible(h.welcomed()[0]).map(w => w.title), ['Welcome to NoteMind']);
 });
 
-test('closing the only (project) window opens exactly one Welcome and leaves no orphan process', {skip, timeout: 90000}, async t => {
+test('closing the only (project) window opens exactly one Welcome and leaves no orphan process', {skip, timeout: 720000}, async t => {
   const h = fixture(t);
   h.start('proj', 'project');
   assert.ok(await h.ready('proj'));

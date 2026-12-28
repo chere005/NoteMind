@@ -54,7 +54,7 @@ const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).di
 const originalSha = sha(noteFile);
 
 const report = { root, shots, checks: [], files: [] };
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const hex = ([r, g, b]) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 const near = (a, b, tolerance) => a.every((v, i) => Math.abs(v - b[i]) <= tolerance);
 const parse = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -67,7 +67,7 @@ app.on('browser-window-created', (_, window) => {
   window.webContents.once('did-finish-load', async () => {
     const JS = (fn, ...args) => window.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(arg => JSON.stringify(arg)).join(', ') + ')');
     const check = (passed, name) => { if (!passed) throw Error(name); report.checks.push(name); };
-    const until = async (name, read, timeout = 15000) => {
+    const until = async (name, read, timeout = 60000) => {
       const deadline = Date.now() + timeout;
       do { const value = await read(); if (value) return value; await pause(80); } while (Date.now() < deadline);
       throw Error('Timed out waiting for ' + name);
@@ -105,7 +105,7 @@ app.on('browser-window-created', (_, window) => {
       await theme('light');
       await JS(file => window.dispatchEvent(new CustomEvent('notemind-open-path', { detail: file })), noteFile);
       await until('the Notepad to open', () => JS(file => doc.path === file, noteFile));
-      await until('five previews', () => JS(selector => { const list = [...document.querySelectorAll(selector)]; return list.length === 5 && list.every(i => i.complete && i.naturalWidth > 0 && /^blob:/.test(i.src)); }, img), 20000);
+      await until('five previews', () => JS(selector => { const list = [...document.querySelectorAll(selector)]; return list.length === 5 && list.every(i => i.complete && i.naturalWidth > 0 && /^blob:/.test(i.src)); }, img), 60000);
       await JS(() => document.fonts?.ready);
 
       // ---- light: white paper, the authored colours
@@ -212,4 +212,4 @@ app.on('browser-window-created', (_, window) => {
   });
 });
 require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 110000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

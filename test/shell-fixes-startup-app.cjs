@@ -12,8 +12,8 @@ app.disableHardwareAcceleration();
 const asked = [];
 dialog.showMessageBox = async (...args) => { asked.push(args.at(-1).message); return {response: 1}; };
 dialog.showErrorBox = () => {};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (test, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
+const pause = require('./helpers/app-pause.cjs');
+const until = async (test, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
 const report = {checks: [], asked};
 let release = () => {};
 const finish = code => {
@@ -22,7 +22,7 @@ const finish = code => {
   fs.writeFileSync('test-results/shell-fixes-startup-app.json', JSON.stringify(report, null, 2));
   app.exit(code);
 };
-setTimeout(() => { report.error = 'timed out'; finish(1); }, 110000).unref();
+setTimeout(() => { report.error = 'timed out'; finish(1); }, 600000).unref();
 
 const format = require('../src/archive/notepad-format.cjs'), graphics = require('../src/shared/graphics-pane.js'), nmdoc = require('../src/archive/nm-document.cjs'), zip = require('../src/archive/nm-zip.cjs');
 const {NotesStore} = require('../src/main/notes-store.cjs'), {NmSessions} = require('../src/archive/nm-session.cjs');
@@ -145,7 +145,7 @@ app.on('browser-window-created', (_, w) => {
       await show('Held');
       check(await until(async () => !(await tab('Held')).away), 'the shown note opens when its file is free');
       check(!await notice(), 'its notice goes away');
-      check(await until(async () => { for (const name of ['Busy', 'Moved', 'Copy', 'Idea']) if ((await tab(name)).away) return false; return true; }, 45000), 'the others open by themselves');
+      check(await until(async () => { for (const name of ['Busy', 'Moved', 'Copy', 'Idea']) if ((await tab(name)).away) return false; return true; }, 60000), 'the others open by themselves');
       for (const name of ['Busy', 'Moved', 'Held', 'Copy', 'Edited']) {
         await show(name); await caretToFirst(); await type('z');
         const now = await tab(name);

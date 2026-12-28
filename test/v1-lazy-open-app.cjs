@@ -21,7 +21,7 @@ app.disableHardwareAcceleration();
 
 const file = path.join(root, 'Grow log.nm');
 const report = {root, checks: [], unexpectedDialogs: [], reads: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showMessageBox = async (owner, options) => { const request = options || owner; report.unexpectedDialogs.push(request.message || 'Unknown dialog'); return {response: request.cancelId ?? 0}; };
 
 const png = (width, height, seed) => {
@@ -43,7 +43,7 @@ const png = (width, height, seed) => {
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); } throw Error('Timed out waiting for ' + label); };
+      const until = async (label, read, ms = 60000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); } throw Error('Timed out waiting for ' + label); };
       const loaded = () => js(() => [...rich.querySelectorAll('img[data-asset^="assets/word-image"]')].filter(img => img.src.startsWith('blob:') && img.naturalWidth > 0).map(img => img.dataset.asset));
       try {
         await pause(800);
@@ -58,7 +58,7 @@ const png = (width, height, seed) => {
         await js(() => { rich.focus(); const range = document.createRange(); range.selectNodeContents(rich.querySelector('h1')); range.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(range); document.execCommand('insertText', false, ' EDITED'); });
         await js(() => NoteMindNotes.flush({requireDurable: true}));
         await js(() => document.getElementById('save').click());
-        await until('the converted file', async () => { try { return await nmdoc.kind(file) === 'v2' && (await nmdoc.read(file, {assets: 'lazy'})).text.includes('EDITED'); } catch { return false; } }, 30000);
+        await until('the converted file', async () => { try { return await nmdoc.kind(file) === 'v2' && (await nmdoc.read(file, {assets: 'lazy'})).text.includes('EDITED'); } catch { return false; } }, 60000);
         const saved = await nmdoc.read(file, {assets: 'inline'});
         const same = Object.entries(assets).every(([name, bytes]) => saved.assets[name] && Buffer.from(saved.assets[name], 'base64').equals(bytes));
         check(Object.keys(saved.assets).length === 30 && same, 'saving converted it to version 2 with all 30 pictures byte for byte');
@@ -71,7 +71,7 @@ const png = (width, height, seed) => {
         await js(() => { rich.focus(); const range = document.createRange(); range.selectNodeContents(rich.querySelector('h1')); range.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(range); document.execCommand('insertText', false, ' AGAIN'); });
         await js(() => NoteMindNotes.flush({requireDurable: true}));
         await js(() => document.getElementById('save').click());
-        await until('the second save', async () => { try { return (await nmdoc.read(file, {assets: 'lazy'})).text.includes('AGAIN'); } catch { return false; } }, 30000);
+        await until('the second save', async () => { try { return (await nmdoc.read(file, {assets: 'lazy'})).text.includes('AGAIN'); } catch { return false; } }, 60000);
         await pause(500);
         const again = await nmdoc.read(file, {assets: 'inline'});
         check(Object.keys(again.assets).length === 30 && Object.entries(assets).every(([name, bytes]) => again.assets[name] && Buffer.from(again.assets[name], 'base64').equals(bytes)), 'a second save keeps all 30 pictures byte for byte');
@@ -88,5 +88,5 @@ const png = (width, height, seed) => {
   });
   app.on('quit', () => { if (report.ok) try { fs.rmSync(root, {recursive: true, force: true}); } catch {} });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 60000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

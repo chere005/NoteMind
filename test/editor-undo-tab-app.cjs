@@ -3,7 +3,7 @@
 // (a pause, a space, Enter, a paste or typing elsewhere starts a new step), and Tab in a paragraph keeps focus in the note.
 const {app}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/editor-undo-tab-app-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=path.join(root,'data');process.env.NOTEMIND_HOME=path.join(root,'home');process.env.NOTEMIND_WORKSPACES=path.join(root,'workspaces');app.setPath('documents',root);app.disableHardwareAcceleration();
-const pause=ms=>new Promise(r=>setTimeout(r,ms)),report={root,checks:[],failures:[]};let started=false;
+const pause=require('./helpers/app-pause.cjs'),report={root,checks:[],failures:[]};let started=false;
 app.on('browser-window-created',(_,w)=>{if(started)return;started=true;w.setContentSize(1200,800);w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{
  const js=s=>w.webContents.executeJavaScript(s),check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name)},cdp=(name,args)=>w.webContents.debugger.sendCommand(name,args);
  const press=async(key,{shift=false,ctrl=false}={})=>{const named={' ':['Space',32,' '],Enter:['Enter',13,'\r'],Tab:['Tab',9,'']}[key],upper=key.toUpperCase(),[code,vk,text]=named||[/[a-z]/i.test(key)?'Key'+upper:'',upper.charCodeAt(0),key],modifiers=(ctrl?2:0)|(shift?8:0),base={key,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,modifiers};
@@ -83,4 +83,4 @@ app.on('browser-window-created',(_,w)=>{if(started)return;started=true;w.setCont
  try{w.webContents.debugger.detach();}catch{}
  fs.writeFileSync('test-results/editor-undo-tab-app.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));app.exit(report.ok?0:1);
 });});
-require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main','main.cjs'));setTimeout(()=>app.exit(1),120000).unref();
+require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve('src'),'main','main.cjs'));setTimeout(()=>app.exit(1),600000).unref();

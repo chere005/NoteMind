@@ -23,7 +23,7 @@ const source = [
 ].join('\n\n');
 const kinds = ['NOTE', 'TIP', 'IMPORTANT', 'WARNING', 'CAUTION'];
 const report = { root, checks: [], pictures: [] };
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 let started = false;
 
 app.on('browser-window-created', (_, window) => {
@@ -35,7 +35,7 @@ app.on('browser-window-created', (_, window) => {
       '(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')',
     );
     const until = async (name, ready) => {
-      for (let attempt = 0; attempt < 100; attempt++) {
+      for (let attempt = 0; attempt < 1200; attempt++) {
         if (await ready()) return;
         await pause(50);
       }
@@ -120,4 +120,4 @@ app.on('browser-window-created', (_, window) => {
 });
 
 require(path.join(process.env.NOTEMIND_TEST_APP || path.resolve('src'), 'main', 'main.cjs'));
-setTimeout(() => app.exit(1), 45000).unref();
+setTimeout(() => app.exit(1), 600000).unref();

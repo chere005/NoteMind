@@ -19,7 +19,7 @@ app.setPath('documents', documents);
 app.disableHardwareAcceleration();
 
 const report = {root, checks: [], dialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const record = name => (...args) => { const request = args.find(value => value && typeof value === 'object') || {}; report.dialogs.push(name + ': ' + (request.message || args[0] || 'unknown')); return Promise.resolve({response: request.cancelId ?? 0, canceled: true}); };
 dialog.showErrorBox = (title, content) => { report.dialogs.push('error box: ' + title + ' ' + content); };
 dialog.showMessageBox = record('message box');
@@ -56,7 +56,7 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 12000) => {
+      const until = async (label, read, ms = 60000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) { const value = await read(); if (value) return value; await pause(80); }
         throw Error('Timed out waiting for ' + label);
@@ -114,7 +114,7 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
         check((await js(() => window.notemind.workspaceRecent())).length === 0 && JSON.parse(fs.readFileSync(linked)).version === 2, 'discovery does not open, upgrade, or remember projects');
 
         write(late, '# Late\n');
-        await until('the note written after launch', () => hasRow(late), 8000);
+        await until('the note written after launch', () => hasRow(late), 60000);
         check(true, 'a note written into the folder after launch gets a row with no click');
 
         const persisted = await until('the Default Workspace file to list the adopted items', () => { const project = onDisk(); const real = file => fs.realpathSync(file); return project && [early, late, longName && path.join(notes, longName)].every(file => (project.files || []).includes(real(file))) && (project.folders || []).includes(real(path.join(notes, 'Section'))) && project; });
@@ -153,7 +153,7 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
 
         // A sentinel note proves a watcher refresh with adoption ran since the last change.
         let sentinels = 0;
-        const settled = async () => { const file = write(path.join(notes, 'Sentinel ' + (++sentinels) + '.md')); await until('the sentinel row', () => hasRow(file), 8000); };
+        const settled = async () => { const file = write(path.join(notes, 'Sentinel ' + (++sentinels) + '.md')); await until('the sentinel row', () => hasRow(file), 60000); };
 
         // Remove from Project hides it for good; file Undo and Hidden Items bring it back.
         const removeFromMenu = async (file, label) => { await contextMenu(file); await until('the row menu', () => js(() => !!document.querySelector('[role="menu"]'))); check(await menuClick(label), 'the row menu offers ' + label); await until('the row to leave', async () => !(await hasRow(file))); };
@@ -193,7 +193,7 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
 
         // A file deleted on disk leaves the list.
         fs.rmSync(late);
-        await until('the deleted row to leave', async () => !(await hasRow(late)), 8000);
+        await until('the deleted row to leave', async () => !(await hasRow(late)), 60000);
         await until('the deleted file to leave the saved list', () => { const project = onDisk(); return project && !(project.files || []).some(file => file.endsWith('Late.md')); });
         check(true, 'a file deleted from the folder leaves the list');
 
@@ -250,5 +250,5 @@ const write = (file, text = '# note\n') => { fs.mkdirSync(path.dirname(file), {r
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 60000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

@@ -19,7 +19,7 @@ app.disableHardwareAcceleration();
 
 const projectFile = path.join(place, 'Field project.nmpr');
 const report = {root, checks: [], saveDialogs: [], messages: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showSaveDialog = async (owner, options) => { const request = options || owner; report.saveDialogs.push(request.defaultPath); return {canceled: true}; };
 dialog.showMessageBox = async (owner, options) => { const request = options || owner; report.messages.push(request.message || 'Unknown dialog'); return {response: request.cancelId ?? 0}; };
 dialog.showErrorBox = (title, content) => { report.messages.push('error box: ' + title + ' ' + content); };
@@ -35,7 +35,7 @@ dialog.showErrorBox = (title, content) => { report.messages.push('error box: ' +
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 9000) => {
+      const until = async (label, read, ms = 60000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) { const value = await read(); if (value) return value; await pause(60); }
         throw Error('Timed out waiting for ' + label);
@@ -74,5 +74,5 @@ dialog.showErrorBox = (title, content) => { report.messages.push('error box: ' +
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 50000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

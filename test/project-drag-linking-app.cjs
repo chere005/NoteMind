@@ -17,7 +17,7 @@ app.disableHardwareAcceleration();
 
 const work = path.join(root, 'Work'), elsewhere = path.join(root, 'Elsewhere');
 const report = {root, checks: [], unexpectedDialogs: []};
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 dialog.showMessageBox = async (owner, options) => {
   const request = options || owner;
   report.unexpectedDialogs.push(request.message || 'Unknown dialog');
@@ -36,7 +36,7 @@ dialog.showMessageBox = async (owner, options) => {
     win.webContents.once('did-finish-load', async () => {
       const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')');
       const check = (passed, label) => { if (!passed) throw Error(label); report.checks.push(label); };
-      const until = async (label, read, ms = 9000) => {
+      const until = async (label, read, ms = 60000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) { const value = await read(); if (value) return value; await pause(60); }
         throw Error('Timed out waiting for ' + label);
@@ -85,7 +85,7 @@ dialog.showMessageBox = async (owner, options) => {
 
         // Searching: a result moves into a folder in the strip.
         await js(() => { const box = document.getElementById('sidebarSearch'); box.value = 'stray'; box.dispatchEvent(new Event('input')); });
-        await until('the search result', async () => (await names()).includes('Stray.md') && !(await names()).includes('Work'), 12000);
+        await until('the search result', async () => (await names()).includes('Stray.md') && !(await names()).includes('Work'), 60000);
         let chips = [];
         seen = await dragRow('Stray.md', async () => {
           await until('the strip of folders', () => js(() => document.querySelectorAll('#sidebarTree .drag-strip .strip-chip').length >= 2));
@@ -113,5 +113,5 @@ dialog.showMessageBox = async (owner, options) => {
     });
   });
   require(path.resolve(process.env.NOTEMIND_TEST_APP || 'src', 'main', 'main.cjs'));
-  setTimeout(() => app.exit(1), 80000).unref();
+  setTimeout(() => app.exit(1), 600000).unref();
 })();

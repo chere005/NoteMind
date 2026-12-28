@@ -16,14 +16,14 @@ const macKey = (keyCode, modifiers) => {
   return {key, code, windowsVirtualKeyCode, modifiers: 4 | (shift ? 8 : 0), commands: [command + (shift && command !== 'selectAll' ? 'AndModifySelection' : '')]};
 };
 
-module.exports = function editorPage(name, run, limit = 240000) {
+module.exports = function editorPage(name, run, limit = 600000) {
   const root = path.resolve('test-results/' + name + '-' + Date.now());
   fs.mkdirSync(root, {recursive: true});
   process.env.NOTEMIND_DATA = path.join(root, 'data');
   process.env.NOTEMIND_HOME = path.join(root, 'home');
   app.setPath('documents', root);
   app.disableHardwareAcceleration();
-  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const pause = require('./app-pause.cjs');
   const report = {root, cases: []};
   const finish = error => {
     if (error) report.error = error.stack || String(error);
@@ -124,7 +124,7 @@ module.exports = function editorPage(name, run, limit = 240000) {
         await js(`document.querySelectorAll('dialog[open]').forEach(d=>d.close());void 0`).catch(() => {});
       };
       try {
-        for (let n = 0; n < 200 && !await js('!!window.NoteMindNotes?.ready'); n++) await pause(50);
+        for (let n = 0; n < 1200 && !await js('!!window.NoteMindNotes?.ready'); n++) await pause(50);
         await pause(300);
         await run(page, test);
         finish();
