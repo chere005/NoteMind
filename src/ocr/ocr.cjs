@@ -5,6 +5,10 @@ const {createHash}=require('node:crypto');
 const {isMarkedAsUntransferable}=require('node:worker_threads');
 const folder=path.join(__dirname,'..','helpers','text-ocr');
 const {OCR_VERSION,nativeRuntime}=require('./ocr-config.cjs');
+// onnxruntime-node reports its use to Microsoft from macOS unless told not to. NoteMind sends nothing about what it reads, and a reply
+// to such a report that arrived while the app was quitting ended it with a crash. The library looks at the real environment, which
+// only the main thread can change, so this is set here and not in the worker.
+process.env.ORT_DISABLE_TELEMETRY='1';
 // Where the native text is verified (ocr-config.cjs NATIVE_PLATFORMS) the worker runs onnxruntime-node and falls back to the
 // bundled wasm runtime (ort/) where the native binding cannot load (macOS 13); everywhere else it runs the wasm runtime only.
 const files=['worker.mjs','ort/ort-wasm-simd-threaded.mjs','ort/ort-wasm-simd-threaded.wasm','models/ch_PP-OCRv5_det_mobile.onnx','models/en_PP-OCRv5_rec_mobile.onnx','models/ch_PP-OCRv5_rec_mobile.onnx'];

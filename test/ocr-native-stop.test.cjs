@@ -14,3 +14,9 @@ test('a worker that never answers the stop request is still ended after the grac
  try{await worker.terminate();}finally{global.setTimeout=original;}
  assert.equal(grace,30000);assert.ok(Date.now()-started<5000);
 });
+test('reading text starts no usage reports of the recognition library',{timeout:180000,skip:process.platform+'-'+process.arch==='darwin-arm64'?false:'onnxruntime-node reads on Apple silicon only'},()=>{
+ const env={...process.env};delete env.ORT_DISABLE_TELEMETRY;
+ const run=cp.spawnSync(process.execPath,[path.join(__dirname,'helpers/ocr-reports-child.cjs')],{windowsHide:true,encoding:'utf8',timeout:170000,env});
+ assert.equal(run.status,0,run.stderr.slice(-800));
+ const result=JSON.parse(run.stdout.trim().split('\n').at(-1));assert.equal(result.runtime,'native');assert.ok(result.library>0,'the library is not in the sample, so it shows nothing');assert.equal(result.reports,0);
+});
