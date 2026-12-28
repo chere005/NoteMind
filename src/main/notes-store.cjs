@@ -696,7 +696,7 @@ class NotesStore {
   for(const hash of hashes)if(/^[a-f0-9]{64}$/.test(hash))await fs.rm(require('./snapshot-store.cjs').objectFile(this.root,hash),{force:true}).catch(error=>{failed||=error;});
   this.snapshotObjects.clear();if(failed)throw failed;
  }
- async captureDeleted(source) { const id=randomUUID(),saved=path.join(this.root,'deleted',id);await fs.mkdir(path.dirname(saved),{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);await require('../archive/markdown-files.cjs').keepPictures(source,saved);return {id,path:source,name:path.basename(source),deletedAt:new Date().toISOString(),saved}; }
+ async captureDeleted(source) { const id=randomUUID(),saved=path.join(this.root,'deleted',id);await fs.mkdir(path.dirname(saved),{recursive:true});const files=require('../archive/markdown-files.cjs');await files.capture(source,saved);try{await files.keepPictures(source,saved);}catch(error){await fs.rm(saved,{recursive:true,force:true}).catch(()=>{});await fs.rm(saved+'.notemind',{recursive:true,force:true}).catch(()=>{});throw error;}return {id,path:source,name:path.basename(source),deletedAt:new Date().toISOString(),saved}; }
  async finishDeleted(item) {return this.transaction(index=>{index.deleted.push(item);for(const r of Object.values(index.records))if(!r.deleted&&r.path&&(keyPath(r.path)===keyPath(item.path)||keyPath(r.path).startsWith(keyPath(item.path)+path.sep)))r.deleted=item.id;});}
  async deleted() {return (await this.readIndex()).deleted.map(({saved,...r})=>r);}
  // The Markdown files among them, each with its copy here. A move asks for them before it takes a pictures folder away.

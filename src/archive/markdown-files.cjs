@@ -633,7 +633,10 @@ async function keepPictures(source,saved){
    await fs.mkdir(path.dirname(to),{recursive:true});await fs.copyFile(from,to,require('node:fs').constants.COPYFILE_FICLONE);
    if((await fs.stat(to)).size!==(await fs.stat(from)).size)throw Error('A picture could not be copied.');
   }
- }catch{await fs.rm(home,{recursive:true,force:true}).catch(()=>{});}
+ }catch(error){
+  await fs.rm(home,{recursive:true,force:true}).catch(()=>{});
+  throw Object.assign(Error('The pictures and files of "'+path.basename(source)+'" could not be kept with it, so it was not deleted: '+String(error?.message||error).replace(/\.$/,'')+'.'),{code:error?.code,cause:error});
+ }
 }
 // The raw copy taken by capture holds the exact bytes (up to an old version .notemind was an archive, which is no longer used).
 // A Markdown file gets back the pictures kept with its copy. Without those, one restored to another folder (`from` is where it was) would leave

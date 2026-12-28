@@ -138,9 +138,9 @@ test('pictures are kept with a deleted note only while it is in Recently Deleted
  assert.equal(await fs.readFile(h.at('s2','A 2.assets','old.png'),'utf8'),OLD.toString());assert.equal(await fs.readFile(h.at('s2','A.assets','old.png'),'utf8'),'drawn on');assert.deepEqual(await left(),[]);await write();
  // The Recycle Bin refuses the file: nothing of it is kept.
  const bin=h.shell.trashItem;h.shell.trashItem=async()=>{throw Error('refused');};await assert.rejects(h.run('trash-entry',file),/refused/);h.shell.trashItem=bin;assert.deepEqual(await left(),[]);assert.ok(await h.exists(file));
- // A picture that cannot be copied does not stop the delete. No half of them is kept, and Restore uses the ones that are still there.
+ // A picture that cannot be copied stops the delete and says so: the file is still there, and no half of the pictures is kept.
  const copyFile=fs.copyFile;t.mock.method(fs,'copyFile',(from,...rest)=>path.basename(from)==='n.png'?Promise.reject(Object.assign(Error('no space left'),{code:'ENOSPC'})):copyFile(from,...rest));
- const short=await h.trash(file);t.mock.restoreAll();assert.equal(await h.exists(h.kept(short)),false);await h.store.restoreDeleted(short,h.at('s3','A.md'));assert.equal(await fs.readFile(h.at('s3','Shared.assets','deep','n.png'),'utf8'),NEW.toString());
+ await assert.rejects(h.run('trash-entry',file),/pictures and files of "A\.md" could not be kept with it, so it was not deleted: no space left/);t.mock.restoreAll();assert.deepEqual(await left(),[]);assert.equal(await fs.readFile(file,'utf8'),text);assert.deepEqual(await h.store.deleted(),[]);
 });
 test('a picture changed after the delete stops neither Undo nor Restore, and neither picture is lost',async t=>{
  const links=['![m](Plan.assets/map.png)','<img src="Plan.assets/map.png" width="80">','[m]: <Plan.assets/map.png>\n\n![m]'];
