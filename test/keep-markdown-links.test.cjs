@@ -68,3 +68,13 @@ test('a .md that joins a project: what stays out is named with its full path, an
   assert.equal(lead('a'),at('keys','id_rsa'));assert.equal(lead('o'),at('work','Notes','other.md'));assert.equal(lead('d'),at('work','Notes','pics.assets'));
  }finally{await ready.cleanup();}
 });
+test('a file that becomes a link to another one between the look at it and the reading is not read',{skip:unix},async t=>{
+ const {at,md}=await folder(t),source=require('../src/archive/archive-version-source.cjs'),dir=path.dirname(md),pic=at('work','Notes','p.png'),csv=at('work','Notes','in.csv'),{follow}=links,{linkedAssetPath}=source;
+ const swap=(file,to)=>{fs.rmSync(file);fs.symlinkSync(to,file);},swapped=[];
+ links.follow=async(...args)=>{const found=await follow(...args);if(found?.file===csv){swap(csv,at('keys','id_rsa'));swapped.push(csv);}return found;};
+ source.linkedAssetPath=async(file,...rest)=>{const found=await linkedAssetPath(file,...rest);if(file===pic){swap(pic,at('keys','s.png'));swapped.push(pic);}return found;};
+ try{
+  const left=[],doc=await files.withLinkedFiles({text:'[i](in.csv)',assets:{},meta:{}},dir,{left});assert.deepEqual(swapped,[csv]);assert.deepEqual(doc.assets,{});assert.deepEqual(left.map(item=>item.why),['unreadable']);
+  for(const reader of ['readMode','read']){fs.rmSync(pic,{force:true});fs.writeFileSync(pic,PNG);assert.deepEqual((await files[reader](md,'![p](p.png)')).assets,{},reader);}assert.equal(swapped.length,3);
+ }finally{links.follow=follow;source.linkedAssetPath=linkedAssetPath;}
+});

@@ -89,8 +89,10 @@ async function writeAsset(target,data){
 const legacyFolder=file=>path.basename(file,path.extname(file)).replace(/[^\p{L}\p{N}_.-]/gu,'-')+'.assets';
 // Exact filenames distinguish names that sanitize to the same stem, including case-sensitive volumes.
 function sidecarFolder(file){const name=path.basename(file),stem=legacyFolder(file).slice(0,-7);let short='';for(const c of stem){if(Buffer.byteLength(short+c)>120)break;short+=c;}return (short||'note')+'-'+crypto.createHash('sha256').update(name).digest('hex').slice(0,12)+'.assets';}
+// The bytes of a file in `root`, as they are when it is open: one that became a link, or another file than the one looked at (`identity`), is not read.
+const linkedBytes=async(file,name,root,identity)=>(await require('./archive-version-source.cjs').readLinkedAsset(file,{name,root},identity?{expectedIdentity:identity}:{})).bytes;
 async function read(file,text){
- const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0,metadata={};
+ const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0,metadata={};
  for(const folder of [sidecarFolder(file),legacyFolder(file)]){try{const input=await require('../main/read-limited.cjs').readLimited(path.join(base,folder,'notemind.json'),ENTRY_BYTES,'Notepad metadata is too large.'),value=await codec.parseJson(input);if(!value||typeof value!=='object'||Array.isArray(value))continue;if(value.sourceName&&value.sourceName!==path.basename(file))continue;if(folder===legacyFolder(file)&&!value.sourceName){const siblings=await fs.readdir(base);if(siblings.some(name=>name!==path.basename(file)&&/\.md$/i.test(name)&&legacyFolder(name)===folder))break;}metadata=value;break;}catch(error){if(scoped)codec.hasRawAssetScope();}}
  // The Markdown is the truth for what the person set (docs/NM-FORMAT-v2.md §3-§4); notemind.json only adds caches or an older layout's values.
  // A notemind.json without the format marker was written by an older NoteMind: its {…} after pictures is the person's text.
@@ -104,7 +106,7 @@ async function read(file,text){
    // The scoped importer owns one validated file buffer in the archive worker.
    // Pass the original path so its confinement/identity checks see symlinks too.
    if(scoped){const asset=await codec.importRawAssetFile(requested,{name,root:base});if(total+asset.bytes>TOTAL_BYTES)throw Error('This Notepad is too large. Use fewer or smaller images.');Object.defineProperty(assets,url,{value:asset,enumerable:true,writable:true,configurable:true});total+=asset.bytes;}
-   else{const bytes=await require('../main/read-limited.cjs').readLimited(target,maximum,'Linked attachment is too large.');validateEntry(name,bytes);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;}
+   else{const bytes=await linkedBytes(target,name,base,admitted.sourceIdentity);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;}
   }catch(error){if(scoped&&(!error.code||!['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code)))throw error;}
  }
  // Metadata is keyed as the assets are (markdown-it's normalized link), so a width or title read from the text is found.
@@ -130,7 +132,7 @@ const markdown=file=>/\.(md|markdown)$/i.test(file);
 const imageUrls=text=>{const urls=new Set();for(const token of md.parse(text,{markdownMode:true}))for(const child of token.children||[])if(child.type==='image')urls.add(child.attrGet('src'));return [...urls];};
 const imageName=name=>/\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(name);
 async function readMode(file,text){
- const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file)),seen=await seenIn(file);let total=0;
+ const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,TOTAL_BYTES}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file)),seen=await seenIn(file);let total=0;
  for(const url of imageUrls(text)){
   const at=places.place(url,base);if(!at?.file||at.absolute||at.never)continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
   if(!imageName(decoded))continue;
@@ -140,7 +142,7 @@ async function readMode(file,text){
    const name='assets/linked'+path.extname(decoded).toLowerCase().replace(/[^.a-z0-9]/g,'');
    if(admitted.bytes>ENTRY_BYTES||total+admitted.bytes>TOTAL_BYTES)continue;
    if(scoped){const asset=await codec.importRawAssetFile(requested,{name,root:base});if(total+asset.bytes>TOTAL_BYTES)throw Error('This Notepad is too large. Use fewer or smaller images.');Object.defineProperty(assets,url,{value:asset,enumerable:true,writable:true,configurable:true});total+=asset.bytes;await remember(asset,admitted);}
-   else{const bytes=await require('../main/read-limited.cjs').readLimited(admitted.file,ENTRY_BYTES,'Linked attachment is too large.');validateEntry(name,bytes);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;await remember(bytes,admitted);}
+   else{const bytes=await linkedBytes(admitted.file,name,base,admitted.sourceIdentity);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;await remember(bytes,admitted);}
   }catch(error){if(scoped&&(!error.code||!['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code)))throw error;}
  }
  return {path:file,text,assets,mode:'markdown'};
@@ -345,8 +347,7 @@ async function withLinkedFiles(doc,from,{dir=from,left=[]}={}){
    if(found.stat.size>(/\.json$/i.test(found.file)?GRAPHICS_BYTES:ENTRY_BYTES)||total+found.stat.size>TOTAL_BYTES)leave('large');
    else try{
     const {real}=found,kind='assets/linked'+path.extname(found.file).toLowerCase().replace(/[^.a-z0-9]/g,'');
-    let data;if(codec.hasRawAssetScope())data=await codec.importRawAssetFile(real,{name:kind,root:await fs.realpath(from)});
-    else{const bytes=await require('../main/read-limited.cjs').readLimited(real,ENTRY_BYTES,'The linked file is too large.');require('./archive-limits.cjs').validateEntry(kind,bytes);data=bytes.toString('base64');}
+    const root=await fs.realpath(from),data=codec.hasRawAssetScope()?await codec.importRawAssetFile(real,{name:kind,root}):(await linkedBytes(real,kind,root)).toString('base64');
     // A link that names a page or a line of the file (report.pdf#page=2) keeps that part; the attachment has the name the library would give it.
     let name=url;if(found.suffix){name='assets/'+(await assetHashAsync({[url]:data},url)).slice(0,16)+path.extname(found.file).toLowerCase().replace(/[^.a-z0-9]/g,'');mapping[url]=name+found.suffix;}
     assets[name]=data;
