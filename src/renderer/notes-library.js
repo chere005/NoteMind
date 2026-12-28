@@ -164,14 +164,16 @@
     if(restoring)return;const currentRun=++generation;clear();preview.textContent='Loading version…';let old;
     try{
      old=await api.version(target.doc.id,version.id);if(currentRun!==generation||!d.isConnected)return;shown=old;
-     preview.innerHTML=NoteMindDocument.render(old.text,old.assets,old.meta,images?.url,images?.size);images?.retainMany([old.assets]);images?.mount(preview,()=>shown?.assets||{});
-     const restore=document.createElement('button');restore.textContent='Restore This Version';restore.className='restore-version';restore.title='Restore this saved version to the original Notepad';
+     preview.innerHTML=NoteMindDocument.render(old.text,old.assets,old.meta,images?.url,images?.size,old.mode==='markdown'?{markdownMode:true}:undefined);images?.retainMany([old.assets]);images?.mount(preview,()=>shown?.assets||{});
+     const restore=document.createElement('button');const whole=old.mode!=='markdown'&&!!window.NoteMindMode?.of?.(target.doc);   // a Markdown file cannot hold a whole Notepad: that one opens beside it
+     restore.textContent=whole?'Open as Notepad':'Restore This Version';restore.className='restore-version';restore.title=whole?'Open this version as a new Notepad, with everything in it':'Restore this saved version to the original Notepad';
      restore.onclick=()=>action(async()=>{
       if(restoring||currentRun!==generation||!d.isConnected)return;const held=window.NoteMindDocumentSync?.capture(old)||old;restoring=true;restore.disabled=true;d.querySelectorAll('.version-list button').forEach(button=>button.disabled=true);
       try{
+       if(whole){await addTab({...held,assets:window.NoteMindDocumentSync?.copyAssets(held.assets)||{...held.assets},id:crypto.randomUUID(),path:null,revision:undefined,created:undefined,recoveryId:undefined});markDirty();d.close();return;}
        await N.flush();if(!d.isConnected)return;if(!tabs.includes(target))throw Error('The original Notepad is no longer open.');const before=N.snapshot(target),edit=target.editVersion||0,receipt=await api.snapshot(before,'Before version restoration');release(receipt);
        if(!d.isConnected)return;if(!tabs.includes(target))throw Error('The original Notepad is no longer open.');if(edit!==(target.editVersion||0))throw Error('The Notepad changed while restoring. Try again.');
-       const current=target.doc;target.doc={...held,id:current.id,path:current.path,revision:current.revision,created:current.created};target.dirty=true;if(activeTab===target)activeTab=null;activateTab(target);markDirty();await api.meta(target.doc.id,target.doc.meta||{});await N.flush();d.close();$('status').textContent='Version restored';
+       const current=target.doc;target.doc={...held,...(held.mode==='markdown'?{meta:current.meta}:{}),id:current.id,path:current.path,revision:current.revision,created:current.created};target.dirty=true;if(activeTab===target)activeTab=null;activateTab(target);markDirty();await api.meta(target.doc.id,target.doc.meta||{});await N.flush();d.close();$('status').textContent='Version restored';
       }finally{if(held!==old)release(held);restoring=false;restore.disabled=false;d.querySelectorAll('.version-list button').forEach(button=>button.disabled=false);}
      });preview.prepend(restore);
     }catch(error){if(shown===old)clear();if(currentRun===generation&&d.isConnected)d.querySelector('.notes-message').textContent=error.message;}

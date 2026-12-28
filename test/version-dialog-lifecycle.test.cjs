@@ -36,3 +36,10 @@ test('closing a version dialog during its safety snapshot keeps the restoration 
  const h=fixture(),held=new Set(),released=[];h.c.window.NoteMindDocumentSync={capture:value=>{const captured={...value,assets:{...value.assets}};held.add(captured);return captured;},releaseDocument:value=>{held.delete(value);released.push(value);}};
  await h.versions();h.resolve(0,'RESTORED');await tick();const restoring=h.dialog.querySelector('.restore-version').onclick();await tick();assert.equal(held.size,1);h.dialog.close();assert.equal(held.size,1);h.snapshots[0]();await restoring;assert.equal(held.size,0);assert.equal(h.target.doc.text,'Current A');
 });
+test('in a Markdown file a version is restored as its text, and a whole Notepad from before the save opens beside it',async()=>{
+ const h=fixture(),added=[];h.target.doc={...h.target.doc,path:'/a/T.md',mode:'markdown',meta:{pinned:true}};h.c.doc=h.target.doc;h.c.window.NoteMindMode={of:doc=>doc.mode==='markdown'};h.c.addTab=async doc=>{added.push(doc);};h.c.crypto={randomUUID:()=>'fresh'};
+ await h.versions();h.reads[0].resolve({text:'---\na: 1\n---\nOld {x}',assets:{},meta:{},mode:'markdown'});await tick();let button=h.dialog.querySelector('.restore-version');assert.equal(button.textContent,'Restore This Version');const restoring=button.onclick();await tick();h.snapshots[0]();await restoring;
+ assert.equal(h.target.doc.text,'---\na: 1\n---\nOld {x}');assert.deepEqual(h.target.doc.meta,{pinned:true});assert.equal(h.target.doc.path,'/a/T.md');
+ await h.versions();h.reads[1].resolve({id:'A',path:null,text:'Whole',assets:{'assets/r.pdf':'cA=='},meta:{tags:['x']}});await tick();button=h.dialog.querySelector('.restore-version');assert.equal(button.textContent,'Open as Notepad');await button.onclick();
+ assert.equal(added.length,1);assert.equal(added[0].id,'fresh');assert.equal(added[0].path,null);assert.equal(JSON.stringify(added[0].assets),'{"assets/r.pdf":"cA=="}');assert.match(h.target.doc.text,/Old/);assert.deepEqual(h.errors,[]);
+});

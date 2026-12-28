@@ -1030,7 +1030,7 @@ async function closeProjectNote(virtual,file){
  await note.enqueue(()=>note.keepRemoved()).catch(()=>{});await nmFiles.sessions().get(file)?.takeKept(note.folder);   // pictures Undo can bring back
  await note.close().catch(()=>{});
 }
-const WHOLE_VERSION='Before saving as another kind of file';
+const WHOLE_VERSION=require('./notes-store.cjs').WHOLE_VERSION;
 // Before `doc` is saved as a file that cannot hold all of it. True: its own file has it, with what was typed last. Else it is in the recovery copy and the
 // version history, both checked. A protected note is only ever kept in its own file.
 async function keepWhole(doc,{present,sealed}){
@@ -1108,7 +1108,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(saveAs&&!expected)await notesStore.takeName(file,record=>record.id===doc.id);
   const originalId=original.id,registered=async(run,from)=>{doc=await run({...doc,path:file},{meta:doc.meta,adoptDraft:true});if(from&&doc.id!==from){delete doc.recoveryId;doc=require('../pdf/pdf-reference-reconcile.cjs').remapOwner(doc,from);}};
   const left=freed||{made:[],folder:null,own:null,version:null},undo=async()=>{
-   for(const picture of left.made)await fs.rm(picture,{force:true}).catch(()=>{});
+   for(const made of left.made)await fs.rm(made,{force:true}).catch(()=>fs.rmdir(made)).catch(()=>{});   // the new files, and folders that are empty again
    if(left.folder)await fs.rmdir(left.folder).catch(()=>{});
    if(left.own)await notesStore.dropRecords([left.own]).catch(()=>{});else if(left.version)await notesStore.dropVersion(doc.id,left.version).catch(()=>{});
   };

@@ -6,6 +6,7 @@ const {keyPath,pathText,physicalPath}=require('./path-key.cjs');
 const seal=require('../archive/nm-seal.cjs');
 const projects=()=>require('../archive/nm-project.cjs');
 const PERMANENT='permanently-deleted';
+const WHOLE_VERSION='Before saving as another kind of file';   // all of a Notepad, in the history of the file that could not hold it (main.cjs)
 const refusedNow=process.platform==='win32'?/^(EBUSY|EPERM|EACCES|EMFILE|ENFILE)$/:/^(EBUSY|EMFILE|ENFILE)$/;   // elsewhere the other two are about the rights to a file, and stay
 const held=error=>refusedNow.test(error?.code||'')||require('../archive/busy-retry.cjs').isBusy(error);   // for a moment, by another program or by other work here
 const validId=id=>typeof id==='string'&&/^[\w-]{1,80}$/.test(id);
@@ -323,7 +324,7 @@ class NotesStore {
  async preflightDraft(doc,{signal}={}) {
   const check=()=>{if(signal?.aborted)throw Object.assign(Error('Import validation cancelled.'),{name:'AbortError'});};check();
   const index=await this.readIndex(),projected={...index,records:Object.assign(Object.create(null),index.records)},registered=await this.registerInIndex(projected,doc,{meta:doc.meta,history:false});check();
-  const state={recoveryId:'00000000-0000-0000-0000-000000000000',path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle},canonical=await require('../archive/markdown-files.cjs').canonicalAsync(registered);check();
+  const state={recoveryId:'00000000-0000-0000-0000-000000000000',path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle},canonical=await require('../archive/markdown-files.cjs').storable(registered);check();
   const result=await archiveCodec.validateNotepad(canonical,{extra:{'recovery.json':state},signal});check();return result;
  }
  // The document with its path where its project is by now (main.cjs): a password change can move it while a draft waits for the library.
@@ -350,7 +351,7 @@ class NotesStore {
   const stored=left.size?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([name])=>!left.has(name)||Object.hasOwn(before,name)).map(([name,value])=>[name,before[name]??value]))}:registered;
   // ... and the draft says which: without its file it is never taken for the whole note (loadDraft, nm-session.cjs withUnloaded).
   const unloaded=[...new Set([...(doc.unloadedAssets||[]),...Object.keys(registered.assets||{})])].filter(name=>!Object.hasOwn(stored.assets||{},name));if(unloaded.length)state.unloadedAssets=unloaded;
-  await atomicArchive(path.join(this.recoveryRoot, registered.id+'.wm'), await require('../archive/markdown-files.cjs').canonicalAsync(stored),{extra:{'recovery.json':state}}); await atomic(path.join(this.recoveryRoot, registered.id+'.json'),JSON.stringify(state));const record=index.records[registered.id];if(outside){record.versions||=[];return {...registered,sealed:false,recoveryId:state.recoveryId};}
+  await atomicArchive(path.join(this.recoveryRoot, registered.id+'.wm'), await require('../archive/markdown-files.cjs').storable(stored),{extra:{'recovery.json':state}}); await atomic(path.join(this.recoveryRoot, registered.id+'.json'),JSON.stringify(state));const record=index.records[registered.id];if(outside){record.versions||=[];return {...registered,sealed:false,recoveryId:state.recoveryId};}
   record.recoveryRoot=this.recoveryRoot;return {...registered,recoveryId:state.recoveryId};});
   if(held)await this.seal(seal.containerOf(result.path)).catch(()=>{});
   return result; }
@@ -437,7 +438,7 @@ class NotesStore {
   const {parseNotePath}=require('../archive/nm-project.cjs'),mine=own&&record.path&&parseNotePath(record.path)&&parseNotePath(own);
   return mine&&await fs.access(mine.file).then(()=>true,()=>false)?own:record.path;
  }
- async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed&&!seal.coverOf(seal.containerOf(record.path)))throw Error('"'+record.title+'" is password protected. Open its file.');const folder=await this.recoveryFolder(id,record);let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...doc,...state,id,...(record?{path:await this.draftPath(state.path,record)}:{} )},receipt=state.pendingCommit;
+ async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed&&!seal.coverOf(seal.containerOf(record.path)))throw Error('"'+record.title+'" is password protected. Open its file.');const folder=await this.recoveryFolder(id,record);let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...require('../archive/markdown-files.cjs').restored(doc),...state,id,...(record?{path:await this.draftPath(state.path,record)}:{} )},receipt=state.pendingCommit;
   // A clean draft written before it said what it leaves out: the library still lists the note's pictures and attachments. (The copy of a Markdown file holds its pictures, under other names.)
   if(!recovered.dirty&&/\.(nm|wm)$/i.test(recovered.path||'')&&!recovered.unloadedAssets){const unloaded=(record?.attachments||[]).filter(name=>!Object.hasOwn(recovered.assets||{},name));if(unloaded.length)recovered.unloadedAssets=unloaded;}
   if(receipt?.path&&recovered.path&&keyPath(receipt.path)===keyPath(recovered.path)&&/^[a-f0-9]{64}$/.test(receipt.revision)){
@@ -607,7 +608,7 @@ class NotesStore {
  }
  async version(doc, label='Saved') {
   if(!doc.id||this.keptSealed(doc))return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
-  return this.queueVersion(doc.id,label,async options=>{canonical ||=await require('../archive/markdown-files.cjs').canonicalAsync(captured);return archiveCodec.publishVersion(canonical,options);});
+  return this.queueVersion(doc.id,label,async options=>{canonical ||=await require('../archive/markdown-files.cjs').storable(captured);return archiveCodec.publishVersion(canonical,options);});
  }
  async versionFromFile(file,doc,expectedRevision,label='Before save') {
   if(!doc?.id||seal.isProtected(file))return;
@@ -647,7 +648,13 @@ class NotesStore {
   try{return await next;}finally{if(this.versionPending.get(noteId)===next)this.versionPending.delete(noteId);}
  }
  async versions(id) { return (await this.readIndex()).records[id]?.versions || []; }
- async versionDoc(id, version) {const entry=(await this.versions(id)).find(v=>v.id===version);if(!entry)throw Error('This version is unavailable.');if(entry.storage==='snapshot-v1')return archiveCodec.readSnapshot(this.root,version);if(entry.storage)throw Error('This version format is not supported.');if(!/^[\w-]{1,80}$/.test(version))throw Error('Invalid version identity.');const {files,kind,...doc}=await archiveCodec.decode(await fs.readFile(path.join(this.root,'versions',version+'.wm')),{files:false});return doc;}
+ // A version of a .md comes back as its file had it (`mode`). One from before it was saved as Markdown (WHOLE_VERSION) is a whole Notepad.
+ async versionDoc(id, version) {
+  const record=(await this.readIndex()).records[id],entry=(record?.versions||[]).find(v=>v.id===version),doc=await this.storedVersion(entry,version),files=require('../archive/markdown-files.cjs');
+  if(doc.meta?.markdown)return files.restored(doc);
+  return record.path&&files.markdown(record.path)&&entry.label!==WHOLE_VERSION?files.restoredOlder(doc,record.path,{lifted:entry.label==='Before save'}):doc;
+ }
+ async storedVersion(entry,version) {if(!entry)throw Error('This version is unavailable.');if(entry.storage==='snapshot-v1')return archiveCodec.readSnapshot(this.root,version);if(entry.storage)throw Error('This version format is not supported.');if(!/^[\w-]{1,80}$/.test(version))throw Error('Invalid version identity.');const {files,kind,...doc}=await archiveCodec.decode(await fs.readFile(path.join(this.root,'versions',version+'.wm')),{files:false});return doc;}
  async indexText(id, values, {valid}={}) { return this.transaction(index=>{const r=index.records[id];if(!r||r.deleted||r.sealed)return false;r.imageText=Object.values(values).map(x=>x.text || '').join('\n');r.ocr=values;return true;},{valid}); }
  async ocrCache(id) { return (await this.readIndex()).records[id]?.ocr || {}; }
  async removeRecovery(id) { if(!validId(id))return;for(const ext of ['.wm','.json'])await fs.rm(path.join(this.recoveryRoot,id+ext),{force:true}); }
@@ -854,4 +861,4 @@ class NotesStore {
  // For a file restored without the library. What restoreDeleted brought back is settled already: another entry with that path is an older note.
  async reconcileDeleted(restored) {if(restored&&this.restoredKeys.delete(keyPath(restored)))return;return this.transaction(async index=>{for(const item of [...index.deleted])if(item.path&&restored&&keyPath(item.path)===keyPath(restored)){index.deleted=index.deleted.filter(x=>x.id!==item.id);for(const r of Object.values(index.records))if(r.deleted===item.id){delete r.deleted;delete r.replaced;}}});}
 }
-module.exports={NotesStore,titleOf,resolveTitleOf,metadata,atomic,digest};
+module.exports={NotesStore,WHOLE_VERSION,titleOf,resolveTitleOf,metadata,atomic,digest};

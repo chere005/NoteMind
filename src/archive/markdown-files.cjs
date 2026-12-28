@@ -32,10 +32,35 @@ async function visitAsset(data,visit){
 }
 async function assetMappingAsync(assets,target){const mapping=Object.create(null);const map=async name=>{if(Object.hasOwn(mapping,name))return mapping[name];const preview=name.endsWith('.json')&&name.slice(0,-5);return mapping[name]=preview&&Object.hasOwn(assets,preview)?await map(preview)+'.json':await target(name);};for(const name of Object.keys(assets))await map(name);return mapping;}
 async function assetHashAsync(assets,name){const hash=crypto.createHash('sha256');await visitAsset(assets[name],bytes=>hash.update(bytes));if(assets[name+'.json']){hash.update('\0');await visitAsset(assets[name+'.json'],bytes=>hash.update(bytes));}return hash.digest('hex');}
-async function canonicalAsync(doc){
+async function canonicalAsync(doc,{exact=false}={}){
  const input={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})},assets={},mapping=await assetMappingAsync(input.assets,async name=>/^assets\/[\w./ -]+$/.test(name)&&!name.split('/').some(p=>p==='..'||p==='.'||!p)?name:'assets/'+(await assetHashAsync(input.assets,name)).slice(0,16)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,''));
  for(const [name,data]of Object.entries(input.assets))assets[mapping[name]]=data;
+ if(exact)return {...input,assets,meta:{...remapMeta(input.meta,mapping),markdown:{links:{...mapping}}}};
  return {...input,text:rewriteAll(input.text,mapping),assets,meta:remapMeta(input.meta,mapping)};
+}
+// The library stores assets under names of its own. The text of a .md is its file, so there it is kept as it is, and `meta.markdown` says which stored
+// asset each link means ({links: {url -> name}}; `file` when it was read from the file and not from a window). Everything else is stored as canonicalAsync has it.
+const storable=doc=>canonicalAsync(doc,{exact:!!doc.path&&markdown(doc.path)});
+// The way back: the text as it was, its assets by the links that lead to them.
+function restored(doc){
+ const stored=doc.meta?.markdown;if(!stored||typeof stored.links!=='object'||!stored.links)return doc;
+ const {markdown:_markdown,...meta}=doc.meta,links=new Set(references(doc.text)),assets={};
+ for(const [url,name] of Object.entries(stored.links))if((links.has(url)||!stored.file)&&Object.hasOwn(doc.assets||{},name))Object.defineProperty(assets,url,{value:doc.assets[name],enumerable:true,writable:true,configurable:true});
+ return {...doc,assets,meta:stored.file?{}:remapMeta(meta,Object.fromEntries(Object.entries(stored.links).map(([url,name])=>[name,url]))),mode:'markdown'};
+}
+// A version of the .md at `file` that an earlier release stored: its links were renamed, and in one read from the file (`lifted`) front matter and {…} were
+// taken out of the text. Both go back as far as they can be told: a link where a file the .md shows now has the stored bytes.
+async function restoredOlder(doc,file,{lifted=false}={}){
+ const codec=require('./markdown-metadata.cjs'),names=Object.create(null),dir=path.dirname(file);let text=lifted?codec.serialize(doc.text,doc.meta).text:doc.text;
+ const current=await fs.readFile(file).then(bytes=>textCodec(bytes).text,()=>'');
+ for(const url of references(current))try{
+  const found=await linkTarget(url,dir);if(!found?.stat.isFile()||found.suffix||found.stat.size>require('./archive-limits.cjs').ENTRY_BYTES)continue;
+  const hash=crypto.createHash('sha256').update(await fs.readFile(found.file)),ink=await fs.readFile(found.file+'.json').catch(()=>null);if(ink)hash.update('\0').update(ink);
+  names['assets/'+hash.digest('hex').slice(0,16)+path.extname(url).toLowerCase().replace(/[^.a-z0-9]/g,'')]??=url;
+ }catch{}
+ const known=Object.fromEntries(Object.entries(names).filter(([name])=>Object.hasOwn(doc.assets||{},name)));if(Object.keys(known).length)text=rewriteAll(text,known);
+ const links=new Set(references(text)),assets={};for(const [name,data] of Object.entries(doc.assets||{})){const key=known[name]||name;if(links.has(key))assets[key]=data;}
+ return {...doc,text,assets,meta:lifted?{}:{...doc.meta,attachments:{},graphicsPanes:{}},mode:'markdown'};
 }
 async function matchesAsset(target,data){
  const handle=await fs.open(target,'r');let position=0;
@@ -216,11 +241,16 @@ const htmlUrls=text=>htmlSources(text).map(({start,end})=>entities(text.slice(st
 // `from`: the folder the .md came from, when it goes to another one. `made` gets the path of every file that was not there before, for a caller that
 // has to take them away again. `placed` gets what each asset became: {asset, file, data}.
 async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[]}={}){
- const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},infos=doc.meta?.attachments||{};known||=await rolesOf(doc);
+ const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},infos=doc.meta?.attachments||{},urls=references(doc.text),shown=new Set(urls);known||=await rolesOf(doc);
  for(const [name,{role}] of known){
   if(role!=='picture'&&role!=='file')continue;
   const data=flat[name]||doc.assets[name];let there=null;
   if(!elsewhere(name)&&!flat[name]){const target=path.resolve(dir,keep().decoded(name)),way=path.relative(dir,target);if(way!=='..'&&!way.startsWith('..'+path.sep)&&!path.isAbsolute(way)&&await matchesAsset(target,data).then(()=>true,()=>false))there=target;}
+  // A file that is missing at its link comes back there (a version that is restored, a picture deleted outside). assets/ is where a Notepad has what was put in.
+  if(!there&&!from&&!elsewhere(name)&&!flat[name]&&!/^assets\//.test(name)){
+   const target=path.resolve(dir,keep().decoded(name)),way=path.relative(dir,target);
+   if(way!=='..'&&!way.startsWith('..'+path.sep)&&!path.isAbsolute(way)&&!await fs.lstat(target).then(()=>true,()=>false)&&shown.has(name)){for(let at=path.dirname(target);!await fs.lstat(at).then(()=>true,()=>false);at=path.dirname(at))made.unshift(at);await fs.mkdir(path.dirname(target),{recursive:true});await writeAsset(target,data);made.unshift(target);there=target;}
+  }
   if(there){placed.push({asset:name,file:there,data});if(role==='picture')assets[name]=doc.assets[name];continue;}
   let wanted;
   if(role==='file')wanted=keep().fileName(name,infos[name]);
@@ -228,7 +258,7 @@ async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[]}=
   const target=folder+'/'+await placeFile(path.join(dir,folder),wanted,data,{made});
   placed.push({asset:name,file:path.join(dir,target),data});mapping[name]=destination(target);if(role==='picture')assets[md.normalizeLink(mapping[name])]=doc.assets[name];
  }
- let text=doc.text;const urls=references(text),links=Object.assign(Object.create(null),mapping);
+ let text=doc.text;const links=Object.assign(Object.create(null),mapping);
  // A link may name a page of an attachment (report.pdf#page=2).
  for(const url of urls){const part=url.replace(/[?#].*$/,'');for(const name of [part,keep().decoded(part)])if(part!==url&&Object.hasOwn(mapping,name)&&!Object.hasOwn(mapping,url))links[url]=mapping[name]+url.slice(part.length);}
  if(from&&path.relative(from,dir)){
@@ -689,7 +719,7 @@ async function restoreWithPictures(saved,target,from,listed){
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target,from)=>scopedAssets(()=>restoreInScope(saved,target,from));
 module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,keepPictures,restore};
 module.exports.legacyFolder=legacyFolder;
-Object.assign(module.exports,{follow,withLinkedFiles,leftText,rolesOf,strokeBytes,flattenMarked,checkKept,placeFile,linkTarget,linkTo,destination});
+Object.assign(module.exports,{storable,restored,restoredOlder,follow,withLinkedFiles,leftText,rolesOf,strokeBytes,flattenMarked,checkKept,placeFile,linkTarget,linkTo,destination});
 module.exports.remapMeta=remapMeta;
 module.exports.remapAttributes=remapAttributes;
 module.exports.assetMapping=assetMapping;
