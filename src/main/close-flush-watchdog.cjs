@@ -4,11 +4,13 @@ const {randomUUID}=require('node:crypto');
 class CloseFlushWatchdog {
  constructor({idleMs=10000,hardMs=180000,now=()=>performance.now(),setTimer=setTimeout,clearTimer=clearTimeout,id=randomUUID,onTimeout=()=>{},onCancel=()=>{}}={}) {
   if(!Number.isFinite(idleMs)||idleMs<=0||!Number.isFinite(hardMs)||hardMs<idleMs)throw Error('Invalid close flush deadline.');
-  Object.assign(this,{idleMs,hardMs,now,setTimer,clearTimer,id,onTimeout,onCancel});this.active=null;
+  Object.assign(this,{idleMs,hardMs,now,setTimer,clearTimer,id,onTimeout});this.active=null;
+  this.named=new Set();   // the files the window names in this closing, by path key: no other question at the end asks about them
+  this.onCancel=record=>{this.named.clear();onCancel(record);};   // given up: its question is not shown
  }
  get pending(){return this.active!==null;}
  start(owner){
-  this.cancel();const requestId=this.id(),at=this.now();
+  this.cancel();this.named.clear();const requestId=this.id(),at=this.now();
   const record={owner,requestId,hard:at+this.hardMs,idle:at+this.idleMs,sequence:0,timer:null};
   record.destroyed=()=>this.cancel(owner,requestId);this.active=record;owner.once?.('destroyed',record.destroyed);this.arm(record);return{requestId};
  }

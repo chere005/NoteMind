@@ -165,7 +165,7 @@ app.on('will-quit',()=>closeFlush.dispose());
 let nmQuitReady=false,nmQuitWaiting=null;
 app.on('will-quit',event=>{
  if(nmQuitReady)return;event?.preventDefault?.();if(nmQuitWaiting)return;
- nmQuitWaiting=Promise.resolve().then(()=>Promise.all([nmFiles.sessions().closeAll(),nmFiles.projectSessions().closeAll()])).then(reports=>nmFiles.offerKept(reports.flatMap(report=>report.kept))).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
+ nmQuitWaiting=Promise.resolve().then(()=>Promise.all([nmFiles.sessions().closeAll(),nmFiles.projectSessions().closeAll()])).then(reports=>nmFiles.offerKept(reports.flatMap(report=>report.kept).filter(item=>!closeFlush.named.has(keyPath(item.file))))).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
 });
 app.on('quit',()=>quitNotice?.stop());
 // Files asked for while NoteMind is quitting. The NoteMind that brought one has ended already, so it is opened by a NoteMind
@@ -211,8 +211,10 @@ app.on('before-quit',event=>{
  if(!closeFlush.pending)win.close();
 });
 
+// NoteMind ends with this window; otherwise the last window goes back to Welcome and the open documents stay as they are.
+const endsWithWindow=()=>quitting||!!process.env.NOTEMIND_WORKSPACE_STARTED||!!presence.others();
 // What failed is the first line of the reason when that is a sentence about it (notes-core.js unsavedQuestion); anything else comes from the drawing sheets.
-function sheetSaveFailed(reason) { const [,message='The drawing sheets could not be saved.',detail=reason] = /^((?:(?:Your notes|Not everything) could(?: not)? be saved|"[^\n]*" (?:does not have|is not saved|links to)[^\n]*|\d+ (?:files|Notepads) [^\n]*|(?:A file|Files) that [^\n]*)\.)\n([^]*)$/.exec(reason) || []; closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, message, detail: /\nClosing without saving [^\n]+$/.test(detail) ? detail : `${detail}\nClosing without saving can lose recent changes.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else { quitting=false; app.emit?.('notemind-quit-given-up'); } }
+function sheetSaveFailed(reason) { const [,message='The drawing sheets could not be saved.',detail=reason] = /^((?:(?:Your notes|Not everything) could(?: not)? be saved|"[^\n]*" (?:does not have|is not saved|links to)[^\n]*|\d+ (?:files|Notepads) [^\n]*|(?:A file|Files) that [^\n]*)\.)\n([^]*)$/.exec(reason) || []; closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, message, detail: /\nClosing without saving [^\n]+$/.test(detail) ? detail : `${detail}\nClosing without saving can lose recent changes.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else { quitting=false; closeFlush.named?.clear(); app.emit?.('notemind-quit-given-up'); } }
 
 const instance = app.requestSingleInstanceLock();
 
@@ -484,7 +486,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
       // Closing the last window goes back to the Welcome screen (to switch project); only Quit ends NoteMind.
       // Only the last window anywhere returns to Welcome. A project window (its own process, NOTEMIND_WORKSPACE_STARTED) or a main
       // window with other NoteMind windows still open simply closes; its process ends and endWindowProcess() hands Welcome on if needed.
-      if(!quitting&&!process.env.NOTEMIND_WORKSPACE_STARTED&&!presence.others()){event.preventDefault();win.confirmedClose=false;hiddenWorkspaceIsDurable=true;win.hide();syncPresence();showWelcomeAtStart=true;win.webContents.reload();}
+      if(!endsWithWindow()){event.preventDefault();win.confirmedClose=false;hiddenWorkspaceIsDurable=true;win.hide();syncPresence();showWelcomeAtStart=true;win.webContents.reload();}
       return;}
 
     // A renderer that has crashed or been killed holds no unsaved state and can never answer the flush.
@@ -1242,6 +1244,17 @@ ipcMain.handle('markdown-missing-links',(_,tabs)=>{
  if(!Array.isArray(tabs)||tabs.length>5000)throw Error('Invalid files.');
  let timer;const late=new Promise(resolve=>{timer=setTimeout(()=>resolve(null),2000);}),valid=tab=>typeof tab?.file==='string'&&path.isAbsolute(tab.file)&&/\.(md|markdown)$/i.test(tab.file)&&typeof tab.text==='string'&&Array.isArray(tab.names);
  return Promise.all(tabs.map(tab=>valid(tab)?Promise.race([require('../archive/markdown-files.cjs').missingLinks(tab).catch(()=>null),late]):null)).finally(()=>clearTimeout(timer));
+});
+// What the page asks before it names the files that are behind (notes-core.js toName): for each of `files`, in their working copies only, whether another
+// question with Save As… comes in this closing (nm-open-files.cjs closingOffer). `named`: the files it names in any case.
+ipcMain.handle('closing-offers',async(_,{files,named=[],tab=false}={})=>{
+ const valid=list=>Array.isArray(list)&&list.length<=500&&list.every(file=>typeof file==='string'&&path.isAbsolute(file));if(!valid(files)||!valid(named))throw Error('Invalid files.');
+ const answers=[];for(const file of files)answers.push(tab||endsWithWindow()?await nmFiles.closingOffer(file,{tab}).catch(()=>null):null);
+ if(!tab&&closeFlush.pending&&endsWithWindow()){
+  const container=file=>keyPath(require('../archive/nm-project.cjs').parseNotePath(file)?.file||file),asks=new Set(files.filter((_,at)=>answers[at]==='asks').map(container));
+  closeFlush.named.clear();for(const file of [...named,...files.filter((_,at)=>!answers[at])])if(!asks.has(container(file)))closeFlush.named.add(container(file));
+ }
+ return answers;
 });
 // The renderer closed a document: its working copy gets its final pack and is deleted (kept, and the error raised, if that fails).
 ipcMain.handle('document-closed',(_,file)=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid file');require('../archive/lazy-assets.cjs').cancelFill(file);const inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject)return fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});const project=nmFiles.projectSessions().get(inProject.file),note=project?.notes?.get(inProject.id);if(note)await note.close();return !!note;});const session=nmFiles.sessions().get(file);return session?fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});try{await session.close();}catch(error){if(error.code!=='FILE_READ_ONLY')throw error;await nmFiles.offerKept([{file,folder:session.folder,code:error.code,error:error.message,failed:true}]);}return true;}):false;});

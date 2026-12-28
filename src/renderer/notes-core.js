@@ -156,7 +156,7 @@
   for(const tab of sealed)if(!await saveSealed(tab).catch(error=>{tab.saveError=error.message;return false;}))fault(tab,Error(tab.saveError||'It could not be saved.'));
   if(!options?.requireDurable){const lost=sealed.find(tab=>tab.dirty);if(lost)throw Error('The last changes to "'+NoteMindNames.name(lost.doc)+'" are in no file. '+(lost.saveError||''));if(failed)throw failed;return;}   // a scan of camera pages only wants the drafts
   await lookForMissing();
-  const question=unsavedQuestion(tabs.map(unsaved).filter(Boolean));if(question)throw Object.assign(Error(question),{asks:true});
+  const question=unsavedQuestion(await toName(tabs));if(question)throw Object.assign(Error(question),{asks:true});
   if(failed)throw failed;
  }
  async function flushTarget(target,{requireDurable=false}={}){
@@ -286,7 +286,17 @@
    :behind.length?behind.length>1?behind.length+' Notepads are not saved.':quoted(behind[0])+' is not saved anywhere.'
    :holding.length>1?'Files that '+holding.length+' Markdown files link to are no longer on disk.':(holding[0].missing.length>1?'Files':'A file')+' that '+quoted(holding[0])+' links to '+(holding[0].missing.length>1?'are':'is')+' no longer on disk.';
   const lines=items.map(item=>'• '+quoted(item)+': '+[item.why&&item.why+' '+(item.path?whereKept(item):'It is only in this window.'),item.missing&&gone(item.missing)+', and this tab may have the last copy.'].filter(Boolean).join(' '));
-  return title+'\n'+capped(lines,n=>'• '+andMore(n)).join('\n')+'\nClosing without saving '+(lost?'loses what is only in this window.':holding.length?'can lose what only this window has.':'leaves '+(files.length>1?'the files':'the file')+' as '+(files.length>1?'they are':'it is')+' and keeps the changes in NoteMind.');
+  return title+'\n'+capped(lines,()=>'• Also '+items.slice(10).map(quoted).join(', ')+'.').join('\n')+'\nClosing without saving '+(lost?'loses what is only in this window.':holding.length?'can lose what only this window has.':'leaves '+(files.length>1?'the files':'the file')+' as '+(files.length>1?'they are':'it is')+' and keeps the changes in NoteMind.');
+ }
+ // What is unsaved of `among`, without the files that main asks about in this closing, with Save As… (nm-recovery.cjs): one question for each file.
+ async function toName(among,{tab=false}={}){
+  const behind=among.map(unsaved).filter(item=>item?.why&&item.path),working=behind.filter(item=>item.kept==='working'&&!item.missing);let asked=[];
+  if(behind.length&&typeof window.notemind.closingOffers==='function'){
+   const answers=await window.notemind.closingOffers({files:working.map(item=>item.path),named:behind.filter(item=>!working.includes(item)).map(item=>item.path),tab}).catch(()=>[]);
+   for(const [at,item] of working.entries())if(!item.tab.dirty)if(answers[at]==='written')inFile(item.tab);else if(answers[at]==='asks')asked.push(item.tab);
+   if(working.length)showHeldBack();
+  }
+  return among.map(tab=>asked.includes(tab)&&!tab.dirty?null:unsaved(tab)).filter(Boolean);
  }
  // What closing a tab asks: null when nothing is, else {text, agreed}. `agreed`: the person was told that what is typed is kept nowhere.
  function closeQuestion(tab){
@@ -481,5 +491,5 @@
  window.addEventListener('camera-flush',e=>e.detail.promises.push(flushAll({requireDurable:e.detail.requireDurable===true}).catch(error=>{throw error?.asks?error:Error('Your notes could not be saved.\n'+(error?.message||error));})));   // the first line is the title of the box when the window closes (main.cjs)
  window.addEventListener('notemind-command',e=>{if(e.detail==='quickNote'){$('new').click();rich.focus();}if(e.detail==='indexImages')action(indexCurrent);if(e.detail==='deleteNote'){const focused=window.NoteMindSidebar?.focusedDelete();if(focused)action(focused,{asked:true});else if(!activeTab.placeholder)action(()=>NoteMindNames.isProjectNote(doc.path)?deleteProjectNote(activeTab):trash({path:doc.path,id:doc.id,title:doc.title}),{asked:true});}});
  api.onIndexProgress(value=>{const tab=activeTab;if(!tab||value.id!==tab.doc.id)return;const pending=[manualIndexes.get(tab),indexStates.get(tab)].filter(state=>state?.running&&state.inputs&&!state.controller.signal.aborted&&state.id===tab.doc.id);if(pending.length){const inputs=indexInputs(tab);if(pending.some(state=>sameIndexInputs(state.inputs,inputs)))$('status').textContent='Indexing image text…';}});
- window.NoteMindNotes={tabShown,unsaved,closeQuestion,linksFiles,lookForMissing,serializeProjectConversion:serial,detachDeletedTab,closeProjectItems,reconcileTrashed,session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,saveSealed,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,addFilesFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
+ window.NoteMindNotes={tabShown,unsaved,toName,closeQuestion,linksFiles,lookForMissing,serializeProjectConversion:serial,detachDeletedTab,closeProjectItems,reconcileTrashed,session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,saveSealed,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,addFilesFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
 })();

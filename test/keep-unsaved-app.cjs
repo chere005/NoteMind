@@ -10,7 +10,7 @@ const report = {phase, checks: [], asked: []}, file = path.join(root, phase + '.
 const check = (what, actual, wanted = true) => { report.checks.push({what, ok: JSON.stringify(actual) === JSON.stringify(wanted), actual, wanted}); write(); };
 const sha = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 let answer = 'Keep editing', saveTo = phase === 'b' ? at('Rescued.nm') : null;
-const answered = box => { const wanted = box.buttons?.includes('Close without saving') ? answer : box.buttons?.includes('Quit Anyway') ? 'Quit Anyway' : phase === 'b' && box.buttons?.includes('Later') ? 'Save As…' : null, at = box.buttons?.indexOf(wanted) ?? -1; report.asked.push({message: box.message, detail: box.detail, buttons: box.buttons, answer: at < 0 ? box.buttons?.[box.cancelId ?? 0] : wanted}); write(); return at < 0 ? box.cancelId ?? 0 : at; };
+const answered = box => { const wanted = box.buttons?.includes('Close without saving') ? answer : box.buttons?.includes('Quit Anyway') ? 'Quit Anyway' : box.buttons?.includes('Save As…') && (phase === 'b' || end === 'quit') ? 'Save As…' : null, at = box.buttons?.indexOf(wanted) ?? -1; report.asked.push({message: box.message, detail: box.detail, buttons: box.buttons, answer: at < 0 ? box.buttons?.[box.cancelId ?? 0] : wanted}); write(); return at < 0 ? box.cancelId ?? 0 : at; };
 dialog.showMessageBox = async (...args) => ({response: answered(args.at(-1)), checkboxChecked: false}); dialog.showMessageBoxSync = (...args) => answered(args.at(-1));
 dialog.showSaveDialog = async () => ({canceled: !saveTo, filePath: saveTo || undefined}); dialog.showErrorBox = (title, text) => { report.asked.push({message: title, detail: text}); write(); }; shell.beep = () => {};
 shell.trashItem = async item => fs.rmSync(item, {recursive: true, force: true});
@@ -80,22 +80,25 @@ app.on('browser-window-created', (_, win) => {
       const same = async what => { const now = await dump(); for (const name in base) check(what + ': ' + name, now[name] && [now[name].text, now[name].hashes], [base[name].text, base[name].hashes]); };
       if (end === 'tab') {
         for (const name of names) {
+          if (name === 'Note.nm') continue;   // read only: NoteMind offers Save As… once it is closed, and that is the one question
           await show(name); await js('asked=[];sure=false;void 0'); check(name + ' stays when the answer is no', await js('closeTab(activeTab)'), false);
           const text = await js('asked.join("|")'); check(name + ' asks', (/\.png/.test(said[name]) ? /^Close this Notepad\?[^]*"b\.png" is no longer on disk, and this tab may have the last copy/ : /^Close this Notepad\? Its file does not have your latest changes\.[^]*(?:remain in recovered drafts|are kept in NoteMind)\.$/).test(text) || text);
         }
-        await same('after no'); await js('sure=true;void 0');
-        for (const name of names) { check(name + ' closes', await js(`closeTab(tabs.find(tab=>(tab.doc.path||'').split(/[\\\\/]/).pop()===${J(name)}))`)); await pause(300); }
+        await same('after no'); await js('asked=[];sure=true;void 0');
+        for (const name of names) { check(name + ' closes', await js(`closeTab(tabs.find(tab=>(tab.doc.path||'').split(/[\\\\/]/).pop()===${J(name)}))`)); await pause(300); if (name === 'Note.nm' && !full) { check('Note.nm: the page asks nothing', await js('asked.length'), 0); check('Note.nm: Save As… is offered', await until(async () => report.asked.length === 1 && /"Note" are not in its file/.test(report.asked[0].message), 8000)); } }
         report.closing = true; report.done = true; write(); answer = 'Close without saving'; app.quit(); return;
       }
       const run = {window: () => win.close(), quit: () => app.quit(), update: () => { autoUpdater?.emit?.('before-quit-for-update'); win.close(); }}[end];
       check('it asks', await ended('Keep editing', run)); await pause(600); const box = question(); check('Keep editing keeps the window', !win.isDestroyed() && win.isVisible());
-      check('the title is true', full ? /^Files that 2 Markdown files link to are no longer on disk\.$/.test(box?.message) || box?.message : /^3 files do not have your latest changes\.$/.test(box?.message) || box?.message);
-      check('every file is named', names.filter(name => !box?.detail.includes('"' + name.replace('.nm', '') + '"')), []); check('the text is said to be kept only where it is', /only in this window\./.test(box?.detail), false);
+      const later = !full && end !== 'window' ? ['Note.nm'] : [], named = names.filter(name => !later.includes(name));   // asked about, with Save As…, when NoteMind ends
+      check('the title is true', full ? /^Files that 2 Markdown files link to are no longer on disk\.$/.test(box?.message) || box?.message : new RegExp('^' + (3 - later.length) + ' files do not have your latest changes\\.$').test(box?.message) || box?.message);
+      check('the other question is left to say it', later.filter(name => box?.detail.includes('"' + name.replace('.nm', '') + '"')), []); check('every file is named', named.filter(name => !box?.detail.includes('"' + name.replace('.nm', '') + '"')), []); check('the text is said to be kept only where it is', /only in this window\./.test(box?.detail), false);
       await same('after Keep editing');
       if (end === 'window') {   // Put Back, then the same files only for what is still behind
         for (const name of ['Never.md', 'Edited.md']) { await show(name); await js(`[...document.querySelectorAll('#heldBackNotice button')].find(button=>button.textContent==='Put Back').click();void 0`); check(name + ' has its picture back', await until(async () => fs.readFileSync(at(name.slice(0, -3) + '-pics', 'b.png')).equals(pictures[name.slice(0, -3)]), 8000)); await until(async () => !/b\.png/.test(await bar() || ''), 8000); check(name + ' says nothing of it any more', /b\.png/.test(await bar() || ''), false); }
       }
       report.closing = true; report.done = true; write();
+      if (end === 'quit') saveTo = at('Rescued.nm');
       const asked = report.asked.length; await ended('Close without saving', run); await pause(300);
       if (end === 'window' && full) check('nothing is asked when nothing is behind', report.asked.length, asked);
       if (end !== 'quit') app.quit();
@@ -112,8 +115,10 @@ app.on('browser-window-created', (_, win) => {
         if (!/^(Never|Edited)/.test(name)) check(name + ': all of it could be read', [!!had.inventory, !!tab.inventory], [true, true]);
         if (had.inventory && tab.inventory && !/^(Never|Edited)/.test(name)) check(name + ': by kind', kinds.lostFrom(had.inventory, tab.inventory), []);
       }
+      const closing = JSON.parse(fs.readFileSync(path.join(root, 'a.json'), 'utf8')).asked.filter(box => /"Note" are not in its file/.test(box.message));
+      check('Note.nm: asked once before NoteMind ended', closing.map(box => box.answer), full ? [] : [end === 'quit' ? 'Save As…' : 'Keep for Next Start']); if (end === 'quit') check('and not again now', report.asked.filter(box => /"Note"/.test(box.message)), []);
       if (!full) {   // The file could not be changed: what was typed is offered at the start, and all of it is in the file it is saved as
-        check('Note.nm: what was typed is offered', await until(async () => fs.existsSync(at('Rescued.nm')), 15000)); await pause(500); const rescued = await require('../src/archive/nm-document.cjs').read(at('Rescued.nm'), {assets: 'inline'});
+        check('Note.nm: what was typed is saved as another file', await until(async () => fs.existsSync(at('Rescued.nm')), 15000)); await pause(500); const rescued = await require('../src/archive/nm-document.cjs').read(at('Rescued.nm'), {assets: 'inline'});
         check('Note.nm: text', rescued.text.trimEnd(), base['Note.nm'].text); check('Note.nm: by kind', kinds.lostFrom(base['Note.nm'].inventory, kinds.inventory(rescued)), []);
         await show('Plain.md'); check('the bar is there again', await until(async () => /latest changes are not in the file/.test(await bar() || ''), 9000)); }
     }

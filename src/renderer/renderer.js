@@ -132,12 +132,14 @@ function requestCloseTab(tab) {
  tab.closeChoice=pending;return pending;
 }
 
-function closeTab(tab,{confirmed=false,looked=false}={}) {
+function closeTab(tab,{confirmed=false,looked=false,offered=false}={}) {
  if(!tabs.includes(tab))return Promise.resolve(false);
  // Another program may have deleted what a .md links to while the tab still has it: looked at now, also when nothing was typed.
- if(!confirmed&&!looked&&window.NoteMindNotes?.linksFiles?.(tab)){
+ // And main offers Save As… for a read-only .nm once its tab is closed: that is the one question then.
+ const working=window.NoteMindNotes?.unsaved?.(tab)?.kept==='working';
+ if(!confirmed&&!looked&&(working||window.NoteMindNotes?.linksFiles?.(tab))){
   if(tab.closeChoice)return tab.closeChoice;
-  const pending=window.NoteMindNotes.lookForMissing([tab]).then(()=>{delete tab.closeChoice;return closeTab(tab,{looked:true});});
+  const pending=(working?window.NoteMindNotes.toName([tab],{tab:true}):window.NoteMindNotes.lookForMissing([tab])).then(left=>{delete tab.closeChoice;return closeTab(tab,{looked:true,offered:working&&!left.length});});
   tab.closeChoice=pending;return pending;
  }
  // A protected Notepad has no draft that would keep its changes: they are saved first.
@@ -150,7 +152,7 @@ function closeTab(tab,{confirmed=false,looked=false}={}) {
   tab.closeChoice=pending;return pending;
  }
  const index=tabs.indexOf(tab),before=tabs[index-1],after=tabs[index+1];
- const notes=window.NoteMindNotes,question=confirmed?null:notes?.closeQuestion?notes.closeQuestion(tab):tab.dirty?{text:'Close this Notepad? Its changes remain in recovered drafts.'}:null;
+ const notes=window.NoteMindNotes,question=confirmed||offered&&!tab.dirty?null:notes?.closeQuestion?notes.closeQuestion(tab):tab.dirty?{text:'Close this Notepad? Its changes remain in recovered drafts.'}:null;
  if(question&&!confirm(question.text))return Promise.resolve(false);
  let captured;
  try{captured=notes?.snapshot?notes.snapshot(tab):{...tab.doc,assets:window.NoteMindDocumentSync?.copyAssets(tab.doc.assets)||{...tab.doc.assets},meta:structuredClone(tab.doc.meta||{}),dirty:tab.dirty,visual:tab.visual};}

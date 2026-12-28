@@ -68,9 +68,9 @@ test('closing the window names every file that is behind, why, and where its tex
  h.answer=true;assert.equal(await h.c.closeTab(h.cTab),true,'who was told can close it');assert.ok(!h.c.tabs.includes(h.cTab));
  h.hooks.autosave=doc=>{if(doc.id==='A')throw Error(HELD('A.md'));};assert.match(await h.window(),/^"A\.md" does not have your latest changes\.\n[^]*\nClosing without saving leaves the file as it is and keeps the changes in NoteMind\.$/);
 });
-test('more than ten files: ten by name and the number of the rest',async()=>{
+test('more than ten files: ten with the reason, and the names of the rest',async()=>{
  const h=await page({count:1});for(let n=2;n<=13;n++)h.c.tabs.push({id:'T'+n,doc:{id:'T'+n,path:'/fixture/T'+n+'.md',text:'t',assets:{},meta:{}},dirty:true,visual:false});h.hooks.autosave=()=>{throw Error(FULL);};h.edit(h.a,'typed');
- const lines=(await h.window()).split('\n');assert.equal(lines[0],'13 files do not have your latest changes.');assert.equal(lines.filter(line=>/^• "/.test(line)).length,10);assert.equal(lines.at(-2),'• and 3 more');
+ const lines=(await h.window()).split('\n');assert.equal(lines[0],'13 files do not have your latest changes.');assert.equal(lines.filter(line=>/^• "/.test(line)).length,10);assert.equal(lines.at(-2),'• Also "T11.md", "T12.md", "T13.md".');
 });
 test('a Notepad without a file and without a recovery copy is only in the window: the page and the questions say so',async()=>{
  const h=await page({paths:false,count:1});h.hooks.draft=()=>{throw Error(FULL);};h.a.doc.title='List';h.edit(h.a,'typed');await assert.rejects(h.notes.flush(),/disk is full/);await h.pass(5000);assert.match(h.bar(),/^This Notepad is only in this window\. /);
@@ -102,4 +102,18 @@ test('pictures that cannot be looked at hold nothing up and change nothing that 
 test('Put Back says which file could not be put back, and the bar stays',async()=>{
  const h=await page();h.a.dirty=h.c.dirty=false;h.a.doc.assets={'a.png':'QQ=='};h.c.window.notemind.missingLinks=async asked=>asked.map(()=>['a.png']);h.c.window.notemind.save=async()=>({back:[],failed:[{name:'a.png',reason:'Its folder is read only.'}]});
  h.notes.tabShown();await until(()=>h.bar());assert.equal(await h.button('Put Back').onclick(),false);assert.equal(h.elements.status.textContent,'"a.png" could not be put back: Its folder is read only.');assert.ok(h.bar());
+});
+
+test('a file that main asks about in this closing, with Save As…, is not asked about by the page as well; every other one is',async()=>{
+ const asked=[],h=await page({count:3}),offers={A:'asks',B:null,C:null};
+ h.a.doc.path='/fixture/A.nm';h.b.doc.path='/fixture/B.nm';const third=h.c.tabs[2];third.doc.path='/fixture/C.nm';h.c.window.notemind.closingOffers=async value=>{asked.push(JSON.parse(JSON.stringify(value)));return value.files.map(file=>offers[file.split('/').pop()[0]]);};
+ h.hooks.autosave=doc=>{if(doc.id==='C')throw Error(FULL);return {...doc,revision:'r',recoverySaved:true,fileReadOnly:true};};
+ for(const tab of h.c.tabs){tab.dirty=true;tab.doc.text='typed '+tab.id;tab.editVersion=(tab.editVersion||0)+1;}h.c.source.value=h.a.doc.text;h.c.dirty=true;
+ const text=await h.window();assert.deepEqual(asked.at(-1),{files:['/fixture/A.nm','/fixture/B.nm'],named:['/fixture/C.nm'],tab:false});
+ assert.match(text,/^2 files do not have your latest changes\./);assert.doesNotMatch(text,/"A\.nm"/);assert.match(text,/"B\.nm"/);assert.match(text,/"C\.nm"/);
+ // Written by that one more try: nothing to ask about it, and its bar goes. All of them asked about by main: the page asks nothing.
+ offers.B='written';assert.match(await h.window(),/^"C\.nm" does not have your latest changes\./);h.hooks.autosave=doc=>({...doc,revision:'r',recoverySaved:true,fileReadOnly:true});offers.B=offers.C='asks';h.b.dirty=true;assert.equal(await h.window(),null);
+ // The same for a tab. Without an answer the page asks.
+ assert.equal(await h.c.closeTab(h.a),true);assert.deepEqual(h.asked,[]);assert.equal(asked.at(-1).tab,true);
+ h.answer=false;offers.B=null;assert.equal(await h.c.closeTab(h.b),false);assert.equal(h.asked.length,1);h.c.window.notemind.closingOffers=async()=>{throw Error('busy');};assert.match(await h.window(),/"B\.nm"/);
 });

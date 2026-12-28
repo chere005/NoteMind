@@ -99,4 +99,13 @@ const reopenMoved=async(settled,source,target)=>{
 };
 // Changes that could not go into their file when a tab closed or NoteMind quit are offered as a new document there and then.
 const offerKept=kept=>recoverer().kept(kept);
-module.exports={askWaiting,onEarlier,offerKept,packOpenCopies,unprotectedBytes,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};
+// Whether that will ask about `file`, whose changes got no further than its working copy: one more try to pack it tells. 'asks', 'written' (the file has
+// them now), or null: nothing asks. Closing a tab (`tab`) asks only for a file that is read only, and not for a note of a project (main.cjs, document-closed).
+const closingOffer=async(file,{tab=false}={})=>{
+ const note=require('./nm-project.cjs').parseNotePath(file),session=note?projectSessions().get(note.file):sessions().get(file);if(!session||tab&&note)return null;
+ try{
+  await session.pack({reason:'save',interactive:false});const state=working.readState(session.folder);
+  return !session.readOnly&&state&&!working.later(state.changed,state.packed)&&fs.existsSync(session.file)?'written':null;
+ }catch(error){return (!tab||error.code==='FILE_READ_ONLY')&&await recoverer().offers({file:session.file,folder:session.folder,code:error.code,failed:true})?'asks':null;}
+};
+module.exports={closingOffer,askWaiting,onEarlier,offerKept,packOpenCopies,unprotectedBytes,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};

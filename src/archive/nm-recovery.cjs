@@ -114,7 +114,14 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
   return results;
  }
  const scan=()=>nmdoc.scan(workRoot,alive?{alive}:{});
+ // What `kept` asks about: {state, lost}, else null.
+ const offers=async(item,probe=require('../main/file-presence.cjs').fileProbe())=>{
+  const lost=item.failed&&item.code==='TARGET_CHANGED'&&!!seal.coverOf(item.folder)&&await probe(item.file)==='gone';
+  const state=item.failed&&(item.code!=='TARGET_CHANGED'||lost)?working.readState(item.folder):null;
+  return state&&working.later(state.changed,state.packed)?{state,lost}:null;
+ };
  return {
+  offers:async item=>!!await offers(item),
   // Before a file is opened: settle whatever is left behind for exactly this file.
   // `again`: the person asked for them in the open tab. Answered with Later once more, they are not asked about when that tab reads its file.
   beforeOpen:(file,{again=false}={})=>serial(async()=>{
@@ -141,9 +148,8 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
   kept:items=>serial(async()=>{
    const results=[],probe=require('../main/file-presence.cjs').fileProbe();
    for(const item of items){
-    const lost=item.failed&&item.code==='TARGET_CHANGED'&&!!seal.coverOf(item.folder)&&await probe(item.file)==='gone';
-    const state=item.failed&&(item.code!=='TARGET_CHANGED'||lost)?working.readState(item.folder):null;
-    if(state&&working.later(state.changed,state.packed))try{results.push(await elsewhere({folder:item.folder,state,target:item.file,status:'newer'},lost?'The file is no longer there.':reasonOf({code:item.code,message:item.error}),{discard:false,later:'Keep for Next Start'}));}catch(error){log('Recovery: '+error.message);}
+    const {state,lost}=await offers(item,probe)||{};
+    if(state)try{results.push(await elsewhere({folder:item.folder,state,target:item.file,status:'newer'},lost?'The file is no longer there.':reasonOf({code:item.code,message:item.error}),{discard:false,later:'Keep for Next Start'}));}catch(error){log('Recovery: '+error.message);}
    }
    return results;
   }),
