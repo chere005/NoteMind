@@ -54,3 +54,8 @@ test('an import that left something out stays on the screen until it is read; st
  report({warnings:['2 comments','Embedded files: <a>.xlsx']});assert.equal(dialogs.length,1);assert.match(dialogs[0][1],/<li>2 comments<\/li><li>Embedded files: &lt;a>\.xlsx<\/li>/);report({warnings:[]});assert.equal(status.textContent,'Imported');
  assert.match(source,/notemind-imported',e=>action\(async\(\)=>\{await addTab\(\{\.\.\.e\.detail,imported:true\}\);markDirty\(\);reportImport\(e\.detail\);/);
 });
+test('the text of a header is read in one pass, whatever the file holds',()=>{
+ const {writtenText}=require('../src/word/word-left-out.cjs');
+ assert.equal(writtenText('<w:p><w:r><w:t xml:space="preserve">Plan &amp; use</w:t></w:r><w:tab/><w:fldSimple w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple><w:r><w:t>end</w:t></w:r></w:p><w:p><w:fldChar w:fldCharType="begin"/><w:instrText>DATE</w:instrText><w:fldChar w:fldCharType="separate"/><w:t>May</w:t><w:fldChar w:fldCharType="end"/><w:fldSimple w:instr="x"/><w:t>Last</w:t></w:p>'),'Plan & use end Last');
+ for(const part of ['<w:fldSimple w:instr="x">','<w:fldSimple ','<w:fldChar ','<w:t','<w:tab ','<w:t>a','<'.padEnd(9,'w')]){const xml=part.repeat(Math.ceil(4e5/part.length)),from=process.cpuUsage();writtenText(xml);const {user}=process.cpuUsage(from);assert.ok(user<5e5,JSON.stringify(part)+' took '+Math.round(user/1000)+' ms');}
+});

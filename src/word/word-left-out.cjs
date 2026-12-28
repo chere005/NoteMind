@@ -4,10 +4,16 @@ const {discard}=require('./word-import-source.cjs');
 const PART=/(?:^|\/)(?:(?:header|footer)\d*\.xml|comments\.xml|embeddings\/[^/]+|charts\/chart\d*\.xml|diagrams\/data\d*\.xml)$/i,MAX=8*1024*1024;
 const entities={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"};
 // The text of a header or footer without its fields, as a page number is no text somebody wrote.
+// One pass over the tags, as a file from elsewhere can hold any number of them, closed or not.
 function writtenText(xml){
- let depth=0,out='';
- for(const [,mark,simple,close,text] of xml.replace(/<w:fldSimple\b[^>]*?(?:\/>|>[^]*?<\/w:fldSimple>)/g,'').matchAll(/<w:fldChar\b[^>]*w:fldCharType="(begin|separate|end)"|<w:(tab|br)\b[^>]*\/>|<\/w:(p)>|<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)){
-  if(mark==='begin')depth++;else if(mark==='end')depth=Math.max(0,depth-1);else if(simple||close)out+=' ';else if(text&&!depth)out+=text;
+ let depth=0,simple=0,text=false,out='';
+ for(let at=0;at<xml.length;){
+  const open=xml.indexOf('<',at),until=open<0?xml.length:open;if(text&&!depth&&!simple)out+=xml.slice(at,until);
+  const end=open<0?-1:xml.indexOf('>',open);if(end<0)break;at=end+1;
+  const tag=xml.slice(open+1,end),name=/^\/?[\w:]+/.exec(tag)?.[0],empty=tag.endsWith('/');text=name==='w:t'&&!empty;
+  if(name==='w:fldChar'){const kind=/w:fldCharType="(\w+)"/.exec(tag)?.[1];if(kind==='begin')depth++;else if(kind==='end')depth=Math.max(0,depth-1);}
+  else if(name==='w:fldSimple')simple+=empty?0:1;else if(name==='/w:fldSimple')simple=Math.max(0,simple-1);
+  else if(name==='w:tab'||name==='w:br'||name==='/w:p')out+=' ';
  }
  return out.replace(/&(amp|lt|gt|quot|apos);/g,(_,name)=>entities[name]).replace(/\s+/g,' ').trim();
 }
