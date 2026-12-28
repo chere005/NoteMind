@@ -65,7 +65,7 @@ const inkPages=(key,info)=>Object.entries(info?.reference?.pages||{}).map(([numb
 function inkKept(key,info,{have,unchanged}){const id=inkOf(info),pages=inkPages(key,info);return !!pages.length&&ink.validInkId(info.reference.id)&&pages.every(page=>have(page.asset)&&unchanged(page.asset,id));}
 // What the note knows of a file that its text has no place for (a PDF linked by reference, a file or drawing nothing links to) goes into the
 // manifest, by entry name (section 2.3): the ink above all, the title, the pane, the width. null: nothing.
-const UNPLACED_BYTES=60*1024,isObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+const UNPLACED_BYTES=48*1024,isObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 function unplacedOf(cache,text,entryNames){
  const present=new Set(entryNames),out={},put=(kind,key,value)=>{(out[kind]||={})[key]=value;};
  for(const [key,info] of Object.entries(cache.attachments||{})){
