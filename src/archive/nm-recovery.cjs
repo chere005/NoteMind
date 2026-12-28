@@ -10,8 +10,14 @@
 const {fs,fsp}=require('./nm-seal.cjs'),path=require('node:path'),{crc32}=require('node:zlib');
 const nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs'),{exportWorkingCopy,keyOf}=require('./nm-session.cjs');
 const nameOf=entry=>path.basename(entry.state?.source?.path||'Untitled.nm').replace(/\.(nm|wm|nmpr)$/i,'');
-function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive,earlier=async()=>{},gone=async()=>[]}={}){
- let queue=Promise.resolve();
+function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive,earlier=async()=>{},gone=async()=>[],onWaiting=()=>{}}={}){
+ // A start looks at every working copy that was left, and opens the last tabs, whose files look at theirs. What was answered with Later at one is not asked
+ // again at the other. `starting` ends with the first look; after that a file that is opened again asks again.
+ let queue=Promise.resolve(),starting=true;const later=new Set();
+ const once=async(entry,again=false)=>{
+  if(later.delete(entry.folder)&&!again&&fs.existsSync(entry.folder))return {action:'later',status:entry.status};
+  const result=await act(entry);if((starting||again)&&result.action==='later')later.add(entry.folder);return result;
+ };
  const serial=run=>{const next=queue.then(run,run);queue=next.then(()=>{},()=>{});return next;};
  const parent=()=>{const window=getWindow();return window&&!window.isDestroyed?.()?window:null;};
  const box=async options=>{const window=parent(),result=window?await dialog.showMessageBox(window,options):await dialog.showMessageBox(options);return result.response;};
@@ -110,7 +116,8 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
  const scan=()=>nmdoc.scan(workRoot,alive?{alive}:{});
  return {
   // Before a file is opened: settle whatever is left behind for exactly this file.
-  beforeOpen:file=>serial(async()=>{
+  // `again`: the person asked for them in the open tab. Answered with Later once more, they are not asked about when that tab reads its file.
+  beforeOpen:(file,{again=false}={})=>serial(async()=>{
    const key=keyOf(file),results=[];
    if(seal.coverOf(file))for(const item of working.listWorking(workRoot)){
     // One that has a key is being made for another file right now (its state is not written yet): it keeps that key.
@@ -118,13 +125,14 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
     const state=working.readState(item.folder);if(!state||keyOf(state.source.path)!==key)seal.uncover(item.folder);
    }
    await Promise.resolve(earlier(file,box)).catch(error=>log('Recovery: '+error.message));
-   for(const entry of await scan())if(entry.state?.source?.path&&keyOf(entry.state.source.path)===key)results.push(await act(entry));
+   for(const entry of await scan())if(entry.state?.source?.path&&keyOf(entry.state.source.path)===key)results.push(await once(entry,again));
+   onWaiting(file,results.some(result=>result.action==='later'));
    results.push(...await savedElsewhere(file).catch(error=>{log('Recovery: '+error.message);return [];}));
    return results;
   }),
   // At startup: every leftover working copy, once. Then those of protected files that are gone, which need their password first.
   startup:async()=>{
-   const results=await serial(async()=>{const results=[];for(const entry of await scan())try{results.push(await act(entry));}catch(error){log('Recovery: '+error.message);}return results;});
+   const results=await serial(async()=>{const results=[];for(const entry of await scan())try{results.push(await once(entry));}catch(error){log('Recovery: '+error.message);}starting=false;return results;});
    return [...results,...await Promise.resolve(gone(box)).catch(error=>log('Recovery: '+error.message))||[]];
   },
   // Working copies whose last pack just failed ({file,folder,code,failed}): asked about before NoteMind or the tab is gone. A file that

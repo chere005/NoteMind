@@ -98,3 +98,18 @@ test('Save As that writes no file leaves the library and the working copies as t
  assert.equal((await h.store.loadDraft(free.id)).text,'Words');await fs.chmod(locked,0o755);
  const saved=await h.save({...free,text:'Words and more'},true);assert.equal(saved.path,h.dialog.picked);assert.equal(await h.text(saved.path),'Words and more');
 });
+
+test('unsaved changes of a crash are asked about once in a start, and the window is told that they wait',async t=>{
+ const h=await folder(t),{NmSessions}=require('../src/archive/nm-session.cjs'),{createRecovery}=require('../src/archive/nm-recovery.cjs'),nmdoc=require('../src/archive/nm-document.cjs'),raw=require('node:fs'),file=h.at('Note.nm'),workRoot=path.join(h.root,'open');
+ await nmdoc.write({id:randomUUID(),text:'older',assets:{},meta:{}},file,{workRoot:nmdoc.defaultWorkRoot()});
+ const crash=async()=>{const sessions=new NmSessions({workRoot}),{session,doc}=await sessions.openDocument(file);await sessions.save({...doc,text:'newer'},file);session.clearTimers();session.closed=true;raw.rmSync(path.join(session.folder,require('../src/archive/nm-working.cjs').LOCK_NAME),{force:true});sessions.forget(session);};
+ await crash();
+ for(const first of ['startup','beforeOpen']){
+  const run={asked:[],waiting:[]},answers=[],recovery=createRecovery({workRoot,alive:()=>false,onWaiting:(at,on)=>run.waiting.push([at,on]),dialog:{showMessageBox:async(...args)=>{const box=args.at(-1);run.asked.push(box.message);return {response:answers.length?answers.shift():box.buttons.indexOf('Later')};}}});
+  await recovery[first](file);await recovery[first==='startup'?'beforeOpen':'startup'](file);
+  assert.equal(run.asked.length,1,first+' first: '+run.asked.join(' | '));assert.deepEqual(run.waiting,[[file,true]]);assert.equal((await nmdoc.read(file)).text,'older');
+  // The file is opened again later, or the person asks for them.
+  await recovery.beforeOpen(file);assert.equal(run.asked.length,2);await recovery.beforeOpen(file,{again:true});assert.equal(run.asked.length,3);
+  if(first==='beforeOpen'){answers.push(0);await recovery.beforeOpen(file,{again:true});assert.deepEqual(run.waiting.at(-1),[file,false]);assert.equal((await nmdoc.read(file)).text,'newer');}
+ }
+});

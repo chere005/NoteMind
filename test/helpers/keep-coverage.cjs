@@ -17,6 +17,7 @@ const CONTENT = {
   'project-import': ['Into a project and out of it', 'Markdown file into a project'], 'project-import-paths': ['Into a project and out of it', 'Markdown file into a project'], 'project-export-note': ['Into a project and out of it'],
   'project-open-file': ['keep-channels.test.cjs'], 'project-export-file': ['keep-channels.test.cjs'], 'project-adopt': ['keep-channels.test.cjs'],
   'copy-project-notepad': ['keep-channels.test.cjs', 'files-fixes-protected.test.cjs'], 'workspace-save': ['Save Project As', 'A linking project converted'], 'workspace-put': ['A linking project converted', 'project-convert-app.test.cjs'],
+  'recovery-ask': ['keep-drafts.test.cjs', 'keep-drafts-app.test.cjs'],
   'protect-manage': ['Password set and removed', 'protected-project.test.cjs'], 'compact-file': ['nm-session.test.cjs'],
   'document-export': ['export-fixes-app.test.cjs', 'keep-export-left-out.test.cjs'], 'document-print-html': ['keep-channels.test.cjs'], 'export-image': ['feature-publication.test.cjs'],
   'document-pdf-left-out': ['keep-export-left-out.test.cjs'],

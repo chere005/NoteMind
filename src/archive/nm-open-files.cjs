@@ -16,7 +16,14 @@ const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),pac
 // `run(file,box)` makes what was left for a file under the password it had before readable again (main/protect.cjs, which can ask for one).
 // `left(box)` offers at a start what was left for protected files that are gone.
 let earlier=null,gone=null;const onEarlier=(run,left)=>{earlier=run;gone=left;};
-const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dialog:options.dialog,getWindow:options.getWindow,log:options.log,alive:options.alive,earlier:(...args)=>earlier?.(...args),gone:box=>gone?.(box)});
+const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dialog:options.dialog,getWindow:options.getWindow,log:options.log,alive:options.alive,earlier:(...args)=>earlier?.(...args),gone:box=>gone?.(box),onWaiting});
+// Unsaved changes that were answered with Later: the tab shows the file without them, and says so (renderer/waiting-changes.js).
+const onWaiting=(file,waiting)=>{const win=options.getWindow?.();if(win&&!win.isDestroyed?.())win.webContents?.send('recovery:waiting',{file,waiting});};
+// The person asks for them. What the tab has goes into the file first; it reads the file again afterwards. False: they still wait.
+const askWaiting=async file=>{
+ const note=require('./nm-project.cjs').parseNotePath(file),at=note?.file||file,settled=await settleOpenCopies(at,{reopen:true});
+ try{return !(await recoverer().beforeOpen(at,{again:true})).some(result=>result.action==='later');}finally{await reopenMoved(settled,at,at);}
+};
 // The open projects (docs/NM-FORMAT-v2.md section 8.2) share the document sessions' options, timers and dialogs.
 const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,onUnreadInk,beforeOpen:file=>recoverer().beforeOpen(file),...options.sessions});
 // Where a copy finds ink it was not given: the documents and projects that are open.
@@ -92,4 +99,4 @@ const reopenMoved=async(settled,source,target)=>{
 };
 // Changes that could not go into their file when a tab closed or NoteMind quit are offered as a new document there and then.
 const offerKept=kept=>recoverer().kept(kept);
-module.exports={onEarlier,offerKept,packOpenCopies,unprotectedBytes,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};
+module.exports={askWaiting,onEarlier,offerKept,packOpenCopies,unprotectedBytes,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};

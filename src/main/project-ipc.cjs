@@ -107,6 +107,8 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   if(picked.canceled||!picked.filePaths.length)return null;
   return importPaths(file,picked.filePaths,parent);
  });
+ // What a tab says is waiting (renderer/waiting-changes.js) is asked about again.
+ handle('recovery-ask',async(_,file)=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid file');return nmFiles.askWaiting(file);});
  handle('project-export-note',async(_,file,id,name)=>{
   const picked=await dialog.showSaveDialog(host()||undefined,{title:'Export Note',defaultPath:String(name||'Note').replace(/[\\/:*?"<>|]/g,'-')+'.nm',filters:[{name:'NoteMind note',extensions:['nm']}]});
   if(picked.canceled||!picked.filePath)return null;
