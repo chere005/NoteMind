@@ -96,7 +96,7 @@ async function atomicArchive(file,doc,options){
 const recordAt=(records,key)=>records.find(r=>pathText(r.path)===key)||records.find(r=>keyPath(r.path)===key);
 const sorter=sort=>(a,b)=>Number(!!b.meta?.pinned)-Number(!!a.meta?.pinned) || (sort==='title'?a.title.localeCompare(b.title):sort==='created'?b.created.localeCompare(a.created):b.modified.localeCompare(a.modified));
 class NotesStore {
- constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.entered = new Set(); this.versionPending = new Map(); this.restoredKeys = new Set(); this.ahead = new Map(); this.written = new Map(); this.inHistory = new Set(); this.leftAfterMs = 60*60*1000; }   // ahead: records a draft took to a project's new path before `rename` did
+ constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.entered = new Set(); this.versionPending = new Map(); this.restoredKeys = new Set(); this.ahead = new Map(); this.written = new Map(); this.inHistory = new Set(); this.unshown = []; this.leftAfterMs = 60*60*1000; }   // ahead: records a draft took to a project's new path before `rename` did
  async readIndexState() {
   let encoded;try{encoded=await fs.readFile(path.join(this.root,'index.json'));}catch(error){if(error.code!=='ENOENT')throw error;return{index:{records:Object.create(null),smartFolders:[],deleted:[],sort:'manual'},encoded:null};}
   try{const index=await archiveCodec.runOutsideRawScope(()=>archiveCodec.parseJson(encoded));if(!index||typeof index!=='object'||Array.isArray(index)||!index.records||typeof index.records!=='object'||Array.isArray(index.records))throw Error('The Notepad library index is damaged.');Object.setPrototypeOf(index.records,null);return{index,encoded};}catch(error){require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(encoded);throw error;}
@@ -411,7 +411,7 @@ class NotesStore {
   await this.standAlone(this.recoveryRoot,id,state,held);
  }
  async draft(doc) {
-  await this.keepReplaced(doc);
+  if(doc.id)this.offered=this.offered?.filter(tab=>tab.id!==doc.id);await this.keepReplaced(doc);
   // A clean note's pictures are still only in its file. In any other draft a picture is left out only when it cannot be read any more, and the copy
   // written before does not hold it either: the words are kept without it.
   const lazyAssets=require('../archive/lazy-assets.cjs'),listed=Object.entries(doc.assets||{}).filter(([,value])=>lazyAssets.isLazy(value)),left=new Set(listed.map(([name])=>name)),read={},gone=[],away=new Set();
@@ -527,7 +527,20 @@ class NotesStore {
    try{const committed=await archiveCodec.readCommitted(receipt.path,receipt.revision);if(committed){const clean={...recovered,...committed,id,path:recovered.path,revision:receipt.revision,dirty:false};delete clean.pendingCommit;delete clean.unloadedAssets;return clean;}}catch{}
   }
   return recovered; }
- async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');value={...value,owner:require('../archive/lock-owner.cjs').ownerRecord(),tabs:value.tabs.map(tab=>seal.isProtected(tab?.path)?{id:tab.id,path:tab.path,visual:tab.visual,sealed:true}:tab)};await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
+ async session(value) { if(value) {if(!Array.isArray(value.tabs)||value.tabs.length>500)throw Error('Too many open Notepads.');value={...value,owner:require('../archive/lock-owner.cjs').ownerRecord(),tabs:[...await this.notRestored(value.tabs),...value.tabs].map(tab=>seal.isProtected(tab?.path)?{id:tab.id,path:tab.path,visual:tab.visual,sealed:true}:tab)};await atomic(path.join(this.recoveryRoot,'session.json'),JSON.stringify(value));return;}try{return JSON.parse(await fs.readFile(path.join(this.recoveryRoot,'session.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e;} }
+ // The tabs of the last session that could not be shown at this start (a full disk, say) stay in the list, so the next start brings them back. The first list
+ // a window writes after a start has every tab that could be; one that is opened later leaves here. One whose copy and file are both gone has nothing to bring back.
+ async notRestored(tabs) {
+  const ids=new Set(tabs.map(tab=>tab?.id)),paths=new Set(tabs.map(tab=>tab?.path&&keyPath(tab.path))),missing=tab=>!ids.has(tab.id)&&!(tab.path&&paths.has(keyPath(tab.path)));
+  if(this.offered){
+   const {records}=await this.readIndex(),there=file=>fs.stat(file).then(()=>true,error=>error.code!=='ENOENT'&&error.code!=='ENOTDIR');this.unshown=[];
+   for(const tab of this.offered)if(missing(tab)&&(await there(path.join(await this.recoveryFolder(tab.id,records[tab.id]),tab.id+'.wm'))||tab.path&&await there(seal.containerOf(tab.path))))this.unshown.push(tab);
+   this.offered=null;
+  }
+  else this.unshown=this.unshown.filter(missing);
+  if(this.unshown.length){const {records}=await this.readIndex();this.unshown=this.unshown.filter(tab=>!records[tab.id]?.deleted);}
+  return this.unshown;
+ }
  // A draft that two windows had open: the library lists the copy written last. Words or pictures that only this window's own copy has become a
  // draft of their own, whose id is returned; else the next autosave here would write the other window's text over them.
  async splitDraft(id,record) {
@@ -537,7 +550,7 @@ class NotesStore {
   try{theirs=await read(last);}catch(error){if(error.code==='ENOENT')return null;theirs={text:'',assets:[]};}
   if(within(mine,theirs))return null;
   const next=randomUUID(),copy=(from,to)=>Promise.all(['.wm','.json'].map(ext=>fs.copyFile(path.join(own,from+ext),path.join(own,to+ext)).catch(error=>{if(ext==='.wm'||error.code!=='ENOENT')throw error;})));
-  await copy(id,next);
+  await copy(id,next);const {pendingCommit:_commit,...state}=await this.copyState(path.join(own,next));await atomic(path.join(own,next+'.json'),JSON.stringify({...state,path:null,dirty:true}));
   await this.register({id:next,path:null,text:mine.text,meta:record.meta,assets:Object.fromEntries(mine.assets.map(asset=>[asset.name,'']))},{meta:record.meta});
   await this.removeRecovery(id);   // it is in its own draft now, so another start does not make a second one
   return next;
@@ -637,13 +650,22 @@ class NotesStore {
   }
   return found;
  }
- async recover() { const session=await this.session();if(!session)return null; const freed=await this.freeCopies((await this.readIndex()).records),index=await this.readIndex(),tabs=[];
- const kept=async(id,t)=>{try{tabs.push({...await this.loadDraft(id),dirty:true,visual:t?.visual,scroll:t?.scroll});}catch(e){tabs.push({recoveryError:e.message,id,path:null});}};
- for(const [id,next] of freed)if(!session.tabs.some(t=>t.id===id))await kept(next);
- for(const t of session.tabs){if(freed.has(t.id))await kept(freed.get(t.id),t);if(index.records[t.id]?.deleted)continue;
-  const split=await this.splitDraft(t.id,index.records[t.id]).catch(()=>null);
-  if(split){await kept(split,t);if(session.active===t.id&&!tabs.at(-1).recoveryError)session.active=split;}
-  if(index.records[t.id]?.sealed){tabs.push({id:t.id,path:index.records[t.id].path,visual:t.visual,sealed:true});continue;}try{tabs.push({...await this.loadDraft(t.id),visual:t.visual,scroll:t.scroll})}catch(e){tabs.push({recoveryError:e.message,id:t.id,path:t.path})}}return {...session,tabs}; }
+ // The tabs to show at a start. `compact` is what a window asks for (document-bridge.js): the list alone, each draft in it is then read by itself.
+ async recover({compact=false}={}) {
+  const session=await this.session();if(!session)return null;
+  const listed=tabs=>tabs.filter(tab=>validId(tab?.id)).map(({id,path,visual,scroll})=>({id,path,visual,scroll}));this.unshown=[];this.offered=listed(session.tabs);
+  const freed=await this.freeCopies((await this.readIndex()).records),index=await this.readIndex(),entries=[];let active=session.active;
+  for(const [id,next] of freed)if(!session.tabs.some(t=>t.id===id))entries.push({id:next,path:null});
+  for(const t of session.tabs){
+   if(freed.has(t.id))entries.push({id:freed.get(t.id),path:null,visual:t.visual,scroll:t.scroll});if(index.records[t.id]?.deleted)continue;
+   const split=await this.splitDraft(t.id,index.records[t.id]).catch(()=>null);
+   if(split){entries.push({id:split,path:null,visual:t.visual,scroll:t.scroll});if(session.active===t.id)active=split;}
+   entries.push(index.records[t.id]?.sealed?{id:t.id,path:index.records[t.id].path,visual:t.visual,sealed:true}:t);
+  }
+  this.offered=listed(entries);if(compact)return {...session,active,tabs:entries.map(tab=>tab.sealed?tab:{...tab,recoveryPending:true})};
+  const tabs=[];for(const tab of entries)if(tab.sealed)tabs.push(tab);else try{tabs.push({...await this.loadDraft(tab.id),visual:tab.visual,scroll:tab.scroll});}catch(error){tabs.push({recoveryError:error.message,id:tab.id,path:tab.path});}
+  return {...session,active,tabs};
+ }
  async deleteDraft(id) {return this.transaction(async index=>{const record=index.records[id];if(!record||record.deleted)throw Error('This draft is no longer available.');if(record.path)throw Error('Use Move to Trash for a saved Notepad.');const item={id:randomUUID(),kind:'draft',noteId:id,path:null,name:record.title,deletedAt:new Date().toISOString(),recoveryRoot:record.recoveryRoot||this.recoveryRoot};item.saved=path.join(this.root,'deleted',item.id);await fs.mkdir(item.saved,{recursive:true});for(const ext of ['.wm','.json'])await fs.copyFile(path.join(item.recoveryRoot,id+ext),path.join(item.saved,id+ext));index.deleted.push(item);record.deleted=item.id;return item.id;});}
  // A draft saved over a file the library already lists: the file's own record goes on and the draft's stays behind. Search and All Notepads
  // still find it, but the sidebar does not list it beside the file it became (`savedOver`), until it is opened again.

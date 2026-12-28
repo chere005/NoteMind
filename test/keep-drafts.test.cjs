@@ -68,3 +68,21 @@ test('a draft that is written over the unsaved text of a closed tab keeps that t
  // Going on from what is there writes no version, now or in the next run.
  for(const text of ['more','more words'])next=await store.draft({...next,text,dirty:true});await h.start().draft({...await store.loadDraft(draft.id),text:'more words here',dirty:true});assert.equal((await texts()).length,count);
 });
+
+for(const compact of [false,true])test('tabs that could not be shown at a start'+(compact?' (as the window asks for them)':'')+' are offered at the next one, until they are shown, deleted or gone',async t=>{
+ const h=await folder(t);let store=h.start();const file=h.at('Held.md'),held=await closed(store,file),free=await store.draft({path:null,text:'never saved',meta:{},assets:{},dirty:true}),shown=await store.draft({path:null,text:'shown',meta:{},assets:{},dirty:true}),gone=h.at('Gone.md');
+ await store.session({tabs:[{id:held.id,path:file,visual:true,scroll:4},{id:free.id},{id:shown.id},{id:'nothing-left',path:gone}],active:held.id});
+ store=h.start();assert.equal((await store.recover({compact})).tabs.length,4);const list=async()=>JSON.parse(await fs.readFile(path.join(h.recovery,'session.json'),'utf8')).tabs.map(tab=>tab.id);
+ // The disk was full: the window has one tab, and writes its list as it always does.
+ await store.session({tabs:[{id:shown.id}],active:shown.id});await store.session({tabs:[{id:shown.id}],active:shown.id});assert.deepEqual((await list()).sort(),[held.id,free.id,shown.id].sort());
+ store=h.start();const found=(await store.recover({compact})).tabs,text=async id=>(compact?await store.loadDraft(found.find(tab=>tab.id===id).id):found.find(tab=>tab.id===id)).text;assert.match(await text(held.id),/typed later/);assert.equal(found.find(tab=>tab.id===held.id).scroll,4);assert.equal(await text(free.id),'never saved');
+ // One is opened and closed, one is deleted: neither is waiting any more.
+ await store.session({tabs:[{id:shown.id}]});await store.session({tabs:[{id:shown.id},{id:held.id,path:file}]});await store.deleteDraft(free.id);await store.session({tabs:[{id:shown.id}]});assert.deepEqual(await list(),[shown.id]);
+ // All were shown and one was closed before the list was written for the first time.
+ store=h.start();await store.recover({compact});await store.draft({...await store.loadDraft(shown.id),dirty:true});await store.session({tabs:[]});assert.deepEqual(await list(),[]);
+});
+test('a draft that two windows had open comes back twice, as the window asks for the tabs',async t=>{
+ const h=await folder(t),first=h.start(),second=h.start(1),{id}=await first.draft({path:null,text:'Plan\n\nonly here',meta:{},assets:{},dirty:true});await first.session({tabs:[{id,scroll:3}],active:id});await second.draft({id,path:null,text:'Plan\n\nonly there',meta:{},assets:{},dirty:true});
+ const store=h.start(),list=await store.recover({compact:true}),docs=await Promise.all(list.tabs.map(tab=>store.loadDraft(tab.id)));assert.deepEqual(docs.map(doc=>doc.text.trim()).sort(),['Plan\n\nonly here','Plan\n\nonly there']);
+ const mine=docs.find(doc=>/only here/.test(doc.text));assert.equal(list.active,mine.id);assert.equal(mine.dirty,true);assert.equal(list.tabs.find(tab=>tab.id===mine.id).scroll,3);assert.ok(list.tabs.every(tab=>tab.recoveryPending));
+});

@@ -19,7 +19,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,docume
  const send=()=>{for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.webContents.send('library:changed');try{onLibraryChange?.();}catch{}};
  ipcMain.handle('notes-draft',async(_,doc)=>{const next=await store.draft(await place(doc));send();return next;});
  ipcMain.handle('notes-session',async(_,state)=>store.session(Array.isArray(state?.tabs)?{...state,tabs:await Promise.all(state.tabs.map(tab=>place(tab)))}:state));
- ipcMain.handle('notes-recover',async(event,options)=>{if(options?.compact){const value=await store.session();if(!value)return null;const index=await store.readIndex();return{...value,tabs:value.tabs.filter(tab=>!index.records[tab.id]?.deleted).map(tab=>({...tab,recoveryPending:true}))}}return store.recover()});
+ ipcMain.handle('notes-recover',(_,options)=>store.recover({compact:!!options?.compact}));
  ipcMain.handle('notes-draft-open',async(event,id)=>scope(event,()=>store.loadDraft(id)));
  ipcMain.handle('notes-autosave',(_,doc)=>saveDocument(doc,false,true));
  ipcMain.handle('notes-list',(_,filter)=>require('../archive/busy-retry.cjs').retryBusy(()=>store.list(filter)));
