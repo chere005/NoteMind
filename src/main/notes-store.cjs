@@ -96,7 +96,7 @@ async function atomicArchive(file,doc,options){
 const recordAt=(records,key)=>records.find(r=>pathText(r.path)===key)||records.find(r=>keyPath(r.path)===key);
 const sorter=sort=>(a,b)=>Number(!!b.meta?.pinned)-Number(!!a.meta?.pinned) || (sort==='title'?a.title.localeCompare(b.title):sort==='created'?b.created.localeCompare(a.created):b.modified.localeCompare(a.modified));
 class NotesStore {
- constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.entered = new Set(); this.versionPending = new Map(); this.restoredKeys = new Set(); this.ahead = new Map(); this.leftAfterMs = 60*60*1000; }   // ahead: records a draft took to a project's new path before `rename` did
+ constructor(root, recoveryRoot = path.join(root, 'recovery'), documentsFolder = null) { this.documentsFolder = documentsFolder; this.root = root; this.recoveryRoot = recoveryRoot; this.pending = Promise.resolve(); this.snapshotObjects = new Map(); this.entered = new Set(); this.versionPending = new Map(); this.restoredKeys = new Set(); this.ahead = new Map(); this.written = new Map(); this.inHistory = new Set(); this.leftAfterMs = 60*60*1000; }   // ahead: records a draft took to a project's new path before `rename` did
  async readIndexState() {
   let encoded;try{encoded=await fs.readFile(path.join(this.root,'index.json'));}catch(error){if(error.code!=='ENOENT')throw error;return{index:{records:Object.create(null),smartFolders:[],deleted:[],sort:'manual'},encoded:null};}
   try{const index=await archiveCodec.runOutsideRawScope(()=>archiveCodec.parseJson(encoded));if(!index||typeof index!=='object'||Array.isArray(index)||!index.records||typeof index.records!=='object'||Array.isArray(index.records))throw Error('The Notepad library index is damaged.');Object.setPrototypeOf(index.records,null);return{index,encoded};}catch(error){require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(encoded);throw error;}
@@ -399,7 +399,19 @@ class NotesStore {
  }
  // The document with its path where its project is by now (main.cjs): a password change can move it while a draft waits for the library.
  placed(doc) { return doc; }
+ // The copy a draft is about to replace can hold unsaved text the document does not come from: a tab was closed with it, and its file is read again or
+ // replaced by Save As. It goes into the note's history first, or becomes an unsaved Notepad where there is none.
+ async keepReplaced(doc) {
+  const id=doc.id;if(!validId(id)||doc.recoveryId&&this.written.get(id)===doc.recoveryId)return;
+  const copy=path.join(this.recoveryRoot,id);let state;try{state=await this.copyState(copy);}catch{return;}
+  if(!state||state.dirty===false||typeof state.recoveryId!=='string'||state.recoveryId===doc.recoveryId||this.inHistory.has(state.recoveryId))return;
+  const record=(await this.readIndex()).records[id];if(record?.deleted||record?.sealed)return;
+  const held=await this.unsavedCopy(this.recoveryRoot,id).catch(()=>null);if(!held||!held.assets.length&&held.text.trim()===String(doc.text||'').trim())return;
+  if(record)try{await this.version({...await this.loadDraft(id),path:record.path},'Unsaved changes that were replaced');return;}catch{}
+  await this.standAlone(this.recoveryRoot,id,state,held);
+ }
  async draft(doc) {
+  await this.keepReplaced(doc);
   // A clean note's pictures are still only in its file. In any other draft a picture is left out only when it cannot be read any more, and the copy
   // written before does not hold it either: the words are kept without it.
   const lazyAssets=require('../archive/lazy-assets.cjs'),listed=Object.entries(doc.assets||{}).filter(([,value])=>lazyAssets.isLazy(value)),left=new Set(listed.map(([name])=>name)),read={},gone=[],away=new Set();
@@ -424,7 +436,7 @@ class NotesStore {
   await atomicArchive(path.join(this.recoveryRoot, registered.id+'.wm'), await require('../archive/markdown-files.cjs').storable(stored),{extra:{'recovery.json':state}}); await atomic(path.join(this.recoveryRoot, registered.id+'.json'),JSON.stringify(state));const record=index.records[registered.id];if(outside){record.versions||=[];return {...registered,sealed:false,recoveryId:state.recoveryId};}
   record.recoveryRoot=this.recoveryRoot;return {...registered,recoveryId:state.recoveryId};});
   if(held)await this.seal(seal.containerOf(result.path)).catch(()=>{});
-  return result; }
+  this.written.set(result.id,result.recoveryId);return result; }
  // Whether nothing of a document's text may be kept in the clear. Its file is protected; or the document was opened from it with its password, and the
  // file cannot be seen without one now: its drive is away, it is held, and the key may be forgotten by then (the eight hours ended on an unsaved tab).
  keptSealed(doc) {
@@ -678,7 +690,8 @@ class NotesStore {
  }
  async version(doc, label='Saved') {
   if(!doc.id||this.keptSealed(doc))return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
-  return this.queueVersion(doc.id,label,async options=>{canonical ||=await require('../archive/markdown-files.cjs').storable(captured);return archiveCodec.publishVersion(canonical,options);});
+  const made=await this.queueVersion(doc.id,label,async options=>{canonical ||=await require('../archive/markdown-files.cjs').storable(captured);return archiveCodec.publishVersion(canonical,options);});
+  if(captured.recoveryId)this.inHistory.add(captured.recoveryId);return made;
  }
  async versionFromFile(file,doc,expectedRevision,label='Before save') {
   if(!doc?.id||seal.isProtected(file))return;

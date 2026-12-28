@@ -58,3 +58,13 @@ test('copies that earlier versions left without a record are listed again; what 
  assert.deepEqual((await fs.readdir(h.recovery)).sort(),files,'none is deleted');
  await h.start().pruneStale();assert.equal((await drafts(h.start())).length,3,'and none is listed twice');
 });
+
+test('a draft that is written over the unsaved text of a closed tab keeps that text in the history',async t=>{
+ const h=await folder(t),file=h.at('Held.md'),draft=await closed(h.start(),file),store=h.start();
+ // The file is read again, or another Notepad is saved over it: the document does not come from the draft.
+ let next=await store.draft({id:draft.id,path:file,text:'from the file',meta:{},assets:{},dirty:false});
+ const texts=async()=>Promise.all((await store.versions(draft.id)).map(async version=>(await store.versionDoc(draft.id,version.id)).text));
+ assert.equal((await texts()).filter(text=>/typed later/.test(text)).length,1);const count=(await texts()).length;
+ // Going on from what is there writes no version, now or in the next run.
+ for(const text of ['more','more words'])next=await store.draft({...next,text,dirty:true});await h.start().draft({...await store.loadDraft(draft.id),text:'more words here',dirty:true});assert.equal((await texts()).length,count);
+});
