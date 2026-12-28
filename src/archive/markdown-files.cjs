@@ -130,20 +130,22 @@ const markdown=file=>/\.(md|markdown)$/i.test(file);
 const imageUrls=text=>{const urls=new Set();for(const token of md.parse(text,{markdownMode:true}))for(const child of token.children||[])if(child.type==='image')urls.add(child.attrGet('src'));return [...urls];};
 const imageName=name=>/\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(name);
 async function readMode(file,text){
- const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0;
+ const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,TOTAL_BYTES,validateEntry}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file)),seen=await seenIn(file);let total=0;
  for(const url of imageUrls(text)){
   const at=places.place(url,base);if(!at?.file||at.absolute||at.never)continue;let decoded;try{decoded=decodeURIComponent(url)}catch{continue;}
   if(!imageName(decoded))continue;
+  const remember=async(data,{sourceIdentity:id})=>{see(seen,url,await hashOf(data),stampText(id));};
   try{
    const requested=path.resolve(base,decoded),admitted=await require('./archive-version-source.cjs').linkedAssetPath(requested,{root:base});if(!admitted)continue;
    const name='assets/linked'+path.extname(decoded).toLowerCase().replace(/[^.a-z0-9]/g,'');
    if(admitted.bytes>ENTRY_BYTES||total+admitted.bytes>TOTAL_BYTES)continue;
-   if(scoped){const asset=await codec.importRawAssetFile(requested,{name,root:base});if(total+asset.bytes>TOTAL_BYTES)throw Error('This Notepad is too large. Use fewer or smaller images.');Object.defineProperty(assets,url,{value:asset,enumerable:true,writable:true,configurable:true});total+=asset.bytes;}
-   else{const bytes=await require('../main/read-limited.cjs').readLimited(admitted.file,ENTRY_BYTES,'Linked attachment is too large.');validateEntry(name,bytes);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;}
+   if(scoped){const asset=await codec.importRawAssetFile(requested,{name,root:base});if(total+asset.bytes>TOTAL_BYTES)throw Error('This Notepad is too large. Use fewer or smaller images.');Object.defineProperty(assets,url,{value:asset,enumerable:true,writable:true,configurable:true});total+=asset.bytes;await remember(asset,admitted);}
+   else{const bytes=await require('../main/read-limited.cjs').readLimited(admitted.file,ENTRY_BYTES,'Linked attachment is too large.');validateEntry(name,bytes);if(total+bytes.length>TOTAL_BYTES)continue;Object.defineProperty(assets,url,{value:bytes.toString('base64'),enumerable:true,writable:true,configurable:true});total+=bytes.length;await remember(bytes,admitted);}
   }catch(error){if(scoped&&(!error.code||!['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code)))throw error;}
  }
  return {path:file,text,assets,mode:'markdown'};
 }
+const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const modeStem=file=>path.basename(file,path.extname(file));
 const modeFolder=file=>modeStem(file)+'.assets';
 // Does a version 1 companion (<name>.assets/notemind.json) sit beside the file? It is never read as metadata (§8.1 rule 5).
@@ -237,25 +239,61 @@ function rewriteHtml(text,mapping){
  return text;
 }
 const htmlUrls=text=>htmlSources(text).map(({start,end})=>entities(text.slice(start,end)));
+// What each picture of a .md that is open had on disk when it was last read or saved: {file -> {asset -> {sha256, stamp, had}}}, `had`: every SHA-256 it was
+// seen with there. A save need not read again what nobody touched, and it can tell a picture that another program changed or deleted from one this tab changed.
+const lastSeen=new Map();
+async function seenIn(file){
+ const dir=path.dirname(file),key=path.join(await fs.realpath(dir).catch(()=>dir),path.basename(file)),seen=lastSeen.get(key)||new Map();
+ lastSeen.delete(key);lastSeen.set(key,seen);if(lastSeen.size>100)lastSeen.delete(lastSeen.keys().next().value);return seen;
+}
+const see=(seen,name,sha256,stamp)=>seen.set(name,{sha256,stamp,had:(seen.get(name)?.had||new Set()).add(sha256)});
+const stampText=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join();
+// null: there is no ordinary file.
+const stampOf=async file=>{const stat=await fs.stat(file,{bigint:true}).catch(()=>null);return stat?.isFile()?stampText(stat):null;};
+// The SHA-256 of an asset. That of a raw one is known without its bytes, and never changes.
+const rawHashes=new Map();
+async function hashOf(data){
+ if(typeof data==='string'||Buffer.isBuffer(data))return digest(typeof data==='string'?Buffer.from(data,'base64'):data);
+ let hash=rawHashes.get(data.rawAssetToken);if(!hash){hash=(await require('./archive-codec.cjs').rawAssetInfo(data)).sha256;rawHashes.set(data.rawAssetToken,hash);if(rawHashes.size>20000)rawHashes.delete(rawHashes.keys().next().value);}
+ return hash;
+}
+// Does the file at `target` have the bytes of `data`? In pieces when it is large.
+async function sameBytes(target,data){
+ const bytes=typeof data==='string'?Buffer.from(data,'base64'):Buffer.isBuffer(data)?data:null,size=bytes?bytes.length:data?.bytes;
+ try{
+  const stat=await fs.stat(target);if(!stat.isFile()||Number.isSafeInteger(size)&&stat.size!==size)return false;
+  if(!(size<=16*1024*1024)){await matchesAsset(target,data);return true;}
+  const there=await fs.readFile(target);return bytes?there.equals(bytes):await require('./archive-codec.cjs').withRawAssetBytes(data,held=>there.equals(held));
+ }catch(error){if(/^ARCHIVE_RAW/.test(error.code||''))throw error;return false;}
+}
 // Everything attached to `doc` that is not an identical file beside the .md already becomes an ordinary file in <name>.assets/, and its links are
 // rewritten; everything else in the text is left exactly as it is. The strokes of a drawing and the marks on a PDF have no place in a .md: whoever
 // calls has asked (keep-check.cjs), and `flat` has the PDFs with their marks drawn in.
 // `from`: the folder the .md came from, when it goes to another one. `made` gets the path of every file that was not there before, for a caller that
-// has to take them away again. `placed` gets what each asset became: {asset, file, data}.
-async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[]}={}){
- const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},infos=doc.meta?.attachments||{},urls=references(doc.text),shown=new Set(urls);known||=await rolesOf(doc);
+// has to take them away again. `placed` gets what each asset became: {asset, file, data, stamp, written, theirs, gone}.
+// `own`: the .md is saved over itself. A picture this tab did not change is then left as it is when another program changed or deleted it (`theirs`,
+// `gone`): the link stays, and nothing is put in its place. Only a version that is restored (doc.restoredVersion) brings it back.
+async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[],own=false}={}){
+ const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},infos=doc.meta?.attachments||{},urls=references(doc.text),shown=new Set(urls),seen=await seenIn(file);known||=await rolesOf(doc);
  for(const [name,{role}] of known){
   if(role!=='picture'&&role!=='file')continue;
-  const data=flat[name]||doc.assets[name];let there=null;
-  const spot=flat[name]?null:spotOf(name,dir);if(spot&&(await fs.stat(spot).catch(()=>null))?.isFile()&&await matchesAsset(spot,data).then(()=>true,()=>false))there=spot;
-  // A file that is missing at its link comes back there (a version that is restored, a picture deleted outside). assets/ is where a Notepad has what was put in.
-  if(!there&&!from&&spot&&!/^assets\//.test(name)&&shown.has(name)&&!await fs.lstat(spot).then(()=>true,()=>false)&&places.within(await fs.realpath(dir),(await places.reach(spot,dir)).real||path.sep)){for(let at=path.dirname(spot);!await fs.lstat(at).then(()=>true,()=>false);at=path.dirname(at))made.unshift(at);await fs.mkdir(path.dirname(spot),{recursive:true});await writeAsset(spot,data);made.unshift(spot);there=spot;}
-  if(there){placed.push({asset:name,file:there,data});if(role==='picture')assets[name]=doc.assets[name];continue;}
-  let wanted;
+  const data=flat[name]||doc.assets[name],raw=typeof data!=='string'&&!Buffer.isBuffer(data),spot=flat[name]?null:spotOf(name,dir),stay=item=>{placed.push({asset:name,file:spot,data,...item});if(role==='picture')assets[name]=doc.assets[name];};
+  if(spot){
+   const last=seen.get(name),stamp=await stampOf(spot),still=!!stamp&&last?.stamp===stamp;
+   if(stamp&&(raw&&still&&last.sha256===await hashOf(data)||await sameBytes(spot,data))){if(!still)see(seen,name,await hashOf(data),stamp);stay({stamp});continue;}
+   if(own&&last&&!doc.restoredVersion&&last.had.has(await hashOf(data))){stay(stamp?{theirs:true}:{gone:true});continue;}
+   // A picture of a version that is restored comes back at its link. assets/ is where a Notepad has what was put in.
+   if(!stamp&&!from&&doc.restoredVersion&&!/^assets\//.test(name)&&shown.has(name)&&!await fs.lstat(spot).then(()=>true,()=>false)&&places.within(await fs.realpath(dir),(await places.reach(spot,dir)).real||path.sep)){
+    for(let at=path.dirname(spot);!await fs.lstat(at).then(()=>true,()=>false);at=path.dirname(at))made.unshift(at);
+    await fs.mkdir(path.dirname(spot),{recursive:true});await writeAsset(spot,data);made.unshift(spot);see(seen,name,await hashOf(data),await stampOf(spot));stay({written:true});continue;
+   }
+  }
+  let wanted,hash=null;
   if(role==='file')wanted=keep().fileName(name,infos[name]);
-  else{const hash=await assetHashAsync({[name]:data},name);wanted=path.basename(keep().decoded(name),path.extname(name)).replace(/[^\p{L}\p{N}_.-]/gu,'-').slice(0,40)+'-'+hash.slice(0,10)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'');}
-  const target=folder+'/'+await placeFile(path.join(dir,folder),wanted,data,{made});
-  placed.push({asset:name,file:path.join(dir,target),data});mapping[name]=destination(target);if(role==='picture')assets[md.normalizeLink(mapping[name])]=doc.assets[name];
+  else{hash=await hashOf(data);wanted=path.basename(keep().decoded(name),path.extname(name)).replace(/[^\p{L}\p{N}_.-]/gu,'-').slice(0,40)+'-'+hash.slice(0,10)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'');}
+  const target=folder+'/'+await placeFile(path.join(dir,folder),wanted,data,{made}),at=path.join(dir,target),stamp=await stampOf(at),written=made.includes(at);
+  placed.push({asset:name,file:at,data,stamp,written});mapping[name]=destination(target);if(role==='picture')assets[md.normalizeLink(mapping[name])]=doc.assets[name];
+  if(!flat[name])see(seen,md.normalizeLink(mapping[name]),hash||await hashOf(data),stamp);
  }
  let text=doc.text;const links=Object.assign(Object.create(null),mapping);
  // A link may name a page of an attachment (report.pdf#page=2).
@@ -267,16 +305,18 @@ async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[]}=
  if(Object.keys(links).length)text=rewriteAll(text,links);
  // What a .md has no place for is not carried on in the window either; tags and the like of a file are in the library.
  const meta=doc.meta?require('./markdown-metadata.cjs').withDefaults(Object.fromEntries(['tags','pinned','collapsed'].filter(key=>Object.hasOwn(doc.meta,key)).map(key=>[key,doc.meta[key]]))):doc.meta;
- return {...doc,text,assets,...(meta?{meta}:{}),mode:'markdown'};
+ return {...doc,text,assets,...(meta?{meta}:{}),mode:'markdown',...(doc.restoredVersion?{restoredVersion:false}:{})};
 }
-// The last look before a file is written: each asset of `doc` is on disk with the bytes it has to have, or on the list the person agreed to, or
-// nothing of a person's (an empty page of marks, a preview NoteMind made). Anything else is a mistake here, and the save stops.
+// The last look before a file is written: each asset of `doc` is on disk with the bytes it has to have (read again when this save wrote it or it is not the
+// file it was a moment ago), or on the list the person agreed to, or deleted by the person in another program, or nothing of a person's (an empty page of marks, a preview NoteMind made). Anything else is a mistake here, and the save stops.
 async function checkKept(doc,placed,{known,agreed=[]}={}){
  const fine=new Set(agreed.flatMap(item=>item.assets||[]));known||=await rolesOf(doc);
  const lost=async(name,why)=>{throw Error('"'+(doc.meta?.attachments?.[name]?.title||path.basename(name))+'" '+why+', so nothing was saved.');};
+ const spots=new Map(placed.map(item=>[item.asset,item]));
  for(const name of Object.keys(doc.assets||{})){
-  const at=placed.find(item=>item.asset===name),role=known.get(name);
-  if(at){if(!await matchesAsset(at.file,at.data).then(()=>true,()=>false))await lost(name,'could not be written');}
+  const at=spots.get(name),role=known.get(name);
+  if(at?.gone)continue;
+  if(at){const stamp=await stampOf(at.file);if(!stamp||!at.theirs&&(at.written||stamp!==at.stamp)&&!await sameBytes(at.file,at.data))await lost(name,'could not be written');}
   else if(!fine.has(name)&&!(role?.role==='ink'&&role.strokes===0)&&!(role?.role==='thumbnail'&&role.generated))await lost(name,'would have been lost');
  }
  for(const item of placed)if(item.from&&!await fs.stat(item.file).then(stat=>stat.isFile(),()=>false))throw Error('"'+path.basename(item.from)+'" could not be copied, so nothing was saved.');
@@ -513,7 +553,6 @@ async function follow(file,from,to){
  const out=codec.encode(rewriteAll(rewriteHtml(codec.text,mapping),mapping));if(out.equals(bytes))return;
  const {atime,mtime}=await fs.stat(file);await replaceIfUnchanged(file,out,{sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length});await fs.utimes(file,atime,mtime).catch(()=>{});
 }
-const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 // What the .md files in the folder `source` need when it goes to `target`: a relative link that leads out of the folder it is in leads somewhere else
 // from there. [{name, bytes, out, leads}], `out` null when nothing changes, `leads` the files outside that it links to.
 async function folderLinks(source,target){

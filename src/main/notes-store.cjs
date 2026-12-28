@@ -653,8 +653,9 @@ class NotesStore {
  // A version of a .md comes back as its file had it (`mode`). One from before it was saved as Markdown (WHOLE_VERSION) is a whole Notepad.
  async versionDoc(id, version) {
   const record=(await this.readIndex()).records[id],entry=(record?.versions||[]).find(v=>v.id===version),doc=await this.storedVersion(entry,version),files=require('../archive/markdown-files.cjs');
-  if(doc.meta?.markdown)return files.restored(doc);
-  return record.path&&files.markdown(record.path)&&entry.label!==WHOLE_VERSION?files.restoredOlder(doc,record.path,{lifted:entry.label==='Before save'}):doc;
+  // `restoredVersion`: a picture it shows that was deleted since comes back with it (markdown-files.cjs prepareMode).
+  if(doc.meta?.markdown)return {...files.restored(doc),restoredVersion:true};
+  return record.path&&files.markdown(record.path)&&entry.label!==WHOLE_VERSION?{...await files.restoredOlder(doc,record.path,{lifted:entry.label==='Before save'}),restoredVersion:true}:doc;
  }
  async storedVersion(entry,version) {if(!entry)throw Error('This version is unavailable.');if(entry.storage==='snapshot-v1')return archiveCodec.readSnapshot(this.root,version);if(entry.storage)throw Error('This version format is not supported.');if(!/^[\w-]{1,80}$/.test(version))throw Error('Invalid version identity.');const {files,kind,...doc}=await archiveCodec.decode(await fs.readFile(path.join(this.root,'versions',version+'.wm')),{files:false});return doc;}
  async indexText(id, values, {valid}={}) { return this.transaction(index=>{const r=index.records[id];if(!r||r.deleted||r.sealed)return false;r.imageText=Object.values(values).map(x=>x.text || '').join('\n');r.ocr=values;return true;},{valid}); }

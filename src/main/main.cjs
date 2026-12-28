@@ -1146,7 +1146,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(isMd)try{
    if(!wasMd)doc={...doc,text:require('../archive/markdown-metadata.cjs').plainText(doc.text,doc.meta)};
    const folder=path.join(path.dirname(file),markdownFiles.modeFolder(file));if(!await fs.lstat(folder).catch(()=>null))left.folder=folder;
-   doc=await markdownFiles.prepareMode(doc,file,{made:left.made,flat,known,placed,from:wasMd&&!own?path.dirname(previousPath):null});
+   doc=await markdownFiles.prepareMode(doc,file,{made:left.made,flat,known,placed,own,from:wasMd&&!own?path.dirname(previousPath):null});
   }catch(error){await undo();throw error;}
   if(archive)doc=await markdownFiles.canonicalAsync(doc);
   let bytes,revision,prepared,committed=false,failure,readOnly=false;const saveWarnings=[];

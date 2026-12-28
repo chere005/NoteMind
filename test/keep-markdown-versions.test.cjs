@@ -28,3 +28,32 @@ test('a version stored by an earlier release gets its front matter, its {…} an
  await put('Before save',{text:parsed.text,meta:parsed.meta,assets:{'pics/my%20pic.png':b64(PNG),'files/a%20b.pdf':b64('pdf')}});await put('Saved',{text:TEXT,meta:{tags:['x']},assets:{'pics/my%20pic.png':b64(PNG)}});
  for(const version of await h.store.versions(doc.id)){const old=await h.store.versionDoc(doc.id,version.id);const link=text=>text.replace(/<files\/a(?: |%20)b\.pdf>/,'files/a%20b.pdf');assert.equal(link(old.text),link(TEXT),version.label);assert.equal(old.mode,'markdown');assert.equal(old.assets['pics/my%20pic.png'],b64(PNG));}
 });
+// Another program and the tab: what is in the folder belongs to whoever changed it last.
+async function shown(t,raw=false){const h=await setup(t),file=h.at('N.md'),pic=h.at('pics','a.png');fs.mkdirSync(h.at('pics'));fs.writeFileSync(pic,PNG);fs.writeFileSync(file,'![a](pics/a.png)\n');const doc=await h.openMarkdown(file);return {h,file,pic,doc,save:async(from,text,rest={})=>h.saveDocument({...from,text,dirty:true,...rest},false,true)};}
+const OTHER=Buffer.concat([PNG,Buffer.from('edited elsewhere')]);
+test('a picture another program changed keeps its link and its new bytes at the next autosave; one this tab changed is put beside it',async t=>{
+ const {h,file,pic,doc,save}=await shown(t);fs.writeFileSync(pic,OTHER);let now=await save(doc,'![a](pics/a.png)\nmore\n');
+ assert.equal(fs.readFileSync(file,'utf8'),'![a](pics/a.png)\nmore\n');assert.deepEqual(fs.readFileSync(pic),OTHER);assert.ok(!fs.existsSync(h.at('N.assets')));
+ now=await save(now,'![a](pics/a.png)\nmore still\n');assert.deepEqual(fs.readFileSync(pic),OTHER);
+ const mine=Buffer.concat([PNG,Buffer.from('mine')]);now=await save(now,'![a](pics/a.png)\nmine\n',{assets:{'pics/a.png':b64(mine)}});assert.deepEqual(fs.readFileSync(pic),OTHER);const [link]=Object.values(h.linked(file));assert.notEqual(link,pic);assert.deepEqual(fs.readFileSync(link),mine);
+});
+test('a picture deleted in another program stays deleted at the next autosave',async t=>{
+ const {h,file,pic,doc,save}=await shown(t);fs.rmSync(h.at('pics'),{recursive:true});let now=await save(doc,'![a](pics/a.png)\nmore\n');
+ assert.equal(fs.readFileSync(file,'utf8'),'![a](pics/a.png)\nmore\n');assert.deepEqual(fs.readdirSync(h.folder),['N.md']);
+ now=await save(now,'![a](pics/a.png)\nand more\n');assert.deepEqual(fs.readdirSync(h.folder),['N.md']);
+ // The version of before brings it back.
+ const versions=await h.store.versions(doc.id),old=await h.store.versionDoc(doc.id,versions.find(item=>item.label==='Autosaved').id);now=await save({...now,...old,id:now.id,path:now.path,revision:now.revision},old.text);assert.deepEqual(fs.readFileSync(pic),PNG);assert.equal(now.restoredVersion,false);
+});
+test('a save reads no picture again that nobody touched, and still sees one that is gone or cut short',async t=>{
+ const {h,file,pic}=await shown(t),files=require('../src/archive/markdown-files.cjs'),codec=require('../src/archive/archive-codec.cjs'),fsp=require('node:fs/promises'),owner=randomUUID(),lease=await codec.preflightRawAssets([],{owner});
+ try{await lease.run(async()=>{
+  const doc=await files.readMode(file,fs.readFileSync(file,'utf8')),read=[],{readFile,open}=fsp;assert.equal(typeof doc.assets['pics/a.png'],'object');
+  fsp.readFile=function(at,...rest){if(/\.png$/.test(at))read.push(at);return readFile.call(this,at,...rest);};fsp.open=function(at,...rest){if(/\.png$/.test(at))read.push(at);return open.call(this,at,...rest);};
+  try{
+   const save=async()=>{const placed=[];await files.prepareMode(doc,file,{placed,own:true});return {placed,check:()=>files.checkKept(doc,placed)};};
+   let saved=await save();await saved.check();assert.deepEqual(read,[]);
+   saved=await save();fs.rmSync(pic);await assert.rejects(saved.check(),/a\.png" could not be written/);
+   fs.writeFileSync(pic,PNG);saved=await save();fs.writeFileSync(pic,PNG.subarray(0,20));await assert.rejects(saved.check(),/a\.png" could not be written/);assert.ok(read.length);
+  }finally{Object.assign(fsp,{readFile,open});}
+ });}finally{await lease.release();await codec.releaseRawAssets(owner);}
+});
