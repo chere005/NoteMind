@@ -12,9 +12,9 @@ async function documentFiles(t,name){
  // Graphics become a picture of one pixel: there is no page here to draw them on.
  const codec=new (relative('../archive/archive-codec.cjs').ArchiveCodec)({idleMs:1}),media=relative('../word/word-export-media.cjs'),bytes=Buffer.from(pixel,'base64');
  const word={exportWordWithMedia:(doc,path,options,services)=>media.exportWordWithMedia(doc,path,options,{...services,convertImageFile:async()=>({bytes,width:1,height:1})})};
- const module={exports:{}};
- vm.runInNewContext(readFileSync(file,'utf8'),{module,exports:module.exports,__dirname:path.dirname(file),Buffer,structuredClone,AbortController,setTimeout,clearTimeout,setInterval,clearInterval,process,require:name=>name==='electron'?{app,BrowserWindow:Window,ipcMain:{handle(){}},dialog,shell:{}}:name==='../archive/archive-codec.cjs'?codec:name==='../word/word-export-media.cjs'?word:relative(name)});
+ const module={exports:{}},handlers=new Map();
+ vm.runInNewContext(readFileSync(file,'utf8'),{module,exports:module.exports,__dirname:path.dirname(file),Buffer,structuredClone,AbortController,setTimeout,clearTimeout,setInterval,clearInterval,process,require:name=>name==='electron'?{app,BrowserWindow:Window,ipcMain:{handle:(name,run)=>handlers.set(name,run)},dialog,shell:{}}:name==='../archive/archive-codec.cjs'?codec:name==='../word/word-export-media.cjs'?word:relative(name)});
  t.after(async()=>{app.emit('before-quit',{preventDefault(){}});app.emit('will-quit',{preventDefault(){}});await codec.dispose();await fs.rm(root,{recursive:true,force:true});});
- return{io:module.exports,target,asked,answers,read};
+ return{io:module.exports,root,handlers,target,asked,answers,read};
 }
 module.exports={documentFiles,pixel};
