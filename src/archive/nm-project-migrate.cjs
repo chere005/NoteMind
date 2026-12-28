@@ -21,10 +21,10 @@ async function plan(project){
    const written=projectfile.writtenPath(link,project.file);
    if(skip(link)&&kind==='file'){continue;}
    let stat=null;try{stat=await fsp.stat(link);}catch{}
-   if(!stat||(kind==='folder'&&!stat.isDirectory())||(kind==='file'&&!stat.isFile())){links.push({path:link,written,kind:'missing',entries:[],bytes:0,count:0});continue;}
-   const entries=await imports.collect([link],{excluded:skip,order});let bytes=0;
+   if(!stat||(kind==='folder'&&!stat.isDirectory())||(kind==='file'&&!stat.isFile())){links.push({path:link,written,kind:'missing',entries:[],skipped:[],bytes:0,count:0});continue;}
+   const skipped=[],entries=await imports.collect([link],{excluded:skip,order,skipped});let bytes=0;
    for(const entry of entries){try{entry.size=(await fsp.stat(entry.path)).size;}catch{entry.size=0;}bytes+=entry.size;}
-   links.push({path:link,written,kind,entries,bytes,count:entries.length});
+   links.push({path:link,written,kind,entries,skipped,bytes,count:entries.length});
   }
  }
  return links;
@@ -34,9 +34,10 @@ const tooBig=sum=>sum.bytes>MAX_BYTES||sum.entries>MAX_ENTRIES-2;
 const needsAsk=sum=>sum.bytes>ASK_BYTES||sum.count>ASK_FILES;
 // Convert `project` (a JSON project value: file, folders, files, excluded, order) in place. Options:
 //   choose(links) -> array of link paths to take in, or null to cancel (called above 500 MiB or 5,000 files, or over the hard limits)
+//   confirm(left) -> whether to go on without these, [{path,reason}], asked before anything is written; without it such a project is not converted
 //   backupRoot: where the original goes first; hooks: pack hooks (tests)
 // Returns {file, id, notes, files, external, skipped:[{path,reason}], links}.
-async function convertProject(project,{choose=null,backupRoot=require('./nm-document.cjs').defaultBackupRoot(),tempRoot=os.tmpdir(),hooks={}}={}){
+async function convertProject(project,{choose=null,confirm=null,backupRoot=require('./nm-document.cjs').defaultBackupRoot(),tempRoot=os.tmpdir(),hooks={}}={}){
  const file=project.file;
  if(!file||project.readOnly||(project.version||2)>2)throw new MigrationError('This project cannot be converted.','MIGRATION_READ_ONLY');
  let links=await plan(project),taken=links;
@@ -56,9 +57,10 @@ async function convertProject(project,{choose=null,backupRoot=require('./nm-docu
  try{
   await fsp.mkdir(folder,{recursive:true});
   // notes first: ids, then entries (links between the notes follow replaced ids)
-  const noteEntries=[],otherEntries=[];
+  const noteEntries=[],otherEntries=[],left=[];
+  for(const link of taken)for(const item of link.skipped){skipped.push(item);external.push(projectfile.writtenPath(item.path,file));}
   for(const link of taken)for(const entry of link.entries){
-   if(entry.size>zip.PROJECT_LIMITS.asset){skipped.push({path:entry.path,reason:'Larger than 50 MiB.'});external.push(projectfile.writtenPath(entry.path,file));continue;}
+   if(entry.size>zip.PROJECT_LIMITS.asset){skipped.push({path:entry.path,reason:'larger than 50 MiB'});external.push(projectfile.writtenPath(entry.path,file));continue;}
    (entry.note?noteEntries:otherEntries).push({link,entry});
   }
   const prepared=[];
@@ -66,8 +68,8 @@ async function convertProject(project,{choose=null,backupRoot=require('./nm-docu
    try{
     const ready=await imports.prepareNote(item.entry.path,{tempRoot});cleanups.push(ready.cleanup);
     // a note whose entry names cannot fit in a project is left out (and listed in external); the conversion goes on
-    if(!await imports.fits(ready.file)){skipped.push({path:item.entry.path,reason:'A name inside the note is too long for a project.'});external.push(projectfile.writtenPath(item.entry.path,file));continue;}
-    prepared.push({...item,file:ready.file});
+    if(!await imports.fits(ready.file)){skipped.push({path:item.entry.path,reason:'a name inside the note is too long for a project'});external.push(projectfile.writtenPath(item.entry.path,file));continue;}
+    left.push(...ready.left||[]);prepared.push({...item,file:ready.file});
    }
    catch(error){skipped.push({path:item.entry.path,reason:error.message});external.push(projectfile.writtenPath(item.entry.path,file));}
   }
@@ -89,6 +91,9 @@ async function convertProject(project,{choose=null,backupRoot=require('./nm-docu
    catch(error){skipped.push({path:entry.path,reason:error.message});external.push(projectfile.writtenPath(entry.path,file));await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});continue;}
    nmproject.addFile(made,fileId+'/'+segment,path.basename(entry.path),{parent});
   }
+  left.unshift(...skipped);
+  if(left.length&&!confirm)throw new MigrationError('The project was not converted, for this would be left out:\n'+imports.listLeft(left),'MIGRATION_LEFT_OUT',{left});
+  if(left.length&&!await confirm(left))throw new MigrationError('The project was not converted.','MIGRATION_CANCELLED');
   if(external.length)made.external=[...new Set(external)];
   for(const key of Object.keys(project.extra||{}))if(!(key in made))made[key]=project.extra[key];   // unknown members of the old file are kept
   await fsp.writeFile(path.join(folder,'project.json'),nmproject.printProject(made));

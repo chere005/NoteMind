@@ -104,7 +104,7 @@ app.once('browser-window-created', (_, win) => {
       // A password set, the note changed and copied under it, and the password removed
       await through('Password set and removed', async dir => {
         const {doc, file, want} = await saved(dir); password = {action: 'set', password: 'pw', confirm: 'pw'}; await call('protection.manage', file); must(await require(path.join(source, 'archive', 'nm-seal.cjs')).sealedId(file), 'the note has no password');
-        const held = await call('openPath', file); await page(`const held=await open(${JSON.stringify(file)});await save({...held,text:held.text+'\nMore.\n'},false);`); must(held.id === doc.id, 'another note opened'); const copy = await call('duplicateEntry', file);
+        const held = await call('openPath', file); await page(`const held=await open(${JSON.stringify(file)});await save({...held,text:held.text+'\\nMore.\\n'},false);`); must(held.id === doc.id, 'another note opened'); const copy = await call('duplicateEntry', file);
         password = {action: 'remove', current: 'pw'}; for (const item of [file, copy]) await call('protection.manage', item);
         const read = await readNote(file); must(read.text.includes('More.'), 'the edit is gone'); must(!lostFrom(want, await note(copy)).length, 'the copy lost ' + lostFrom(want, await note(copy)).join(', ')); return {want, got: inventory(read)};
       });

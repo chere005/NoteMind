@@ -257,7 +257,7 @@
    event.preventDefault();event.stopPropagation();
    const paths=files(event).map(file=>window.notemind.pathForFile?.(file)).filter(Boolean);
    if(!paths.length)return;
-   try{await api().importPaths(project.file,paths,[]);say('Imported '+paths.length+(paths.length===1?' item':' items')+' into the project.');}catch(error){say(error.message||String(error));}
+   try{if(await api().importPaths(project.file,paths,[]))say('Imported '+paths.length+(paths.length===1?' item':' items')+' into the project.');}catch(error){say(error.message||String(error));}
    refresh();
   },true);
  }

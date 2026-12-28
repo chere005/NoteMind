@@ -250,8 +250,9 @@ class ProjectSession extends Session{
  }
  // ----- notes in and out -----
  // Take notes (`.nm`, `.wm`, Markdown) and other files into the project in one pack. `entries` = [{path, groups:[...], note}], at
- // `parent` (a group address). Returns {notes:[ids], files:[refs], replaced:n}.
- importEntries(entries,{parent=[]}={}){
+ // `parent` (a group address). Returns {notes:[ids], files:[refs], replaced:n, left}. `left`: what does not come along. Before anything is
+ // written `confirm(left)` is asked; without it such an import is refused. null: the person cancelled.
+ importEntries(entries,{parent=[],left=[],confirm=null}={}){
   let dropped=null;
   return this.enqueue(async()=>{
    this.assertWritable();
@@ -260,6 +261,9 @@ class ProjectSession extends Session{
    try{
     for(const entry of entries)if(await seal.sealedId(entry.path))throw Error(path.basename(entry.path)+' is password protected. Remove its password before adding it to a project.');
     for(const entry of notes)prepared.push({entry,...await imports.prepareNote(entry.path,{tempRoot:this.manager.tempDirectory})});
+    left=[...left,...prepared.flatMap(item=>item.left||[])];
+    if(left.length&&!confirm)throw imports.leftOut(left);
+    if(left.length&&!await confirm(left)){this.project=before;return null;}
     const catalog=await this.catalogNow(),taken=new Set([...catalog.notes.keys(),...nmproject.references(this.project.items).notes,...this.notes.keys()]);
     sources=await imports.noteEntries(prepared.map(item=>item.file),{taken});
     const raw=new Map(),ids=[],refs=[];
@@ -283,7 +287,7 @@ class ProjectSession extends Session{
     await this.commit();committed=true;
     // Discarded with the working copy when the person answered the conflict that way: there is nothing left to roll back.
     dropped=await this.packNow({reason:'import',interactive:true,overwrite:false});if(dropped?.discarded)return null;
-    return {notes:ids.map(item=>item.id),files:refs,replaced:sources.items.filter(item=>item.replaced).length};
+    return {notes:ids.map(item=>item.id),files:refs,replaced:sources.items.filter(item=>item.replaced).length,left};
    }catch(error){
     this.project=before;this.pendingRaw=null;
     for(const name of made){this.dirty.delete(name);await rmQuiet(inFolder(this.folder,name));}
@@ -300,9 +304,9 @@ class ProjectSession extends Session{
   if(packed?.discarded)throw Error('Nothing was added: "'+path.basename(this.file,path.extname(this.file))+'" was changed outside NoteMind'+(packed.file?', so your version was saved as "'+path.basename(packed.file)+'"':' and your unsaved changes were discarded')+'. Add it again to put it into the project.');
  }
  async importPaths(paths,options={}){
-  const entries=await imports.collect(paths);
-  if(!entries.length)throw Error('There is nothing to import.');
-  return this.importEntries(entries,options);
+  const skipped=[],entries=await imports.collect(paths,{skipped});
+  if(!entries.length)throw skipped.length?imports.leftOut(skipped):Error('There is nothing to import.');
+  return this.importEntries(entries,{...options,left:[...options.left||[],...skipped]});
  }
  // Export a note as a `.nm` (single generation, id kept). The project is packed first so the note is as the editor has it.
  async exportNote(id,target){

@@ -69,9 +69,11 @@ test('a folder goes into a project file although the file of an open Notepad in 
  const outside=await h.note(path.join(h.root,'x','Outside.nm'),'outside words');await h.close(outside.path);
  doc=await h.edit(doc,'typed and not in the file yet',{automatic:true});await fs.copyFile(outside.path,doc.path);
  const session=h.nmFiles.sessions().get(doc.path);let planned=0;const {schedule}=session;session.schedule=function(){planned++;return schedule.call(this);};
- await h.run('project-import-paths',project.file,[topic],[]);
+ // It is said before anything goes in, and Cancel leaves the project as it was.
+ assert.equal(await h.run('project-import-paths',project.file,[topic],[]),null);assert.deepEqual(await holds(h,project),[]);
+ h.dialogs.length=0;planned=0;h.answers.push('Import Anyway');await h.run('project-import-paths',project.file,[topic],[]);
  assert.deepEqual((await holds(h,project)).map(name=>name.trim()).sort(),['Topic/','other words','outside words'].sort());
- assert.equal(h.dialogs.length,1);assert.match(h.dialogs[0].message,/"Loose\.nm" went into the project as it is on disk\./);
+ assert.equal(h.dialogs.length,1);assert.match(h.dialogs[0].detail,/^Loose\.nm: the changes in its tab could not be saved, so it goes in as it is on disk/);assert.equal(h.dialogs[0].buttons[h.dialogs[0].defaultId],'Cancel');
  assert.equal(planned,1,'the tab asks about the changed file later, as without the import');
  assert.match(await fs.readFile(path.join(session.folder,'document.md'),'utf8'),/typed and not in the file yet/,'its text is kept');
  // Nothing is said when every open Notepad could be saved first.

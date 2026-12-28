@@ -52,6 +52,9 @@ test('an old section folder goes to the Trash only when it is in the project',as
  assert.deepEqual(await adopt(async()=>({notes:['a'],files:[]})),{calls:['trash /n/Section'],status:''});
  assert.deepEqual(await adopt(async()=>{throw Error('There is nothing to import.');}),{calls:['group Section'],status:''});
  assert.deepEqual(await adopt(async()=>{throw Error('Nothing was added.');}),{calls:[],status:'"Section" is not in the project yet: Nothing was added.'});
+ // What the project did not get would go with the folder.
+ assert.deepEqual(await adopt(async()=>({notes:['a'],files:[],left:[{path:'/n/Section/.x',reason:'a hidden file'}]})),{calls:[],status:'"Section" stays beside the project: not everything in it could be taken in.'});
+ assert.deepEqual(await adopt(async()=>null),{calls:[],status:'"Section" stays beside the project: it was not taken in.'});
 });
 
 test('the copy of a folder has what is typed in the note and the project that are open in it',async t=>{

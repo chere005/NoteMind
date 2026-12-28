@@ -25,12 +25,12 @@ function rewriteLinks(text,map){
  return lines.join('');
 }
 // A readable `.nm` source: a version 2 file as it is; a version 1 file, a Markdown file or a legacy `.wm` document converted into a
-// temporary version 2 file. {file, cleanup}. Rejects anything that is not a note.
+// temporary version 2 file. {file, cleanup, left}. `left`: what of it does not come along, [{path, reason}]. Rejects anything that is not a note.
 async function prepareNote(file,{tempRoot=os.tmpdir()}={}){
  const nmdoc=require('./nm-document.cjs');
  if(isMarkdown(file)){
-  const doc=await require('./markdown-files.cjs').noteFromMarkdown(file);
-  return convert(doc,tempRoot);
+  const doc=await require('./markdown-files.cjs').noteFromMarkdown(file),left=await leftPictures(file,doc);
+  return {...await convert(doc,tempRoot),left};
  }
  const kind=await nmdoc.kind(file);
  if(kind==='v2')return {file,cleanup:async()=>{}};
@@ -41,6 +41,22 @@ async function prepareNote(file,{tempRoot=os.tmpdir()}={}){
  }
  throw Error(path.basename(file)+' is not a NoteMind note.');
 }
+// The pictures a Markdown file shows from this computer that its note does not have. One that is not there any more is none.
+async function leftPictures(file,doc){
+ const left=[],base=path.dirname(file),name=path.basename(file),has=url=>Object.hasOwn(doc.assets||{},url);
+ for(const url of require('./nm-compat.cjs').pictureTargets(doc.text||'')){
+  let at=url;try{at=/^file:/i.test(url)?require('node:url').fileURLToPath(url):decodeURIComponent(url);}catch{}
+  if(!url||has(url)||has(at)||/^[\\/]{2}/.test(at)||/^[a-z][a-z0-9+.-]+:/i.test(at))continue;   // on the web: the link stays
+  const target=path.resolve(base,at);let size=null;
+  try{size=(await fsp.stat(target)).size;}catch(error){if(['ENOENT','ENOTDIR'].includes(error.code))continue;}
+  const inside=!path.relative(base,target).startsWith('..')&&!path.isAbsolute(path.relative(base,target));
+  left.push({path:target,reason:'a picture of "'+name+'" '+(size>zip.LIMITS.asset?'that is larger than 50 MiB':inside?'that could not be read, or is one too many':'from outside its folder')});
+ }
+ return left;
+}
+// What does not come along, one line each, for the question before anything is written.
+const listLeft=(left,most=20)=>left.slice(0,most).map(item=>path.basename(item.path)+': '+item.reason).join('\n')+(left.length>most?'\nand '+(left.length-most)+' more':'');
+const leftOut=left=>Object.assign(Error('Nothing was imported, for this would be left out:\n'+listLeft(left)),{code:'LEFT_OUT',left});
 async function convert(doc,tempRoot){
  const dir=await fsp.mkdtemp(path.join(tempRoot,'notemind-import-')),target=path.join(dir,'note.nm');
  try{await require('./nm-document.cjs').write(doc,target,{workRoot:path.join(dir,'open'),backupRoot:path.join(dir,'originals')});}
@@ -106,7 +122,7 @@ async function entriesFor(item,map){
   if(unfit.length)throw Object.assign(Error('A name inside this note is too long for a project: '+unfit[0].slice(0,60)+'…'),{code:'NAME_TOO_LONG'});
   for(const entry of archive.entries){
    const name=prefix+(renames.get(entry.name)||entry.name);
-   if(entry.name==='manifest.json'&&item.replaced){data.set(name,Buffer.from(JSON.stringify({...item.manifest,id:item.id})));continue;}
+   if(entry.name==='manifest.json'&&(item.replaced||renames.size&&item.manifest.unplaced)){data.set(name,Buffer.from(applyRenames(JSON.stringify({...item.manifest,id:item.id}),renames)));continue;}
    if(entry.name==='document.md'&&(map.size||renames.size)){
     const text=docText,next=applyRenames(map.size?rewriteLinks(text,map):text,renames);
     if(next!==text){data.set(name,Buffer.from(next,'utf8'));continue;}
@@ -156,27 +172,33 @@ async function writeNew(target,bytes){
    await require('./nm-working.cjs').renameWithRetry(temp,target,{before:async()=>{if(fs.existsSync(target))throw taken();}});}
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
-// Files to take in, from paths (files and folders): [{path, groups:[folder names], note:boolean}] with folders walked in name order;
-// names starting with a dot, links and anything that is not a regular file are skipped.
-async function collect(paths,{excluded=()=>false,order=()=>null}={}){
- const plan=[];
+// Files to take in, from paths (files and folders): [{path, groups:[folder names], note:boolean}] with folders walked in name order.
+// Hidden items, links, what is not a file and what cannot be read are not taken: `skipped` gets them, [{path, reason}]. Only what the system
+// itself puts into a folder goes unsaid.
+const JUNK=/^(?:\.DS_Store|\.localized|\._.*|\.Spotlight-V100|\.Trashes|\.fseventsd)$/;
+async function collect(paths,{excluded=()=>false,order=()=>null,skipped=[]}={}){
+ const plan=[],skip=(at,reason)=>skipped.push({path:at,reason});
  async function walk(dir,groups){
-  let items;try{items=await fsp.readdir(dir,{withFileTypes:true});}catch{return;}
+  let items;try{items=await fsp.readdir(dir,{withFileTypes:true});}catch{skip(dir,'the folder could not be read');return;}
   items.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
   const kept=order(dir);if(kept)items=require('../renderer/sidebar-order.js').sortItems(items.map(item=>({item,path:path.join(dir,item.name)})),kept).map(entry=>entry.item);
   for(const item of items){
-   if(item.name.startsWith('.')||item.isSymbolicLink())continue;
+   if(JUNK.test(item.name))continue;
    const full=path.join(dir,item.name);if(excluded(full))continue;
+   if(item.name.startsWith('.')){skip(full,item.isDirectory()?'a hidden folder':'a hidden file');continue;}
+   if(item.isSymbolicLink()){skip(full,'a link to another place');continue;}
    if(item.isDirectory())await walk(full,[...groups,item.name]);
    else if(item.isFile())plan.push({path:full,groups,note:isMarkdown(full)||isNoteFile(full)});
+   else skip(full,'not a file');
   }
  }
  for(const given of paths){
-  let stat;try{stat=await fsp.lstat(given);}catch{continue;}
-  if(stat.isSymbolicLink())continue;
+  let stat;try{stat=await fsp.lstat(given);}catch{skip(given,'it could not be found');continue;}
+  if(stat.isSymbolicLink()){skip(given,'a link to another place');continue;}
   if(stat.isDirectory())await walk(given,[path.basename(given)]);
   else if(stat.isFile())plan.push({path:given,groups:[],note:isMarkdown(given)||isNoteFile(given)});
+  else skip(given,'not a file');
  }
  return plan;
 }
-module.exports={fits,writeReplacing,safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};
+module.exports={leftPictures,listLeft,leftOut,fits,writeReplacing,safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};

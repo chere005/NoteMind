@@ -417,14 +417,16 @@ test('a JSON project with a linked folder, an excluded section, Markdown and ano
     const original = fs.readFileSync(file);
     const backupRoot = path.join(dir, 'originals'), projects = require('../src/main/projectfile.cjs');
     const value = projects.read(original.toString('utf8'), file, 'p1');
-    const result = await convertProject(value, {backupRoot, tempRoot: dir});
+    // the hidden folder the notes above were written with does not come along, and is named first
+    const asked = [], result = await convertProject(value, {backupRoot, tempRoot: dir, confirm: async left => { asked.push(...left.map(item => path.basename(item.path))); return true; }});
+    assert.deepEqual(asked, ['.work']);
     assert.equal(await nmproject.sniff(file), 'container');
     const backups = fs.readdirSync(backupRoot);
     assert.equal(backups.length, 1, 'the original went into version history first');
     assert.ok(fs.readFileSync(path.join(backupRoot, backups[0])).equals(original));
     assert.equal(result.notes, 3);
     assert.equal(result.files, 1);
-    assert.deepEqual(result.external, ['gone.md'], 'a link that cannot be copied is recorded as written');
+    assert.deepEqual(result.external, ['gone.md', 'content/Keep/.work'], 'a link that cannot be copied is recorded as written, and so is what was left out');
     // originals are untouched
     assert.ok(fs.existsSync(path.join(skip, 'hidden.md')) && fs.existsSync(note.file) && fs.existsSync(loose));
     const sessions = sessionsIn(dir), project = await sessions.open(file), rows = (await project.listing()).rows;
@@ -434,7 +436,7 @@ test('a JSON project with a linked folder, an excluded section, Markdown and ano
     const json = JSON.parse(await textOf(file, 'project.json'));
     assert.equal(json.format, 'notemind-project');
     assert.equal(json.version, 3);
-    assert.deepEqual(json.external, ['gone.md']);
+    assert.deepEqual(json.external, ['gone.md', 'content/Keep/.work']);
     assert.deepEqual(json.marker, {kept: true}, 'unknown members of the old file are kept');
     const real = flatten(rows).find(row => row.name === 'real');
     assert.equal(real.id, note.id, 'a valid id is kept');

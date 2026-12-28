@@ -145,7 +145,14 @@ test('6. long asset names are shortened and their references follow; a note that
     const stuck = await writeNote(dir, 'Stuck.nm', '# Stuck\n', {['assets/' + 'b'.repeat(230) + '.txt']: Buffer.from('x').toString('base64')});
     assert.equal(await imports.fits(stuck), false);
     const old = path.join(dir, 'Old.nmpr'); fs.writeFileSync(old, JSON.stringify({version: 2, folders: [], files: ['Stuck.nm', 'Long.nm']}));
-    const summary = await require('../src/archive/nm-project-migrate.cjs').convertProject({file: old, folders: [], files: [stuck, fit], excluded: [], version: 2}, {backupRoot: path.join(dir, 'orig'), tempRoot: dir});
+    const {convertProject} = require('../src/archive/nm-project-migrate.cjs'), linking = {file: old, folders: [], files: [stuck, fit], excluded: [], version: 2}, options = {backupRoot: path.join(dir, 'orig'), tempRoot: dir}, asked = [];
+    // what does not come along is named before anything is written; unasked, the project is not converted
+    const before = fs.readFileSync(old);
+    await assert.rejects(convertProject(linking, options), error => error.code === 'MIGRATION_LEFT_OUT' && /Stuck\.nm/.test(error.message));
+    await assert.rejects(convertProject(linking, {...options, confirm: async () => false}), {code: 'MIGRATION_CANCELLED'});
+    assert.ok(fs.readFileSync(old).equals(before));
+    const summary = await convertProject(linking, {...options, confirm: async left => { asked.push(...left.map(item => path.basename(item.path))); return true; }});
+    assert.deepEqual(asked, ['Stuck.nm']);
     assert.equal(summary.notes, 1);
     assert.equal(summary.skipped.length, 1);
     assert.ok(summary.external.length >= 1, 'the skipped note is listed in external');

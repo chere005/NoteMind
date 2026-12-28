@@ -361,8 +361,8 @@
     if(!project?.container||project.readOnly||!project.file||!folders.length)return;
     for(const folder of folders){
       // Imported (old-format notes become notes): the copy beside the .nmpr goes to the Trash.
-      // A folder from anywhere else is the person's own and stays where it is.
-      try{await window.notemind.project.importPaths(project.file,[folder],[]);if(window.sidebarOrder.direct(folder,parentOf(project.file)))await window.notemind.trashEntry(folder).catch(()=>{});}
+      // A folder from anywhere else is the person's own and stays where it is, and so does one that has anything the project did not get.
+      try{const done=await window.notemind.project.importPaths(project.file,[folder],[]);if(!done||done.left?.length)byId('status').textContent=`"${basename(folder)}" stays beside the project: `+(done?'not everything in it could be taken in.':'it was not taken in.');else if(window.sidebarOrder.direct(folder,parentOf(project.file)))await window.notemind.trashEntry(folder).catch(()=>{});}
       // An empty folder becomes an empty group. Any other failure is said: the folder stays where it is.
       catch(failed){
         if(!/nothing to import/i.test(failed.message)){byId('status').textContent=`"${basename(folder)}" is not in the project yet: ${failed.message}`;continue;}
