@@ -305,7 +305,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
   return renamed?{...next,renameCommitted:true,...(warnings.length?{renameWarnings:warnings}:{})}:next;
  }
  // Save Project As. A container project is one file, so the copy is that file once what is open from it has been packed;
- // the registry only writes the older link lists.
+ // the registry only writes the older link lists. null: the person was asked about its history and cancelled.
  async function saveAs(project,file){
   file=path.resolve(file.toLowerCase().endsWith('.nmpr')?file:file+'.nmpr');
   const id=await registry.newId(file),name=path.basename(file,path.extname(file));
@@ -317,7 +317,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
     const temp=require('../archive/short-names.cjs').beside(file,'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp');
     let placed=false;const place=async()=>{await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});placed=true;};
     // The history of its notes is copied before the copy gets its name. After that the project is saved: its notes are listed when they are opened.
-    try{await fs.copyFile(source,temp);await copyRecords(source,file,place).catch(error=>{if(!placed)throw error;});}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
+    try{await fs.copyFile(source,temp);await copyRecords(source,file,place).catch(error=>{if(!placed)throw error;});if(!placed)return null;}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
    }
    saved=await workspaces.readProject(file,{id});
   }

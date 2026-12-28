@@ -14,11 +14,12 @@ module.exports=function installProjectIpc({ipcMain,dialog,getWin,nmFiles,project
   notes:async file=>{const held=sessions().get(file);if(held)return (await held.catalogNow()).notes;const {archive,catalog}=await nmproject.readContainer(file);await archive.close();return catalog.notes;}
  };
  if(notesStore)projectService?.onRename?.((from,to,move)=>notesStore.rename(from,to,{move}));   // the notes' records and version history follow their project
- if(notesStore)projectService?.onCopy?.((from,to,place)=>notesStore.copyProject(from,to,place));   // ... and Save Project As gives the copy its own
+ if(notesStore)projectService?.onCopy?.((from,to,place)=>notesStore.copyProject(from,to,place,{confirm:withoutHistory}));   // ... and Save Project As gives the copy its own
  const checked=file=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid project.');return file;};
  const address=value=>{if(!Array.isArray(value)||!value.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid address.');return value;};
  const host=()=>{const window=getWin?.();return window&&!window.isDestroyed?.()?window:null;};
  const ask=options=>{const window=host();return window?dialog.showMessageBox(window,options):dialog.showMessageBox(options);};
+ const withoutHistory=async lost=>(await ask({type:'warning',title:'Save Project As',message:'Some earlier versions cannot be copied.',detail:lost.slice(0,20).map(({title,failed,versions})=>'"'+title+'": '+failed+' of '+versions+(versions===1?' version':' versions')).join('\n')+(lost.length>20?'\nand '+(lost.length-20)+' more Notepads':'')+'\n\nEvery Notepad is copied as it is now. The original project keeps its version history.',buttons:['Copy Without Them','Cancel'],defaultId:1,cancelId:1,noLink:true})).response===0;
  // A password change that is running is waited for, and the project opened where it is then.
  const open=async file=>{checked(file);const at=await protect?.idle?.(file)??file;await protect?.open(at,{ask:false,held:true});return sessions().open(at);};
  const handle=(name,job)=>ipcMain.handle(name,(event,...args)=>run(()=>job(event,...args)));

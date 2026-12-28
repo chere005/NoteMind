@@ -162,16 +162,18 @@ class NotesStore {
  // Save Project As: each note of the copy at `to` starts with a record of its own and the history its note at `from` has now, whichever
  // project its id was first listed for. A note nobody opened here has no record in either project: the copy's gets an empty one, or whichever
  // is opened first would be taken for the one the other was copied from.
- // `place` puts the copy in its place, once the history is there: a version that cannot be copied stops it, and the message says of which notes.
- async copyProject(from,to,place=async()=>{}) {
+ // `place` puts the copy in its place, once the history is there. Versions that cannot be copied are named to `confirm([{title,failed,versions}])` first:
+ // without its yes nothing is copied, and null is returned (an error says so where there is nobody to ask).
+ async copyProject(from,to,place=async()=>{},{confirm=null}={}) {
   if(await seal.sealedId(from)){await place();return this.seal(to);}   // the copy it replaces may have had no password: what was kept of that one goes
   const moved=mover(from,to),{records}=await this.readIndex(),live=Object.values(records).filter(r=>projects().parseNotePath(r.path)&&!r.deleted&&!r.replaced),taken=new Set(live.map(r=>keyPath(r.path))),made=[],lost=[];
   const undo=async()=>{for(const record of made)await this.purgeNoteFiles(record.id,{...notePurge(record),roots:[]}).catch(()=>{});};
   for(const {recoveryRoot,...record} of live){
    const target=!record.sealed&&moved(record.path);if(!target||taken.has(keyPath(target)))continue;
-   const failed=[],versions=await this.copyVersions(record.versions||[],{failed});if(failed.length)lost.push(record.title||'Untitled');made.push({...record,id:randomUUID(),path:target,versions});
+   const failed=[],versions=await this.copyVersions(record.versions||[],{failed});if(failed.length)lost.push({title:record.title||'Untitled',failed:failed.length,versions:record.versions.length});made.push({...record,id:randomUUID(),path:target,versions});
   }
-  if(lost.length){await undo();throw Error('The version history of '+lost.slice(0,3).map(title=>'"'+title+'"').join(', ')+(lost.length>3?' and '+(lost.length-3)+' more':'')+' could not be copied, so the project was not copied.');}
+  if(lost.length&&confirm){let go=false;try{go=await confirm(lost);}finally{if(!go)await undo();}if(!go)return null;}
+  else if(lost.length){await undo();throw Error('The version history of '+lost.slice(0,3).map(({title})=>'"'+title+'"').join(', ')+(lost.length>3?' and '+(lost.length-3)+' more':'')+' could not be copied, so the project was not copied.');}
   try{await place();}catch(error){await undo();throw error;}
   const own=new Set([...taken,...made.map(r=>keyPath(r.path))]),notes=await this.knownProjects?.notes(to).catch(()=>null);
   for(const id of notes?.keys()||[]){

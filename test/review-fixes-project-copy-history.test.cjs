@@ -35,12 +35,14 @@ test('a library that cannot be written does not fail Save Project As and leaves 
  const made=await copy('A','B');busy.mock.restore();assert.equal(made.file,file('B'));assert.equal(await versionFiles(h),before);
  assert.deepEqual(await history('B'),['one','two'],'listed when it is first opened');
 });
-test('a version that cannot be copied stops Save Project As before anything is written; one whose file is gone does not',async t=>{
+test('versions that cannot be copied are named before Save Project As writes anything, and the copy is made without them or not at all; one whose file is gone is no question',async t=>{
  const {h,file,edit,copy,history}=await start(t,['one','two']);await edit('A','three');const before=await versionFiles(h),versions=path.join(h.root,'data','notes-library','versions'),records=Object.keys((await h.store.readIndex()).records).sort();
  const bad=(await fs.readdir(versions)).sort()[0],fail=(name,run)=>async(from,...rest)=>{if(path.basename(String(from))===bad)throw Object.assign(Error('EIO: i/o error'),{code:'EIO'});return run.call(fs,from,...rest);},link=t.mock.method(fs,'link',fail('link',fs.link)),copied=t.mock.method(fs,'copyFile',fail('copyFile',fs.copyFile));
- await fs.writeFile(file('B'),'what was there');await assert.rejects(copy('A','B'),/version history of .* could not be copied/);
+ await fs.writeFile(file('B'),'what was there');h.dialogs.length=0;assert.equal(await copy('A','B'),null,'Cancel is the default');
+ const [box]=h.dialogs.splice(0);assert.match(box.detail,/"Plan": 1 of 3 versions/);assert.deepEqual([box.buttons[box.defaultId],box.buttons[box.cancelId]],['Cancel','Cancel']);await assert.rejects(h.store.copyProject(file('A'),file('B')),/version history of .* could not be copied/);
  assert.equal(await fs.readFile(file('B'),'utf8'),'what was there');assert.deepEqual((await fs.readdir(h.notes)).filter(name=>/tmp/.test(name)),[]);assert.equal(await versionFiles(h),before);assert.deepEqual(Object.keys((await h.store.readIndex()).records).sort(),records);
- link.mock.restore();copied.mock.restore();await fs.rm(file('B'));await fs.rm(path.join(versions,bad));await copy('A','B');assert.equal((await history('B')).length,2);assert.equal(await versionFiles(h),2*(before-1));
+ h.answers.push('Copy Without Them');assert.equal((await copy('A','B')).file,file('B'));assert.equal(await versionFiles(h),2*before-1);assert.equal((await history('B')).length,2);assert.equal((await history('A')).length,3);
+ link.mock.restore();copied.mock.restore();await fs.rm(path.join(versions,bad));h.dialogs.length=0;await copy('A','C');assert.deepEqual(h.dialogs,[]);assert.equal((await history('C')).length,2);
 });
 test('a project copied by another program still starts with the history so far',async t=>{
  const {h,file,history}=await start(t,['one','two']);await h.nmFiles.projectSessions().get(file('A'))?.close();
