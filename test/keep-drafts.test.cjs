@@ -1,0 +1,48 @@
+'use strict';
+// Unsaved text whose file was renamed, moved or deleted, whose tab could not be shown at a start, or that something else is about to be written over.
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const {NotesStore}=require('../src/main/notes-store.cjs'),{library}=require('./library-fixes-main.cjs');
+const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',INK=Buffer.from(JSON.stringify({strokes:[{points:[[1,2,.5],[3,4,.6]],color:'#123456',width:2}]})).toString('base64');
+async function folder(t){
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'nm-keep-drafts-')));t.after(()=>fs.rm(root,{recursive:true,force:true}));await fs.mkdir(path.join(root,'Notes'));
+ const windows=[path.join(root,'recovery'),path.join(root,'other')],start=(n=0)=>{const store=new NotesStore(path.join(root,'library'),windows[n]);store.recoveryFolders=async()=>[...windows,path.join(root,'library','index.json','note-recovery')];return store;};
+ return {root,start,recovery:windows[0],other:windows[1],at:name=>path.join(root,'Notes',name)};
+}
+const drafts=async store=>Object.values((await store.readIndex()).records).filter(record=>!record.path&&!record.deleted&&!record.savedOver),bytesOf=async(store,value)=>(await store.assetBytes(value)).toString('base64');
+// The file as it was, and a tab with more in it that was closed: the draft is only in the recovery folder.
+async function closed(store,file,{id,text='# Held\n\ntyped later\n\n![p](assets/p.png)',extra={}}={}){
+ await fs.writeFile(file,'# Held\n');const doc=await store.register({...(id?{id}:{}),path:file,text:'# Held\n',meta:{},assets:{}});await store.version({...doc,assets:{},text:'# Held\n'},'Before save');
+ const draft=await store.draft({...doc,text,assets:{'assets/p.png':PNG,'assets/p.png.json':INK},dirty:true,...extra});await store.session({tabs:[],active:null});return draft;
+}
+
+for(const [what,go] of [['deleted',file=>fs.rm(file)],['renamed',file=>fs.rename(file,file.replace('Held','Else'))]])
+ test('the unsaved text of a closed tab is a draft of its own when its file was '+what,async t=>{
+  const h=await folder(t),file=h.at('Held.md'),draft=await closed(h.start(),file);await go(file);
+  let store=h.start();await store.pruneStale();
+  const [record,...more]=await drafts(store);assert.ok(record,'it is listed');assert.equal(more.length,0);assert.equal(record.title,'Unsaved changes to "Held.md"');assert.equal(record.versions.length,1,'its history came along');
+  store=h.start();await store.pruneStale();assert.equal((await drafts(store)).length,1,'once');
+  const doc=await store.loadDraft(record.id);assert.equal(doc.path,null);assert.equal(doc.dirty,true);assert.equal(doc.title,'Unsaved changes to "Held.md"');assert.match(doc.text,/typed later/);assert.equal(record.id,draft.id);
+  const [picture]=Object.keys(doc.assets).filter(name=>name.endsWith('.png'));assert.equal(await bytesOf(store,doc.assets[picture]),PNG);assert.equal(await bytesOf(store,doc.assets[picture+'.json']),INK);
+  assert.match((await store.versionDoc(record.id,record.versions[0].id)).text,/# Held/);
+  // The file comes back: it is a note of its own, beside the draft.
+  await fs.writeFile(file,'# Held\n');const again=await store.register({path:file,text:'# Held\n',meta:{},assets:{}});assert.notEqual(again.id,record.id);assert.equal((await drafts(store)).length,1);
+ });
+test('a draft whose text its file has goes with the file, one a tab still has goes on with it, and a deleted note takes its draft along',async t=>{
+ const h=await folder(t),store=h.start(),saved=h.at('Saved.md'),open=h.at('Open.md'),gone=h.at('Gone.md');
+ await fs.writeFile(saved,'a');await store.draft({path:saved,text:'a',meta:{},assets:{},dirty:false});
+ const tab=await closed(store,open),asked=await closed(store,gone);await store.session({tabs:[{id:tab.id,path:open}],active:tab.id});
+ await fs.rm(saved);await fs.rm(open);await store.dropPaths([gone]);await fs.rm(gone);await store.pruneStale();
+ assert.deepEqual(await drafts(store),[]);assert.deepEqual((await store.list()).map(record=>record.path),[open]);
+ await assert.rejects(fs.stat(path.join(h.recovery,asked.id+'.wm')),{code:'ENOENT'},'deleting a project note is confirmed and final');
+ await h.start().pruneStale();assert.deepEqual(await drafts(h.start()),[],'and it does not come back');
+});
+test('a recovery copy that cannot be read keeps its record',async t=>{
+ const h=await folder(t),file=h.at('Held.md'),draft=await closed(h.start(),file);await fs.rm(file);await fs.writeFile(path.join(h.recovery,draft.id+'.wm'),'damaged');await fs.rm(path.join(h.recovery,draft.id+'.json'));
+ const store=h.start();await store.pruneStale();assert.equal((await store.list()).some(record=>record.id===draft.id),true);assert.equal(await fs.readFile(path.join(h.recovery,draft.id+'.wm'),'utf8'),'damaged');
+});
+test('two windows each had unsaved text for the file that is gone: both are listed',async t=>{
+ const h=await folder(t),file=h.at('Held.md'),draft=await closed(h.start(),file),second=h.start(1);
+ await second.draft({...draft,recoveryId:undefined,text:'# Held\n\nonly there',assets:{},dirty:true});await second.session({tabs:[]});await fs.rm(file);
+ const store=h.start();await store.pruneStale();const listed=await drafts(store);assert.equal(listed.length,2);
+ const texts=await Promise.all(listed.map(async record=>(await store.loadDraft(record.id)).text));assert.ok(texts.some(text=>/typed later/.test(text)));assert.ok(texts.some(text=>/only there/.test(text)));
+});

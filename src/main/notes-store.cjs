@@ -143,7 +143,7 @@ class NotesStore {
     return {...doc,id,sealed:true,title:doc.title||(doc.text?await resolveTitleOf(doc.text):entry.title),meta:require('../archive/markdown-metadata.cjs').withDefaults({...(options.meta??doc.meta??{})}),created:doc.created||entry.created};
    }
    const meta=metadata(options.meta ?? doc.meta ?? previous.meta),title=doc.title || await resolveTitleOf(/\.(md|markdown)$/i.test(doc.path||'')?doc.text.slice(require('../shared/markdown-mode-model.cjs').layout(doc.text).bodyStart):doc.text);
-   const {sealed:_sealed,stub:_stub,savedOver:_savedOver,...kept}=previous;
+   const {sealed:_sealed,stub:_stub,savedOver:_savedOver,from:_from,...kept}=previous;if(!doc.path&&_from)kept.from=_from;
    const entry={...kept, id, path:doc.path || null, title, text:doc.text, meta, created:previous.created || doc.created || now, modified:options.modified || (previous.text===doc.text && previous.title===title && JSON.stringify(previous.meta)===JSON.stringify(meta) ? previous.modified || now : now), attachments:Object.keys(doc.assets || {}).filter(n=>!n.endsWith('.json'))};
    // A copy of a project (Save Project As) holds the same note ids. The copy's note starts with the history so far, but in files of its own: what is done to one side never reaches the other.
    if(origin?.path&&projects().parseNotePath(origin.path)&&options.history!==false)entry.versions=await this.copyVersions(origin.versions||[]);
@@ -214,25 +214,67 @@ class NotesStore {
   if(!gone.length)return [];
   // A project on its way to another name takes its records along when the library is free (projects.cjs).
   const leaving=new Set((await this.leaving?.()||[]).map(file=>keyPath(file)));
-  return this.dropRecords(gone.filter(item=>!leaving.has(keyPath(seal.containerOf(item.path)))));
+  return this.dropRecords(gone.filter(item=>!leaving.has(keyPath(seal.containerOf(item.path)))),{spareOpen:true});
  }
- // Remove library records ({id,path}) with their version files. Returns the ones removed.
- async dropRecords(gone) {
+ // The folders where windows keep recovery copies: `first`, this window's, the others'.
+ async copyFolders(first=null) {
+  const found=new Map();for(const folder of [first,this.recoveryRoot,...await Promise.resolve(this.recoveryFolders?.()).catch(()=>[])||[]])if(folder&&!found.has(keyPath(folder)))found.set(keyPath(folder),folder);
+  return [...found.values()];
+ }
+ // The notes in a tab of any window, or in one when that window opens again. A project window whose project is gone does not.
+ async openTabs(folders) {
+  const open=new Set(),read=file=>fs.readFile(file,'utf8').then(JSON.parse);
+  for(const folder of folders)try{
+   const file=path.join(folder,'session.json'),{owner,tabs}=await read(file);
+   if(keyPath(folder)!==keyPath(this.recoveryRoot)&&!(owner&&require('../archive/lock-owner.cjs').ownerRunning(owner,(await fs.stat(file)).mtimeMs))){
+    const at=(await read(path.join(path.dirname(folder),'workspace.json')).catch(()=>null))?.file;if(at&&!await fs.stat(at).then(()=>true,error=>error.code!=='ENOENT'))continue;
+   }
+   for(const tab of tabs)if(tab?.id)open.add(tab.id);
+  }catch{}
+  return open;
+ }
+ // A recovery copy with text or pictures that were never saved into a file, else null. One that cannot be read is an error, not nothing.
+ async unsavedCopy(folder,id) {
+  const copy=path.join(folder,id),state=await this.copyState(copy);if(!state||state.dirty===false)return null;
+  const words=await this.copyContents(copy+'.wm');return words.text.trim()||words.assets.length?{folder,id,state,...words}:null;
+ }
+ // The unsaved text of a note whose file is gone becomes an unsaved Notepad: its record goes on without a path and keeps its history. A second copy, from
+ // another window and with something of its own, becomes one more. Its name says which file it came from (`from`).
+ async asDraft(index,record,copies) {
+  const {path:at,sealed:_sealed,stub:_stub,savedOver:_over,replaced:_replaced,fileMtime:_mtime,...kept}=record,now=new Date().toISOString();
+  for(const [n,copy] of copies.entries()){
+   if(n&&within(copy,copies[0]))continue;
+   const id=n?randomUUID():copy.id,from=copy.state.path===null?record.from||null:at||copy.state.path||null,note=from&&projects().parseNotePath(from),base=file=>path.basename(file,path.extname(file));
+   const title=!from?copy.state.title||await resolveTitleOf(copy.text):'Unsaved changes to '+(note?'"'+(record.title||await resolveTitleOf(copy.text))+'" in "'+base(note.file)+'"':'"'+path.basename(from)+'"');
+   if(n)for(const ext of ['.wm','.json'])await fs.rename(path.join(copy.folder,copy.id+ext),path.join(copy.folder,id+ext)).catch(error=>{if(ext==='.wm'||error.code!=='ENOENT')throw error;});
+   const {pendingCommit:_commit,unloadedAssets:_unloaded,...state}=copy.state;
+   await atomic(path.join(copy.folder,id+'.json'),JSON.stringify({...state,path:null,revision:null,pendingCommit:null,unloadedAssets:null,dirty:true,...(from?{title,manualTitle:true,initialFolder:state.initialFolder||path.dirname(note?.file||from)}:{})}));
+   index.records[id]={...(n?{meta:kept.meta}:kept),id,path:null,...(from?{from}:{}),title,text:copy.text,meta:kept.meta||metadata({}),created:kept.created||now,modified:(await fs.stat(path.join(copy.folder,id+'.wm'))).mtime.toISOString(),attachments:copy.assets.map(asset=>asset.name).filter(name=>!name.endsWith('.json')),recoveryRoot:copy.folder};
+  }
+ }
+ // Remove library records ({id,path}) with their version files. Returns the ones removed. Text that was never saved into the file is not dropped with it:
+ // that record becomes an unsaved Notepad (asDraft). `spareOpen`: not one that a tab has, which goes on with it. `discard`: the person deleted the note, so all of it goes.
+ async dropRecords(gone,{spareOpen=false,discard=false}={}) {
   if(!gone.length)return [];
-  const removed=[],kept=await this.heldElsewhere(gone),dropped=new Set();
+  const removed=[],kept=await this.heldElsewhere(gone),dropped=new Set(),folders=await this.copyFolders(),open=spareOpen?await this.openTabs(folders):new Set();
   // What the library still kept of a protected note (seal) goes with its pictures.
   {const {records}=await this.readIndex();for(const {id} of gone)if(records[id]?.sealed&&!kept.has(id))for(const version of records[id].versions||[])for(const hash of await this.references(version).catch(()=>[]))dropped.add(hash);}
-  const purges=await this.transaction(current=>{
-   const found=[];
+  const purges=await this.transaction(async current=>{
+   const found=[];removed.length=0;
    for(const item of gone){
     const record=current.records[item.id];
     if(!record||record.deleted||!record.path||keyPath(record.path)!==keyPath(item.path))continue;
     const other=kept.get(item.id);
     if(other&&!Object.values(current.records).some(r=>r.path&&!r.replaced&&keyPath(r.path)===keyPath(other))){record.path=other;continue;}
-    found.push(notePurge(record));removed.push(item);delete current.records[item.id];
+    if(!discard)try{
+     const copies=[];for(const folder of validId(item.id)?record.recoveryRoot?await this.copyFolders(record.recoveryRoot):folders:[]){const copy=await this.unsavedCopy(folder,item.id);if(copy)copies.push(copy);}
+     if(copies.length){if(!open.has(item.id)){await this.asDraft(current,record,copies);removed.push(item);}continue;}
+    }catch{continue;}   // whether something is only there cannot be told now: it stays listed
+    found.push({id:item.id,...notePurge(record)});removed.push(item);delete current.records[item.id];
    }
    return found;
   });
+  if(discard)for(const {id} of purges||[])await this.purgeNoteFiles(id,{roots:folders,versions:[]}).catch(()=>{});
   for(const purge of purges||[])for(const version of purge.versions)if(validId(version.id))await fs.rm(path.join(this.root,'versions',version.id+(version.storage==='snapshot-v1'?'.snapshot.json':'.wm')),{force:true}).catch(()=>{});
   await this.dropObjects(dropped).catch(()=>{});
   return removed;
@@ -254,7 +296,7 @@ class NotesStore {
  // The records at these paths go (a deleted project note's record and versions).
  async dropPaths(paths) {
   const keys=new Set((paths||[]).map(file=>keyPath(file))),index=await this.readIndex();
-  return this.dropRecords(Object.values(index.records).filter(r=>r.path&&!r.deleted&&!r.replaced&&keys.has(keyPath(r.path))).map(r=>({id:r.id,path:r.path})));
+  return this.dropRecords(Object.values(index.records).filter(r=>r.path&&!r.deleted&&!r.replaced&&keys.has(keyPath(r.path))).map(r=>({id:r.id,path:r.path})),{discard:true});
  }
  async register(doc, options={}) {
   let returned=null,held=false;const opened=await this.transaction(index=>{held=false;return this.registerInIndex(index,doc,{...options,onReturned:id=>{returned=id;},onKept:()=>{held=true;}});});
@@ -394,8 +436,8 @@ class NotesStore {
   // Do not recursively acquire the library transaction. Legacy/missing recovery is upgraded before the short receipt write.
   if(needsDraft)expectedRecoveryId=(await this.draft({...doc,path:file,dirty:true})).recoveryId;
   return this.transaction(async index=>{
-   // A new file is listed before it is on disk, so a library clean-up in that gap drops its entry: it is listed again.
-   if(!index.records[id])await this.registerInIndex(index,{...doc,path:file},{meta:doc.meta,adoptDraft:true});
+   // A new file is listed before it is on disk, so a library clean-up in that gap drops its entry or makes it an unsaved Notepad: it is listed again.
+   if(!index.records[id]||!index.records[id].path&&!index.records[id].deleted)await this.registerInIndex(index,{...doc,path:file},{meta:doc.meta,adoptDraft:true});
    const record=index.records[id];if(!record||record.deleted||!record.path||keyPath(record.path)!==keyPath(file))throw Error('The Notepad changed before its file could be committed.');
    await fs.access(archive);const state=JSON.parse(await fs.readFile(stateFile,'utf8'));if(typeof state.recoveryId!=='string'||state.recoveryId!==expectedRecoveryId)throw Error('The recovery state changed before its file could be committed.');
    const pendingCommit={path:file,revision};await atomic(stateFile,JSON.stringify({...state,pendingCommit}));return {...pendingCommit,recoveryId:expectedRecoveryId};
@@ -536,7 +578,7 @@ class NotesStore {
  }
  // What a recovery copy says about itself: written before the file beside it, which counts only when it belongs to the same copy. Null: no copy.
  async copyState(copy) {
-  let own;try{own=(await archiveCodec.readRecoveryState(copy+'.wm')).state;}catch(error){if(error.code==='ENOENT')return null;throw error;}
+  let own;try{own=(await archiveCodec.readRecoveryState(copy+'.wm')).state;}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return null;throw error;}
   const beside=await fs.readFile(copy+'.json','utf8').then(JSON.parse).catch(()=>null);
   return beside&&(!own||beside.recoveryId===own.recoveryId)?{...own,...beside}:own||{};
  }
@@ -655,7 +697,7 @@ class NotesStore {
   const record=(await this.readIndex()).records[id],entry=(record?.versions||[]).find(v=>v.id===version),doc=await this.storedVersion(entry,version),files=require('../archive/markdown-files.cjs');
   // `restoredVersion`: a picture it shows that was deleted since comes back with it (markdown-files.cjs prepareMode).
   if(doc.meta?.markdown)return {...files.restored(doc),restoredVersion:true};
-  return record.path&&files.markdown(record.path)&&entry.label!==WHOLE_VERSION?{...await files.restoredOlder(doc,record.path,{lifted:entry.label==='Before save'}),restoredVersion:true}:doc;
+  const file=record.path||record.from;return file&&files.markdown(file)&&entry.label!==WHOLE_VERSION?{...await files.restoredOlder(doc,file,{lifted:entry.label==='Before save'}),restoredVersion:true}:doc;
  }
  async storedVersion(entry,version) {if(!entry)throw Error('This version is unavailable.');if(entry.storage==='snapshot-v1')return archiveCodec.readSnapshot(this.root,version);if(entry.storage)throw Error('This version format is not supported.');if(!/^[\w-]{1,80}$/.test(version))throw Error('Invalid version identity.');const {files,kind,...doc}=await archiveCodec.decode(await fs.readFile(path.join(this.root,'versions',version+'.wm')),{files:false});return doc;}
  async indexText(id, values, {valid}={}) { return this.transaction(index=>{const r=index.records[id];if(!r||r.deleted||r.sealed)return false;r.imageText=Object.values(values).map(x=>x.text || '').join('\n');r.ocr=values;return true;},{valid}); }
