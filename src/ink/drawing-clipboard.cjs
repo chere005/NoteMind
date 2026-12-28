@@ -8,7 +8,9 @@ const validRegion = region => region && [region.x, region.y, region.width, regio
 	region.x + region.width, region.y + region.height].every(value =>
 		typeof value === 'number' && Number.isFinite(value * 10000)) && region.width > 0 && region.height > 0;
 
-function clipboardHTML(ink, region = null) {
+// The strokes go without the picture behind them, which can be too large for the clipboard; `backdrop` marks that there was one.
+const BACKDROP = '<meta name="notemind-ink-backdrop" content="left">';
+function clipboardHTML(ink, region = null, backdrop = false) {
 	if (!ink) return '';
 	if (typeof ink !== 'string' || ink.length > MAX_CLIPBOARD_BYTES) {
 		throw Error('The copied drawing is too large for the clipboard.');
@@ -18,7 +20,7 @@ function clipboardHTML(ink, region = null) {
 	if (region && !validRegion(region)) throw Error('Invalid copied drawing area.');
 	return '<meta name="notemind-ink" content="' + ink + '">' + (region
 		? '<meta name="notemind-ink-region" content="' + [region.x, region.y, region.width, region.height].join(',') + '">'
-		: '');
+		: '') + (backdrop ? BACKDROP : '');
 }
 
 function readClipboardInk(html) {
@@ -32,7 +34,9 @@ function readClipboardInk(html) {
 			const [x, y, width, height] = area, region = {x, y, width, height};
 			if (validRegion(region)) sheet.clipboardRegion = region;
 		}
-		return sheet.backdrop ? null : sheet;
+		if (sheet.backdrop) return null;
+		if (html.includes(BACKDROP)) sheet.clipboardBackdropLeft = true;
+		return sheet;
 	} catch {
 		return null;
 	}

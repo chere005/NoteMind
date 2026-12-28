@@ -11,9 +11,9 @@ function checkImage(bytes) {
 }
 
 function drawingClipboard({clipboard, ClipboardItem, nativeImage}) {
-	async function copy({png, ink = null, region = null}) {
+	async function copy({png, ink = null, region = null, backdrop = false}) {
 		if (typeof png !== 'string' || png.length > 32 * 1024 * 1024) throw Error('The picture is too large.');
-		const html = clipboardHTML(ink, region);
+		const html = clipboardHTML(ink, region, backdrop);
 		const input = Buffer.from(png, 'base64');
 		checkImage(input);
 		const image = nativeImage.createFromBuffer(input);
@@ -28,6 +28,11 @@ function drawingClipboard({clipboard, ClipboardItem, nativeImage}) {
 		return clipboard.write({image, ...(html ? {html} : {})});
 	}
 
+	// The caller says that the picture behind the strokes was left.
+	function withStrokes({clipboardBackdropLeft, ...ink}) {
+		return {ink, ...(clipboardBackdropLeft ? {backdropLeft: true} : {})};
+	}
+
 	async function read() {
 		if (ClipboardItem) {
 			const items = await clipboard.read();
@@ -36,7 +41,7 @@ function drawingClipboard({clipboard, ClipboardItem, nativeImage}) {
 				const blob = await item.getType('text/html');
 				if (blob.size > MAX_CLIPBOARD_BYTES + 1024) continue;
 				const ink = readClipboardInk(await blob.text());
-				if (ink?.strokes.length) return {ink};
+				if (ink?.strokes.length) return withStrokes(ink);
 			}
 			for (const item of items) {
 				const type = item.types.find(type => /^image\/(png|jpeg|webp|gif|bmp)$/.test(type));
@@ -50,7 +55,7 @@ function drawingClipboard({clipboard, ClipboardItem, nativeImage}) {
 			return readNativeImage();
 		}
 		const ink = readClipboardInk(clipboard.readHTML());
-		if (ink?.strokes.length) return {ink};
+		if (ink?.strokes.length) return withStrokes(ink);
 		return readNativeImage();
 	}
 

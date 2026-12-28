@@ -233,7 +233,7 @@ const sheetsSnapshot=()=>{const kept=liveSheets.current.filter(s=>!s.private);re
 		if(selected?.length)snapshot={...snapshot,strokes:selected};
 		const copied=await copyInk(snapshot);
 		const png=(await selectionPng(false,false,snapshot)).split(',')[1];
-		await window.notemind.drawingClipboard.copy({png,...copied});
+		await window.notemind.drawingClipboard.copy({png,...copied,backdrop:!!snapshot.backdrop});
 	}catch(error){setSaveError('Could not copy drawing: '+error.message);}finally{release();}
  };
  const pasteDrawing=async()=>{
@@ -250,6 +250,7 @@ const sheetsSnapshot=()=>{const kept=liveSheets.current.filter(s=>!s.private);re
 				if(chosen===page.current){surface.current?.repaint();setBox(null);}
 				refresh();
 			});
+			if(value.backdropLeft)(window as any).NoteMindFooter?.tell('Pasted the strokes only. The picture behind them stays in the drawing they were copied from.');
 		}else if(value.image){
 			// A picture gets its own drawable sheet, preserving the current sheet and its ink.
 			window.dispatchEvent(new CustomEvent('tablet-edit-image',{detail:{url:value.image}}));
