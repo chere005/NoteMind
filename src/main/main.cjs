@@ -525,10 +525,23 @@ ipcMain.handle('convert-markdown',(event,file)=>fileOperationRequests.run(async(
  if(picked.canceled||!picked.filePath)return null;
  const target=physicalPath(/\.nm$/i.test(picked.filePath)?picked.filePath:picked.filePath+'.nm');
  if(require('node:fs').existsSync(target))throw Error('A file named '+path.basename(target)+' already exists. Choose another name.');
- const doc=await require('../archive/markdown-files.cjs').noteFromMarkdown(file);
+ const doc=await takeMarkdown(file,'Convert',path.dirname(target));if(!doc)return null;
  await require('../archive/nm-seal.cjs').vacate(target);
  await require('../archive/nm-document.cjs').write(doc,target,{workRoot:require('../archive/nm-document.cjs').defaultWorkRoot()});
  return target;
+}));
+// A .md as a Notepad with every local file it links to. Those that cannot be taken in are named before anything is written; null is Cancel.
+async function takeMarkdown(file,action,dir=null){
+ const files=require('../archive/markdown-files.cjs'),left=[],doc=await files.noteFromMarkdown(file,{left,dir});
+ if(left.length&&(await dialog.showMessageBox(win,{type:'warning',title:action,message:'The Notepad will not have every file "'+path.basename(file)+'" links to.',detail:files.leftText(left)+'\n\nThe links stay in the text.',buttons:[action,'Cancel'],defaultId:1,cancelId:1,noLink:true})).response!==0)return null;
+ return doc;
+}
+// Import › Markdown as Notepad: an unsaved Notepad of its own, read as Convert reads it. Resolves to its id.
+ipcMain.handle('import-markdown',()=>fileOperationRequests.run(async()=>{
+ const picked=await dialog.showOpenDialog(win,{title:'Import Markdown as Notepad',properties:['openFile'],filters:[{name:'Markdown',extensions:['md','markdown']}]});if(picked.canceled||!picked.filePaths[0])return null;
+ const doc=await takeMarkdown(picked.filePaths[0],'Import');if(!doc)return null;
+ const {path:_path,created:_created,revision:_revision,recoveryId:_recovery,...rest}=doc,id=require('node:crypto').randomUUID();
+ await notesStore.draft({...rest,id,path:null,title:undefined,dirty:true});notesIPC.send();return id;
 }));
 ipcMain.handle('dirty', (event,value,canDelete) => {const window=BrowserWindow.fromWebContents(event.sender);if(!window)return;window.isDirty=value;if(typeof canDelete==='boolean'){window.canDelete=canDelete;if(window===win){const item=Menu.getApplicationMenu()?.getMenuItemById('delete-note');if(item)item.enabled=canDelete;}}});
 

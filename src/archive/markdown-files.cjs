@@ -285,7 +285,7 @@ async function checkKept(doc,placed,{known,agreed=[]}={}){
 const modeBytes=doc=>Buffer.from(doc.text,'utf8');
 // A Notepad holds what its text links to: every local file a link in `doc` (its text as it is in the folder `from`) leads to becomes an attachment, also one
 // outside that folder. Links to notes and folders stay links; with `dir`, the folder the Notepad goes to, they lead back from there.
-// `left` gets what could not be taken in: {url, name, why: 'missing' | 'large' | 'unreadable'}.
+// `left` gets what could not be taken in: {url, name, why: 'missing' | 'large' | 'unreadable' | 'html'}.
 async function withLinkedFiles(doc,from,{dir=null,left=[]}={}){
  const {ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES}=require('./archive-limits.cjs'),codec=require('./archive-codec.cjs'),assets={...doc.assets},attachments={...doc.meta?.attachments},mapping=Object.create(null),shown=keep().labels(doc.text);
  const size=data=>typeof data==='string'?Math.floor(data.length*3/4):data?.bytes||0;let total=Object.values(assets).reduce((sum,data)=>sum+size(data),0);
@@ -295,31 +295,38 @@ async function withLinkedFiles(doc,from,{dir=null,left=[]}={}){
   try{found=await linkTarget(url,from);}catch{leave('unreadable');continue;}
   if(!found){leave('missing');continue;}
   let taken=false;
-  if(found.stat.isFile()&&!NOTES.test(found.file)&&!found.suffix){
+  if(found.stat.isFile()&&!NOTES.test(found.file)){
    if(found.stat.size>(/\.json$/i.test(found.file)?GRAPHICS_BYTES:ENTRY_BYTES)||total+found.stat.size>TOTAL_BYTES)leave('large');
    else try{
     const real=await fs.realpath(found.file),kind='assets/linked'+path.extname(found.file).toLowerCase().replace(/[^.a-z0-9]/g,'');
-    if(codec.hasRawAssetScope())assets[url]=await codec.importRawAssetFile(real,{name:kind,root:path.dirname(real)});
-    else{const bytes=await require('../main/read-limited.cjs').readLimited(real,ENTRY_BYTES,'The linked file is too large.');require('./archive-limits.cjs').validateEntry(kind,bytes);assets[url]=bytes.toString('base64');}
+    let data;if(codec.hasRawAssetScope())data=await codec.importRawAssetFile(real,{name:kind,root:path.dirname(real)});
+    else{const bytes=await require('../main/read-limited.cjs').readLimited(real,ENTRY_BYTES,'The linked file is too large.');require('./archive-limits.cjs').validateEntry(kind,bytes);data=bytes.toString('base64');}
+    // A link that names a page or a line of the file (report.pdf#page=2) keeps that part; the attachment has the name the library would give it.
+    let name=url;if(found.suffix){name='assets/'+(await assetHashAsync({[url]:data},url)).slice(0,16)+path.extname(found.file).toLowerCase().replace(/[^.a-z0-9]/g,'');mapping[url]=name+found.suffix;}
+    assets[name]=data;
     total+=found.stat.size;taken=true;
-    if(!imageName(found.file))attachments[url]={...attachments[url],title:attachments[url]?.title||shown.get(url)?.find(Boolean)||name};
+    if(!imageName(found.file))attachments[name]={...attachments[name],title:attachments[name]?.title||shown.get(url)?.find(Boolean)||path.basename(found.file)};
    }catch(error){if(/^ARCHIVE_RAW/.test(error.code||''))throw error;leave('unreadable');}
   }
   if(!taken&&dir&&path.relative(from,dir))mapping[url]=linkTo(found.file,dir)+found.suffix;
  }
- return {...doc,text:Object.keys(mapping).length?rewriteAll(doc.text,mapping):doc.text,assets,meta:{...doc.meta,...(Object.keys(attachments).length?{attachments}:{})}};
+ // A Notepad shows an <img> tag as text: its file stays where it is.
+ const tags=Object.create(null);for(const url of new Set(htmlUrls(doc.text))){const found=await linkTarget(url,from).catch(()=>null);if(!found)continue;left.push({url,name:path.basename(found.file),why:'html'});if(dir&&path.relative(from,dir))tags[url]=linkTo(found.file,dir)+found.suffix;}
+ return {...doc,text:Object.keys(mapping).length?rewriteAll(rewriteHtml(doc.text,tags),mapping):rewriteHtml(doc.text,tags),assets,meta:{...doc.meta,...(Object.keys(attachments).length?{attachments}:{})}};
 }
 // Convert to NoteMind note (§8.1 rule 6), also for Import and for a .md that joins a project: the legacy reader supplies a version 1 companion's
 // metadata and ink, and every local file the text links to comes along. The .md and its folder are not touched.
-async function noteFromMarkdown(file,{left=[]}={}){
- const {readLimited}=require('../main/read-limited.cjs'),bytes=await readLimited(file,200*1024*1024,'The Markdown file is too large.'),doc=await read(file,bytes.toString('utf8')),linked=new Set(references(doc.text)),inks=new Set(require('./markdown-metadata.cjs').referencedAssets(doc.meta));
+async function noteFromMarkdown(file,{left=[],dir=null}={}){
+ const {readLimited}=require('../main/read-limited.cjs'),codec=textCodec(await readLimited(file,200*1024*1024,'The Markdown file is too large.'));
+ if(codec.bytewise)throw Error('"'+path.basename(file)+'" is not UTF-8 text. Some of its characters would be lost in a Notepad. Save it as UTF-8 first.');
+ const doc=await read(file,codec.text),linked=new Set(references(doc.text)),inks=new Set(require('./markdown-metadata.cjs').referencedAssets(doc.meta));
  // A link to another note stays a link. The legacy reader also looks for strokes beside every link: beside anything but a picture they are none.
  for(const name of Object.keys(doc.assets))if(NOTES.test(name)||name.endsWith('.json')&&!linked.has(name)&&!inks.has(name)&&!imageName(name.slice(0,-5))){delete doc.assets[name];if(doc.meta?.attachments)delete doc.meta.attachments[name];}
- return canonicalAsync(await withLinkedFiles(doc,path.dirname(file),{left}));
+ return canonicalAsync(await withLinkedFiles(doc,path.dirname(file),{left,dir}));
 }
 // What `left` says, for a dialog.
 function leftText(left){
- const why={missing:'was not found',large:'is too large for a Notepad',unreadable:'could not be read'},lines=[...new Map(left.map(item=>[item.url,'• "'+item.name+'" '+why[item.why]])).values()];
+ const why={missing:'was not found',large:'is too large for a Notepad',unreadable:'could not be read',html:'is in an <img> tag, which a Notepad shows as text'},lines=[...new Map(left.map(item=>[item.url,'• "'+item.name+'" '+why[item.why]])).values()];
  return lines.length>12?[...lines.slice(0,11),'• and '+(lines.length-11)+' more'].join('\n'):lines.join('\n');
 }
 

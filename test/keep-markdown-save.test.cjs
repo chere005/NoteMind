@@ -103,9 +103,9 @@ test('a .md saved in another folder takes along the files that lie with it, and 
  const links=Object.fromEntries([...saved.text.matchAll(/\[(\w+)\]\(<?([^)>]+)>?\)/g)].map(([,name,url])=>[name,url])),lead=name=>path.resolve(to,decodeURIComponent(links[name].replace(/#.*$/,'')));
  assert.equal(fs.readFileSync(lead('a'),'utf8'),'pdf bytes');assert.match(links.a,/#page=3$/);assert.equal(fs.readFileSync(lead('b'),'utf8'),'another');assert.ok(lead('a').startsWith(path.join(to,'M.assets')));assert.equal(lead('o'),path.join(from,'other.md'));assert.match(links.o,/#top$/);assert.equal(lead('z'),h.at('outside.zip'));assert.equal(lead('d'),path.join(from,'files'));
  assert.equal(links.dead,'nothing.pdf');assert.equal(links.w,'https://example.invalid/a.pdf');assert.deepEqual(fs.readFileSync(path.resolve(to,/<img src="([^"]+)"/.exec(saved.text)[1])),PNG);assert.deepEqual(fs.readFileSync(lead('p')),PNG);
- // As a Notepad it holds them itself.
- await h.saveAs(doc,path.join(to,'M.nm'));const kept=await h.reread(path.join(to,'M.nm'));assert.deepEqual(Object.entries(kept.assets).filter(([name])=>name.endsWith('.pdf')).map(([,data])=>Buffer.from(data,'base64').toString()),['another']);
- const back=/\[z\]\(([^)]+)\)/.exec(kept.text)[1];assert.ok(kept.assets[back]||fs.existsSync(path.resolve(to,back)),back);assert.equal(path.resolve(to,/\[a\]\(([^)#]+)/.exec(kept.text)[1].replace(/%20/g,' ')),path.join(from,'files','a b.pdf'));
+ // As a Notepad it holds them itself, also the one that lay elsewhere; links to notes and folders lead back.
+ await h.saveAs(doc,path.join(to,'M.nm'));const kept=await h.reread(path.join(to,'M.nm'));assert.deepEqual(Object.values(kept.assets).map(data=>Buffer.from(data,'base64').toString('latin1')).filter(text=>text.length<20).sort(),['another','pdf bytes','zip']);
+ const back=name=>new RegExp('\\['+name+'\\]\\(<?([^)>#]+)').exec(kept.text)[1];for(const name of ['a','b','z','p'])assert.ok(kept.assets[back(name)],name);assert.match(kept.text,/\[a\]\([^)]+#page=3\)/);assert.equal(path.resolve(to,back('o')),path.join(from,'other.md'));assert.equal(path.resolve(to,back('d')),path.join(from,'files'));
 });
 test('a picture this window could not read is named before a copy is written, not after',async t=>{
  const h=await setup(t),note=await fullNote(),doc=await h.write('Trip.nm',note.doc),{['assets/photo.png']:_,...assets}=doc.assets,partial={...doc,assets,unloadedAssets:['assets/photo.png']},before=tree(h.folder);
@@ -117,4 +117,15 @@ test('the last look before the write stops on anything that is not accounted for
  await files.prepareMode(doc,file,{flat,placed});const agreed=require('../src/archive/keep-check.cjs').cannotHold(doc,file);
  await files.checkKept(doc,placed,{agreed});await assert.rejects(files.checkKept(doc,placed,{agreed:agreed.filter(item=>item.kind!=='strokes')}),/would have been lost, so nothing was saved/);
  await assert.rejects(files.checkKept(doc,placed.filter(item=>!item.asset.endsWith('.csv')),{agreed}),/data\.csv/);fs.writeFileSync(placed.find(item=>item.asset.endsWith('.csv')).file,'cut');await assert.rejects(files.checkKept(doc,placed,{agreed}),/data\.csv.*could not be written/);
+});
+test('a note of a project saved as Markdown: the project keeps all of it, with what was typed last',async t=>{
+ const nmproject=require('../src/archive/nm-project.cjs');
+ for(const press of ['Cancel',MARKS]){
+  const h=await setup(t),note=await fullNote(),file=h.at('P.nmpr');await nmproject.writeNew(file);const project=await h.nmFiles.projectSessions().open(file),made=await project.createNote({name:'Trip'}),id=typeof made==='string'?made:made.id||made.note;
+  const at=nmproject.notePath(file,id),first=await h.saveDocument({id,path:at,title:'Trip',...note.doc,dirty:true},false,false);assert.equal(h.asked.length,0);
+  const saved=await h.saveAs({...first,text:first.text+'\nLast words.\n',dirty:true},h.at('Trip.md'),press);assert.equal(h.asked.length,1);
+  if(press==='Cancel'){assert.equal(saved,null);assert.ok(!fs.existsSync(h.at('Trip.md')));}else{assert.match(saved.text,/Last words/);assert.notEqual(saved.id,id);assert.ok(fs.readdirSync(h.at('Trip.assets')).includes('report.pdf'));}
+  await h.nmFiles.projectSessions().closeAll();const again=await h.nmFiles.projectSessions().open(file),kept=await (await again.openNote(id)).document();
+  assert.equal(/Last words/.test(kept.text),press!=='Cancel');assert.equal(Object.keys(kept.assets).length,Object.keys(note.doc.assets).length);await h.nmFiles.projectSessions().closeAll();
+ }
 });
