@@ -11,7 +11,7 @@ async function fixture({paths=true,count=2}={}){
   async autosave(doc){const snap=copy(doc);events.push({type:'autosave-start',doc:snap});const saved=await hooks.autosave?.(snap)||{...snap,revision:'new-'+snap.id};stored.set(saved.id,{...copy(saved),dirty:false});events.push({type:'clean-draft',doc:copy(saved)});return copy(saved);},
   async session(value){const snap=copy(value);sessions.push(snap);await hooks.session?.(snap);}
  };
- const c={sourceCarets:new WeakMap(),NoteMindDocument:require('../src/document/document-renderer.cjs'),tabs:[a,b,cTab].slice(0,count),activeTab:a,nextTabId:0,doc:a.doc,dirty:a.dirty,visual:false,richChanged:false,source,rich,structuredClone,AbortController,setTimeout:()=>1,clearTimeout:noop,Date,crypto:require('node:crypto'),$:id=>elements[id]||{},confirm:()=>true,closedTabs:[],notePathKey:file=>file,updateTitle:noop,render:text=>text,currentText:()=>source.value,Event:class{},CustomEvent:class{},document:{addEventListener:noop},window:{notemind:{notes:api,dirty:noop,async save(doc){const snap=copy(doc);events.push({type:'save-start',doc:snap});return hooks.save?.(snap)||{...snap,path:'/fixture/saved.nm',revision:'manual-new'};}},addEventListener:(name,fn)=>{listeners[name]=fn;noop(name,fn);},dispatchEvent:noop},action:fn=>fn()};
+ const c={sourceCarets:new WeakMap(),NoteMindDocument:require('../src/document/document-renderer.cjs'),tabs:[a,b,cTab].slice(0,count),activeTab:a,nextTabId:0,doc:a.doc,dirty:a.dirty,visual:false,richChanged:false,source,rich,structuredClone,AbortController,setTimeout:()=>1,clearTimeout:noop,Date,crypto:require('node:crypto'),$:id=>elements[id]||{},NoteMindNames:{name:doc=>doc.title||doc.id},confirm:()=>true,closedTabs:[],notePathKey:file=>file,updateTitle:noop,render:text=>text,currentText:()=>source.value,Event:class{},CustomEvent:class{},document:{addEventListener:noop},window:{notemind:{notes:api,dirty:noop,async save(doc){const snap=copy(doc);events.push({type:'save-start',doc:snap});return hooks.save?.(snap)||{...snap,path:'/fixture/saved.nm',revision:'manual-new'};}},addEventListener:(name,fn)=>{listeners[name]=fn;noop(name,fn);},dispatchEvent:noop},action:fn=>fn()};
  c.rememberCurrent=()=>{if(c.activeTab){c.doc.text=source.value;c.activeTab.doc=c.doc;c.activeTab.dirty=c.dirty;}};
  c.activateTab=target=>{if(c.activeTab===target)return;c.rememberCurrent();c.activeTab=target;c.doc=target.doc;c.dirty=target.dirty;source.value=target.doc.text;};
  c.window.NoteMindNoteTitle=require('../src/renderer/notes-title.js'); vm.createContext(c);vm.runInContext(fs.readFileSync('src/renderer/notes-core.js','utf8'),c);
@@ -246,7 +246,7 @@ test('the window does not close quietly while a protected tab has changes that n
  for(const sealed of [false,true]){
   const h=await fixture(),promises=[];h.a.doc.sealed=sealed;h.c.NoteMindNames={name:doc=>doc.id};h.hooks.autosave=()=>{throw Error('"A" got a new password outside this window. Use Save to enter it.');};
   h.listeners['camera-flush']({detail:{promises,requireDurable:true}});assert.equal(promises.length,1);
-  if(sealed)await assert.rejects(promises[0],/^Error: Your notes could not be saved\.\nThe last changes to "A" are in no file\. "A" got a new password/);else await promises[0];
+  await assert.rejects(promises[0],sealed?/^Error: "A" does not have your latest changes\.\n• "A": "A" got a new password[^]* only in this window\.\nClosing without saving loses/:/"A" got a new password[^]* kept in a recovered draft\.\nClosing without saving leaves the file as it is and keeps/);
  }
 });
 
@@ -257,7 +257,7 @@ test('a tab whose file turned out to be protected says that its changes are not 
  h.edit(h.a,'Latest A and words typed after the password');await h.notes.flush();
  assert.equal(h.a.doc.sealed,true);assert.equal(h.a.dirty,true);
  assert.match(h.elements.status.textContent,/^Not saved · The file changed outside this window\. Reload it/);assert.doesNotMatch(h.elements.status.textContent,/Draft|draft/);
- h.listeners['camera-flush']({detail:{promises,requireDurable:true}});await assert.rejects(promises[0],/^Error: Your notes could not be saved\.\nThe last changes to "A" are in no file\./);
+ h.listeners['camera-flush']({detail:{promises,requireDurable:true}});await assert.rejects(promises[0],/^Error: "A" does not have your latest changes\.\n[^]* only in this window\.\nClosing without saving loses/);
  // A draft that is kept in the clear (the password was never given here) says so too.
  const other=await fixture();other.a.doc.sealed=true;other.hooks.draft=snap=>({...snap,sealed:false});other.hooks.autosave=()=>{throw Error('"A" is locked.');};
  other.edit(other.a,'typed');await other.notes.flush();assert.equal(other.a.doc.sealed,false);assert.match(other.elements.status.textContent,/^Draft recovered locally · /);
@@ -269,7 +269,7 @@ test('no message about a protected tab says that its draft is safe: at closing t
   await h.c.closeTab(h.a);assert.equal(asked.length,1);assert.match(asked[0],sealed?/will be lost\.\n\nThe file changed outside this window\. Reload it or use Save As to keep both\.$/:/remain in recovered drafts/);
   await h.notes.flush();assert.equal(/draft is safe/.test(h.a.saveError),!sealed);
   h.listeners['camera-flush']({detail:{promises,requireDurable:true}});
-  if(sealed)await assert.rejects(promises[0],error=>!/draft is safe/i.test(error.message)&&/in no file\. The file changed outside this window\. Reload it/.test(error.message));else await promises[0];
+  await assert.rejects(promises[0],error=>!/draft is safe/i.test(error.message)&&/The file changed outside this window\. Reload it/.test(error.message)&&(sealed?/only in this window/:/kept in a recovered draft/).test(error.message));
   h.c.window.notemind.checkOpenFile=async()=>({action:'keep',revision:'new'});assert.equal(await h.notes.saveTab(h.a),false);
   assert.equal(h.elements.status.textContent,(sealed?'Not saved.':'Your draft is safe.')+' Use Save As to keep both versions.');
   h.c.window.notemind.checkOpenFile=async()=>{throw Error('busy');};assert.equal(await h.notes.saveTab(h.a),false);
@@ -351,7 +351,7 @@ test('a tab whose file is held back says so until it is saved, at closing and at
  h.elements.status.textContent='something else';h.edit(h.a,'more');assert.ok(shown(),'typing does not take it away');
  h.c.activateTab(h.b);h.notes.tabShown();assert.ok(!shown());h.c.activateTab(h.a);h.notes.tabShown();assert.ok(shown());
  await h.c.closeTab(h.a);assert.match(asked[0],/^Close this Notepad\? Its file does not have your latest changes\. Not saved: "A\.md"[^]*They remain in recovered drafts\.$/);
- const promises=[];h.listeners['camera-flush']({detail:{promises,requireDurable:true}});await assert.rejects(promises[0],/^Error: Your notes could not be saved\.\n"A\.md" does not have your latest changes\. Not saved: /);assert.equal(h.stored.get('A').text,'more');
+ const promises=[];h.listeners['camera-flush']({detail:{promises,requireDurable:true}});await assert.rejects(promises[0],/^Error: "A\.md" does not have your latest changes\.\n• "A\.md": Not saved: [^]*kept in a recovered draft\.\nClosing without saving leaves the file as it is/);assert.equal(h.stored.get('A').text,'more');
  const scan=[];h.listeners['camera-flush']({detail:{promises:scan}});await scan[0];   // reading camera pages does not wait for that file
  h.hooks.autosave=null;h.edit(h.a,'the drawing is gone');await h.notes.flush();assert.ok(!shown());const quiet=[];h.listeners['camera-flush']({detail:{promises:quiet,requireDurable:true}});await quiet[0];
 });

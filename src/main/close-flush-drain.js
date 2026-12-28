@@ -26,8 +26,16 @@ function watchCloseChanges({sheets,camera,pdfs,subscribeInk}={}){
 }
 function closeDurabilityWarning(value){if(Array.isArray(value)){for(const answer of value){const warning=closeDurabilityWarning(answer);if(warning)return warning;}return null}return value?.durabilityWarning||(value?.durabilityConfirmed===false?'The latest checkpoint disk durability could not be confirmed.':null);}
 async function confirmCloseWrite(write,{current=()=>true}={}){let answer=await write(),warning=closeDurabilityWarning(answer);if(!warning||!current())return answer;answer=await write();warning=closeDurabilityWarning(answer);if(warning)throw Error(String(warning));return answer;}
+// Why the page cannot close: what the notes say of themselves (notes-core.js unsavedQuestion) before anything else, or null.
+const closeFailure=settled=>{const errors=settled.filter(item=>item.status==='rejected').map(item=>item.reason);return errors.find(error=>error?.asks)||errors[0]||null;};
+// The drawing sheets are saved also when a note could not be; then the error tells of both.
+async function saveAfter(failed,save){
+ let late=null;try{await save();}catch(error){late=error;}
+ if(!failed||!late){if(failed||late)throw failed||late;return;}
+ const text=String(failed.message||failed),at=text.lastIndexOf('\nClosing without saving ');throw Error((at<0?text:text.slice(0,at))+'\n• The drawing sheets could not be saved: '+(late.message||late)+'\nClosing without saving can lose recent changes.');
+}
 async function flushToQuiescence({capture,flush,current=()=>true,onStable=()=>{}}){
  while(current()){const before=capture();await flush();if(!current())return false;const after=capture();if(same(before,after)){if(!current())return false;onStable();return true;}}
  return false;
 }
-module.exports={closeDurabilityWarning,confirmCloseWrite,SheetActions,syncClosePaper,closeFlushState,watchCloseChanges,flushToQuiescence};
+module.exports={closeFailure,saveAfter,closeDurabilityWarning,confirmCloseWrite,SheetActions,syncClosePaper,closeFlushState,watchCloseChanges,flushToQuiescence};

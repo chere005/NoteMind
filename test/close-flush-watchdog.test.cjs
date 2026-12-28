@@ -35,4 +35,14 @@ test('the box when the window cannot save names what failed',async()=>{
  vm.runInNewContext(line,{window:{addEventListener:(_,run)=>{listener=run;}},flushAll:async()=>{throw Error('ENOSPC: no space left on device');}});
  const detail={promises:[],requireDurable:true};listener({detail});const error=await Promise.all(detail.promises).catch(value=>value);
  assert.deepEqual(said(error.message),['Your notes could not be saved.','ENOSPC: no space left on device']);
+ // What the notes say of themselves (unsavedQuestion) is the title and the text as it is; the box adds nothing that is not true.
+ const box=text=>{const h=harness();h.done(h.start(),text);const {message,detail}=h.dialogs[0];return [message,detail];},last='\nClosing without saving leaves the file as it is and keeps the changes in NoteMind.';
+ for(const title of ['"A.md" does not have your latest changes.','3 files do not have your latest changes.','2 Notepads are not saved.','"Trip" is not saved anywhere.','A file that "A.md" links to is no longer on disk.','Files that 2 Markdown files link to are no longer on disk.'])
+  assert.deepEqual(box(title+'\n• "A.md": The disk is full.'+last),[title,'• "A.md": The disk is full.'+last]);
+});
+test('the drawing sheets are saved also when a note could not be, and the question about the notes comes first',async()=>{
+ const {closeFailure,saveAfter}=require('../src/main/close-flush-drain.js'),asks=Object.assign(Error('"A" does not have your latest changes.\n• "A": Why.\nClosing without saving leaves the file as it is.'),{asks:true}),other=Error('camera');
+ assert.equal(closeFailure([{status:'fulfilled'}]),null);assert.equal(closeFailure([{status:'rejected',reason:other},{status:'rejected',reason:asks}]),asks);assert.equal(closeFailure([{status:'rejected',reason:other}]),other);
+ let saves=0;const save=async()=>{saves++;},bad=async()=>{throw Error('disk full');};await saveAfter(null,save);await assert.rejects(saveAfter(asks,save),error=>error===asks);assert.equal(saves,2);
+ await assert.rejects(saveAfter(null,bad),/^Error: disk full$/);await assert.rejects(saveAfter(asks,bad),/^Error: "A" does not have your latest changes\.\n• "A": Why\.\n• The drawing sheets could not be saved: disk full\nClosing without saving can lose recent changes\.$/);
 });

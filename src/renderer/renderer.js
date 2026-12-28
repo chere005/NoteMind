@@ -132,8 +132,14 @@ function requestCloseTab(tab) {
  tab.closeChoice=pending;return pending;
 }
 
-function closeTab(tab,{confirmed=false}={}) {
+function closeTab(tab,{confirmed=false,looked=false}={}) {
  if(!tabs.includes(tab))return Promise.resolve(false);
+ // Another program may have deleted what a .md links to while the tab still has it: looked at now, also when nothing was typed.
+ if(!confirmed&&!looked&&window.NoteMindNotes?.linksFiles?.(tab)){
+  if(tab.closeChoice)return tab.closeChoice;
+  const pending=window.NoteMindNotes.lookForMissing([tab]).then(()=>{delete tab.closeChoice;return closeTab(tab,{looked:true});});
+  tab.closeChoice=pending;return pending;
+ }
  // A protected Notepad has no draft that would keep its changes: they are saved first.
  if(!confirmed&&tab.dirty&&tab.doc.sealed&&tab.doc.path&&!tab.unavailable&&window.NoteMindNotes?.saveSealed){
   if(tab.closeChoice)return tab.closeChoice;
@@ -144,8 +150,9 @@ function closeTab(tab,{confirmed=false}={}) {
   tab.closeChoice=pending;return pending;
  }
  const index=tabs.indexOf(tab),before=tabs[index-1],after=tabs[index+1];
- if(!confirmed&&tab.dirty&&!confirm('Close this Notepad? '+(tab.heldBack&&tab.doc.path?'Its file does not have your latest changes. '+tab.heldBack+'\n\nThey':'Its changes')+' remain in recovered drafts.'))return Promise.resolve(false);
- const notes=window.NoteMindNotes;let captured;
+ const notes=window.NoteMindNotes,question=confirmed?null:notes?.closeQuestion?notes.closeQuestion(tab):tab.dirty?{text:'Close this Notepad? Its changes remain in recovered drafts.'}:null;
+ if(question&&!confirm(question.text))return Promise.resolve(false);
+ let captured;
  try{captured=notes?.snapshot?notes.snapshot(tab):{...tab.doc,assets:window.NoteMindDocumentSync?.copyAssets(tab.doc.assets)||{...tab.doc.assets},meta:structuredClone(tab.doc.meta||{}),dirty:tab.dirty,visual:tab.visual};}
  catch(error){tab.saveError=error.message;$('status').textContent='Could not close Notepad: '+error.message;return Promise.resolve(false);}
  const restore=error=>{
@@ -158,7 +165,7 @@ function closeTab(tab,{confirmed=false}={}) {
   if(!activeTab||!tabs.includes(activeTab)){activeTab=null;activateTab(tab);}else updateTitle();
   tab.draftStamp=null;tab.saveError=error.message;$('status').textContent='Could not save closed Notepad: '+error.message;notes?.schedule();
  };
- const attempt={};tab.closeAttempt=attempt;let saving;try{saving=notes?.closeDraft?notes.closeDraft(tab,captured,restore):Promise.resolve((notes?.api||window.notemind.notes).draft(captured)).catch(error=>{restore(error);throw error;});}
+ const attempt={};tab.closeAttempt=attempt;let saving;try{saving=notes?.closeDraft?notes.closeDraft(tab,captured,restore,{agreed:!!question?.agreed}):Promise.resolve((notes?.api||window.notemind.notes).draft(captured)).catch(error=>{restore(error);throw error;});}
  catch(error){restore(error);return Promise.resolve(false);}
  const wasActive=tab===activeTab;tabs.splice(index,1);if(wasActive){activeTab=null;if(!tabs.length)addTab({path:null,text:'',assets:{}},{placeholder:true});else activateTab(tabs[Math.min(index,tabs.length-1)]);}else updateTitle();notes?.schedule();
  return saving.then(()=>{if(tab.closeAttempt===attempt&&tab.doc.path&&!tabs.includes(tab))closedTabs.push(tab.doc.path);return true;},()=>false);

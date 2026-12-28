@@ -135,6 +135,11 @@ function startWorkspace() {
         })()`);
       }
       if (scenario === 'stale-saved-note') {
+        // The file does not have what was typed, so Quit asks, and says that a recovered draft has it.
+        require('electron').dialog.showMessageBoxSync = (_window, box) => {
+          console.log('Quit asked: ' + box.message + ' ' + box.detail);
+          return box.buttons.indexOf('Close without saving');
+        };
         const file = editedFile(profile);
         const {encode} = require('../src/archive/notepad-format.cjs');
         fs.writeFileSync(file, encode({id: 'quit-conflict', text: 'Original observations', assets: {}}));
@@ -279,6 +284,7 @@ async function runScenario(root, name, {home, peer, trigger, onReady} = {}) {
     assert.ok(Array.isArray(recovered.tabs));
     if (name === 'restored-images') assert.equal(recovered.tabs.length, 2);
     if (name === 'stale-saved-note') {
+      assert.match(output, /Quit asked: "Conflicted observations" does not have your latest changes\. [^]*kept in a recovered draft\./);
       const {decode} = require('../src/archive/notepad-format.cjs');
       assert.equal(decode(fs.readFileSync(editedFile(profile))).text, externalEdit);
       assert.deepEqual(recovered.tabs.map(tab => tab.id), ['quit-conflict']);

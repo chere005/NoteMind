@@ -211,8 +211,8 @@ app.on('before-quit',event=>{
  if(!closeFlush.pending)win.close();
 });
 
-// What failed is the first line of the reason when that is a sentence about it; anything else comes from the drawing sheets.
-function sheetSaveFailed(reason) { const [,message='The drawing sheets could not be saved.',detail=reason] = /^((?:Your notes|Not everything) could(?: not)? be saved\.)\n([^]*)$/.exec(reason) || []; closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, message, detail: `${detail}\nClosing without saving can lose recent changes.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else { quitting=false; app.emit?.('notemind-quit-given-up'); } }
+// What failed is the first line of the reason when that is a sentence about it (notes-core.js unsavedQuestion); anything else comes from the drawing sheets.
+function sheetSaveFailed(reason) { const [,message='The drawing sheets could not be saved.',detail=reason] = /^((?:(?:Your notes|Not everything) could(?: not)? be saved|"[^\n]*" (?:does not have|is not saved|links to)[^\n]*|\d+ (?:files|Notepads) [^\n]*|(?:A file|Files) that [^\n]*)\.)\n([^]*)$/.exec(reason) || []; closeFlush.cancel(); if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); win.focus(); } const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, message, detail: /\nClosing without saving [^\n]+$/.test(detail) ? detail : `${detail}\nClosing without saving can lose recent changes.` }); if (choice === 1) { win.confirmedClose = true; win.close(); } else { quitting=false; app.emit?.('notemind-quit-given-up'); } }
 
 const instance = app.requestSingleInstanceLock();
 
