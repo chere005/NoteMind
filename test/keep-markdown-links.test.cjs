@@ -37,7 +37,7 @@ async function folder(t){
 }
 // A pipe nobody writes to: whoever reads it waits for ever, so the test lets go of it at the end.
 const pipes=[];
-function pipe(file){execFileSync('mkfifo',[file]);pipes.push(file);}
+function pipe(file){execFileSync('mkfifo',[file],{windowsHide:true});pipes.push(file);}
 const held=doc=>Object.values(doc.assets).map(data=>Buffer.from(data,'base64').toString('latin1'));
 test('a .md read as a Notepad takes in only what really is in its folder; the rest stays a link that leads back, named with its full path',{skip:unix},async t=>{
  const {at,md}=await folder(t);fs.symlinkSync(at('keys','id_rsa'),at('work','Notes','innocent.png'));fs.symlinkSync(at('keys'),at('work','Notes','sub'));fs.symlinkSync('in.csv',at('work','Notes','same.csv'));pipe(at('work','Notes','pipe.pdf'));

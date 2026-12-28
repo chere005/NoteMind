@@ -48,7 +48,7 @@ require('./helpers/editor-page.cjs')('keep-not-shown-app', async (page, test) =>
     for (const [file, says] of [[newer, /cannot show are not in the PDF: page 2 of r\.pdf\./], [only, /cannot show are not in the PDF: page 2 of r\.pdf\./], [whole, /cannot show are not in the PDF: r\.pdf\./]]) {
       await answer(false); await open(file); await copy(); await empty(slashes(path.join(dir, path.basename(file, '.nm') + '.md'))); await paste();
       page.equal([(await asked()).length, await page.saved()], [1, 'Start'], file); page.ok(says.test((await asked())[0]) && /\[Cancel\]$/.test((await asked())[0]), '' + await asked());
-      await answer(true); await paste(); page.ok(/r\.pdf\]\(assets\//.test(await page.saved()), await page.saved());
+      await answer(true); await paste(); page.ok(/r\.pdf\]\((?:\w+\.)?assets\//.test(await page.saved()), await page.saved());   // in the folder beside the file once it is saved
     }
     await answer(false); await open(plain); await copy(); await empty(slashes(path.join(dir, 'p.md'))); await paste(); page.ok(!/cannot show/.test((await asked()).join()), '' + await asked());
   });
