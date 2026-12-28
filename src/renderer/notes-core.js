@@ -361,8 +361,9 @@
  window.addEventListener('focus',()=>{if(ready&&activeTab?.unavailable&&!activeTab.unavailable.sealed)void reopenUnavailable(activeTab);});
  window.addEventListener('notemind-command',event=>{if(!activeTab?.unavailable||event.detail==='saveAs'||window.NoteMindProtect?.allowed(event.detail))return;event.preventDefault();event.stopImmediatePropagation();$('status').textContent='This Notepad could not be opened yet. '+activeTab.unavailable.message;},true);
 
+ const notShown=list=>'Not shown now: '+capped(list.map(item=>item.name),andMore).join(', ')+'. '+(list.length>1?'They are kept and come back':'It is kept and comes back')+' at the next start. '+[...new Set(list.map(item=>item.why))].join(' ');
  async function restore(old){
-  const initial=[...tabs],errors=[],unopened=[],until=Date.now()+5000,working=ready&&activeTab&&!activeTab.placeholder?activeTab:null;let unread=false;sessionHeld=true;
+  const initial=[...tabs],errors=[],unopened=[],kept=[],until=Date.now()+5000,working=ready&&activeTab&&!activeTab.placeholder?activeTab:null;let unread=false;sessionHeld=true;
   // What failed for a moment (a busy library, a virus scan, a backup) is asked again for a few seconds in all.
   const patiently=async run=>{for(let wait=250;;wait*=2)try{return await run();}catch(error){if(!passing(error)||Date.now()+wait>until)throw error;await new Promise(resolve=>setTimeout(resolve,wait));}};
   try{const recovered=await api.recover();if(recovered?.tabs?.length){for(const entry of recovered.tabs){
@@ -371,18 +372,22 @@
      if(entry.sealed)next=withoutFile(entry,draft=null,Error('This Notepad is password protected.'));   // its password is asked when the person shows it, not by starting the app
      else{
       if(entry.recoveryError)try{draft=null;draft=next=await patiently(()=>api.openDraft(entry.id));}catch(error){if(!entry.path){if(!passing(error))throw error;unopened.push(reason(entry,error));next=withoutFile(entry,null,error);}}
-      if(entry.path)try{next=await patiently(()=>window.notemind.openPath(entry.path));}catch(error){unopened.push(reason(entry,error));next=withoutFile(entry,draft,error);}
+      if(entry.path)try{next=await patiently(()=>window.notemind.openPath(entry.path));}catch(error){const why=reason(entry,error),name='"'+NoteMindNames.pathName(entry.path)+'"';unopened.push(why.includes(name)?why:name+': '+why);next=withoutFile(entry,draft,error);}
      }
      if(!next||typeof next!=='object'||!next.preview&&!next.workspace&&(typeof next.text!=='string'||!next.assets||typeof next.assets!=='object'))throw Error('Invalid recovered Notepad.');
      const previous=[...tabs],selected=activeTab;try{await addTab(next);}catch(error){tabs=previous;activeTab=null;if(selected)activateTab(selected);throw error;}
      if(next.preview||next.workspace)continue;
      const tab=tabs.find(tab=>!previous.includes(tab));   // the active one may be another: its own could not be shown yet
      if(tab){tab.visual=entry.visual!==false;tab.scroll=entry.scroll;tab.dirty=!!next.dirty;tab.editVersion=0;if(tab.dirty)tab.draftEdit=0;}
-    }catch(error){errors.push(error.message);}finally{for(const owned of new Set([next,draft,entry]))if(owned)window.NoteMindDocumentSync?.releaseDocument?.(owned);}
+    }catch(error){
+     // Its file or recovery copy is there: the list keeps it (notes-store.cjs notRestored) and the next start shows it.
+     const loaded=next&&next!==entry?next:entry,there=typeof entry?.id==='string'&&(entry.path||(entry.recoveryError?!/no longer there|ENOENT|deleted/i.test(error.message):typeof loaded.text==='string'));
+     if(there)kept.push({name:entry.path?'"'+NoteMindNames.pathName(entry.path)+'"':loaded.title?'"'+loaded.title+'"':'an unsaved Notepad',why:entry.path?error.message:reason(entry,error)});else errors.push(error.message);
+    }finally{for(const owned of new Set([next,draft,entry]))if(owned)window.NoteMindDocumentSync?.releaseDocument?.(owned);}
    }
     rememberCurrent();if(tabs.length>1)tabs=tabs.filter(tab=>!initial.includes(tab)||tab.dirty||tab.doc.path||tab.doc.text.trim()||Object.keys(tab.doc.assets||{}).length);
     // Its file was checked when it was opened just now. Checked again, it would be shown only later, and the first tab would have taken its place by then.
-    ensureActiveTab();const chosen=working||tabs.find(t=>t.doc.id===recovered.active)||activeTab;activeTab=null;chosen.externalCheckHandled=true;activateTab(chosen);$('status').textContent=errors.length||unopened.length?[errors.length&&'Some Notepads could not be restored: '+errors.join('; '),unopened.length&&'Some Notepads could not be opened: '+unopened.join('; ')].filter(Boolean).join(' · '):'Restored '+tabs.length+' Notepad'+(tabs.length===1?'':'s');
+    ensureActiveTab();const chosen=working||tabs.find(t=>t.doc.id===recovered.active)||activeTab;activeTab=null;chosen.externalCheckHandled=true;activateTab(chosen);$('status').textContent=errors.length||unopened.length||kept.length?[kept.length&&notShown(kept),errors.length&&'Some Notepads could not be restored: '+errors.join('; '),unopened.length&&'Some Notepads could not be opened: '+unopened.join('; ')].filter(Boolean).join(' · '):'Restored '+tabs.length+' Notepad'+(tabs.length===1?'':'s');
    }else if(old?.paths?.length){for(const file of old.paths)try{await addTab(await window.notemind.openPath(file));}catch(error){errors.push(error.message);}const chosen=tabs.find(t=>t.doc.path===old.active);if(chosen)activateTab(chosen);}
   }catch(error){$('status').textContent='Draft recovery failed: '+error.message;unread=passing(error);}
   // The saved list of tabs is there but cannot be read right now: it stays as it is and is read again, never in the middle of writing.

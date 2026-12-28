@@ -175,3 +175,18 @@ test('tabs restored late do not open a note twice that is open already', async t
   assert.deepEqual(h.c.tabs.map(tab => tab.doc.id).sort(), ['a', 'initial']);
   assert.equal(mine.doc.text, 'New words, and more');
 });
+
+test('tabs that cannot be shown at a start are named, and are said to come back at the next one', async t => {
+  const space = 'There is not enough free disk space to copy this asset. Free some disk space and try again.';
+  const h = fixture(t, {recover: async () => ({tabs: [{...entry('one'), dirty: true}, {id: 'draft', path: null, recoveryError: space}, {id: 'lost', path: null, recoveryError: 'gone'}, entry('good')], active: 'good'}),
+    openPath: async file => opened(/(\w+)\.nm$/.exec(file)[1]), openDraft: async id => { throw Error(id === 'lost' ? '"lost.wm" is no longer there.' : space); }});
+  const add = h.c.addTab; h.c.addTab = next => { if (next.id === 'one') throw Error(space); return add(next); };
+  await h.notes.startup();
+  assert.equal(h.status(), 'Not shown now: "one.nm", an unsaved Notepad. They are kept and come back at the next start. ' + space + ' · Some Notepads could not be restored: "lost.wm" is no longer there.');
+  assert.deepEqual([...h.c.tabs].map(tab => tab.doc.id), ['good']);
+});
+test('a tab whose file cannot be read for want of space is named in the status line', async t => {
+  const h = fixture(t, {recover: async () => ({tabs: [entry('a')], active: 'a'}), openPath: async () => { throw Error('There is not enough free disk space.'); }});
+  await h.notes.startup();
+  assert.equal(h.status(), 'Some Notepads could not be opened: "a.nm": There is not enough free disk space.');
+});
