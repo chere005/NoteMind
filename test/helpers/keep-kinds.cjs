@@ -69,7 +69,8 @@ async function sample(mark, {id} = {}) {
   };
 }
 
-const link = (text, title, picture) => { const found = new RegExp((picture ? '!' : '(?<!!)') + '\\[' + title + '\\]\\(<?([^)>]+)>?\\)').exec(text); return found ? found[1] : null; };
+// A link to the PDF gets the PDF's title when the note is put into a tab.
+const link = (text, title, picture) => { if (title === 'Report') title = '(?:Report|The signed report)'; const found = new RegExp((picture ? '!' : '(?<!!)') + '\\[' + title + '\\]\\(<?([^)>]+)>?\\)').exec(text); return found ? found[1] : null; };
 const strokesOf = data => JSON.stringify(graphics.decode(Buffer.from(data, 'base64')).strokes.map(item => [String(item.colorHex).toLowerCase(), item.width, item.points.map(point => [+point.x.toFixed(4), +point.y.toFixed(4)])]));
 /** What a note holds, by kind, whatever its files are called. A missing kind is undefined. */
 function inventory(doc) {
