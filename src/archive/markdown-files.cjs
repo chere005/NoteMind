@@ -278,6 +278,12 @@ async function sameBytes(target,data){
 // has to take them away again. `placed` gets what each asset became: {asset, file, data, stamp, written, theirs, gone}.
 // `own`: the .md is saved over itself. A picture this tab did not change is then left as it is when another program changed or deleted it (`theirs`,
 // `gone`): the link stays, and nothing is put in its place. Only a version that is restored (doc.restoredVersion) brings it back.
+// Whether nothing is at `spot`, a place in `dir` that no link of the file system leads out of; then the file is written there.
+const freeSpot=async(spot,dir)=>!await fs.lstat(spot).then(()=>true,()=>false)&&places.within(await fs.realpath(dir),(await places.reach(spot,dir)).real||path.sep);
+async function fillSpot(name,spot,data,seen,made=[]){
+ for(let at=path.dirname(spot);!await fs.lstat(at).then(()=>true,()=>false);at=path.dirname(at))made.unshift(at);
+ await fs.mkdir(path.dirname(spot),{recursive:true});await writeAsset(spot,data);made.unshift(spot);see(seen,name,await hashOf(data),await stampOf(spot));
+}
 async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[],own=false}={}){
  const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},infos=doc.meta?.attachments||{},urls=references(bodyOf(doc.text)),shown=new Set(urls),seen=await seenIn(file);known||=await rolesOf(doc);
  for(const [name,{role}] of known){
@@ -288,10 +294,7 @@ async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[],o
    if(stamp&&(raw&&still&&last.sha256===await hashOf(data)||await sameBytes(spot,data))){if(!still)see(seen,name,await hashOf(data),stamp);stay({stamp});continue;}
    if(own&&last&&!doc.restoredVersion&&last.had.has(await hashOf(data))){stay(stamp?{theirs:true}:{gone:true,linked:shown.has(name)});continue;}
    // A picture of a version that is restored comes back at its link. assets/ is where a Notepad has what was put in.
-   if(!stamp&&!from&&doc.restoredVersion&&!/^assets\//.test(name)&&shown.has(name)&&!await fs.lstat(spot).then(()=>true,()=>false)&&places.within(await fs.realpath(dir),(await places.reach(spot,dir)).real||path.sep)){
-    for(let at=path.dirname(spot);!await fs.lstat(at).then(()=>true,()=>false);at=path.dirname(at))made.unshift(at);
-    await fs.mkdir(path.dirname(spot),{recursive:true});await writeAsset(spot,data);made.unshift(spot);see(seen,name,await hashOf(data),await stampOf(spot));stay({written:true});continue;
-   }
+   if(!stamp&&!from&&doc.restoredVersion&&!/^assets\//.test(name)&&shown.has(name)&&await freeSpot(spot,dir)){await fillSpot(name,spot,data,seen,made);stay({written:true});continue;}
   }
   let wanted,hash=null;
   if(role==='file')wanted=keep().fileName(name,infos[name]);
@@ -312,11 +315,27 @@ async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[],o
  const meta=doc.meta?require('./markdown-metadata.cjs').withDefaults(Object.fromEntries(['tags','pinned','collapsed'].filter(key=>Object.hasOwn(doc.meta,key)).map(key=>[key,doc.meta[key]]))):doc.meta;
  return {...doc,text,assets,...(meta?{meta}:{}),mode:'markdown',...(doc.restoredVersion?{restoredVersion:false}:{})};
 }
-// The pictures of `placed` that another program deleted while the .md still links to them, by name, each time once: the window has their last copy.
-async function newlyGone(file,placed){
- const seen=await seenIn(file),names=[];
- for(const {asset,gone,linked} of placed){const last=gone&&linked&&seen.get(asset);if(last&&!last.told){last.told=true;names.push(path.basename(keep().decoded(asset)));}}
- return names;
+// What of `placed` another program deleted while the .md still links to it, by asset: the window has the last copy.
+const goneOf=placed=>placed.filter(item=>item.gone&&item.linked).map(item=>item.asset);
+// The same for a .md that is open and not being saved: which of `names`, assets of its tab, were at their links and are not any more, as `text` has them.
+// One look at the disk for each. null: not known, because the .md is on another computer or is not there itself.
+async function missingLinks({file,text,names}){
+ if(places.judge(file,path.parse(file).root).never||!await fs.stat(file).then(stat=>stat.isFile(),()=>false))return null;
+ const dir=path.dirname(file),seen=await seenIn(file),away=(await Promise.all(names.map(async name=>{
+  const spot=seen.has(name)?spotOf(name,dir):null;return spot&&await fs.stat(spot).then(()=>false,error=>['ENOENT','ENOTDIR'].includes(error.code))?name:null;
+ }))).filter(name=>name!==null);
+ if(!away.length)return away;const shown=new Set(references(bodyOf(text)));return away.filter(name=>shown.has(name));
+}
+// Writes what another program deleted to its place again, never over anything: {back: [name], failed: [{name, reason}]}.
+async function putBack(file,assets){
+ const dir=path.dirname(file),back=[],failed=[];await fs.realpath(dir);const seen=await seenIn(file);
+ for(const [name,data] of Object.entries(assets))try{
+  const spot=spotOf(name,dir);if(!spot)throw Error('It is not in the folder of the Markdown file.');
+  if(!await freeSpot(spot,dir)){if(!await sameBytes(spot,data))throw Error('Another file is there now.');see(seen,name,await hashOf(data),await stampOf(spot));}
+  else await fillSpot(name,spot,data,seen);
+  back.push(name);
+ }catch(error){failed.push({name,reason:/already exists/.test(error.message)?'Another file is there now.':error.code==='ENOSPC'?'The disk is full.':['EACCES','EPERM','EROFS'].includes(error.code)?'Its folder is read only.':error.code?'It could not be written ('+error.code+').':error.message});}
+ return {back,failed};
 }
 // The last look before a file is written: each asset of `doc` is on disk with the bytes it has to have (read again when this save wrote it or it is not the
 // file it was a moment ago), or on the list the person agreed to, or deleted by the person in another program, or nothing of a person's (an empty page of marks, a preview NoteMind made). Anything else is a mistake here, and the save stops.
@@ -825,7 +844,7 @@ async function restoreWithPictures(saved,target,from,listed){
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target,from)=>scopedAssets(()=>restoreInScope(saved,target,from));
 module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,keepPictures,restore};
 module.exports.legacyFolder=legacyFolder;
-Object.assign(module.exports,{storable,restored,restoredOlder,follow,withLinkedFiles,leftText,leftQuestion,rolesOf,strokeBytes,flattenMarked,checkKept,newlyGone,placeFile,linkTarget,linkTo,destination});
+Object.assign(module.exports,{storable,restored,restoredOlder,follow,withLinkedFiles,leftText,leftQuestion,rolesOf,strokeBytes,flattenMarked,checkKept,goneOf,missingLinks,putBack,placeFile,linkTarget,linkTo,destination});
 module.exports.remapMeta=remapMeta;
 module.exports.remapAttributes=remapAttributes;
 module.exports.assetMapping=assetMapping;

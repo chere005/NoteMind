@@ -56,6 +56,25 @@ test('an error of another kind is still an error',async t=>{
 
 // Another program deletes what a .md links to.
 async function linked(t){const h=await setup(t),file=h.at('N.md');fs.mkdirSync(h.at('pics','in'),{recursive:true});for(const name of ['a.png','in/a.png'])fs.writeFileSync(h.at('pics',name),PNG);const text='![a](pics/a.png) ![b](pics/in/a.png)\n';fs.writeFileSync(file,text);return {h,file,text,doc:await h.openMarkdown(file)};}
+test('which linked pictures are gone is known without saving, and an autosave says it every time',async t=>{
+ const {h,file,text,doc}=await linked(t),ask=(names=Object.keys(doc.assets),now=text)=>files.missingLinks({file,text:now,names});assert.deepEqual(await ask(),[]);
+ fs.rmSync(h.at('pics','in'),{recursive:true});assert.deepEqual(await ask(),['pics/in/a.png']);assert.deepEqual(await ask(undefined,'![a](pics/a.png)\n'),[],'nothing links to it any more');assert.deepEqual(await ask(['pics/never.png'],'![n](pics/never.png)\n'),[],'it never was there');
+ let now=doc;for(const word of ['one','two']){now=await h.saveDocument({...now,text:text+word+'\n',dirty:true},false,true);assert.deepEqual([...now.missingLinks],['pics/in/a.png']);assert.deepEqual([...now.saveWarnings],[]);}
+ fs.rmSync(file);assert.equal(await ask(),null,'the .md itself is away: not known');assert.equal(await files.missingLinks({file:path.sep==='\\'?'\\\\server\\share\\N.md':'/net/server/N.md',text,names:['a.png']}),null);
+});
+test('300 linked pictures are looked at once each, and none is read',async t=>{
+ const h=await setup(t),file=h.at('N.md'),names=Array.from({length:300},(_,at)=>'pics/'+at+'.png');fs.mkdirSync(h.at('pics'));for(const name of names)fs.writeFileSync(h.at(name),PNG);const text=names.map(name=>'![p]('+name+')').join('\n');fs.writeFileSync(file,text);await h.openMarkdown(file);fs.rmSync(h.at('pics','7.png'));
+ const fsp=require('node:fs/promises'),looked=[],{stat}=fsp,read=t.mock.method(fsp,'readFile'),opened=t.mock.method(fsp,'open');fsp.stat=(at,...rest)=>{looked.push(at);return stat(at,...rest);};
+ try{assert.deepEqual(await files.missingLinks({file,text,names}),['pics/7.png']);}finally{fsp.stat=stat;}
+ assert.equal(looked.length,301);assert.equal(read.mock.callCount()+opened.mock.callCount(),0);
+});
+test('Put Back writes the same bytes to their place, folders too, and never over a file that is there by then or outside the folder',async t=>{
+ const {h,file,doc}=await linked(t),put=names=>h.saveDocument({path:file,text:'',meta:{},assets:doc.assets,putBack:names},false),plain=value=>JSON.parse(JSON.stringify(value));fs.rmSync(h.at('pics'),{recursive:true});
+ assert.deepEqual(plain(await put(['pics/in/a.png'])),{back:['pics/in/a.png'],failed:[]});assert.deepEqual(fs.readFileSync(h.at('pics','in','a.png')),PNG);assert.equal(fs.existsSync(h.at('pics','a.png')),false,'only what was asked');
+ fs.writeFileSync(h.at('pics','a.png'),'another');assert.deepEqual(plain(await put(['pics/a.png','pics/in/a.png'])),{back:['pics/in/a.png'],failed:[{name:'pics/a.png',reason:'Another file is there now.'}]});assert.equal(fs.readFileSync(h.at('pics','a.png'),'utf8'),'another');
+ const before=tree(h.root),out=await h.saveDocument({path:file,text:'',meta:{},assets:{'../data/x.png':b64(PNG),'/x.png':b64(PNG)},putBack:['../data/x.png','/x.png']},false);assert.equal(out.back.length,0);assert.equal(out.failed.length,2);assert.deepEqual(tree(h.root),before);
+ if(process.platform!=='win32'){fs.rmSync(h.at('pics'),{recursive:true});fs.symlinkSync(h.home,h.at('pics'));const away=await put(['pics/a.png']);assert.equal(away.failed.length,1);assert.equal(fs.existsSync(path.join(h.home,'a.png')),false);}
+});
 test('files of one name are told apart by their links, one of a name of its own is not',async t=>{
  const h=await setup(t),file=h.at('N.md');fs.writeFileSync(file,'[a](one/no.csv) [b](two/no.csv) [c](no.csv) [d](sub/only.csv)\n');const left=[];await files.withLinkedFiles({text:fs.readFileSync(file,'utf8'),assets:{},meta:{}},h.folder,{left});
  assert.deepEqual(files.leftText(left).split('\n'),['• "one/no.csv" was not found','• "two/no.csv" was not found','• "no.csv" was not found','• "only.csv" was not found']);

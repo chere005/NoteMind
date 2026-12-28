@@ -1062,7 +1062,10 @@ async function keepWhole(doc,{present,sealed}){
 // {file -> what this window wrote there last}, and whether `now` still has all of `old` around what was typed: the text a save replaces, when no copy of it can be kept.
 const writtenHere=new Map(),stillHas=(old,now)=>{const most=Math.min(old.length,now.length);let a=0,b=0;while(a<most&&old[a]===now[a])a++;while(b<most-a&&old[old.length-1-b]===now[now.length-1-b])b++;return a+b>=old.length;};
 async function saveDocument(doc,saveAs=false,automatic=false){
-
+ if(Array.isArray(doc?.putBack)){
+  if(typeof doc.path!=='string'||!path.isAbsolute(doc.path)||!/\.(md|markdown)$/i.test(doc.path))throw Error('Invalid file');
+  return require('../archive/markdown-files.cjs').putBack(physicalPath(doc.path),Object.fromEntries(doc.putBack.filter(name=>Object.hasOwn(doc.assets||{},name)).map(name=>[name,doc.assets[name]])));
+ }
  const inProject=!saveAs&&doc?.path?require('../archive/nm-project.cjs').parseNotePath(doc.path):null;if(inProject)return saveProjectNote(doc,inProject,automatic);
  doc={...doc};const previousPath=doc.path;
  let file=saveAs?null:doc.path;
@@ -1209,11 +1212,10 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    await notesStore.draftSaved(originalId,file);
   }catch{}   // at worst the draft it was stays listed
   // The history of the new file starts with everything, where nothing else but a recovery copy has it.
-  if(isMd){const gone=await markdownFiles.newlyGone(file,placed);if(gone.length)saveWarnings.push(gone.map(name=>'"'+name+'"').join(', ')+(gone.length>1?' are':' is')+' no longer on disk. This tab still shows '+(gone.length>1?'them':'it')+'; Save As .nm keeps '+(gone.length>1?'them':'it'));}
   if(!inFile&&doc.id!==originalId)try{await notesStore.version({...whole,id:doc.id,path:null},WHOLE_VERSION);}catch(error){saveWarnings.push('History: '+ownDisk(error));}
   try{await notesStore.version(doc,automatic?'Autosaved':'Saved');}catch(error){saveWarnings.push('History: '+ownDisk(error));}
   let recoverySaved=false;try{const kept=await notesStore.draft({...doc,dirty:false});if(kept?.recoveryId)doc.recoveryId=kept.recoveryId;recoverySaved=true;}catch(error){saveWarnings.push('Recovery: '+ownDisk(error));}
-  try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings:[...new Set(saveWarnings)],recoverySaved,fileMissing:!!automatic&&!require("node:fs").existsSync(file),fileReadOnly:readOnly};
+  try{notesIPC.send();}catch(error){saveWarnings.push('Library: '+error.message);}return {...doc,saveWarnings:[...new Set(saveWarnings)],recoverySaved,...(isMd?{missingLinks:markdownFiles.goneOf(placed)}:{}),fileMissing:!!automatic&&!require("node:fs").existsSync(file),fileReadOnly:readOnly};
  };
  const change=require('./protect.cjs').changeOf(file);
  if(change){const {revision}=await change;if(revision&&!saveAs)doc={...doc,revision};}   // a file held open here is judged by its working copy
@@ -1234,6 +1236,13 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  finally{if(documentWrites.get(key)===next)documentWrites.delete(key);}
 }
 ipcMain.handle('save',(_,doc,saveAs)=>fileOperationRequests.run(()=>saveDocument(doc,saveAs)));
+// Which files that open .md files link to another program deleted (markdown-files.cjs): for the bar over the page and the questions at closing. A disk
+// that does not answer within two seconds holds nothing up. null: not known.
+ipcMain.handle('markdown-missing-links',(_,tabs)=>{
+ if(!Array.isArray(tabs)||tabs.length>5000)throw Error('Invalid files.');
+ let timer;const late=new Promise(resolve=>{timer=setTimeout(()=>resolve(null),2000);}),valid=tab=>typeof tab?.file==='string'&&path.isAbsolute(tab.file)&&/\.(md|markdown)$/i.test(tab.file)&&typeof tab.text==='string'&&Array.isArray(tab.names);
+ return Promise.all(tabs.map(tab=>valid(tab)?Promise.race([require('../archive/markdown-files.cjs').missingLinks(tab).catch(()=>null),late]):null)).finally(()=>clearTimeout(timer));
+});
 // The renderer closed a document: its working copy gets its final pack and is deleted (kept, and the error raised, if that fails).
 ipcMain.handle('document-closed',(_,file)=>{if(typeof file!=='string'||!path.isAbsolute(file))throw Error('Invalid file');require('../archive/lazy-assets.cjs').cancelFill(file);const inProject=require('../archive/nm-project.cjs').parseNotePath(file);if(inProject)return fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});const project=nmFiles.projectSessions().get(inProject.file),note=project?.notes?.get(inProject.id);if(note)await note.close();return !!note;});const session=nmFiles.sessions().get(file);return session?fileOperationRequests.run(async()=>{await settleDocumentWrites(file).catch(()=>{});try{await session.close();}catch(error){if(error.code!=='FILE_READ_ONLY')throw error;await nmFiles.offerKept([{file,folder:session.folder,code:error.code,error:error.message,failed:true}]);}return true;}):false;});
 // A picture or attachment of an open .nm by byte range, read from the file itself (never unpacked): name is the document's own asset name.
