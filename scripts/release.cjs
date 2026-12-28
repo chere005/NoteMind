@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // NoteMind's release lane (`npm run release`): the dtp for this repository. From a clean, pushed-or-pushable main it
 //   1. checks the version, the tree and the tag are releasable (never a downgrade, never an existing tag or release), that the
-//      signing identity is named in full in NOTEMIND_CODESIGN_IDENTITY (never discovered) and is the installed app's team,
+//      signing identity is named in full in NOTEMIND_CODESIGN_IDENTITY (never discovered) and is the installed app's team, and that
+//      no save, copy or conversion loses any of a note (test/keep-everything.test.cjs),
 //   2. builds the signed app under the shared heavy-build lock and notarizes, staples and packages it (package-update.cjs),
 //   3. tags, scans the public tree, pushes main and the tag (the tag push starts the Windows and Linux workflows),
 //   4. creates a DRAFT release with both Mac builds and checksums,
@@ -190,9 +191,13 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
       if (order === null || order <= 0) throw new ReleaseError(`${version} is not newer than the latest release ${previous}; the updater would never offer it.`);
     }
 
-    step('Building the signed app');
     const lockScript = heavyLockScript(root, fileSystem.existsSync, env);
     if (!lockScript) throw new ReleaseError('The shared heavy-build lock script is missing.');
+    step('Checking that no save, copy or conversion loses any of a note');
+    const kept = sh('bash', ['-c', '. "$1" && heavy_lock "NoteMind release check" && node --test test/keep-everything.test.cjs', 'lane', lockScript], { cwd: root, allowFail: true });
+    if (kept.status !== 0) throw new ReleaseError('test/keep-everything.test.cjs failed: something a note holds would be lost. Nothing was built.\n' + String(kept.stdout || kept.stderr).slice(-3000));
+
+    step('Building the signed app');
     const build = sh('bash', ['-c', '. "$1" && heavy_lock "NoteMind release build" && NOTEMIND_MAC_ARCH=arm64 npm run build && NOTEMIND_MAC_ARCH=x64 npm run build', 'lane', lockScript], { cwd: root });
     if (build.status !== 0) throw new ReleaseError('npm run build failed.');
 

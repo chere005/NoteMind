@@ -21,7 +21,7 @@ function appImage(arch, body = 'squashfs') {
 }
 const linuxFeed = (version, name, bytes) => { const sum = crypto.createHash('sha512').update(bytes).digest('base64'); return `version: ${version}\nfiles:\n  - url: ${name}\n    sha512: ${sum}\n    size: ${bytes.length}\npath: ${name}\nsha512: ${sum}\n`; };
 
-function lane({branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, intelCpu = 'x86_64', omitIntelFeed = false, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, linux = 'ready', linuxBytes = {}, linuxFeeds = {}, env: extraEnv = {}} = {}) {
+function lane({losesContent = false, branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, intelCpu = 'x86_64', omitIntelFeed = false, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, linux = 'ready', linuxBytes = {}, linuxFeeds = {}, env: extraEnv = {}} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-lane-'));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({version}));
   fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({version: lockVersion, packages: {'': {version: lockVersion}}}));
@@ -92,7 +92,7 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
       if (args[0] === 'run') return ok('[]');
       if (args[0] === 'workflow') return ok();
     }
-    if (command === 'bash' && args[0] === '-c') return ok();
+    if (command === 'bash' && args[0] === '-c') return losesContent && args[1].includes('keep-everything') ? fail() : ok();
     if (command === 'sh') return scan === 0 ? ok('public-scan: RESULT: clean') : {status: scan, stdout: scanOutput, stderr: ''};
     if (command === 'npm') return ok();
     if (command === 'node') return ok();
@@ -132,12 +132,18 @@ function lane({branch = 'main', dirty = '', behind = false, tagExists = false, r
 const at = (calls, ...needle) => calls.findIndex(call => needle.every(part => call.some(value => String(value).includes(part))));
 const names2 = calls => calls.map(call => call.slice(0, 2).join(' '));
 
+test('a release that would lose any of a note is not built', async () => {
+  const h = lane({losesContent: true});
+  await assert.rejects(h.run(), /keep-everything.*would be lost/);
+  assert.ok(!h.calls.some(call => call.some(value => String(value).includes('npm run build')) || call[0] === 'packageRelease' || call[0] === 'git' && ['tag', 'push'].includes(call[1])), 'nothing built, tagged or pushed');
+});
+
 test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows, verifies the draft, publishes, checks the feed and installs in that order', async () => {
   const h = lane();
   const result = await h.run();
   assert.equal(result.tag, TAG);
   const order = [
-    at(h.calls, 'bash', '-c', 'heavy_lock'), at(h.calls, 'packageRelease'), at(h.calls, 'git', 'tag', '-a'), at(h.calls, 'sh', '--expect-ref'),
+    at(h.calls, 'bash', '-c', 'heavy_lock', 'test/keep-everything.test.cjs'), at(h.calls, 'bash', '-c', 'heavy_lock', 'npm run build'), at(h.calls, 'packageRelease'), at(h.calls, 'git', 'tag', '-a'), at(h.calls, 'sh', '--expect-ref'),
     at(h.calls, 'git', 'push', 'main'), at(h.calls, 'git', 'push', TAG), at(h.calls, 'gh', 'release', 'create'), at(h.calls, 'gh', 'release', 'download'),
     at(h.calls, 'gh', 'release', 'edit'), at(h.calls, 'gh', 'api', 'releases/latest'), at(h.calls, 'osascript') >= 0 ? at(h.calls, 'osascript') : at(h.calls, 'ditto', '.installing'),
   ];
@@ -148,7 +154,7 @@ test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows
   for (const name of [...linuxFiles(VERSION), h.win.installer, h.win.feed]) assert.ok(result.assets.includes(name), name + ' is verified before publishing');
   assert.deepEqual(linuxFiles(VERSION), ['NoteMind-1.2.0-linux-x86_64.AppImage', 'latest-linux.yml', 'NoteMind-1.2.0-linux-arm64.AppImage', 'latest-linux-arm64.yml']);
   assert.ok(create.some(value => value.endsWith('mac-x64.zip')) && create.some(value => value.endsWith('mac-x86_64.dmg')));
-  assert.match(h.calls[at(h.calls, 'bash', 'heavy_lock')].join(' '), /NOTEMIND_MAC_ARCH=arm64 npm run build.*NOTEMIND_MAC_ARCH=x64 npm run build/);
+  assert.match(h.calls[at(h.calls, 'bash', 'heavy_lock', 'npm run build')].join(' '), /NOTEMIND_MAC_ARCH=arm64 npm run build.*NOTEMIND_MAC_ARCH=x64 npm run build/);
   assert.ok(create.includes('--draft') && create.includes('--verify-tag'));
   assert.ok(create.some(value => value.endsWith('mac-arm64.zip')) && create.some(value => value.endsWith('mac-arm64.dmg')) && create.some(value => value.endsWith('SHA256SUMS.txt')));
   assert.ok(h.calls[at(h.calls, 'gh', 'release', 'edit')].includes('--latest'));
