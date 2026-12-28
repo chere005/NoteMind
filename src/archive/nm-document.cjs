@@ -130,8 +130,9 @@ async function readAssetRange(file,entryName,offset,length,{prefix=''}={}){
 }
 // Memory -> file. Builds the working folder content, then packs (append or compaction). `workRoot` holds <manifest id>/ folders.
 async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('node:os').tmpdir(),hooks={},overwrite=false,readRaw=defaultReadRaw,backupRoot=defaultBackupRoot()}={}){
- const sidecars=await readSidecars(doc,{readRaw});
- const plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory});
+ const sidecars=await readSidecars(doc,{readRaw}),origins=new Map();
+ for(const id of new Set(compat.inkNames(doc)))origins.set(id,await inkSource.find(id,{like:holder=>holder.manifest.id===doc.id?1:0}));
+ const plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory,origin:id=>origins.get(id)||null});
  const {carried,problems}=await carryInk(doc,plan.unread);
  const id=String(doc.id||randomUUID()),created=doc.created||new Date().toISOString();
  const folder=await claimFolder(workRoot,id,file);

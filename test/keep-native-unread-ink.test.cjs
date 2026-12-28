@@ -63,3 +63,46 @@ test('what a stroke and a drawing carry beyond this version stays with an edit',
  const [[,data]]=await inkEntries(file),at=path.join(root,'x.sqlite');fs.writeFileSync(at,data);const db=new DatabaseSync(at,{readOnly:true});
  try{assert.deepEqual(db.prepare('SELECT tool FROM strokes ORDER BY order_index').all().map(row=>row.tool),[5,0,0]);assert.equal(db.prepare("SELECT value FROM meta WHERE key='extra'").get().value,'{"keep":1}');assert.equal(db.prepare("SELECT value FROM meta WHERE key='future'").get().value,'[2]');}finally{db.close();}
 });
+// Every way a document becomes another file: a new one, over one that is there, and a plain write.
+const WRITES={'Save As':async(sessions,doc,root)=>{const to=path.join(root,'New.nm');await sessions.save(doc,to,{pack:true});await sessions.get(to).close();return to;},
+ 'Save As over another file':async(sessions,doc,root)=>{const to=path.join(root,'Over.nm');await nmdoc.write(drawingNote({z:sheet(.7)}),to,{workRoot:path.join(root,'seed')});await sessions.save(doc,to,{pack:true,replaceAll:true});await sessions.get(to).close();return to;},
+ 'a plain write':async(sessions,doc,root)=>{const to=path.join(root,'Plain.nm'),find=nmdoc.inkSource.find;nmdoc.inkSource.find=(id,options)=>sessions.findInk(id,options);try{await nmdoc.write(doc,to,{workRoot:path.join(root,'w')});}finally{nmdoc.inkSource.find=find;}return to;}};
+const values=async(root,file,sql)=>{const out=[];for(const [,data] of await inkEntries(file)){const at=path.join(root,'values.sqlite');fs.writeFileSync(at,data);const db=new DatabaseSync(at,{readOnly:true});try{out.push(...db.prepare(sql).all().map(row=>Object.values(row).join()));}finally{db.close();fs.rmSync(at);}}return out;};
+for(const [how,write] of Object.entries(WRITES)){
+ test(how+' takes the PDF page of a newer version along, changed next to it or not',async t=>{
+  for(const edited of [false,true]){
+   const root=temp(t),file=await seed(root,pdfNote({1:[.1],2:[.2]}));await newerPage(root,file);const before=(await rows(root,file)).filter(row=>row.page===2),sessions=manager(root),{doc}=await sessions.openDocument(file);
+   if(edited)doc.assets[doc.meta.attachments['assets/r.pdf'].reference.pages[1].asset]=encoded(pageSheet(1,[.9]));
+   const to=await write(sessions,structuredClone(doc),root);assert.deepEqual((await rows(root,to)).filter(row=>row.page===2),before);assert.deepEqual(ysOf(await read(to)),{1:[edited?.9:.1]});assert.doesNotMatch(Buffer.concat([...(await entries(to)).values()]).toString('latin1'),/notShown/);await sessions.get(file).close();
+  }
+ });
+ test(how+' takes along what a stroke and a drawing carry beyond this version',async t=>{
+  const root=temp(t),file=await seed(root,drawingNote({a:sheet(.1,.2)}));await changeInk(root,file,"UPDATE strokes SET tool=5 WHERE order_index=0;INSERT INTO meta VALUES('extra','{\"keep\":1}'),('future','[2]')");
+  const sessions=manager(root),{doc}=await sessions.openDocument(file);doc.assets['assets/a.svg.json']=encoded(sheet(.1,.2,.3));const to=await write(sessions,structuredClone(doc),root);
+  assert.deepEqual(await values(root,to,'SELECT tool FROM strokes ORDER BY order_index'),['5','0','0']);assert.deepEqual(await values(root,to,"SELECT value FROM meta WHERE key IN ('extra','future') ORDER BY key"),['{"keep":1}','[2]']);await sessions.get(file).close();
+ });
+ test(how+' stops when the page of a newer version cannot be found, or was written on',async t=>{
+  const root=temp(t),file=await seed(root,pdfNote({1:[.1],2:[.2]}));await newerPage(root,file);const sessions=manager(root),{doc}=await sessions.openDocument(file),reference=doc.meta.attachments['assets/r.pdf'].reference,on=structuredClone(doc);
+  on.assets['assets/pdf-ink-more.json']=encoded(pageSheet(2,[.4]));on.meta.attachments['assets/r.pdf'].reference.pages[2]={asset:'assets/pdf-ink-more.json',revision:'m'};await assert.rejects(write(sessions,on,root),/Page 2 of "r\.pdf" has ink of a newer NoteMind/);
+  await sessions.get(file).close();assert.ok(reference);await assert.rejects(write(sessions,structuredClone(doc),root),/Page 2 of "r\.pdf" has ink of a newer NoteMind that could not be found.*Nothing was saved\. Open the note/);
+  for(const name of ['New.nm','Plain.nm'])assert.ok(!fs.existsSync(path.join(root,name)));
+ });
+}
+test('after a Save As the ink comes from the document that is saved, not from the other one with the same database',async t=>{
+ const root=temp(t),file=await seed(root,drawingNote({a:sheet(.1,.2)}));await changeInk(root,file,'UPDATE strokes SET tool=5');const sessions=manager(root),{doc}=await sessions.openDocument(file),second=path.join(root,'Second.nm');
+ await sessions.save(structuredClone(doc),second,{pack:true});const other=(await sessions.openDocument(second)).doc;doc.assets['assets/a.svg.json']=encoded(sheet(.1));await sessions.save(structuredClone(doc),file,{pack:true});
+ const third=path.join(root,'Third.nm');await sessions.save(structuredClone(other),third,{pack:true});assert.deepEqual(await values(root,third,'SELECT tool FROM strokes ORDER BY order_index'),['5','5']);for(const name of [file,second,third])await sessions.get(name).close();
+});
+test('what of a PDF is not shown can be seen by whoever makes something from it, and goes along with a pasted copy',async t=>{
+ const {inkNotShown}=require('../src/archive/nm-compat.cjs'),root=temp(t),file=await seed(root,pdfNote({1:[.1],2:[.2]}));await newerPage(root,file);const before=(await rows(root,file)).filter(row=>row.page===2),sessions=manager(root),{doc}=await sessions.openDocument(file);
+ assert.deepEqual(inkNotShown(doc),[{key:'assets/r.pdf',title:'r.pdf',page:2}]);
+ // As notes-clipboard.js makes it: the pages it knows, under a new id.
+ const pasted=structuredClone(doc),info=pasted.meta.attachments['assets/r.pdf'];info.reference={version:1,id:'11111111-2222-4333-8444-555555555555',sourceHash:info.reference.sourceHash,pages:info.reference.pages};delete info.inkId;pasted.id='other';
+ const to=path.join(root,'Other.nm');await sessions.save(structuredClone(pasted),to,{pack:true});assert.deepEqual((await rows(root,to)).filter(row=>row.page===2),before);await sessions.save(structuredClone(pasted),to,{pack:true});assert.deepEqual((await rows(root,to)).filter(row=>row.page===2),before);assert.deepEqual(inkNotShown(await read(to)).map(item=>item.page),[2]);
+ for(const name of [file,to])await sessions.get(name)?.close();
+});
+test('a PDF whose ink cannot be shown at all says so, and a pasted copy has that ink too',async t=>{
+ const {inkNotShown}=require('../src/archive/nm-compat.cjs'),root=temp(t),file=await seed(root,pdfNote({1:[.1]}));await WAYS['a newer schema'](root,file);const held=await inkEntries(file),sessions=manager(root),{doc}=await sessions.openDocument(file);
+ assert.deepEqual(inkNotShown(doc),[{key:'assets/r.pdf',title:'r.pdf',page:null}]);const pasted=structuredClone(doc);delete pasted.meta.attachments['assets/r.pdf'].inkId;pasted.id='other';
+ const to=path.join(root,'Other.nm');await sessions.save(pasted,to,{pack:true});assert.deepEqual(await inkEntries(to),held);assert.match((await entries(to)).get('document.md').toString(),/ink=/);for(const name of [file,to])await sessions.get(name).close();
+});

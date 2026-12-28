@@ -205,7 +205,7 @@ class Session{
    const strokes=require('./strokes-db.cjs'),result=pdf?strokes.updatePdf(work,pdf):strokes.updateDatabase(work,pane);if(!result)return null;
    const after=fs.readFileSync(work),changed=!before.equals(after);if(changed&&sealed)await fsp.writeFile(file,after);
    return {before,changed,missing:result.missing||[]};
-  }catch(error){if(error.code==='NEWER_STROKES')throw Object.assign(Error('Page '+error.page+' of "'+title+'" has ink of a newer NoteMind, so it cannot be changed here. Nothing was saved. Undo what was written on that page, or update NoteMind.'),{code:error.code});throw error;}
+  }catch(error){if(error.code==='NEWER_STROKES')throw compat.newerPage(error.page,title);throw error;}
   finally{if(sealed)await unlinkQuiet(work);}
  }
  // What the file holds and the window never loaded is not a removal (its note came from a recovery copy while the file could not be
@@ -283,20 +283,26 @@ class Session{
   // time its strokes are needed), a PDF page by page. A database that cannot be changed (damaged, or of a newer version) stays as it is and
   // the strokes get one of their own; one that is missing is made whole.
   const occupied=new Set(),applied=new Map(),base=async id=>{if(over||!inkIds.validInkId(id)||occupied.has(id))return null;if(!fs.existsSync(strokeFile(id)))await this.materializeInk(id);return fs.existsSync(strokeFile(id))?strokeFile(id):null;};
+  // Ink that comes from another file, or that more than one drawing or PDF of this note names (NoteMind up to 3.8.0 pasted a drawing with the
+  // name of its database), is changed in a copy of its database, for that may hold more than is shown. The file the document came from goes first.
+  const named=compat.inkNames(doc),shared=id=>named.indexOf(id)!==named.lastIndexOf(id),origins=new Map();
+  const alike=new Map(),like=holder=>alike.get(holder)??alike.set(holder,(holder.manifest.id===doc.id)+Object.keys(assets).filter(name=>holder.served.get(name)===print(name)).length).get(holder);
+  const find=async id=>await this.manager.findInk(id,{except:this,like})||await nmdoc.inkSource.find(id,{except:this,like})||(over&&await this.hasInk(id)?this.inkFor(id):null);
+  const origin=async id=>{if(!inkIds.validInkId(id)||origins.has(id)||occupied.has(id))return;const own=!over&&await this.hasInk(id)?await this.inkFor(id):null;origins.set(id,own?{...own,own:true}:await find(id));};
   let plan,carry;const lost=[];
   try{
    for(let again=true;again;){
     again=false;const bases=new Map();
     for(const name of Object.keys(assets))if(name.endsWith('.json')){
-     const key=name.slice(0,-5),pane=doc.meta?.graphicsPanes?.[key];if(!pane&&assets[key]===undefined||unchanged(name,pane?.ink))continue;
-     await load(name);if(pane?.ink)bases.set(pane.ink,await base(pane.ink));
+     const key=name.slice(0,-5),pane=doc.meta?.graphicsPanes?.[key];if(!pane&&assets[key]===undefined||unchanged(name,pane?.ink)&&!shared(pane.ink))continue;
+     await load(name);if(pane?.ink){const file=await base(pane.ink);bases.set(pane.ink,file);if(!file||shared(pane.ink))await origin(pane.ink);}
     }
     for(const [key,info] of Object.entries(doc.meta?.attachments||{})){
-     if(!info?.reference||typeof info.reference!=='object'||compat.inkKept(key,info,{have:name=>assets[name]!==undefined,unchanged}))continue;
-     const id=compat.inkOf(info),file=id&&await base(id);if(id)bases.set(id,file);
-     for(const page of Object.values(info.reference.pages||{}))if(page&&!(file&&unchanged(page.asset,id)))await load(page.asset);
+     if(!info?.reference||typeof info.reference!=='object'||!shared(compat.inkOf(info))&&compat.inkKept(key,info,{have:name=>assets[name]!==undefined,unchanged}))continue;
+     const id=compat.inkOf(info),file=id&&await base(id);if(id)bases.set(id,file);if(!file||shared(id)){await origin(id);if(info.notShown?.pages)await origin(info.notShown.ink);}
+     for(const page of Object.values(info.reference.pages||{}))if(page&&!(file&&!shared(id)&&unchanged(page.asset,id)))await load(page.asset);
     }
-    plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,occupied,longest:255-this.prefix.length,deltaBase:id=>bases.get(id)||null});
+    plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,occupied,longest:255-this.prefix.length,deltaBase:id=>bases.get(id)||null,origin:id=>occupied.has(id)?null:origins.get(id)||null});
     lost.length=0;
     for(const [id,delta] of plan.deltas){
      const title=delta.pdf&&(doc.meta.attachments[delta.pdf.name]?.title||delta.pdf.name),done=await this.changeInk(delta,title);
@@ -305,7 +311,7 @@ class Session{
      for(const page of done.missing)lost.push('PDF ink page '+page+' of '+delta.pdf.name+' has no stored ink.');
     }
    }
-   carry=await nmdoc.carryInk(doc,plan.unread,{has:id=>over?false:this.hasInk(id),find:async id=>await this.manager.findInk(id,this)||await nmdoc.inkSource.find(id,this)||(over&&await this.hasInk(id)?this.inkFor(id):null),dangling:id=>this.dangling.has(id)||this.manager.isDangling(id)||nmdoc.inkSource.dangling(id)});
+   carry=await nmdoc.carryInk(doc,plan.unread,{has:id=>over?false:this.hasInk(id),find,dangling:id=>this.dangling.has(id)||this.manager.isDangling(id)||nmdoc.inkSource.dangling(id)});
   }catch(error){for(const {file,before} of applied.values())await fsp.writeFile(file,before);throw error;}   // nothing of a save that stops stays behind
   for(const [prefix,map] of [['',plan.inks],['pdf:',plan.pdfInks]])for(const [key,id] of map){
    const asked=prefix?compat.inkOf(doc.meta.attachments[key]):doc.meta.graphicsPanes?.[key]?.ink;
@@ -520,9 +526,11 @@ class NmSessions{
  get(file){const session=this.sessions.get(keyOf(file));return session&&!session.closed?session:null;}
  list(){return [...this.sessions.values()].filter(session=>!session.closed);}
  report(kind,session,error){try{this.onReport?.({kind,file:session?.file,error});}catch{}}
- // The strokes of `id` from another document that is open here, or in the other working copies of this process.
- async findInk(id,except=null){
-  for(const session of this.list())for(const holder of session.inkHolders())if(holder!==except&&!holder.closed)try{const found=await holder.inkFor(id);if(found)return found;}catch(error){this.report('ink',holder,error);}
+ // The database `id` of a document that is open here. After a Save As more than one has it: the one that is most `like` the asking document
+ // is where that came from.
+ async findInk(id,{except=null,like=()=>0}={}){
+  const holders=this.list().flatMap(session=>session.inkHolders()).filter(holder=>holder!==except&&!holder.closed).map(holder=>({holder,alike:like(holder)})).sort((a,b)=>b.alike-a.alike);
+  for(const {holder} of holders)try{const found=await holder.inkFor(id);if(found)return found;}catch(error){this.report('ink',holder,error);}
   return null;
  }
  isDangling(id){return this.list().some(session=>session.inkHolders().some(holder=>holder.dangling.has(id)));}

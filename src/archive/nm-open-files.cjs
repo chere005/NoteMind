@@ -20,7 +20,7 @@ const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dial
 // The open projects (docs/NM-FORMAT-v2.md section 8.2) share the document sessions' options, timers and dialogs.
 const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,onUnreadInk,beforeOpen:file=>recoverer().beforeOpen(file),...options.sessions});
 // Where a copy finds ink it was not given: the documents and projects that are open.
-nmdoc.inkSource.find=async(id,except)=>{for(const manager of [shared,projects]){const found=await manager?.findInk(id,except);if(found)return found;}return null;};
+nmdoc.inkSource.find=async(id,options)=>{for(const manager of [shared,projects]){const found=await manager?.findInk(id,options);if(found)return found;}return null;};
 nmdoc.inkSource.dangling=id=>[shared,projects].some(manager=>manager?.isDangling(id));
 const setPackMinutes=minutes=>{if(Number.isFinite(minutes)&&minutes>=1)packMinutes=minutes;};
 // After a successful Save As to another path the old path's working copy is closed without packing (its changes are in the new file).
