@@ -448,6 +448,29 @@ async function bringing(found,from,home,named=folder=>folder){
  }
  return copies;
 }
+// `text` of a .md that goes from `source` to another folder: its links and <img> tags to files that stay lead back to them. Not those into the pictures
+// folders in `along`, which go with it, and not a dead link, which may find its file at the new place. Resolves to {text, files}: what they lead to.
+async function relinked(text,source,target,along){
+ const from=path.dirname(source),dir=path.dirname(target),taken=new Set([...along].map(fold)),mapping=Object.create(null),files=new Set();
+ for(const url of new Set([...references(text),...htmlUrls(text)])){
+  let first=keep().decoded(url);while(/^\.[\\/]/.test(first))first=first.slice(2);if(taken.has(fold(first.split(process.platform==='win32'?/[\\/]/:'/')[0])))continue;
+  const found=await linkTarget(url,from).catch(()=>null);if(!found)continue;
+  if(path.relative(found.file,source))files.add(found.file);
+  mapping[url]=path.relative(found.file,source)?linkTo(found.file,dir)+found.suffix:destination(path.basename(target))+found.suffix;
+ }
+ return Object.keys(mapping).length?{text:rewriteAll(rewriteHtml(text,mapping),mapping),files:[...files]}:{text,files:[]};
+}
+// The .md at `file` links to `from`, which is at `to` now: the link follows it. Nothing else in the file changes, and it keeps its date.
+async function follow(file,from,to){
+ const bytes=await fs.readFile(file),codec=textCodec(bytes),{keyPath}=require('../main/path-key.cjs'),dir=path.dirname(file),mapping=Object.create(null),gone=keyPath(from);
+ for(const url of new Set([...references(codec.text),...htmlUrls(codec.text)])){
+  if(elsewhere(url)&&!/^file:/i.test(url))continue;const part=url.replace(/[?#].*$/,'');let at;try{at=/^file:/i.test(part)?require('node:url').fileURLToPath(part):path.resolve(dir,keep().decoded(part));}catch{continue;}
+  const key=keyPath(at);if(key===gone||key.startsWith(gone+path.sep))mapping[url]=linkTo(path.join(to,path.relative(from,at)),dir)+url.slice(part.length);
+ }
+ if(!Object.keys(mapping).length)return;
+ const out=codec.encode(rewriteAll(rewriteHtml(codec.text,mapping),mapping));if(out.equals(bytes))return;
+ const {atime,mtime}=await fs.stat(file);await replaceIfUnchanged(file,out,{sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length});await fs.utimes(file,atime,mtime).catch(()=>{});
+}
 // The files in pictures folders that the Markdown files in `dir` but `self` show, or null when one of those cannot be read. `folder`: only that one
 // matters, so a file that does not name it is not taken apart (that is slow, and there can be thousands beside it).
 async function shownIn(dir,{self,folder}={}){
@@ -498,7 +521,7 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
   const sameSource=stat=>stat.dev===sourceIdentity.dev&&stat.ino===sourceIdentity.ino&&stat.size===sourceIdentity.size&&stat.mtimeNs===sourceIdentity.mtimeNs&&stat.ctimeNs===sourceIdentity.ctimeNs;
   const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await fs.readFile(source))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
   // Markdown mode: the bytes move as they are. A <name>.assets folder beside the file follows it, and only the links into it are repointed.
-  await absent(target);let publication,out=bytes,copies=new Map(),others=[],shown=[],now=null,foreign=null,spare=null;const companions=[],files=[],made=[],home=path.resolve(path.dirname(target)),{keyPath}=require('../main/path-key.cjs'),hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex'),taken=place=>fs.stat(place).then(()=>true,()=>false);
+  await absent(target);let publication,out=bytes,copies=new Map(),others=[],shown=[],now=null,foreign=null,spare=null,leads=[];const companions=[],files=[],made=[],home=path.resolve(path.dirname(target)),{keyPath}=require('../main/path-key.cjs'),hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex'),taken=place=>fs.stat(place).then(()=>true,()=>false);
   {const own=modeFolder(source),from=path.join(path.dirname(source),own),to=path.join(path.dirname(target),modeFolder(target)),codec=textCodec(bytes),text=codec.text;
    const away=keyPath(path.dirname(from))!==keyPath(path.dirname(to));
    // What a move had to leave behind (a picture in use) is there with the same pictures: the file goes to them, and nothing is copied.
@@ -532,6 +555,9 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
     for(const place of took?.folders||[]){const name=path.basename(place),next=path.join(home,name);if(place!==from&&await beside(place)&&!await taken(next)){companions.push({from:place,to:next});links.delete(name);}}
     for(const name of links.keys())if(companions.some(item=>keyPath(item.to)===keyPath(path.join(home,name))))throw refused(path.join(home,name));
     copies=new Map([...copies,...await bringing(links,source,home)]);others=[...links.keys()].map(name=>path.join(path.dirname(source),name));
+    // Its links to files that stay lead back to them. Taken back unchanged, the text is what it was before, byte for byte.
+    if(unchanged){leads=took.leads||[];if(leads.length&&took.before&&out===bytes)out=took.before;}
+    else{const next=await relinked(text,source,target,[own,...links.keys()]);leads=next.files;if(next.text!==text)out=codec.encode(now?repoint(next.text,source,now.slice(0,-7)+'.md',codec.bytewise):next.text);}
    }}
   // exFAT and FAT32 give an empty file a new number at its new name; one empty file is as good as another.
   const targetOwned=async()=>{if(!publication)return false;const matches=stat=>stat.isFile()&&!stat.isSymbolicLink()&&stat.dev===publication.dev&&(!publication.bytes||stat.ino===publication.ino)&&Number(stat.size)===publication.bytes;try{if(!matches(await fs.lstat(target,{bigint:true})))return false;const current=await require('../main/source-file-revision.cjs').sourceFileRevision(target);return current?.bytes===publication.bytes&&current.sha256===publication.sha256&&matches(await fs.lstat(target,{bigint:true}));}catch(error){if(error.code==='ENOENT'||/changed while/.test(error.message))return false;throw error;}};
@@ -571,7 +597,7 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
    for(const [file,first] of used?took.files:[])if(!used.has(keyPath(file))&&!needed.get(folder(file))&&await alike(file,first))gone.push(file);
    await drop(gone,took.made);
   }catch{}   // they are only copies
-  return {folders:companions.map(item=>item.to),files:files.map(to=>[to,copies.get(to)]),made,shown,own:now,foreign,stayed:companions.some(item=>item.stays),before:out===bytes?null:bytes,sha256:publication.sha256};
+  return {folders:companions.map(item=>item.to),files:files.map(to=>[to,copies.get(to)]),made,shown,own:now,foreign,leads,stayed:companions.some(item=>item.stays),before:out===bytes?null:bytes,sha256:publication.sha256};
  });
 }
 // A copy has the date of its original on Windows only. Elsewhere it is given to each file, to the millisecond a revision is made of (nm-revision.cjs).
@@ -660,7 +686,7 @@ async function restoreWithPictures(saved,target,from,listed){
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target,from)=>scopedAssets(()=>restoreInScope(saved,target,from));
 module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,keepPictures,restore};
 module.exports.legacyFolder=legacyFolder;
-Object.assign(module.exports,{withLinkedFiles,leftText,rolesOf,strokeBytes,flattenMarked,checkKept,placeFile,linkTarget,linkTo,destination});
+Object.assign(module.exports,{follow,withLinkedFiles,leftText,rolesOf,strokeBytes,flattenMarked,checkKept,placeFile,linkTarget,linkTo,destination});
 module.exports.remapMeta=remapMeta;
 module.exports.remapAttributes=remapAttributes;
 module.exports.assetMapping=assetMapping;
