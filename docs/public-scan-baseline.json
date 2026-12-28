@@ -32,6 +32,9 @@
     ],
     "d813a4144f97": [
       "home-directory path"
+    ],
+    "5ca124975296": [
+      "a scrubbed value (hash list)"
     ]
   }
 }
