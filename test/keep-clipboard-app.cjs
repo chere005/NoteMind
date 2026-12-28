@@ -146,6 +146,15 @@ require('./helpers/editor-page.cjs')('keep-clipboard-app', async (page, test) =>
     await answer(false); await note('A fact[^a] here\n\n[^a]: Its source'); await page.js(`(()=>{const r=document.createRange();r.selectNodeContents(rich.querySelector('p'));getSelection().removeAllRanges();getSelection().addRange(r);window.__clip=new DataTransfer();rich.dispatchEvent(new ClipboardEvent('copy',{clipboardData:window.__clip,bubbles:true,cancelable:true}));})()`);
     await forget(); await note('Here'); await paste(); page.ok(/footnotes of this copy are no longer available/.test((await asked())[0] || ''), 'asked: ' + await asked()); page.equal(await page.saved(), 'Here');
   });
+  await test('text of a copy whose files are gone names an attachment by its title only, in the Markdown view too', async () => {
+    const files = {'assets/p.png': PNG, 'assets/offer.pdf': PDF}, meta = {attachments: {'assets/offer.pdf': {title: 'offer.pdf'}}}, text = 'See [offer.pdf](assets/offer.pdf) and [site](https://example.com)\n\n![p](assets/p.png)\n\nTail';
+    for (const from of ['rich', 'source']) {
+      await answer(true); await note(text, files, meta);
+      if (from === 'rich') await take('copy'); else { await page.js(`switchMode(false);source.focus();source.setSelectionRange(0,source.value.length);void 0`); await page.pause(80); await take('copy', 'rich', 'source'); }
+      await forget(); await note('Here'); await page.js('switchMode(false);source.focus();source.setSelectionRange(4,4);void 0'); await page.pause(80); await answer(true); await paste('source');
+      const now = await page.js('source.value'); page.equal((await asked()).length, 1, 'one question'); page.ok(/See offer\.pdf and \[site\]\(https:\/\/example\.com\)/.test(now) && /Tail/.test(now), from + ': ' + now); page.ok(!/assets\//.test(now), from + ', no dead link: ' + now);
+    }
+  });
   await test('text dragged in from a page says which pictures it left', async () => {
     await note('Here'); await page.js(`(()=>{const data=new DataTransfer();data.setData('text/plain','Words');data.setData('text/html','<p>Words</p><img src="https://example.com/a.png">');rich.dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true,clientX:300,clientY:200}));})()`); await page.pause(150);
     page.ok(/without 1 picture of the page/.test(await status()), 'named'); page.ok(/Words/.test(await page.saved()));
@@ -188,6 +197,17 @@ require('./helpers/editor-page.cjs')('keep-clipboard-app', async (page, test) =>
     await answer(true); await late('cut', LATE, {fail: 1}); await page.pause(50); await note(''); await paste(); await page.pause(500); page.equal(await asked(), [], 'no question'); page.equal(await pagesNow(), {1: '#0055ff', 2: '#aa00bb'});
     await answer(false); await late('cut', LATE, {fail: 1000}); await note('Here'); await paste(); await page.pause(300); page.ok(/The newest marks on offer\.pdf could not be copied/.test((await asked())[0] || ''), 'asked: ' + await asked()); page.equal([await page.saved(), await page.js('window.__focus')], ['Here', ['Cancel']]);
     await answer(true); await paste(); await page.pause(300); page.ok(/Fact/.test(await page.saved()), await page.saved()); page.equal(await pagesNow(), {2: '#aa00bb'}, 'the marks that were there'); await page.js('window.__fail=0;void 0');
+  });
+  await test('a note that becomes a Markdown file while the question is open is asked about again', async () => {
+    const become = cell => page.js(`(()=>{const ask=window.NoteMindAsk;let n=0;window.__lines=[];window.NoteMindAsk=async value=>{window.__lines.push(value.lines.join(' '));if(!n++)activeTab.doc.path=doc.path=${JSON.stringify(md)}.replace('plain',${cell}?'cell':'became');else window.NoteMindAsk=ask;return window.__yes[n-1];};})()`);
+    // The first question names a drawing this version cannot read; the second what a Markdown file cannot hold.
+    for (const cell of [false, true]) for (const yes of [[true, false], [true, true]]) {
+      await answer(true); await note(cell ? '| a | b |\n| --- | --- |\n| ![Sketch](assets/sketch.png) | <u>under</u> |' : '![Sketch](assets/sketch.png) <u>under</u>', {'assets/sketch.png': PNG}, {graphicsPanes: {'assets/sketch.png': {version: 1, ink: '0b7c2d1e-1111-4111-8111-111111111111'}}}); await take('copy');
+      const start = cell ? '| x | y |\n| --- | --- |\n| a | b |' : 'Start'; await note(start); if (cell) await page.js(`getSelection().collapse(rich.querySelector('tbody td').firstChild,1);void 0`);
+      await page.js(`window.__yes=${JSON.stringify(yes)};window.__real||=window.NoteMindAsk;void 0`); await become(cell); await paste(); await page.pause(300); const lines = await page.js('window.__lines'); await page.js('window.NoteMindAsk=window.__real;void 0');
+      page.equal(lines.length, 2, 'two questions: ' + lines); page.ok(!/[Uu]nderline/.test(lines[0]) && /[Uu]nderline, highlight and colour cannot be kept/.test(lines[1]), lines.join(' | '));
+      if (yes[1]) page.ok(/assets\//.test(await page.saved()), await page.saved()); else page.equal(await page.saved(), start, 'Cancel pastes nothing');
+    }
   });
   await test('marks drawn into a copy stand where they were written, on turned and cropped pages', async () => {
     const pdf = await lib.PDFDocument.create(), at = {x: .2, y: .3}, to = {x: .4, y: .3}, kinds = [[0, null], [90, null], [180, null], [270, null], [0, [60, 90, 200, 150]], [90, [60, 90, 200, 150]], [270, [60, 90, 200, 150]]];

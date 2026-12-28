@@ -198,7 +198,8 @@
   const token=keep(holder);if(!token)return false;
   // What goes to other programs holds what is seen; the hidden lines stay with the record. Without a picture that is the text the
   // browser itself would copy.
-  const seen=dropComments(holder.cloneNode(true)),plain=[...holder.querySelectorAll('img[data-asset]')].some(image=>!image.closest('.attachment-card'))?NoteMindDocument.toMarkdown(seen.innerHTML).trim().replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\n{3,}/g,'\n\n').trim():getSelection().toString();
+  // An attached file is its title there: nothing outside this note can follow a link to it.
+  const seen=dropComments(holder.cloneNode(true)),plain=[...holder.querySelectorAll('img[data-asset]')].some(image=>!image.closest('.attachment-card'))?NoteMindDocument.toMarkdown(titles(seen.cloneNode(true)).innerHTML).trim().replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\n{3,}/g,'\n\n').trim():getSelection().toString();
   event.clipboardData.setData('text/plain',plain);
   event.clipboardData.setData('text/html',marker(token)+seen.innerHTML+'</div>');
   event.clipboardData.setData(clipType,token);event.clipboardData.setData(countType,String(countOf(token)));
@@ -367,8 +368,12 @@
   const open=()=>{if(!tabs.includes(tab))throw Error('The Notepad it was pasted into is closed.');};
   const run=async()=>{
    await before?.done;if(ready){say('Copying the newest marks…');await ready;}
-   open();const left=terms(clip,noteOf(tab));if(left.length&&!await askTerms(left,tab)){say('Ready');return;}
-   open();if(!marked())return insertClip(clip,target);
+   // The note can become a Markdown file while the question is open; then there is more to ask.
+   for(let said='';;){
+    open();const left=terms(clip,noteOf(tab));if(!left.length||left.join('\n')===said)break;
+    if(!await askTerms(left,tab)){say('Ready');return;}said=left.join('\n');
+   }
+   if(!marked())return insertClip(clip,target);
    say('Drawing the marks into the PDF…');const drawn=[];
    try{insertClip(await withMarksDrawn(clip,drawn),target);}finally{for(const value of drawn)void window.NoteMindDocumentSync.releaseDocument?.(value);}
   };
@@ -377,7 +382,7 @@
  }
  // A paste event is empty once it is over. For one that has to wait, its contents are read first; after `wait` says yes the same paste is made
  // again at its place, known to `mark` as one that has waited or was agreed to.
- const agreed=new WeakSet(),waited=new WeakSet();
+ const agreed=new WeakSet(),waited=new WeakSet(),saidYes=new WeakMap();   // `saidYes`: the lines of `terms` that were agreed to
  function back(place){
   const {tab}=place;if(!tabs.includes(tab))throw Error('The Notepad it was pasted into is closed.');if(tab!==activeTab)activateTab(tab);
   if(!visual){source.focus();if(place.source&&source.value===place.source.value)source.setSelectionRange(place.source.start,place.source.end);else source.setSelectionRange(source.value.length,source.value.length);return;}
@@ -386,14 +391,15 @@
   range.selectNodeContents(rich);range.collapse(false);selection.removeAllRanges();selection.addRange(range);
  }
  function here(){const range=visual&&getSelection().rangeCount&&rich.contains(getSelection().anchorNode)?getSelection().getRangeAt(0).cloneRange():null;return {tab:activeTab,range,node:range?.startContainer||null,source:visual?null:{value:source.value,start:source.selectionStart,end:source.selectionEnd}};}
- function later(event,mark,wait){
-  const data=event.clipboardData,place=here(),held=new Map([...data.types].filter(type=>type!=='Files').map(type=>[type,data.getData(type)])),next={clipboardData:{types:[...held.keys()],files:[...data.files],getData:type=>held.get(type)||''},preventDefault(){}};
+ function later(event,mark,wait,change){
+  const data=event.clipboardData,place=here(),held=new Map([...data.types].filter(type=>type!=='Files').map(type=>[type,data.getData(type)]));change?.(held);const next={clipboardData:{types:[...held.keys()],files:[...data.files],getData:type=>held.get(type)||''},preventDefault(){}};
   handled.add(event);for(const set of [agreed,waited])if(set===mark||set.has(event))set.add(next);
   void wait().then(yes=>{
    if(!yes)return say('Ready');back(place);
    if(visual&&window.NoteMindTables?.paste(next)||paste(next))return;
    document.execCommand('insertText',false,next.clipboardData.getData('text/plain'));if(visual)richChanged=true;markDirty();
   }).catch(error=>tell('Nothing was pasted. '+error.message));
+  return next;
  }
  const tell=text=>window.NoteMindFooter?.tell?window.NoteMindFooter.tell(text):say(text);
  rich.addEventListener('copy',event=>{copyPictures(event);});
@@ -406,14 +412,21 @@
  // The files a copy of this app had, when its record is gone: another window, a restart or many newer copies.
  const goneFiles=data=>{if(!tokenOf(data)||clipOf(data))return 0;const html=data.getData('text/html');return Number(/data-notemind-files="(\d+)"/.exec(html)?.[1]??(data.getData(countType)||(html.match(/data-asset=|data-attachment=|data-footnote-label=/g)||[]).length));};
  const GONE='The pictures, files and footnotes of this copy are no longer available here. Copy them again in the note they come from.';
+ // `root` with the title of each attached file in place of the link to it.
+ function titles(root){
+  for(const link of root.querySelectorAll('a[href]'))if(link.hasAttribute('data-attachment')||/^(?:\.\/)?assets\//i.test(link.getAttribute('href')))link.replaceWith(link.getAttribute('data-title')||link.textContent);
+  return root;
+ }
+ // The same for Markdown, as the Markdown view copies it: pictures go, files leave their titles.
+ const bareText=text=>text.replace(/(!?)\[((?:\\.|[^\[\]\\])*)\]\(<?(?:\.\/)?assets\/(?:\\.|[^()\\\n])*\)(?:\{[^{}\n]*\})?/gi,(_,picture,title)=>picture?'':title);
+ const bare=held=>{if(held.has('text/plain'))held.set('text/plain',bareText(held.get('text/plain')));};
  // The page of a copy whose files are gone, without anything that would point at them.
  function withoutGone(html){
   const page=new DOMParser().parseFromString(html,'text/html');page.querySelectorAll('img[data-asset],sup[data-footnote-label]').forEach(node=>node.remove());
-  for(const link of page.querySelectorAll('a[href]'))if(link.hasAttribute('data-attachment')||/^(?:\.\/)?assets\//i.test(link.getAttribute('href')))link.replaceWith(link.getAttribute('data-title')||link.textContent);
-  return page.body.innerHTML;
+  return titles(page.body).innerHTML;
  }
  // Before a paste that can only take the text: what the clipboard has beside it is named, and the paste made again after a yes.
- function textOnly(event,reason){if(!event.clipboardData.getData('text/plain').trim()){handled.add(event);tell(reason);return;}later(event,agreed,()=>window.NoteMindAsk({title:'Paste',message:reason,go:'Paste Text Only'}));}
+ function textOnly(event,reason){if(!event.clipboardData.getData('text/plain').trim()){handled.add(event);tell(reason);return;}later(event,agreed,()=>window.NoteMindAsk({title:'Paste',message:reason,go:'Paste Text Only'}),reason===GONE?bare:null);}
  const without=(clip,place)=>{const names=[...(clip.names.length?[plural(clip.names.length,'picture')]:[]),...Object.keys(clip.attachments).map(name=>titleOf(clip,name)),...(clip.notes.length?[plural(clip.notes.length,'footnote')]:[])];return names.length?place+' cannot hold '+listed(names)+'.':'';};
  const htmlOf=event=>{const html=event.clipboardData.getData('text/html');return goneFiles(event.clipboardData)?withoutGone(html):html;};
  // The pictures and files of a page from elsewhere, which its text does not hold.
@@ -573,13 +586,13 @@
  source.addEventListener('contextmenu',editorMenu);
  window.NoteMindClipboard={keep,ownCut:token=>ownCut(clips.get(token)),marker,
   // Whether the paste stops here for now, as files of the copy are gone: asked once, then made again without them.
-  goneFirst:event=>{if(agreed.has(event)||!goneFiles(event.clipboardData))return false;later(event,agreed,()=>window.NoteMindAsk({title:'Paste',message:GONE,go:'Paste Without Them'}));return true;},htmlOf,
+  goneFirst:event=>{if(agreed.has(event)||!goneFiles(event.clipboardData))return false;later(event,agreed,()=>window.NoteMindAsk({title:'Paste',message:GONE,go:'Paste Without Them'}),bare);return true;},htmlOf,
   // For a paste into table cells: null when no record is there, `stopped` while it waits, and when it must not go on.
   freshTable:event=>{const data=event.clipboardData,clip=clipOf(data);if(!clip)return null;
    if(!holdsFiles(doc.path)){const reason=without(clip,'A text file');if(reason&&!agreed.has(event)){textOnly(event,reason);return {stopped:true};}return fresh({...clip,names:[],attachments:{}},doc,true);}
    const ready=waited.has(event)?null:complete(clip);if(ready){say('Copying the newest marks…');later(event,waited,()=>ready.then(()=>true));return {stopped:true};}
    const lines=terms(clip,doc,true),tab=activeTab;if(!lines)return {stopped:true};
-   if(lines.length&&!agreed.has(event)){later(event,agreed,()=>askTerms(lines,tab));return {stopped:true};}
+   if(lines.length&&saidYes.get(event)!==lines.join('\n')){saidYes.set(later(event,agreed,()=>askTerms(lines,tab)),lines.join('\n'));return {stopped:true};}
    return fresh(clip,doc,true);},
   // Code holds text only. `put` puts it in, at once or after the question what stays behind.
   asCode:(event,put)=>{const data=event.clipboardData,clip=clipOf(data),reason=clip?without(clip,'A code block'):goneFiles(data)?GONE:'';if(!reason)return put();if(!data.getData('text/plain').trim())return tell(reason);const place=here();
