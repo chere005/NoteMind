@@ -29,7 +29,9 @@ function rewriteLinks(text,map){
 async function prepareNote(file,{tempRoot=os.tmpdir()}={}){
  const nmdoc=require('./nm-document.cjs');
  if(isMarkdown(file)){
-  const doc=await require('./markdown-files.cjs').noteFromMarkdown(file),left=await leftPictures(file,doc);
+  const missed=[],doc=await require('./markdown-files.cjs').noteFromMarkdown(file,{left:missed}),why={large:'that is too large for a note',unreadable:'that could not be read',html:'that is in an <img> tag, which a note shows as text'};
+  // A link to a file that is not there any more leaves nothing behind.
+  const left=[...new Map(missed.filter(item=>why[item.why]).map(item=>[item.url,{path:path.resolve(path.dirname(file),item.name),reason:'a file "'+path.basename(file)+'" links to '+why[item.why]}])).values()];
   return {...await convert(doc,tempRoot),left};
  }
  const kind=await nmdoc.kind(file);
@@ -40,19 +42,6 @@ async function prepareNote(file,{tempRoot=os.tmpdir()}={}){
   return convert(inspected.doc,tempRoot);
  }
  throw Error(path.basename(file)+' is not a NoteMind note.');
-}
-// The pictures a Markdown file shows from this computer that its note does not have. One that is not there any more is none.
-async function leftPictures(file,doc){
- const left=[],base=path.dirname(file),name=path.basename(file),has=url=>Object.hasOwn(doc.assets||{},url);
- for(const url of require('./nm-compat.cjs').pictureTargets(doc.text||'')){
-  let at=url;try{at=/^file:/i.test(url)?require('node:url').fileURLToPath(url):decodeURIComponent(url);}catch{}
-  if(!url||has(url)||has(at)||/^[\\/]{2}/.test(at)||/^[a-z][a-z0-9+.-]+:/i.test(at))continue;   // on the web: the link stays
-  const target=path.resolve(base,at);let size=null;
-  try{size=(await fsp.stat(target)).size;}catch(error){if(['ENOENT','ENOTDIR'].includes(error.code))continue;}
-  const inside=!path.relative(base,target).startsWith('..')&&!path.isAbsolute(path.relative(base,target));
-  left.push({path:target,reason:'a picture of "'+name+'" '+(size>zip.LIMITS.asset?'that is larger than 50 MiB':inside?'that could not be read, or is one too many':'from outside its folder')});
- }
- return left;
 }
 // What does not come along, one line each, for the question before anything is written.
 const listLeft=(left,most=20)=>left.slice(0,most).map(item=>path.basename(item.path)+': '+item.reason).join('\n')+(left.length>most?'\nand '+(left.length-most)+' more':'');
@@ -202,4 +191,4 @@ async function collect(paths,{excluded=()=>false,order=()=>null,skipped=[]}={}){
  }
  return plan;
 }
-module.exports={worthAsking,leftPictures,listLeft,leftOut,fits,writeReplacing,safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};
+module.exports={worthAsking,listLeft,leftOut,fits,writeReplacing,safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};

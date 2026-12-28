@@ -7,8 +7,8 @@ const holds=async file=>{const {archive,catalog,project}=await nmproject.readCon
 const windows=process.platform==='win32';
 // A folder with everything an import passes over, and what is said of it.
 function folder(root){
- const at=path.join(root,'Section');put(path.join(at,'Plan.md'),'# Plan\n\n![in](in.png)\n![out](../out.png)\n![gone](gone.png)\n![web](https://example.com/w.png)\n');put(path.join(at,'in.png'),'in');put(path.join(root,'out.png'),'out');
- put(path.join(at,'data.csv'),'1,2');put(path.join(at,'.hidden.nm'));put(path.join(at,'.draft','x.md'));put(path.join(at,'.DS_Store'));const want=['.hidden.nm','.draft','out.png'];
+ const at=path.join(root,'Section');put(path.join(at,'Plan.md'),'# Plan\n\n![in](in.png)\n![out](../out.png)\n<img src="../tag.png">\n![gone](gone.png)\n![web](https://example.com/w.png)\n');put(path.join(at,'in.png'),'in');put(path.join(root,'out.png'),'out');put(path.join(root,'tag.png'),'tag');
+ put(path.join(at,'data.csv'),'1,2');put(path.join(at,'.hidden.nm'));put(path.join(at,'.draft','x.md'));put(path.join(at,'.DS_Store'));const want=['.hidden.nm','.draft','tag.png'];
  if(!windows){put(path.join(root,'Elsewhere','far.md'));fs.symlinkSync(path.join(root,'Elsewhere'),path.join(at,'Linked'));want.push('Linked');}
  return {at,want:want.sort()};
 }
@@ -16,7 +16,7 @@ function folder(root){
 test('an import names what it passes over before anything is written; Cancel leaves the project as it was',async t=>{
  const h=await setup(t),project=await h.projectService.create(path.join(h.notes,'Uni','Term.nmpr')),{at,want}=folder(h.root),before=fs.readFileSync(project.file);
  assert.equal(await h.run('project-import-paths',project.file,[at],[]),null);assert.ok(fs.readFileSync(project.file).equals(before),'nothing was written');
- assert.equal(h.dialogs.length,1);const [{detail,buttons,defaultId}]=h.dialogs;for(const name of want)assert.ok(detail.includes('\n'+name+': ')||detail.startsWith(name+': '),name+' is named');assert.doesNotMatch(detail,/DS_Store|gone\.png|w\.png|in\.png/);assert.equal(buttons[defaultId],'Cancel');
+ assert.equal(h.dialogs.length,1);const [{detail,buttons,defaultId}]=h.dialogs;for(const name of want)assert.ok(detail.includes('\n'+name+': ')||detail.startsWith(name+': '),name+' is named');assert.doesNotMatch(detail,/DS_Store|gone\.png|w\.png|in\.png|out\.png/);assert.equal(buttons[defaultId],'Cancel');
  h.answers.push('Import Anyway');const done=await h.run('project-import-paths',project.file,[at],[]);assert.deepEqual(done.left.map(item=>path.basename(item.path)).sort(),want);
  await h.nmFiles.projectSessions().get(project.file)?.close();assert.deepEqual(await holds(project.file).then(({notes,files})=>({notes,files})),{notes:1,files:['data.csv','in.png']});
  h.dialogs.length=0;await h.run('project-import-paths',project.file,[put(path.join(h.root,'Calm','a.md'),'calm')],[]);assert.deepEqual(h.dialogs,[],'nothing is asked when everything goes along');
