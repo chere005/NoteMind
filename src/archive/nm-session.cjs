@@ -16,7 +16,7 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const lazyAssets=require('./lazy-assets.cjs');
 const isRaw=value=>!!value&&typeof value==='object'&&typeof value.rawAssetToken==='string'&&!ArrayBuffer.isView(value);
 // What identifies a value in the document model without reading it: a raw descriptor by its token, a string by its digest.
-const fingerprint=value=>value?.unloaded?value.unloaded:isRaw(value)?'raw:'+value.rawAssetToken:lazyAssets.isLazy(value)?'lazy:'+value.key:typeof value==='string'?'b64:'+sha(value):ArrayBuffer.isView(value)?'bin:'+sha(Buffer.from(value.buffer,value.byteOffset,value.byteLength)):'none:'+randomUUID();
+const {partFile}=require('./short-names.cjs'),fingerprint=value=>value?.unloaded?value.unloaded:isRaw(value)?'raw:'+value.rawAssetToken:lazyAssets.isLazy(value)?'lazy:'+value.key:typeof value==='string'?'b64:'+sha(value):ArrayBuffer.isView(value)?'bin:'+sha(Buffer.from(value.buffer,value.byteOffset,value.byteLength)):'none:'+randomUUID();
 const later=working.later,BACKDROP=/^img\/backdrop-[0-9a-f]{16}\./;
 const unlinkQuiet=file=>fsp.rm(file,{force:true}).catch(()=>{});
 const defaultReadRaw=(descriptor,{offset,length})=>require('./archive-codec.cjs').readRawAsset(descriptor,{offset,length});
@@ -244,7 +244,7 @@ class Session{
   // A picture that was listed but never read: copied from the file in bounded pieces (a moved or copied picture, a Save As).
   return (async()=>{
    await fsp.mkdir(path.dirname(target),{recursive:true});
-   const temp=target+'.'+randomUUID().slice(0,8)+'.part',handle=await fsp.open(temp,'w');let written=0;
+   const temp=partFile(target),handle=await fsp.open(temp,'w');let written=0;
    try{for await(const piece of lazyAssets.stream(value)){await handle.write(piece,0,piece.byteLength,written);written+=piece.byteLength;}
     if(written!==value.bytes)throw Error('The attachment changed while it was being saved.');
     await handle.sync();await handle.close();await working.renameWithRetry(temp,target);

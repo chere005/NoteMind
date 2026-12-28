@@ -3,6 +3,7 @@
 // entries and a new central directory; a full rewrite (compaction) happens when the rules of 7.3 require it.
 const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
 const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs');
+const {PART}=require('./short-names.cjs');
 const INDEX_NAME='working.index.json',SNAPSHOT_DIR='.pack-tmp';
 class PackConflict extends Error{constructor(message,details={}){super(message);this.name='PackConflict';this.code='TARGET_CHANGED';Object.assign(this,details);}}
 // ---------- the working folder's own entries ----------
@@ -14,7 +15,7 @@ async function scanFolder(folder,profile='nm'){
   for(const item of items){
    const name=relative?relative+'/'+item.name:item.name;
    if(item.isDirectory()){if(tops.includes(name.split('/')[0]))await walk(name);continue;}
-   if(!item.isFile())continue;
+   if(!item.isFile()||PART.test(item.name))continue;
    if(!zip.nameAllowed(name,{project})){if(content.test(name))throw Error('"'+item.name+'" has a name that cannot be saved, so nothing was written.');continue;}
    const file=path.join(folder,name),stat=await fsp.stat(file);found.set(name,{name,file,size:stat.size,mtimeMs:Math.floor(stat.mtimeMs)});
   }

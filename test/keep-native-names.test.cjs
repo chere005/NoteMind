@@ -42,3 +42,10 @@ test('a folder that cannot be listed, or a file with a name no entry can have, s
  fs.writeFileSync(path.join(session.folder,'assets','no (brackets).txt'),'kept');await assert.rejects(session.pack(),/no \(brackets\)\.txt/);assert.ok(fs.readFileSync(file).equals(before));
  fs.rmSync(path.join(session.folder,'assets','no (brackets).txt'));await session.close();assert.deepEqual(Object.keys(await contents(file)).sort(),['assets/a.txt','assets/b.txt']);
 });
+test('a file with the longest name an entry can have is written in pieces too',async t=>{
+ const root=temp(t),file=path.join(root,'N.nm'),names=['assets/'+'v'.repeat(244)+'.txt','assets/'+'u'.repeat(244)+'.png'],doc=note({[names[0]]:b64('kept'),[names[1]]:picture(5)});await nmdoc.write(doc,file,{workRoot:path.join(root,'seed')});
+ const sessions=manager(root),{doc:open}=await sessions.openDocument(file,{adopt:({describe})=>describe()}),copy=path.join(root,'Copy.nm');assert.ok(require('../src/archive/lazy-assets.cjs').isLazy(open.assets[names[0]]));
+ await sessions.save({...open,id:'copy'},copy,{pack:true});for(const at of [file,copy])await sessions.get(at).close();assert.deepEqual(await contents(copy),doc.assets);
+ const raw={rawAssetToken:'t',bytes:4},plain=path.join(root,'Raw.nm');await nmdoc.write({...doc,assets:{...doc.assets,[names[0]]:raw}},plain,{workRoot:path.join(root,'raw'),readRaw:async(_,{offset,length})=>Buffer.from('kept').subarray(offset,offset+length)});assert.deepEqual(await contents(plain),doc.assets);
+ const folder=path.join(root,'left');fs.mkdirSync(path.join(folder,'assets'),{recursive:true});fs.writeFileSync(path.join(folder,'assets','.part-0a1b2c3d'),'half');fs.writeFileSync(path.join(folder,'assets','a.txt'),'a');assert.deepEqual([...(await pack.scanFolder(folder)).keys()],['assets/a.txt'],'what a crash left half written is no file of the note');
+});

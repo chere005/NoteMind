@@ -10,6 +10,7 @@ async function kind(file){
  if(archive.profile==='project'){await archive.close();return null;}
  try{const entry=archive.byName.get('manifest.json');if(!entry)return 'v1';const manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));return manifest.version===2?'v2':'v1';}catch(error){if(error.syscall)throw error;return 'v1';}finally{await archive.close();}
 }
+const {partFile}=require('./short-names.cjs');
 const bytesOf=value=>typeof value==='string'?Buffer.from(value,'base64'):value instanceof Uint8Array?Buffer.from(value.buffer,value.byteOffset,value.byteLength):null;
 // Asset values in the document model: base64, bytes, or a raw descriptor ({rawAssetToken,bytes}) whose bytes the archive codec
 // holds outside the model (archive-codec readRawAsset). Every writer reads them through these, a descriptor in bounded pieces.
@@ -23,7 +24,7 @@ async function valueBytes(value,{readRaw=defaultReadRaw}={}){
 }
 async function streamRaw(target,value,{readRaw=defaultReadRaw}={}){
  await fsp.mkdir(path.dirname(target),{recursive:true});
- const temp=target+'.'+randomUUID().slice(0,8)+'.part',handle=await fsp.open(temp,'w');let written=0;
+ const temp=partFile(target),handle=await fsp.open(temp,'w');let written=0;
  try{
   for(let offset=0;offset<value.bytes;){const piece=await readRaw(value,{offset,length:Math.min(CHUNK,value.bytes-offset)});if(!piece?.byteLength)throw Error('The attachment ended early.');await handle.write(piece,0,piece.byteLength,written);written+=piece.byteLength;offset+=piece.byteLength;}
   if(written!==value.bytes)throw Error('The attachment changed while it was being saved.');
