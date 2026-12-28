@@ -211,10 +211,11 @@ class NotesStore {
    }));
    await new Promise(resolve=>setImmediate(resolve));
   }
-  if(!gone.length)return [];
+  const lost=only?[]:await this.listLost().catch(()=>[]);
+  if(!gone.length)return lost;
   // A project on its way to another name takes its records along when the library is free (projects.cjs).
   const leaving=new Set((await this.leaving?.()||[]).map(file=>keyPath(file)));
-  return this.dropRecords(gone.filter(item=>!leaving.has(keyPath(seal.containerOf(item.path)))),{spareOpen:true});
+  return [...lost,...await this.dropRecords(gone.filter(item=>!leaving.has(keyPath(seal.containerOf(item.path)))),{spareOpen:true})];
  }
  // The folders where windows keep recovery copies: `first`, this window's, the others'.
  async copyFolders(first=null) {
@@ -251,6 +252,31 @@ class NotesStore {
    await atomic(path.join(copy.folder,id+'.json'),JSON.stringify({...state,path:null,revision:null,pendingCommit:null,unloadedAssets:null,dirty:true,...(from?{title,manualTitle:true,initialFolder:state.initialFolder||path.dirname(note?.file||from)}:{})}));
    index.records[id]={...(n?{meta:kept.meta}:kept),id,path:null,...(from?{from}:{}),title,text:copy.text,meta:kept.meta||metadata({}),created:kept.created||now,modified:(await fs.stat(path.join(copy.folder,id+'.wm'))).mtime.toISOString(),attachments:copy.assets.map(asset=>asset.name).filter(name=>!name.endsWith('.json')),recoveryRoot:copy.folder};
   }
+ }
+ // Earlier versions dropped the record of such a note and left its recovery copy where nothing listed it. Once in a run those are listed again. What its
+ // file or another Notepad has is not, and a copy that cannot be read stays where it is.
+ async listLost() {
+  if(this.lostListed)return [];this.lostListed=true;
+  const {records}=await this.readIndex(),folders=await this.copyFolders(),open=await this.openTabs(folders),lost=new Map();
+  for(const folder of folders)for(const name of await fs.readdir(folder).catch(()=>[])){
+   const id=/^([\w-]{1,80})\.wm$/.exec(name)?.[1];if(!id||records[id]||open.has(id))continue;
+   try{const copy=await this.unsavedCopy(folder,id);if(copy&&!await this.savedAnywhere(copy,records))lost.set(id,[...(lost.get(id)||[]),copy]);}catch{}
+  }
+  if(!lost.size)return [];
+  return this.transaction(async index=>{const listed=[];for(const [id,copies] of lost)if(!index.records[id])try{await this.asDraft(index,{id},copies);listed.push({id,path:null});}catch{}return listed;});
+ }
+ // Whether all of a recovery copy is in the file it belongs to, or (words alone) in another note of the library.
+ async savedAnywhere(copy,records) {
+  const same=(a,b)=>String(a||'').replace(/\r\n?/g,'\n').trim()===String(b||'').replace(/\r\n?/g,'\n').trim();
+  if(!copy.assets.length&&Object.values(records).some(record=>!record.deleted&&!record.sealed&&same(record.text,copy.text)))return true;
+  const file=copy.state.path,note=file&&projects().parseNotePath(file),container=note?.file||file;if(!container||!await fs.stat(container).catch(()=>null))return false;
+  try{
+   if(/\.(nm|wm|nmpr)$/i.test(container))return within(copy,await this.savedContents(container,note?.id));
+   const files=require('../archive/markdown-files.cjs'),bytes=await fs.readFile(file),{doc}=await archiveCodec.inspectFile(path.join(copy.folder,copy.id+'.wm'),{files:'metadata'});if(!same(bytes.toString('utf8'),files.restored(doc).text))return false;
+   if(!copy.assets.length)return true;if(!files.markdown(file))return false;
+   const held=await files.read(file,bytes.toString('utf8')),{crc32}=require('node:zlib'),keys=new Set(await Promise.all(Object.values(held.assets||{}).map(async value=>{const data=await this.assetBytes(value);return crc32(data)+'|'+data.length;})));
+   return copy.assets.every(asset=>keys.has(asset.key));
+  }catch{return false;}
  }
  // Remove library records ({id,path}) with their version files. Returns the ones removed. Text that was never saved into the file is not dropped with it:
  // that record becomes an unsaved Notepad (asDraft). `spareOpen`: not one that a tab has, which goes on with it. `discard`: the person deleted the note, so all of it goes.

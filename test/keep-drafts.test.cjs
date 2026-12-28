@@ -46,3 +46,15 @@ test('two windows each had unsaved text for the file that is gone: both are list
  const store=h.start();await store.pruneStale();const listed=await drafts(store);assert.equal(listed.length,2);
  const texts=await Promise.all(listed.map(async record=>(await store.loadDraft(record.id)).text));assert.ok(texts.some(text=>/typed later/.test(text)));assert.ok(texts.some(text=>/only there/.test(text)));
 });
+
+test('copies that earlier versions left without a record are listed again; what a file or a note has is not',async t=>{
+ const h=await folder(t),store=h.start(),lost=await closed(store,h.at('Lost.md')),had=await closed(store,h.at('Had.md'),{text:'# Held\n\nin the file now'}),plain=await store.draft({path:null,text:'words alone',meta:{},assets:{},dirty:true}),twice=await store.draft({path:null,text:'in a note',meta:{},assets:{},dirty:true}),opened=await store.draft({path:null,text:'in a tab',meta:{},assets:{},dirty:true}),clean=await store.draft({path:h.at('Clean.md'),text:'was saved',meta:{},assets:{},dirty:false}),forGood=await store.draft({path:null,text:'deleted for good',meta:{},assets:{},dirty:true});
+ await store.session({tabs:[{id:opened.id}]});await store.register({path:h.at('Note.md'),text:'in a note',meta:{},assets:{}});await fs.writeFile(h.at('Note.md'),'in a note');
+ const file=path.join(h.root,'library','index.json'),index=JSON.parse(await fs.readFile(file,'utf8'));for(const {id} of [lost,had,plain,twice,opened,clean])delete index.records[id];index.records[forGood.id].deleted='permanent';await fs.writeFile(file,JSON.stringify(index));await fs.rm(h.at('Lost.md'));
+ // Had.md: the words are in the file, and so are the picture and its strokes.
+ const text=(await store.loadDraft(had.id)).text;await fs.writeFile(h.at('Had.md'),text);const files=(await fs.readdir(h.recovery)).sort(),again=h.start();await again.pruneStale();
+ const listed=await drafts(again),ids=listed.map(record=>record.id);assert.ok(ids.includes(lost.id));assert.ok(ids.includes(plain.id));assert.ok(ids.includes(had.id),'its picture is in no file');assert.equal(ids.length,3,JSON.stringify(listed.map(record=>record.title)));
+ assert.equal(listed.find(record=>record.id===lost.id).title,'Unsaved changes to "Lost.md"');assert.match((await again.loadDraft(lost.id)).text,/typed later/);assert.equal((await again.loadDraft(plain.id)).text,'words alone');
+ assert.deepEqual((await fs.readdir(h.recovery)).sort(),files,'none is deleted');
+ await h.start().pruneStale();assert.equal((await drafts(h.start())).length,3,'and none is listed twice');
+});
