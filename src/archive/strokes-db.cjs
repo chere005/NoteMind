@@ -363,10 +363,11 @@ function updateDatabase(file,drawing){
   return handle.transaction(()=>{const id=syncPageRow(handle,pages[0],page);syncMeta(handle,drawing);return syncStrokes(handle,id,page.strokes);});
  });
 }
-// The same for the ink of one PDF: the pages in `put` are written, the ones in `drop` go, every other page of the database stays as it is. `keep` are
-// pages that must be in it already. null: the database cannot be read, is another PDF's, or lacks one of those. `absent` pages are only looked for.
+// The same for the ink of one PDF: the pages in `put` are written, every other page of the database stays as it is:
+// one that was cleared is still written, without strokes. `keep` are pages that must be in it already. null: the database cannot be read, is another
+// PDF's, or lacks one of those. `absent` pages are only looked for: `missing` is the ones it does not have.
 // A page with strokes of a newer version is not changed (section 5.4): writing on it is refused.
-function updatePdf(file,{name,sourceHash,pageCount=1,put=[],keep=[],drop=[],absent=[],generator}){
+function updatePdf(file,{name,sourceHash,pageCount=1,put=[],keep=[],absent=[],generator}){
  return updating(file,handle=>{
   if(handle.getMeta('kind')!=='pdf'||handle.getMeta('source_hash')!==sourceHash)return null;
   const rows=new Map(handle.prepare('SELECT * FROM pages').all().map(row=>[row.page,row]));if(keep.some(page=>!rows.has(page)))return null;
@@ -377,7 +378,6 @@ function updatePdf(file,{name,sourceHash,pageCount=1,put=[],keep=[],drop=[],abse
   return handle.transaction(()=>{
    syncMeta(handle,drawing);const done={inserted:0,deleted:0,missing:absent.filter(page=>!rows.has(page))};
    for(const page of put){const {inserted,deleted}=syncStrokes(handle,syncPageRow(handle,rows.get(page.page),page),page.strokes);done.inserted+=inserted;done.deleted+=deleted;}
-   for(const page of drop)if(rows.has(page)&&!newer(page)){done.deleted+=Number(handle.prepare('DELETE FROM strokes WHERE page_id=?').run(rows.get(page).id).changes);handle.prepare('DELETE FROM pages WHERE id=?').run(rows.get(page).id);}
    return done;
   });
  });

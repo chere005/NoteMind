@@ -39,17 +39,13 @@ function openBytes(bytes,{directory=os.tmpdir()}={}){
 // For a file that holds ink already:
 //   unchanged(name,id)  the sidecar / ink-page asset is exactly what the database `id` holds. That database is left as it is.
 //   deltaBase(id)       that database as a file, to change in place: only what differs is written (applied by the caller).
-//   served(id)          the PDF pages the document was given from it. One of these the document no longer names was removed.
 //   longest             how long an entry name may be (a note of a project has less room)
 //   occupied            ids whose database may not be changed (damaged, or of a newer version): new strokes get a database of their own.
 // `unread`: drawings and PDFs whose database is named but whose strokes are not in the document. The caller sees that it goes along.
 const inkOf=info=>ink.validInkId(info?.reference?.id)?info.reference.id:ink.validInkId(info?.inkId)?info.inkId:null;
 const inkPages=(key,info)=>Object.entries(info?.reference?.pages||{}).map(([number,entry])=>{const page=Number(number);if(!Number.isInteger(page)||page<1||page>10000)throw Error('Invalid PDF ink page '+number+' of '+key+'.');return {page,asset:entry&&entry.asset};});
-// Whether the ink of one PDF is what its database holds: every page as it was given, and none of those gone.
-function inkKept(key,info,{have,unchanged,served}){
- const id=inkOf(info),pages=inkPages(key,info),listed=new Set(pages.map(page=>page.page));
- return !!pages.length&&ink.validInkId(info.reference.id)&&pages.every(page=>have(page.asset)&&unchanged(page.asset,id))&&[...served(id)].every(page=>listed.has(page));
-}
+// Whether the ink of one PDF is what its database holds: every page as it was given.
+function inkKept(key,info,{have,unchanged}){const id=inkOf(info),pages=inkPages(key,info);return !!pages.length&&ink.validInkId(info.reference.id)&&pages.every(page=>have(page.asset)&&unchanged(page.asset,id));}
 // What the note knows of a file that its text has no place for (a PDF linked by reference, a file or drawing nothing links to) goes into the
 // manifest, by entry name (section 2.3): the ink above all, the title, the pane, the width. null: nothing.
 const UNPLACED_BYTES=48*1024,isObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
@@ -69,7 +65,7 @@ function unplacedOf(cache,text,entryNames){
  if(Buffer.byteLength(JSON.stringify(out))>UNPLACED_BYTES)throw Error('This note has too many files that its text does not link to, so nothing was saved. Link to them or remove some.');
  return out;
 }
-function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[],deltaBase=()=>null,occupied=new Set(),longest=255}={}){
+function planEncode(doc,{readSidecar,directory,unchanged=()=>false,deltaBase=()=>null,occupied=new Set(),longest=255}={}){
  const assetNames=Object.keys(doc.assets||{}),have=new Set(assetNames),meta=structuredClone(doc.meta||{});
  const databases=new Map(),deltas=new Map(),backdrops=new Map(),consumed=new Map(),used=new Set(),unread=[],inks=new Map(),pdfInks=new Map(),problems=[];
  const claim=(...wanted)=>{const id=wanted.find(value=>ink.validInkId(value)&&!used.has(value)&&!occupied.has(value))||ink.newInkId();used.add(id);return id;};
@@ -87,7 +83,7 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[]
  for(const [key,info] of Object.entries(meta.attachments||{})){
   const reference=info&&info.reference,id=inkOf(info);
   if(!reference||typeof reference!=='object'){if(id){used.add(id);unread.push({id,key,present:have.has(key),pdf:true});}continue;}
-  if(!used.has(id)&&inkKept(key,info,{have:name=>have.has(name),unchanged,served})){used.add(id);for(const {page,asset} of inkPages(key,info))consumed.set(asset,{id,page});}else attachments.push([key,info]);
+  if(!used.has(id)&&inkKept(key,info,{have:name=>have.has(name),unchanged})){used.add(id);for(const {page,asset} of inkPages(key,info))consumed.set(asset,{id,page});}else attachments.push([key,info]);
  }
  for(const key of changed){
   const sidecar=key+'.json',held=meta.graphicsPanes[key],bytes=held?need(sidecar,'the drawing '+key):readSidecar(sidecar);if(!bytes)continue;
@@ -109,7 +105,7 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[]
   }
   const pageCount=[info.pageCount,info.pages].find(value=>Number.isInteger(value)&&value>=max&&value<=10000)??max;
   reference.id=id;pdfInks.set(key,id);
-  if(file)deltas.set(id,{file,pdf:{name:key,sourceHash,pageCount,put,keep,absent,drop:[...served(id)].filter(page=>!listed.has(page)),generator:'NoteMind'}});
+  if(file)deltas.set(id,{file,pdf:{name:key,sourceHash,pageCount,put,keep,absent,generator:'NoteMind'}});
   else{for(const page of absent)problems.push('PDF ink page '+page+' of '+key+' has no stored ink.');databases.set(id,buildDatabase({kind:'pdf',name:key,sourceHash,pageCount,pages:put},{directory}));}
  }
  // Folders (section 2.6): a picture goes to img/, any other file to assets/.

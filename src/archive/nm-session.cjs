@@ -275,7 +275,6 @@ class Session{
   // ink gets a database of its own, for that holds them all.
   const prints=new Map(),print=name=>prints.get(name)||(prints.set(name,fingerprint(assets[name])),prints.get(name));
   const unchanged=(name,id)=>{const at=this.stored.get(name);return !over&&!!at&&at.id===id&&assets[name]!==undefined&&this.served.get(name)===print(name);};
-  const served=id=>new Set(over?[]:[...this.stored.values()].filter(at=>at.id===id&&at.page!==undefined).map(at=>at.page));
   const sidecars=new Map(),load=async name=>{
    if(sidecars.has(name)||assets[name]===undefined)return;
    const bytes=await this.bytesOf(assets[name],{readRaw})||(this.known.has(name)?await this.readAssetRange(name,0,Infinity):null);if(bytes)sidecars.set(name,bytes);
@@ -293,11 +292,11 @@ class Session{
      await load(name);if(pane?.ink)bases.set(pane.ink,await base(pane.ink));
     }
     for(const [key,info] of Object.entries(doc.meta?.attachments||{})){
-     if(!info?.reference||typeof info.reference!=='object'||compat.inkKept(key,info,{have:name=>assets[name]!==undefined,unchanged,served}))continue;
+     if(!info?.reference||typeof info.reference!=='object'||compat.inkKept(key,info,{have:name=>assets[name]!==undefined,unchanged}))continue;
      const id=compat.inkOf(info),file=id&&await base(id);if(id)bases.set(id,file);
      for(const page of Object.values(info.reference.pages||{}))if(page&&!(file&&unchanged(page.asset,id)))await load(page.asset);
     }
-    plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,served,occupied,longest:255-this.prefix.length,deltaBase:id=>bases.get(id)||null});
+    plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,occupied,longest:255-this.prefix.length,deltaBase:id=>bases.get(id)||null});
     lost.length=0;
     for(const [id,delta] of plan.deltas){
      const title=delta.pdf&&(doc.meta.attachments[delta.pdf.name]?.title||delta.pdf.name),done=await this.changeInk(delta,title);
@@ -323,7 +322,7 @@ class Session{
   if(id!==this.manifest.id||JSON.stringify(plan.unplaced||undefined)!==JSON.stringify(this.manifest.unplaced)||!fs.existsSync(path.join(folder,'manifest.json'))){this.manifest={...this.manifest,id,unplaced:plan.unplaced||undefined};await working.atomicWrite(path.join(folder,'manifest.json'),JSON.stringify(this.manifest));this.manager.rename(this,id);this.dirty.add('manifest.json');changed=true;}
   // pictures and attachments
   const nextKnown=new Map(),removed=new Set(this.removed);
-  if(!over)for(const [name,entry] of this.loose)if(assets[name]===undefined&&!this.served.has(name))nextKnown.set(name,entry);   // ink this window was never given is not removed by it
+  if(!over)for(const [name,entry] of this.loose)if(assets[name]===undefined&&!plan.consumed.has(name))nextKnown.set(name,entry);   // ink that is in no database yet stays beside it
   // The same bytes under another name (a picture became a link or the reverse) are set apart first: another file may take the old name now.
   const moving=new Map(),staging=path.join(folder,'.moving');
   try{

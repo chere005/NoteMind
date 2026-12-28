@@ -31,12 +31,23 @@ test('a new page, pages in another order and a second PDF leave every page as it
  const back=await read(file);assert.deepEqual(ysOf(back),{1:[.11],2:[.2],7:[.75]});assert.deepEqual(ysOf(back,'assets/s.pdf'),{1:[.6],4:[.7]});
  await sessions.get(file).close();
 });
-test('ink taken off a page on purpose is gone, and only that',async t=>{
+// The app takes no page off this list: a page the person cleared is on it, without strokes. A list that lacks one was made without knowing of it.
+test('ink taken off a page is gone; a page the document does not name is not',async t=>{
  const root=temp(t),file=path.join(root,'N.nm'),sessions=manager(root);await nmdoc.write(pdfNote({1:[.1],2:[.2],3:[.3]}),file,{workRoot:path.join(root,'seed')});
  const {doc}=await sessions.openDocument(file),reference=doc.meta.attachments['assets/r.pdf'].reference;
- delete doc.assets[reference.pages[2].asset];delete reference.pages[2];await sessions.save(structuredClone(doc),file,{pack:true});
- assert.deepEqual(ysOf(await read(file)),{1:[.1],3:[.3]});
- page(doc,3,.33);await sessions.save(structuredClone(doc),file,{pack:true});assert.deepEqual(ysOf(await read(file)),{1:[.1],3:[.33]});await sessions.get(file).close();
+ page(doc,1);delete doc.assets[reference.pages[2].asset];delete reference.pages[2];await sessions.save(structuredClone(doc),file,{pack:true});assert.deepEqual(ysOf(await read(file)),{1:[],2:[.2],3:[.3]});
+ page(doc,3,.33);await sessions.save(structuredClone(doc),file,{pack:true});assert.deepEqual(ysOf(await read(file)),{1:[],2:[.2],3:[.33]});await sessions.get(file).close();
+});
+test('two windows that hold one note: the page the other added is not dropped, and the older window is stopped',async t=>{
+ const root=temp(t),file=path.join(root,'N.nm');await nmdoc.write(pdfNote({1:[.1]}),file,{workRoot:path.join(root,'seed')});
+ // Two computers (a folder each), and two windows of one computer (one folder, which only the first may write into).
+ const first=manager(root,'one'),second=manager(root,'two'),mine=(await first.openDocument(file)).doc,theirs=(await second.openDocument(file)).doc,reference=mine.meta.attachments['assets/r.pdf'].reference;
+ mine.assets['assets/pdf-ink-new.json']=encoded(pageSheet(2,[.2]));reference.pages[2]={asset:'assets/pdf-ink-new.json',revision:'n'};await first.save(structuredClone(mine),file,{pack:true});const now=fs.readFileSync(file);
+ page(theirs,1,.9);theirs.text+='stale\n';await second.save(structuredClone(theirs),file);await assert.rejects(second.get(file).pack({interactive:false}),{code:'TARGET_CHANGED'});
+ assert.ok(fs.readFileSync(file).equals(now));assert.deepEqual(ysOf(await read(file)),{1:[.1],2:[.2]});await first.get(file).close();
+ const script="const {NmSessions}=require("+JSON.stringify(require.resolve('../src/archive/nm-session.cjs'))+");(async()=>{const s=new NmSessions({workRoot:process.argv[2],setTimer:()=>null,clearTimer(){}}),{doc}=await s.openDocument(process.argv[1]);doc.text+='stale\\n';try{await s.save(doc,process.argv[1],{pack:true});console.log('saved');}catch(error){console.log(error.message);}})()";
+ const third=manager(root,'three');await third.openDocument(file);const said=require('node:child_process').execFileSync(process.execPath,['-e',script,file,path.join(root,'three')],{encoding:'utf8'});
+ assert.match(said,/open in another NoteMind window/);assert.ok(fs.readFileSync(file).equals(now));await third.get(file).close();
 });
 test('a page that cannot be read stops the save, and the file stays as it was',async t=>{
  const root=temp(t),file=path.join(root,'N.nm'),sessions=manager(root),doc=pdfNote({1:[.1],2:[.2]});await sessions.save(structuredClone(doc),file,{pack:true});const before=fs.readFileSync(file);
@@ -56,6 +67,10 @@ test('ink an earlier version left beside its database is shown on its page again
  const {doc}=await sessions.openDocument(file);assert.deepEqual(ysOf(doc),{1:[.1],2:[.9]});
  doc.text+='typed\n';await sessions.save(doc,file,{pack:true});await sessions.get(file).close();
  assert.deepEqual(ysOf(await read(file)),{1:[.1],2:[.9]});assert.deepEqual(await looseInk(file),[],'it is in the database now');
+});
+test('such ink stays in the file when the document no longer names its page',async t=>{
+ const root=temp(t),file=await leftover(root),sessions=manager(root),{doc}=await sessions.openDocument(file),reference=doc.meta.attachments['assets/r.pdf'].reference;
+ delete doc.assets[reference.pages[1].asset];delete reference.pages[1];for(const round of [1,2]){doc.text+='typed\n';await sessions.save(structuredClone(doc),file,{pack:true});assert.deepEqual(ysOf(await read(file)),{1:[.1],2:[.9]},'save '+round);}await sessions.get(file).close();
 });
 test('such ink stays in the file when it is not clear where it belongs, or the window never got it',async t=>{
  const root=temp(t),file=await leftover(root,{'assets/pdf-ink-old-2.json':encoded(pageSheet(2,[.2])),'assets/pdf-ink-else-1.json':encoded(pageSheet(1,[.4],'c'.repeat(64)))}),sessions=manager(root);

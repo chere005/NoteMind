@@ -1,6 +1,6 @@
 // What a note knows of a file that its text has no inline link to: the ink on a PDF, a title, a drawing's strokes, a width.
 const {test}=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto'),fs=require('node:fs'),path=require('node:path');
-const {b64,temp,sheet,encoded,pdfNote,strokesOf,ysOf,read,entries,manager,changeEntry,inkEntries}=require('./helpers/keep-ink.cjs'),nmdoc=require('../src/archive/nm-document.cjs');
+const {b64,temp,sheet,pageSheet,encoded,pdfNote,strokesOf,ysOf,read,entries,manager,changeEntry,inkEntries}=require('./helpers/keep-ink.cjs'),nmdoc=require('../src/archive/nm-document.cjs');
 const PDF='assets/a.pdf',hash=createHash('sha256').update('%PDF-1.4 '+PDF).digest('hex');
 const texts={reference:'[r][p] and more\n\n[p]: assets/a.pdf\n',none:'No link\n'},inked=text=>({...pdfNote({1:[.1,.4],3:[.3]},{name:PDF,id:PDF,hash}),text});
 const oldManifest=(root,file)=>changeEntry(root,file,(name,data)=>{if(name!=='manifest.json')return null;const {unplaced:_unplaced,...rest}=JSON.parse(data);return Buffer.from(JSON.stringify(rest));});
@@ -12,9 +12,9 @@ for(const [kind,text] of Object.entries(texts))test('ink of a PDF with '+kind+' 
  const again=manager(root,'again'),{doc,session}=await again.openDocument(file);assert.deepEqual(ysOf(doc,PDF),want,'opened');assert.equal(doc.text,text);
  const typed={...doc,text:doc.text+'typed\n'};await again.save(typed,file,{pack:true});assert.deepEqual(ysOf(await read(file),PDF),want,'typed in');assert.equal((await inkEntries(file)).length,1);
  const copy=path.join(root,'Copy.nm');await again.save({...typed,id:'copy'},copy,{pack:true,replaceAll:true});assert.deepEqual(ysOf(await read(copy),PDF),want,'Save As');await session.close();
- const {session:third,doc:held}=await manager(root,'third').openDocument(file),pages=held.meta.attachments[PDF].reference.pages;const {[pages[1].asset]:_gone,...assets}=held.assets;
- await third.applyDocument({...held,assets,meta:{...held.meta,attachments:{[PDF]:{...held.meta.attachments[PDF],reference:{...held.meta.attachments[PDF].reference,pages:{3:pages[3]}}}}}});await third.close();
- assert.deepEqual(ysOf(await read(file),PDF),{3:[.3]},'a page cleared on purpose stays cleared');
+ const {session:third,doc:held}=await manager(root,'third').openDocument(file),pages=held.meta.attachments[PDF].reference.pages;
+ await third.applyDocument({...held,assets:{...held.assets,[pages[1].asset]:encoded(pageSheet(1,[],hash))}});await third.close();
+ assert.deepEqual(ysOf(await read(file),PDF),{1:[],3:[.3]},'a page cleared on purpose stays cleared');
 });
 test('a file an earlier version wrote without the name of the PDF: the ink goes back to the PDF it was made on, and to no other',async t=>{
  const root=temp(t),file=path.join(root,'N.nm'),note=inked(texts.reference);note.assets['assets/b.pdf']=b64('%PDF-1.4 other');await nmdoc.write(note,file,{workRoot:path.join(root,'w')});
