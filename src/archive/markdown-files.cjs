@@ -18,6 +18,7 @@ function assetHash(assets,name){const hash=crypto.createHash('sha256').update(Bu
 function canonical(doc){const mapping=assetMapping(doc.assets||{},name=>/^assets\/[\w./ -]+$/.test(name)&&!name.split('/').some(p=>p==='..'||p==='.'||!p)?name:'assets/'+assetHash(doc.assets,name).slice(0,16)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'')),assets=Object.fromEntries(Object.entries(doc.assets||{}).map(([name,data])=>[mapping[name],data]));return {...doc,text:rewriteAll(doc.text,mapping),assets,meta:remapMeta(doc.meta,mapping)};}
 const yieldAsset=()=>new Promise(resolve=>setImmediate(resolve));
 async function visitAsset(data,visit){
+ if(Buffer.isBuffer(data)){for(let at=0;at<data.length;at+=256*1024){await visit(data.subarray(at,at+256*1024));await yieldAsset();}return;}
  if(typeof data!=='string')return require('./archive-codec.cjs').withRawAssetBytes(data,async bytes=>{for(let at=0;at<bytes.length;at+=256*1024){await visit(bytes.subarray(at,at+256*1024));await yieldAsset();}});
  let carry='',padded=false;
  for(let at=0;at<data.length;at+=65536){
@@ -127,42 +128,169 @@ async function legacyCompanion(file){
 }
 // A file as a link destination: nothing in its name ends the link or reads as something else.
 const destination=file=>encodeURI(file).replace(/[#?()]|&(?=#?\w+;)/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
-const dataBytes=data=>typeof data==='string'?Buffer.from(data,'base64'):null;
-// Pictures the person inserted since the file was read (names that are not an existing identical file next to the .md) become ordinary
-// files in <name>.assets/ and their links are rewritten; everything else in the text is left exactly as it is.
-// `made` gets the path of every picture file that was not there before, for a caller that has to take them away again.
-async function prepareMode(doc,file,{made=[]}={}){
- const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},fresh=[];
- for(const [name,data] of Object.entries(doc.assets||{})){
-  if(name.endsWith('.json')||!imageName(name))continue;
-  let existing=false;
-  if(!/^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(name)){let decoded=name;try{decoded=decodeURIComponent(name);}catch{}
-   try{const target=path.resolve(dir,decoded);if(path.relative(dir,target).startsWith('..')===false){const bytes=dataBytes(data);if(bytes?(await fs.readFile(target)).equals(bytes):await matchesAsset(target,data).then(()=>true,()=>false))existing=true;}}catch{}}
-  if(existing){assets[name]=data;continue;}
-  fresh.push(name);
- }
- let text=doc.text;
- if(fresh.length){
-  await fs.mkdir(path.join(dir,folder),{recursive:true});
-  for(const name of fresh){
-   const data=doc.assets[name],hash=await assetHashAsync({[name]:data},name),target=folder+'/'+path.basename(name,path.extname(name)).replace(/[^\p{L}\p{N}_.-]/gu,'-').slice(0,40)+'-'+hash.slice(0,10)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'');
-   if(!await fs.lstat(path.join(dir,target)).catch(()=>null))made.push(path.join(dir,target));
-   await writeAsset(path.join(dir,target),data);mapping[name]=destination(target);assets[target]=data;
+// The strokes a document holds (drawings, marks on PDFs) as bytes, for keep-check.cjs: {name -> Buffer}.
+async function strokeBytes(doc){
+ const out=new Map();
+ for(const [name,data] of Object.entries(doc.assets||{}))if(/\.json$/i.test(name)&&typeof data!=='string'){const parts=[];await visitAsset(data,bytes=>{parts.push(Buffer.from(bytes));});out.set(name,Buffer.concat(parts));}
+ return out;
+}
+const rolesOf=async doc=>{const bytes=await strokeBytes(doc);return keep().roles(doc,{bytes:name=>bytes.get(name)||null});};
+const keep=()=>require('./keep-check.cjs');
+// Each PDF of `doc` that has marks, as a copy with them drawn in: {name -> bytes}. Marks that cannot be read, or are of another PDF, and a PDF that
+// may not be changed stop it: nobody would notice them missing.
+async function flattenMarked(doc,known){
+ const out={},marked=new Map(),graphics=require('../shared/graphics-pane.js');
+ for(const [asset,{role,of,page,strokes}] of known)if(role==='ink'&&strokes!==0&&of!==null&&Object.hasOwn(doc.assets,of))marked.set(of,[...(marked.get(of)||[]),[page,asset]]);
+ for(const [name,pages] of marked){
+  const info=doc.meta.attachments[name],hash=info.reference.sourceHash,shown='"'+(info.title||path.basename(name))+'"',strokes={};
+  const collect=async asset=>{const parts=[];await visitAsset(doc.assets[asset],bytes=>{parts.push(Buffer.from(bytes));});return Buffer.concat(parts);};
+  for(const [page,asset] of pages){
+   let sheet=null;try{sheet=graphics.decode(await collect(asset));}catch{}
+   const reference=sheet?.paper?.pdfReference;if(!sheet||reference?.sourceHash!==hash||reference.page!==page)throw Error('The marks on page '+page+' of '+shown+' cannot be read, so nothing was saved. Save as .nm to keep them.');
+   strokes[page]=sheet.strokes.map(({colorHex,width,points,pressures})=>({colorHex,width,points,...(pressures?{pressures}:{})}));
   }
-  text=rewriteAll(text,mapping);
+  try{out[name]=await require('../pdf/pdf-flatten-worker.cjs').flattenPDF({source:await collect(name),sourceHash:hash,pages:strokes});}
+  catch(error){throw Error(shown+' cannot be saved with its marks, so nothing was saved: '+String(error?.message||error).replace(/\.$/,'')+'. Save as .nm to keep them.');}
  }
- return {...doc,text,assets,mode:'markdown'};
+ return out;
+}
+// Puts `data` (base64, bytes or a descriptor), or the file at `from`, into `folder` under `wanted`, or under the next free number when another file
+// has that name; one with the same bytes is used as it is. Names count as the same whatever their case or Unicode form, as on a disk that finds
+// them so. Resolves to the name.
+async function placeFile(folder,wanted,data,{from=null,made=[]}={}){
+ const ext=path.extname(wanted),stem=wanted.slice(0,wanted.length-ext.length);
+ try{await fs.mkdir(folder,{recursive:true});}catch(error){if(error.code==='EEXIST'||error.code==='ENOTDIR')throw Error('"'+path.basename(folder)+'" is not a folder, so there is no place for the pictures and files. Choose another name.');throw error;}
+ const alike=async there=>{try{if(!from){await matchesAsset(there,data);return true;}return await sameFile(from,there);}catch(error){if(error.code||!/already exists/.test(error.message))throw error;return false;}};
+ for(let n=1;n<10000;n++){
+  const name=n===1?wanted:stem+' ('+n+')'+ext,listed=await fs.readdir(folder),there=asListed(name,listed);
+  if(there){const stat=await fs.lstat(path.join(folder,there));if(stat.isFile()&&await alike(path.join(folder,there)))return there;continue;}
+  const target=path.join(folder,name);
+  try{if(from){await fs.copyFile(from,target,require('node:fs').constants.COPYFILE_EXCL);made.push(target);if(!await sameFile(from,target))throw Error('"'+path.basename(from)+'" could not be copied.');}else{await writeAsset(target,data);made.push(target);}return name;}
+  catch(error){if(error.code!=='EEXIST'&&!/already exists/.test(error.message))throw error;}   // another program took the name
+ }
+ throw Error('There is no free name for "'+wanted+'".');
+}
+async function sameFile(a,b){
+ const [x,y]=await Promise.all([fs.open(a,'r'),fs.open(b,'r')]);
+ try{if((await x.stat()).size!==(await y.stat()).size)return false;const one=Buffer.allocUnsafe(1024*1024),two=Buffer.allocUnsafe(1024*1024);for(let at=0;;){const [p,q]=await Promise.all([x.read(one,0,one.length,at),y.read(two,0,two.length,at)]);if(p.bytesRead!==q.bytesRead||!one.subarray(0,p.bytesRead).equals(two.subarray(0,q.bytesRead)))return false;if(!p.bytesRead)return true;at+=p.bytesRead;}}
+ finally{await Promise.all([x.close(),y.close()]);}
+}
+const elsewhere=url=>typeof url!=='string'||!url||/^(?:[a-z][a-z0-9+.-]*:|\/|\\|#|\?)/i.test(url);
+// What the link `url` in a file in `dir` leads to on this disk: {file, stat, suffix}, null for an address, a page of its own or a dead link.
+async function linkTarget(url,dir){
+ if(elsewhere(url))return null;
+ for(const [part,suffix] of [[url,''],[url.replace(/[?#].*$/,''),(/[?#].*$/.exec(url)||[''])[0]]]){
+  const plain=keep().decoded(part);if(!part||plain.includes('\0'))continue;
+  try{const file=path.resolve(dir,plain);return {file,stat:await fs.stat(file),suffix};}catch(error){if(!['ENOENT','ENOTDIR','ENAMETOOLONG','EINVAL'].includes(error.code))throw Error('"'+path.basename(plain)+'", which the text links to, could not be read ('+error.code+'), so nothing was saved.');}
+ }
+ return null;
+}
+// A link to `file` from a text in `dir`: relative, or an address where no relative path leads there (another drive).
+function linkTo(file,dir){const way=path.relative(dir,file);return path.isAbsolute(way)?require('node:url').pathToFileURL(file).href:destination(way.split(path.sep).join('/')||'.');}
+const NOTES=/\.(md|markdown|nm|wm|nmpr|wmpr)$/i;
+// The links of the text of a .md that was in `from` and goes to `dir`, so that each still leads somewhere: {url -> link}. A file that lay with the old
+// .md (in its folder or below) comes along into `folder`; notes, folders and what is elsewhere stay, and the link leads back to them.
+// `skip`: the links that are taken care of.
+async function movedLinks(urls,from,dir,folder,{made=[],placed=[],skip=()=>false}={}){
+ const mapping=Object.create(null);
+ for(const url of urls){
+  if(skip(url))continue;const found=await linkTarget(url,from);if(!found)continue;
+  const way=path.relative(from,found.file),inside=way&&way!=='..'&&!way.startsWith('..'+path.sep)&&!path.isAbsolute(way);
+  if(inside&&found.stat.isFile()&&!NOTES.test(found.file)){const name=await placeFile(path.join(dir,folder),keep().fileName(path.basename(found.file)),null,{from:found.file,made});placed.push({file:path.join(dir,folder,name),from:found.file});mapping[url]=destination(folder+'/'+name)+found.suffix;}
+  else mapping[url]=linkTo(found.file,dir)+found.suffix;
+ }
+ return mapping;
+}
+// `text` with the sources of its <img> tags changed by `mapping`, {url as the text means it -> link}.
+function rewriteHtml(text,mapping){
+ for(const {start,end,quote} of htmlSources(text).reverse()){
+  const url=entities(text.slice(start,end));if(!Object.hasOwn(mapping,url))continue;
+  text=text.slice(0,start)+mapping[url].replace(quote?/[&"']/g:/[&"'<>\s]/g,c=>({'&':'&amp;','"':'&quot;',"'":'&#39;'})[c]||encodeURIComponent(c))+text.slice(end);
+ }
+ return text;
+}
+const htmlUrls=text=>htmlSources(text).map(({start,end})=>entities(text.slice(start,end)));
+// Everything attached to `doc` that is not an identical file beside the .md already becomes an ordinary file in <name>.assets/, and its links are
+// rewritten; everything else in the text is left exactly as it is. The strokes of a drawing and the marks on a PDF have no place in a .md: whoever
+// calls has asked (keep-check.cjs), and `flat` has the PDFs with their marks drawn in.
+// `from`: the folder the .md came from, when it goes to another one. `made` gets the path of every file that was not there before, for a caller that
+// has to take them away again. `placed` gets what each asset became: {asset, file, data}.
+async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[]}={}){
+ const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},infos=doc.meta?.attachments||{};known||=await rolesOf(doc);
+ for(const [name,{role}] of known){
+  if(role!=='picture'&&role!=='file')continue;
+  const data=flat[name]||doc.assets[name];let there=null;
+  if(!elsewhere(name)&&!flat[name]){const target=path.resolve(dir,keep().decoded(name)),way=path.relative(dir,target);if(way!=='..'&&!way.startsWith('..'+path.sep)&&!path.isAbsolute(way)&&await matchesAsset(target,data).then(()=>true,()=>false))there=target;}
+  if(there){placed.push({asset:name,file:there,data});if(role==='picture')assets[name]=doc.assets[name];continue;}
+  let wanted;
+  if(role==='file')wanted=keep().fileName(name,infos[name]);
+  else{const hash=await assetHashAsync({[name]:data},name);wanted=path.basename(keep().decoded(name),path.extname(name)).replace(/[^\p{L}\p{N}_.-]/gu,'-').slice(0,40)+'-'+hash.slice(0,10)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,'');}
+  const target=folder+'/'+await placeFile(path.join(dir,folder),wanted,data,{made});
+  placed.push({asset:name,file:path.join(dir,target),data});mapping[name]=destination(target);if(role==='picture')assets[md.normalizeLink(mapping[name])]=doc.assets[name];
+ }
+ let text=doc.text;const urls=references(text),links=Object.assign(Object.create(null),mapping);
+ // A link may name a page of an attachment (report.pdf#page=2).
+ for(const url of urls){const part=url.replace(/[?#].*$/,'');for(const name of [part,keep().decoded(part)])if(part!==url&&Object.hasOwn(mapping,name)&&!Object.hasOwn(mapping,url))links[url]=mapping[name]+url.slice(part.length);}
+ if(from&&path.relative(from,dir)){
+  const pages=htmlUrls(text),moved=await movedLinks([...new Set([...urls,...pages])],from,dir,folder,{made,placed,skip:url=>Object.hasOwn(links,url)||Object.hasOwn(assets,url)});
+  Object.assign(links,moved);text=rewriteHtml(text,links);
+ }
+ if(Object.keys(links).length)text=rewriteAll(text,links);
+ // What a .md has no place for is not carried on in the window either; tags and the like of a file are in the library.
+ const meta=doc.meta?require('./markdown-metadata.cjs').withDefaults(Object.fromEntries(['tags','pinned','collapsed'].filter(key=>Object.hasOwn(doc.meta,key)).map(key=>[key,doc.meta[key]]))):doc.meta;
+ return {...doc,text,assets,...(meta?{meta}:{}),mode:'markdown'};
+}
+// The last look before a file is written: each asset of `doc` is on disk with the bytes it has to have, or on the list the person agreed to, or
+// nothing of a person's (an empty page of marks, a preview NoteMind made). Anything else is a mistake here, and the save stops.
+async function checkKept(doc,placed,{known,agreed=[]}={}){
+ const fine=new Set(agreed.flatMap(item=>item.assets||[]));known||=await rolesOf(doc);
+ const lost=async(name,why)=>{throw Error('"'+(doc.meta?.attachments?.[name]?.title||path.basename(name))+'" '+why+', so nothing was saved.');};
+ for(const name of Object.keys(doc.assets||{})){
+  const at=placed.find(item=>item.asset===name),role=known.get(name);
+  if(at){if(!await matchesAsset(at.file,at.data).then(()=>true,()=>false))await lost(name,'could not be written');}
+  else if(!fine.has(name)&&!(role?.role==='ink'&&role.strokes===0)&&!(role?.role==='thumbnail'&&role.generated))await lost(name,'would have been lost');
+ }
+ for(const item of placed)if(item.from&&!await fs.stat(item.file).then(stat=>stat.isFile(),()=>false))throw Error('"'+path.basename(item.from)+'" could not be copied, so nothing was saved.');
 }
 const modeBytes=doc=>Buffer.from(doc.text,'utf8');
-// Convert to NoteMind note (§8.1 rule 6): the legacy reader supplies a version 1 companion's metadata and ink; the version 2 writer
-// does the rest. The .md and its folder are not touched.
-async function noteFromMarkdown(file){
- const {readLimited}=require('../main/read-limited.cjs'),bytes=await readLimited(file,200*1024*1024,'The Markdown file is too large.'),doc=await read(file,bytes.toString('utf8')),meta=doc.meta||{},keep=new Set([...Object.keys(meta.attachments||{}),...Object.values(meta.attachments||{}).map(i=>i?.thumbnail).filter(Boolean)]);
- // Local links to other files stay as written; only pictures, drawings, ink and what a version 1 companion folder holds are carried.
- const folders=[modeFolder(file),sidecarFolder(file),legacyFolder(file)].map(folder=>folder+'/'),inside=name=>{let decoded=name;try{decoded=decodeURIComponent(name);}catch{}return folders.some(folder=>decoded.startsWith(folder));};
- for(const name of Object.keys(doc.assets))if(!imageName(name)&&!name.endsWith('.json')&&!inside(name)&&!keep.has(name)){delete doc.assets[name];if(meta.attachments)delete meta.attachments[name];}
- else if(!imageName(name)&&!name.endsWith('.json')&&!inside(name)&&keep.has(name)&&!meta.attachments?.[name]?.reference){delete doc.assets[name];delete meta.attachments[name];}
- return canonicalAsync(doc);
+// A Notepad holds what its text links to: every local file a link in `doc` (its text as it is in the folder `from`) leads to becomes an attachment, also one
+// outside that folder. Links to notes and folders stay links; with `dir`, the folder the Notepad goes to, they lead back from there.
+// `left` gets what could not be taken in: {url, name, why: 'missing' | 'large' | 'unreadable'}.
+async function withLinkedFiles(doc,from,{dir=null,left=[]}={}){
+ const {ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES}=require('./archive-limits.cjs'),codec=require('./archive-codec.cjs'),assets={...doc.assets},attachments={...doc.meta?.attachments},mapping=Object.create(null),shown=keep().labels(doc.text);
+ const size=data=>typeof data==='string'?Math.floor(data.length*3/4):data?.bytes||0;let total=Object.values(assets).reduce((sum,data)=>sum+size(data),0);
+ for(const url of references(doc.text)){
+  if(Object.hasOwn(assets,url)||elsewhere(url))continue;
+  const name=path.basename(keep().decoded(url.replace(/[?#].*$/,'')))||url,leave=why=>left.push({url,name,why});let found;
+  try{found=await linkTarget(url,from);}catch{leave('unreadable');continue;}
+  if(!found){leave('missing');continue;}
+  let taken=false;
+  if(found.stat.isFile()&&!NOTES.test(found.file)&&!found.suffix){
+   if(found.stat.size>(/\.json$/i.test(found.file)?GRAPHICS_BYTES:ENTRY_BYTES)||total+found.stat.size>TOTAL_BYTES)leave('large');
+   else try{
+    const real=await fs.realpath(found.file),kind='assets/linked'+path.extname(found.file).toLowerCase().replace(/[^.a-z0-9]/g,'');
+    if(codec.hasRawAssetScope())assets[url]=await codec.importRawAssetFile(real,{name:kind,root:path.dirname(real)});
+    else{const bytes=await require('../main/read-limited.cjs').readLimited(real,ENTRY_BYTES,'The linked file is too large.');require('./archive-limits.cjs').validateEntry(kind,bytes);assets[url]=bytes.toString('base64');}
+    total+=found.stat.size;taken=true;
+    if(!imageName(found.file))attachments[url]={...attachments[url],title:attachments[url]?.title||shown.get(url)?.find(Boolean)||name};
+   }catch(error){if(/^ARCHIVE_RAW/.test(error.code||''))throw error;leave('unreadable');}
+  }
+  if(!taken&&dir&&path.relative(from,dir))mapping[url]=linkTo(found.file,dir)+found.suffix;
+ }
+ return {...doc,text:Object.keys(mapping).length?rewriteAll(doc.text,mapping):doc.text,assets,meta:{...doc.meta,...(Object.keys(attachments).length?{attachments}:{})}};
+}
+// Convert to NoteMind note (§8.1 rule 6), also for Import and for a .md that joins a project: the legacy reader supplies a version 1 companion's
+// metadata and ink, and every local file the text links to comes along. The .md and its folder are not touched.
+async function noteFromMarkdown(file,{left=[]}={}){
+ const {readLimited}=require('../main/read-limited.cjs'),bytes=await readLimited(file,200*1024*1024,'The Markdown file is too large.'),doc=await read(file,bytes.toString('utf8')),linked=new Set(references(doc.text)),inks=new Set(require('./markdown-metadata.cjs').referencedAssets(doc.meta));
+ // A link to another note stays a link. The legacy reader also looks for strokes beside every link: beside anything but a picture they are none.
+ for(const name of Object.keys(doc.assets))if(NOTES.test(name)||name.endsWith('.json')&&!linked.has(name)&&!inks.has(name)&&!imageName(name.slice(0,-5))){delete doc.assets[name];if(doc.meta?.attachments)delete doc.meta.attachments[name];}
+ return canonicalAsync(await withLinkedFiles(doc,path.dirname(file),{left}));
+}
+// What `left` says, for a dialog.
+function leftText(left){
+ const why={missing:'was not found',large:'is too large for a Notepad',unreadable:'could not be read'},lines=[...new Map(left.map(item=>[item.url,'• "'+item.name+'" '+why[item.why]])).values()];
+ return lines.length>12?[...lines.slice(0,11),'• and '+(lines.length-11)+' more'].join('\n'):lines.join('\n');
 }
 
 async function scopedAssets(run){
@@ -532,6 +660,7 @@ async function restoreWithPictures(saved,target,from,listed){
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target,from)=>scopedAssets(()=>restoreInScope(saved,target,from));
 module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,keepPictures,restore};
 module.exports.legacyFolder=legacyFolder;
+Object.assign(module.exports,{withLinkedFiles,leftText,rolesOf,strokeBytes,flattenMarked,checkKept,placeFile,linkTarget,linkTo,destination});
 module.exports.remapMeta=remapMeta;
 module.exports.remapAttributes=remapAttributes;
 module.exports.assetMapping=assetMapping;
