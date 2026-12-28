@@ -231,7 +231,7 @@
     const clip=window.NoteMindClipboard,own=entry&&table?clip.freshTable(event):null;
     // Cells this app copied with their files: the files go into this note first, then the cells are drawn with them.
     if(own) { if(table.rows.length>1000||[...table.rows].some(row=>row.cells.length>100)){$('status').textContent='Paste a table with at most 1,000 rows and 100 columns.';return true;}
-      try{if(Object.keys(own.assets).length||own.attachments.length)window.NoteMindNotes.addFilesFor(window.NoteMindNotes.captureInsertion(),own);}catch(error){event.preventDefault();$('status').textContent=error.message;return true;}
+      try{if(Object.keys(own.assets).length||own.attachments.length)own.markdown=window.NoteMindNotes.addFilesFor(window.NoteMindNotes.captureInsertion(),own);}catch(error){event.preventDefault();$('status').textContent=error.message;return true;}
       table.remove(); const safe=new DOMParser().parseFromString(render(own.markdown,{footnoteLabels:own.marks}),'text/html').querySelector('table'); if(!safe)return false; values=[...safe.rows].map(row=>[...row.children].map(td=>td.innerHTML)); }
     else if(table) { const box=parsed.createElement('div');box.appendChild(table);const safe=new DOMParser().parseFromString(NoteMindDocument.render(NoteMindDocument.toMarkdown(window.NoteMindClipboard.foreign(box))),'text/html').querySelector('table'); if(!safe)return false; values=[...safe.rows].map(row=>[...row.children].map(td=>td.innerHTML)); }
     else values=textValues(text);

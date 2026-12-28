@@ -1,13 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const noop=()=>{},tick=()=>new Promise(setImmediate);
-function fixture(){
- const tab=(id,text)=>({id,doc:{id,path:'/fixture/'+id+'.nm',text,assets:{},meta:{}},dirty:false,visual:false}),a=tab('A','leftRIGHT'),b=tab('B','Other note'),elements={status:{}},listeners={};
- const source={value:a.doc.text,selectionStart:4,selectionEnd:4,addEventListener:noop,setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end},setRangeText(text,start,end){this.value=this.value.slice(0,start)+text+this.value.slice(end);this.selectionStart=this.selectionEnd=start+text.length}};
- const api={onIndexProgress:noop,draft:async doc=>({...doc,created:'now'}),autosave:async doc=>({...doc,revision:'saved'}),session:async()=>{},indexImages:async()=>({count:0,errors:[]})};
- const c={NoteMindDocument:require('../src/document/document-renderer.cjs'),tabs:[a,b],activeTab:a,doc:a.doc,source,visual:false,rich:{addEventListener:noop,contains:()=>false},structuredClone,AbortController,setTimeout:()=>1,clearTimeout:noop,Date,crypto:require('node:crypto'),$:id=>elements[id]||{},updateTitle:noop,currentText:()=>source.value,rememberCurrent(){if(c.activeTab)c.activeTab.doc.text=source.value},Event:class{constructor(type){this.type=type}},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail}},document:{addEventListener:noop},window:{notemind:{notes:api,dirty:noop,ocrCancel:async()=>{}},addEventListener:(type,fn)=>(listeners[type]??=[]).push(fn),dispatchEvent:()=>true},action:fn=>fn()};
- c.activateTab=target=>{c.rememberCurrent();c.activeTab=target;c.doc=target.doc;source.value=target.doc.text};c.window.NoteMindWriting={insertMarkdown(text){source.setRangeText(text,source.selectionStart,source.selectionEnd);c.doc.text=source.value;c.activeTab.dirty=true}};
- c.window.NoteMindNoteTitle=require('../src/renderer/notes-title.js'); vm.createContext(c);require('./helpers/editor-publication.cjs').install(c);vm.runInContext(fs.readFileSync('src/renderer/notes-core.js','utf8'),c);return {c,a,b,api,source,notes:c.window.NoteMindNotes};
-}
+const {fixture}=require('./helpers/insertion-page.cjs');
 test('deferred image pastes stay ordered in their initiating inactive Notepad',async()=>{
  const h=fixture(),readers=[];h.c.FileReader=class{readAsDataURL(){readers.push(this)}};vm.runInContext(fs.readFileSync('src/renderer/notes-clipboard.js','utf8'),h.c);
  h.c.window.NoteMindClipboard.paste({clipboardData:{getData:()=>'',files:[{name:'first.png',type:'image/png'},{name:'second.png',type:'image/png'}]}});h.c.activateTab(h.b);

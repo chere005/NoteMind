@@ -11,7 +11,10 @@ test('generated asset names carry a local time stamp and never a uuid',()=>{
 });
 test('attachments keep their own name and number a repeat',()=>{
  assert.equal(attachmentName('/x/Quarterly report.pdf'),'assets/Quarterly-report.pdf');
- assert.equal(attachmentName('Quarterly report.pdf',{'assets/Quarterly-report.pdf':1}),'assets/Quarterly-report (2).pdf');
- assert.equal(attachmentName('a.txt',{'assets/a.txt':1,'assets/a (2).txt':1}),'assets/a (3).txt');
+ assert.equal(attachmentName('Quarterly report.pdf',{'assets/Quarterly-report.pdf':1}),'assets/Quarterly-report-2.pdf');
+ assert.equal(attachmentName('a.txt',{'assets/a.txt':1,'assets/a-2.txt':1}),'assets/a-3.txt');
  assert.equal(attachmentName(''),'assets/attachment');
+ // A name a file on disk can have everywhere, short enough for a project's own prefix and a preview's ending.
+ assert.equal(attachmentName('con.txt'),'assets/_con.txt');assert.equal(attachmentName('ends in dots...'),'assets/ends-in-dots');
+ const long=attachmentName('x'.repeat(250)+'.pdf');assert.ok(long.length<=130&&long.endsWith('x.pdf'),long);
 });
