@@ -2,7 +2,7 @@
 // the app that writes, copies or converts one; what comes out is read back from disk and compared by its bytes and strokes. A kind that a format
 // cannot hold must have been named in a question asked before anything was written, and Cancel must leave every file as it was.
 // Every path runs, whatever the ones before it found: the report lists all losses.
-const {app, dialog} = require('electron');
+const {app, dialog, shell} = require('electron');
 process.on('uncaughtException', error => { console.error(error); app.exit(1); });
 const fs = require('node:fs'), path = require('node:path');
 const source = path.resolve(process.env.NOTEMIND_TEST_APP || 'src'), kinds = require('./helpers/keep-kinds.cjs'), {readNote} = require('./helpers/read-note.cjs');
@@ -25,6 +25,8 @@ dialog.showErrorBox = (title, text) => asked.push({text: title + '\n' + text, di
 let picked = null;
 dialog.showOpenDialog = async () => ({canceled: !picked, filePaths: picked ? [picked] : []});
 dialog.showSaveDialog = async () => ({canceled: !target, filePath: target});
+// Nothing of a test goes to the Trash of the person at this computer: the file is only gone, and what the app kept of it has to bring it back.
+shell.trashItem = async file => fs.promises.rm(file, {recursive: true});
 const everyFile = dir => fs.existsSync(dir) ? fs.readdirSync(dir, {recursive: true, withFileTypes: true}).filter(item => item.isFile()).map(item => path.join(item.parentPath, item.name)).sort() : [];
 const snapshot = dir => () => everyFile(dir).map(file => path.relative(dir, file) + ':' + kinds.sha(fs.readFileSync(file))).join('\n');
 
