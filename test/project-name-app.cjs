@@ -178,18 +178,24 @@ app.once('browser-window-created', (_, win) => {
         check(await js(`document.title.includes(${JSON.stringify(MARK)})`), 'window title and tab tooltip name it');
         await shot(win, 'unlocked');
         await js(`window.__asked=[];window.__prompt=window.notemindPrompt;window.notemindPrompt=async(title,value)=>{__asked.push(value);return ${JSON.stringify(NEXT)};};true`);
+        // The new name takes a moment to reach the file. Project Password asked for meanwhile waits for it, and then names the project.
+        const {ProjectSession} = require('../src/archive/nm-project-session.cjs'), pack = ProjectSession.prototype.pack;
+        let writing = false, write; const held = new Promise(resolve => { write = resolve; });
+        ProjectSession.prototype.pack = async function (...args) { if (this.project.name === NEXT) { writing = true; await held; } return pack.apply(this, args); };
         command('projectRename');
-        await until('the new name', async () => await label() === NEXT && await js(`document.title.includes(${JSON.stringify(NEXT)})`));
-        check(await js(`__asked[0]===${JSON.stringify(MARK)}`), 'Rename offers the real name');
-        await until('the tooltip to follow', () => js(`document.querySelector('#documentTabs .tab.selected .name').title.startsWith(${JSON.stringify(NEXT)})`));
-        check(fs.existsSync(path.join(data, 'NoteMind', 'Protected Project.nmpr')), 'the file keeps its neutral name');
-        // The sidebar can have the new name before it is in the file, and the password window reads the file.
-        await until('the new name in the file', async () => await require('../src/main/protected-project.cjs').innerName(path.join(data, 'NoteMind', 'Protected Project.nmpr')) === NEXT);
+        await until('the rename to reach the file', () => writing);
         command('projectPassword');
+        await pause(1500);
+        check(!passwordWindows().some(w => !prompts.has(w)), 'the password window waits for a rename that is being written');
+        write(); ProjectSession.prototype.pack = pack;
         ask = await prompt();
         check(await ask.title() === 'Password for “' + NEXT + '”', 'managing the password names it');
         await shot(ask.window, 'manage');
         ask.press('cancel');
+        await until('the new name', async () => await label() === NEXT && await js(`document.title.includes(${JSON.stringify(NEXT)})`));
+        check(await js(`__asked[0]===${JSON.stringify(MARK)}`), 'Rename offers the real name');
+        await until('the tooltip to follow', () => js(`document.querySelector('#documentTabs .tab.selected .name').title.startsWith(${JSON.stringify(NEXT)})`));
+        check(fs.existsSync(path.join(data, 'NoteMind', 'Protected Project.nmpr')), 'the file keeps its neutral name');
         let suggested = null;
         dialog.showSaveDialog = async (owner, options) => { suggested = options.defaultPath; return {canceled: true}; };
         command('projectSaveAs');
