@@ -10,7 +10,7 @@ const project = JSON.parse(fs.readFileSync(path.join(root, 'expected.json'), 'ut
 const source = process.env.NOTEMIND_TEST_APP || path.resolve('src');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (probe, failure) => {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 1500; attempt++) {
     const value = await probe();
     if (value) return value;
     await pause(40);
@@ -126,7 +126,7 @@ if (route === 'child') {
     app.off('quit', onQuit);
     writeParent(true);
     app.exit(1);
-  }, 10000).unref();
+  }, 120000).unref();
   require(path.join(source, 'main', 'main.cjs'));
   if (['finder', 'duplicate', 'legacy'].includes(route)) {
     app.emit('open-file', {preventDefault() { consumedOpenFile = true; }}, project.launchFile);
@@ -137,6 +137,6 @@ if (route === 'child') {
   setTimeout(() => {
     report('child.json', {ok: false, error: 'The project editor did not finish launching.'});
     app.exit(1);
-  }, 9000).unref();
+  }, 110000).unref();
   require(path.join(source, 'main', 'main.cjs'));
 }

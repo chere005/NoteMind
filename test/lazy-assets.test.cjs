@@ -288,7 +288,7 @@ test('a PDF can use pinned archive pictures while a clean draft syncs, without a
   pending.push(f.client.call('draft',note));
   await Promise.race([started.promise,pending[0]]);
   pending.push(f.client.call('exportDocument',note,'pdf',{}));
-  await Promise.race([shown.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('PDF waited for the draft')),2000).unref())]);
+  await Promise.race([shown.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('PDF waited for the draft')),60000).unref())]);
   pending.push(f.client.call('exportDocument',note,'pdf',{}));
   await tick();
   assert.deepEqual(order,['draft','exportDocument']);

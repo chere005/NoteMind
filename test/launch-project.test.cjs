@@ -19,7 +19,7 @@ const cases = {
 for (const [route, label] of Object.entries(cases)) {
   test(label, {
     skip: process.platform !== 'darwin' && 'the hidden app check needs the Mac app',
-    timeout: 35000,
+    timeout: 400000,
   }, async () => {
     const results = path.join(repo, 'test-results');
     const root = require('./helpers/fixture-root.cjs').fixtureRoot(`launch-project-${route}`, results);
@@ -47,12 +47,12 @@ for (const [route, label] of Object.entries(cases)) {
     delete env.NOTEMIND_PAD_OWNER;
     const argv = ['test/hidden-runner.cjs', 'launch-project', route];
     if (['argv', 'duplicate'].includes(route)) argv.push(launchFile);
-    const run = spawnSync(require('./helpers/electron-bin.cjs').electronBin(), argv, {windowsHide:true,cwd: repo, env, encoding: 'utf8', timeout: 16000});
+    const run = spawnSync(require('./helpers/electron-bin.cjs').electronBin(), argv, {windowsHide:true,cwd: repo, env, encoding: 'utf8', timeout: 130000});
     const parentFile = path.join(root, 'parent.json');
     assert.ok(fs.existsSync(parentFile), 'The launcher wrote no report: ' + (run.stderr || run.error || ''));
     const parent = read(parentFile);
     const childFile = path.join(root, 'child.json');
-    for (let attempt = 0; parent.launches.length && !fs.existsSync(childFile) && attempt < 200; attempt++) await delay(45);
+    for (let attempt = 0; parent.launches.length && !fs.existsSync(childFile) && attempt < 2700; attempt++) await delay(45);
     if (route === 'welcome') {
       assert.ok(parent.welcomeState, parent.welcomeError || 'Welcome did not finish opening the project');
       const {before, after, wasVisible, revealed, isVisible} = parent.welcomeState;

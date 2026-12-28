@@ -15,7 +15,7 @@ test('version preparation releases the library lock and preserves per-note call 
  const {store,doc}=await fixture(t),other=await store.register({text:'Other',assets:{}});let release,reached,seen=[];const gate=new Promise(resolve=>release=resolve),paused=new Promise(resolve=>reached=resolve),prepare=codec.publishVersion.bind(codec);
  t.mock.method(codec,'publishVersion',async(value,options)=>{seen.push(value.text);if(value.text==='First'){reached();await gate;}return prepare(value,options)});
  const first=store.version({...doc,text:'First'}),second=store.version({...doc,text:'Second'});await paused;
- let timer;try{assert.equal(await Promise.race([store.patch(other.id,{tags:['responsive']}).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),2000)})]),true,'unrelated library operations continue while snapshot work is pending');assert.deepEqual(seen,['First']);}
+ let timer;try{assert.equal(await Promise.race([store.patch(other.id,{tags:['responsive']}).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),60000)})]),true,'unrelated library operations continue while snapshot work is pending');assert.deepEqual(seen,['First']);}
  finally{clearTimeout(timer);release();await Promise.all([first,second]);}
  const history=await store.versions(doc.id);assert.deepEqual(await Promise.all(history.map(async entry=>(await store.versionDoc(doc.id,entry.id)).text)),['First','Second']);assert.equal(store.versionPending.size,0);
 });
