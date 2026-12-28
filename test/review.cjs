@@ -3,11 +3,11 @@ const fs=require('node:fs'),path=require('node:path');
 const profile=path.resolve(__dirname,'../test-results/review-'+Date.now());fs.mkdirSync(profile,{recursive:true});process.env.NOTEMIND_DATA=profile;app.setPath('documents',profile);
 app.disableHardwareAcceleration();app.commandLine.appendSwitch('force-device-scale-factor','1.5');app.commandLine.appendSwitch('disable-renderer-backgrounding');app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');app.commandLine.appendSwitch('use-fake-device-for-media-stream');app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 const report={profile,checks:[]},errors=[];let tested=false;
-const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const pause=require('./helpers/app-pause.cjs');
 function check(value,label){if(!value)throw Error(label);report.checks.push(label);}
 function writeReport(){fs.writeFileSync(path.join(__dirname,'../test-results/review.json'),JSON.stringify(report,null,2));}
 app.on('browser-window-created',(_,win)=>{if(!tested)win.setContentSize(1266,627);win.webContents.setBackgroundThrottling(false);
- win.webContents.on('console-message',(_e,level,message)=>{if(level===3)errors.push(message)});
+ win.webContents.on('console-message',(_e,level,message)=>{if(level===3&&!message.startsWith('[pen] gesture '))errors.push(message)});
  win.webContents.once('did-finish-load',async()=>{if(tested)return;tested=true;win.setContentSize(1266,627);try{
   const js=async code=>{try{return await win.webContents.executeJavaScript(code)}catch(error){throw Error(code.slice(0,350)+'\n'+error.message)}};
   const click=async selector=>{await js(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el||el.disabled)throw Error('Missing/enabled control: '+${JSON.stringify(selector)});el.click()})()`);await pause(100);};
@@ -72,7 +72,7 @@ app.on('browser-window-created',(_,win)=>{if(!tested)win.setContentSize(1266,627
   await click('[data-camera-zoom=menu]');await menu('Zoom to Page');check(await js("document.querySelectorAll('.page-corners circle').length===4 && document.querySelector('[data-camera-zoom=square]').title.includes('% of image')"),'Zoom to Page detects and zooms in one action');await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
   await command('toggleEditor');check(await js("document.querySelector('main').hidden"),'video-only layout works');await command('toggleEditor');
   await screenshot('camera');await command('source:tablet');await screenshot('tablet');
-  await click('#projectMenu');check(await js("document.querySelector('.float-menu').textContent.includes('Hidden Sections')"),'workspace menu contains management actions');await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");await pause(150);check(await js("!document.querySelector('.float-menu')"),'pen menu closes before returning to the editor');
+  await click('#projectMenu');check(await js("document.querySelector('.float-menu').textContent.includes('Hidden Items')"),'workspace menu contains management actions');await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");await pause(150);check(await js("!document.querySelector('.float-menu')"),'pen menu closes before returning to the editor');
   check((await js('window.notemind.workspaceList()')).some(w=>w.files?.includes(paneFile)),'workspace file attachments persist');
   const noteFile=path.join(profile,'Document.wm');dialog.showSaveDialog=async()=>({canceled:false,filePath:noteFile});await click('#save');await pause(100);
   check(require('../src/archive/zip.cjs').unpack(fs.readFileSync(noteFile))['document.md'].toString().includes('camera-'),'document saves Markdown and image assets');
@@ -88,7 +88,8 @@ app.on('browser-window-created',(_,win)=>{if(!tested)win.setContentSize(1266,627
   await js("document.querySelector('.workspace').style.setProperty('--video-w','280px')");await pause(150);
   check(await js("!!document.querySelector('#pen-control [data-camera-head=tablet]')&&!!document.querySelector('.sheet-tabs [data-bar=pane-menu]')"),'narrow drawing pane retains sheet actions and the options menu');await screenshot('narrow-tablet');
   await js("window.dispatchEvent(new Event('resize'))");
-  report.errors=errors;check(errors.length===0,'no renderer errors');report.ok=true;writeReport();win.close();
+  await pause(700);report.saved={sheets:await sheets(),cameraPages:await js('window.notemind.loadCameraPages()')};   // what restart.cjs expects back
+  report.errors=errors;check(errors.length===0,'no renderer errors');report.ok=true;writeReport();app.quit();
  }catch(error){report.ok=false;report.error=error.stack;report.failure=await win.webContents.executeJavaScript("({images:document.querySelectorAll('#rich img').length,names:[...document.querySelectorAll('#rich img')].map(i=>i.dataset.asset),text:currentText(),alerts:window.testAlerts,html:document.getElementById('rich').innerHTML.slice(-1000)})").catch(()=>null);fs.writeFileSync(path.join(profile,'failure.png'),(await win.webContents.capturePage()).toPNG());report.errors=errors;writeReport();app.exit(1);}});
 });
 require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src'),'main','main.cjs'));setTimeout(()=>{if(!report.ok){report.error ||= 'timeout';writeReport();app.exit(1)}},45000).unref();

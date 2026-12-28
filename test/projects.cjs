@@ -1,6 +1,6 @@
 require('./disable-native-pen.cjs');
-const {app,BrowserWindow,dialog,Menu,nativeTheme,shell}=require('electron'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module');
-const format=require('../src/archive/notepad-format.cjs');
+const {app,BrowserWindow,dialog,Menu,nativeTheme,shell}=require('electron'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),{readNote}=require('./helpers/read-note.cjs');
+const format=require('../src/archive/notepad-format.cjs'),zip=require('../src/archive/nm-zip.cjs');
 const appSource=process.env.NOTEMIND_TEST_APP||path.resolve('src');
 if(process.platform==='darwin')app.dock.hide();
 const load=Module._load;
@@ -21,6 +21,7 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
  const check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name);};
  const wait=async fn=>{for(let i=0;i<100;i++){if(await fn())return;await pause(50);}throw Error('Timed out waiting for project sidebar');};
  const defaultFile=path.join(root,'Default Workspace.nmpr'),read=file=>fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
+ const contents=async file=>{const archive=await zip.openArchive(file);try{const out=new Map();for(const entry of archive.entries)out.set(entry.name,await zip.readEntry(archive,entry));return out;}finally{await archive.close();}};
  const menuLabels=async()=>js(()=>[...document.querySelectorAll('[role=menu] button,[role=menuitem]')].map(b=>b.getAttribute('data-menu-label')||b.textContent.replace(/\s*[▸›]\s*$/,'').trim()));
  const closeMenu=async()=>{await js(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));await pause(60);};
  const rowNames=()=>js(()=>[...document.querySelectorAll('#tree .tree-row,#tree [data-path],#tree button')].map(x=>x.textContent.trim()));
@@ -30,10 +31,18 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   check(!!projects&&!Menu.getApplicationMenu().items.some(i=>i.label==='Workspaces'),'The menu bar has Projects in place of Workspaces');
   check(projects.submenu.items.find(i=>i.label==='New Project…').accelerator==='CmdOrCtrl+Shift+N'&&projects.submenu.items.find(i=>i.label==='Add Folder…').accelerator==='CmdOrCtrl+Shift+A','New Project and Add Folder have their shortcuts');
 
-  dialog.showSaveDialog=async()=>({canceled:false,filePath:made});
-  const project=await js(()=>window.notemind.workspaceNew());
+  // New Project is NoteMind's own window: a name, a folder and an optional password.
+  dialog.showSaveDialog=async()=>{throw Error('the system save dialog is not used');};
+  dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});
+  const creating=js(()=>window.notemind.workspaceNew());let ask;creating.catch(()=>{});
+  await wait(async()=>(ask=BrowserWindow.getAllWindows().find(b=>!b.isDestroyed()&&/password\.html/.test(b.webContents.getURL())&&!b.webContents.isLoading()))&&ask.webContents.executeJavaScript("!!document.getElementById('title').textContent"));
+  await ask.webContents.executeJavaScript("(()=>{const name=document.getElementById('name');name.value='Made';name.dispatchEvent(new Event('input'));document.getElementById('choose').click();return true})()");
+  await wait(()=>ask.webContents.executeJavaScript(`document.getElementById('folder').title===${JSON.stringify(root)}`));
+  void ask.webContents.executeJavaScript("document.getElementById('ok').click();true").catch(()=>{});
+  const project=await creating;
   check(project.file===made&&project.name==='Made'&&fs.existsSync(made),'New Project writes an empty .nmpr named by its file');
-  check(JSON.parse(read(made)).version===2&&JSON.parse(read(made)).files.length===0,'A new project file is version 2 with no files');
+  const inside=await contents(made);
+  check(JSON.parse(inside.get('project.json')).version===3&&JSON.parse(inside.get('project.json')).items.length===0&&![...inside.keys()].some(name=>name.startsWith('notes/')),'A new project file is a version 3 container with no notes');
   const renamed=await js(project=>window.notemind.workspaceRename(project,'Renamed'),project);
   check(renamed.file===path.join(root,'Renamed.nmpr')&&fs.existsSync(renamed.file)&&!fs.existsSync(made)&&renamed.id===project.id,'Renaming a project renames its file and keeps its identity');
   const recent=await js(()=>window.notemind.workspaceRecent());
@@ -56,10 +65,14 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await js(()=>window.dispatchEvent(new CustomEvent('notemind-command',{detail:'redoFile'})));await pause(500);
   check(read(defaultFile).includes(JSON.stringify(notes)),'Redo puts the folder back');
 
-  const attached=path.join(root,'With picture.nm');
-  fs.writeFileSync(attached,format.encode({id:'existing-file',text:'Other project’s note',assets:{}}));
-  const [seed]=await js(async(project,attached)=>(await window.notemind.workspacePut({...project,files:[attached]})).filter(item=>item.id===project.id),reopened,attached);
-  fs.writeFileSync(path.join(root,'workspace.json'),JSON.stringify(seed));
+  // A project of an older NoteMind lists links until its first save here. Its window is where the dragged Notepad comes from.
+  const earlier=path.join(root,'Earlier.nmpr'),attached=path.join(root,'With picture.nm'),home=path.join(root,'NoteMind'),taken=path.join(home,'With picture.nm');
+  fs.writeFileSync(attached,format.encode({...original,id:'linked-note'}));
+  fs.mkdirSync(home,{recursive:true});fs.writeFileSync(taken,format.encode({id:'existing-file',text:'Another note of that name',assets:{}}));
+  fs.writeFileSync(earlier,JSON.stringify({version:2,folders:[],files:[attached],excluded:[]}));
+  const linking=await js(file=>window.notemind.workspaceOpenPath(file),earlier);
+  check(!linking.container&&linking.files.length===1,'A project file of an older version opens as the links it holds');
+  fs.writeFileSync(path.join(root,'workspace.json'),JSON.stringify(linking));
   const other=new BrowserWindow({show:false,focusable:false,width:1440,height:920,webPreferences:{preload:path.join(appSource,'preload', 'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,partition:'project-sidebar-fixture'}});
   other.webContents.setBackgroundThrottling(false);
   await other.loadFile(path.join(appSource,'renderer', 'index.html'));
@@ -88,35 +101,50 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
    target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer}));
    return over.defaultPrevented&&marked;
   },items,directory);
-  const payload=await drag(js,notepad),copied=path.join(root,'With picture (2).nm');
-  check(await drop(there,payload),'the receiving sidebar offers a copy target');
-  await wait(async()=>await hasRow(there,copied)&&read(reopened.file).includes('With picture (2).nm'));
-  const decoded=format.decode(fs.readFileSync(copied));
-  check(decoded.id!==original.id&&decoded.text===original.text&&decoded.assets[picture]===embedded&&format.decode(fs.readFileSync(notepad)).id===original.id&&format.decode(fs.readFileSync(attached)).id==='existing-file','the destination project links an independent copy with its embedded image, leaving both originals intact');
+  const payload=await drag(there,attached),copied=path.join(home,'With picture (2).nm');
+  check(await drop(js,payload),'the receiving sidebar offers a copy target');
+  await wait(async()=>fs.existsSync(copied)&&await hasRow(js,copied));
+  const decoded=await readNote(copied);
+  check(decoded.id!=='linked-note'&&decoded.text===original.text&&decoded.assets[picture]===embedded&&(await readNote(attached)).id==='linked-note'&&(await readNote(taken)).id==='existing-file','an individually linked Notepad drops into the Default Workspace as an independent copy with its embedded image, leaving both originals intact');
   const fileCommand=(to,detail)=>to(detail=>window.dispatchEvent(new CustomEvent('notemind-command',{detail})),detail);
-  await fileCommand(there,'undoFile');
-  await wait(async()=>!fs.existsSync(copied)&&!await hasRow(there,copied)&&!read(reopened.file).includes('With picture (2).nm'));
-  await fileCommand(there,'redoFile');
-  await wait(async()=>await hasRow(there,copied)&&read(reopened.file).includes('With picture (2).nm'));
-  check(format.decode(fs.readFileSync(copied)).id===decoded.id,'one file Undo removes the copy and link, and Redo restores both');
+  await fileCommand(js,'undoFile');
+  await wait(async()=>!fs.existsSync(copied)&&!await hasRow(js,copied));
+  await fileCommand(js,'redoFile');
+  await wait(async()=>fs.existsSync(copied)&&await hasRow(js,copied));
+  check((await readNote(copied)).id===decoded.id,'one file Undo removes the copy and its row, and Redo restores both');
 
-  await there(()=>document.querySelector('[data-bar=sidebar-new-menu]').click());
-  check(await there(()=>{const item=document.querySelector('.float-menu [data-menu-label="New Section…"]');if(!item||item.disabled)return false;item.click();return true;}),'New Section is enabled in a project with individual file links and no folders');
-  await wait(()=>there(()=>!!document.querySelector('dialog.modal form input')));
-  await there(()=>{const form=document.querySelector('dialog.modal form');form.querySelector('input').value='Research';form.requestSubmit();});
-  const section=path.join(root,'Research');
-  await wait(async()=>await hasRow(there,section)&&read(reopened.file).includes('"Research"'));
+  const newSection=async(to,name)=>{
+   await to(()=>document.querySelector('[data-bar=sidebar-new-menu]').click());
+   check(await to(()=>{const item=document.querySelector('.float-menu [data-menu-label="New Section…"]');if(!item||item.disabled)return false;item.click();return true;}),'New Section is enabled');
+   await wait(()=>to(()=>!!document.querySelector('dialog.modal form input')));
+   await to(name=>{const form=document.querySelector('dialog.modal form');form.querySelector('input').value=name;form.requestSubmit();},name);
+  };
+  await newSection(js,'Research');
+  const section=path.join(home,'Research');
+  await wait(async()=>await hasRow(js,section)&&read(defaultFile).includes(JSON.stringify(section)));
   check(fs.statSync(section).isDirectory(),'the new section appears in the sidebar and persists in the project file');
-  await fileCommand(there,'undoFile');
-  await wait(async()=>!fs.existsSync(section)&&!await hasRow(there,section)&&!read(reopened.file).includes('"Research"'));
-  await fileCommand(there,'redoFile');
-  await wait(async()=>await hasRow(there,section)&&read(reopened.file).includes('"Research"'));
+  await fileCommand(js,'undoFile');
+  await wait(async()=>!fs.existsSync(section)&&!await hasRow(js,section)&&!read(defaultFile).includes(JSON.stringify(section)));
+  await fileCommand(js,'redoFile');
+  await wait(async()=>await hasRow(js,section)&&read(defaultFile).includes(JSON.stringify(section)));
   check(fs.statSync(section).isDirectory(),'one file Undo removes the empty section and project link, and Redo restores both');
-  check(await drop(there,payload,section),'a section row offers a copy target');
-  await wait(()=>hasRow(there,path.join(section,path.basename(notepad))));
-  check(format.decode(fs.readFileSync(path.join(section,path.basename(notepad)))).assets[picture]===embedded,'dropping on a section puts the copied Notepad inside it');
-  check(await drop(js,await drag(there,attached),notes),'an individually linked Notepad can start a drag into another project');
-  await wait(()=>hasRow(js,path.join(notes,path.basename(copied))));
+  check(await drop(js,payload,section),'a section row offers a copy target');
+  await wait(()=>hasRow(js,path.join(section,path.basename(attached))));
+  check((await readNote(path.join(section,path.basename(attached)))).assets[picture]===embedded,'dropping on a section puts the copied Notepad inside it');
+  check(JSON.parse(read(earlier)).files.length===1,'dragging out of the older project leaves its file as it was');
+
+  // The project made above holds its notes itself: a drop is taken in, and a section is a group in the file, not a folder beside it.
+  fs.writeFileSync(path.join(root,'workspace.json'),JSON.stringify(reopened));
+  await other.loadFile(path.join(appSource,'renderer', 'index.html'));
+  await wait(()=>there(()=>!!document.querySelector('#sidebarTree .sidebar-empty')));
+  check(await drop(there,await drag(js,notepad)),'a self-contained project offers a copy target');
+  await wait(()=>there(()=>[...document.querySelectorAll('#sidebarTree .project-row')].some(row=>row.textContent.includes('With picture'))));
+  const held=await contents(reopened.file),documentName=[...held.keys()].find(name=>/^notes\/[^/]+\/document\.md$/.test(name)),part=documentName.slice(0,-'document.md'.length);
+  check(JSON.parse(held.get(part+'manifest.json')).id!==original.id&&held.get(documentName).toString().startsWith('# With picture')&&[...held].some(([name,bytes])=>name.startsWith(part)&&name.endsWith('/diagram.svg')&&bytes.toString('base64')===embedded)&&(await readNote(notepad)).id===original.id,'the dropped Notepad is an independent copy inside the project file, with its embedded image');
+  const beside=fs.readdirSync(root).sort().join();
+  await newSection(there,'Research');
+  await wait(async()=>(await there(file=>window.notemind.project.tree(file),reopened.file)).rows.some(row=>row.type==='group'&&row.name==='Research'));
+  check(fs.readdirSync(root).sort().join()===beside,'a section of a self-contained project makes no folder beside it');
   for(const theme of ['light','dark']){
    nativeTheme.themeSource=theme;
    await wait(()=>there(theme=>matchMedia('(prefers-color-scheme: '+theme+')').matches,theme));

@@ -1,8 +1,7 @@
 const {app}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const previous=JSON.parse(fs.readFileSync(path.join(__dirname,'../test-results/review.json'),'utf8'));if(!previous.ok)throw Error('Run the review successfully before restart verification.');
 process.env.NOTEMIND_DATA=previous.profile;app.disableHardwareAcceleration();
-const expectedSheets=JSON.parse(fs.readFileSync(path.join(previous.profile,'sheets.json'),'utf8'));
-const expectedPages=JSON.parse(fs.readFileSync(path.join(previous.profile,'camera-pages.json'),'utf8'));
+const {sheets:expectedSheets,cameraPages:expectedPages}=previous.saved;
 const report={profile:previous.profile,checks:[]};
 const check=(value,label)=>{if(!value)throw Error(label);report.checks.push(label)};
 app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',async()=>{try{const js=code=>win.webContents.executeJavaScript(code);for(let n=0;n<80;n++){if(await js('window.NoteMindNotes?.ready'))break;await new Promise(resolve=>setTimeout(resolve,100));}await new Promise(resolve=>setTimeout(resolve,100));
@@ -11,6 +10,6 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
  const restored=await js("({images:document.querySelectorAll('#rich img').length,panes:document.querySelectorAll('#rich .graphics-pane').length,path:doc.path,text:doc.text,status:document.getElementById('status').textContent})");report.document=restored;report.ready=await js("({ready:window.NoteMindNotes?.ready,tabs:tabs.map(tab=>({id:tab.doc.id,path:tab.doc.path}))})");check(restored.images===3,'saved document and embedded images restore');
  check(await js("document.querySelector('#sidebarTree').textContent.includes('Drawing')"),'workspace attachments restore');
  check(await js("document.querySelector('.sheet-tab.on .name').textContent")===expectedSheets.at(-1).name,'active drawing tab restores');
- const current=JSON.parse(fs.readFileSync(path.join(previous.profile,'sheets.json'),'utf8'));check(JSON.stringify(current.map(s=>s.strokes))===JSON.stringify(expectedSheets.map(s=>s.strokes)),'restoration preserves every ink sample');
- report.ok=true;win.close();}catch(error){report.ok=false;report.error=error.stack;win.destroy();process.exitCode=1;}finally{fs.writeFileSync(path.join(__dirname,'../test-results/restart.json'),JSON.stringify(report,null,2));}}));
+ const current=await js('window.notemind.loadSheets()');check(JSON.stringify(current.map(s=>s.strokes))===JSON.stringify(expectedSheets.map(s=>s.strokes)),'restoration preserves every ink sample');
+ report.ok=true;app.quit();}catch(error){report.ok=false;report.error=error.stack;win.destroy();process.exitCode=1;}finally{fs.writeFileSync(path.join(__dirname,'../test-results/restart.json'),JSON.stringify(report,null,2));}}));
 require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src'),'main','main.cjs'));setTimeout(()=>{if(!report.ok)app.exit(1)},15000).unref();

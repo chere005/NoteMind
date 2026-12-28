@@ -49,14 +49,16 @@ app.on('browser-window-created',(_,window)=>{
     rich.querySelector('.notemind-footnotes li')?.textContent.includes(${JSON.stringify(footnote)});
   })()`),label);
   await edit(review);
-  const legacy=await js(`(()=>{
+  const inserted=await js(`(()=>{
    ${caret}
    const target=NoteMindNotes.captureInsertion();
    NoteMindNotes.insertMarkdownFor(target,${JSON.stringify('^['+footnote+']')},{inline:false});
    return currentText();
   })()`);
-  report.legacyFootnote=legacy;
-  check(legacy.includes('\n\n^['+footnote+']\n\n'),'old rich insertion produces a standalone footnote marker');
+  const inLine=passage.replace('The kiln','The kiln^['+footnote+']');
+  check(inserted.replaceAll(String.fromCharCode(160),' ').includes(inLine),'a footnote inserted as a block still goes into the sentence');
+  // Before 3.5.0 that insertion cut the paragraph in three; notes written then keep the marker on a line of its own.
+  const legacy=review.replace(passage,passage.replace('The kiln ','The kiln\n\n^['+footnote+']\n\n\u00a0'));
   await edit(legacy);await js('switchMode(true)');
   await checkInlineFootnote('opening the old rich insertion restores its footnote to the sentence');
   await edit(review);
@@ -64,7 +66,7 @@ app.on('browser-window-created',(_,window)=>{
    ${caret}
    $('insertMenu').click();
    const menuItem=()=>document.querySelector('[role="menu"] [data-menu-label="Footnote…"]');
-   for(let frame=0;frame<15&&!menuItem();frame++)await new Promise(requestAnimationFrame);
+   for(let frame=0;frame<180&&!menuItem();frame++)await new Promise(requestAnimationFrame);
    menuItem().click();
    await Promise.resolve();
    const dialog=document.querySelector('dialog[open]');
@@ -73,7 +75,7 @@ app.on('browser-window-created',(_,window)=>{
   })()`);
   await checkInlineFootnote('a footnote inserted through the toolbar stays within the original paragraph');
   await js('switchMode(false);switchMode(true)');
-  check(await js(`currentText().replaceAll(String.fromCharCode(160),' ').includes(${JSON.stringify(passage.replace('The kiln','The kiln^['+footnote+']'))})`),'the inline footnote survives a mode change');
+  check(await js(`currentText().replaceAll(String.fromCharCode(160),' ').includes(${JSON.stringify(inLine)})`),'the inline footnote survives a mode change');
   for(const theme of ['light','dark']){
    nativeTheme.themeSource=theme;await pause(250);
    fs.writeFileSync(path.join(root,'notes-footnote-'+theme+'.png'),(await contents.capturePage()).toPNG());

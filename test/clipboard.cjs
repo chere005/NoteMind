@@ -27,12 +27,12 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await set('hello',true);
   await js(()=>rich.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:60,clientY:140})));await pause(150);
   let labels=await menuLabels();
-  check(['Cut','Copy','Paste','Select All','Text Style','Bold','Find in Notepad…'].every(l=>labels.includes(l)),'The page context menu has Cut, Copy, Paste and Select All above the writing tools');
+  check(['Cut','Copy','Copy as Markdown','Paste','Select All'].every(l=>labels.includes(l)),'The page context menu has Cut, Copy, Copy as Markdown, Paste and Select All');
   await js(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));await pause(80);
   await set('hello',false);
   await js(()=>source.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:60,clientY:140})));await pause(150);
   labels=await menuLabels();
-  check(['Cut','Copy','Paste','Select All','Text Style','Bold'].every(l=>labels.includes(l))&&!labels.includes('Insert Table'),'The Markdown pane has a context menu too');
+  check(['Cut','Copy','Copy as Markdown','Paste','Select All'].every(l=>labels.includes(l)),'The Markdown pane has a context menu too');
   check(await js(()=>typeof window.notemind.spell.misspelled==='function'&&typeof window.notemind.editNative==='function'&&typeof window.notemind.pathForFile==='function'),'The spelling, native edit and dropped-file hooks are available');
   fs.writeFileSync(path.join(root,'clipboard.png'),(await w.webContents.capturePage()).toPNG());
   let drawingReads=0;const nativePastes=[];

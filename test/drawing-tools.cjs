@@ -1,8 +1,11 @@
-const {app}=require('electron'),fs=require('node:fs'),path=require('node:path');
+const {app,ipcMain}=require('electron'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve('test-results/drawing-tools-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.setPath('documents',root);app.disableHardwareAcceleration();
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),report={root,checks:[]};let started=false;
 app.on('browser-window-created',(_,w)=>{if(started)return;started=true;w.webContents.setBackgroundThrottling(false);w.webContents.once('did-finish-load',async()=>{
  const js=s=>w.webContents.executeJavaScript(s),check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name)},click=s=>js(`document.querySelector(${JSON.stringify(s)}).click()`),sheets=()=>js('window.notemind.loadSheets()');
+ // Where the view shows the first point of each stroke: the sheet has margins around it, so it is not where the sheet keeps it. Saving waits a moment.
+ const flush=()=>new Promise((resolve,reject)=>{const requestId='drawing-tools-'+Date.now()+Math.random(),finish=(event,reply)=>{if(reply?.requestId!==requestId)return;clearTimeout(timer);ipcMain.removeListener('sheets:flush-done',finish);reply.error?reject(Error(reply.error)):resolve();},timer=setTimeout(()=>{ipcMain.removeListener('sheets:flush-done',finish);reject(Error('Drawing flush timed out'));},5000);ipcMain.on('sheets:flush-done',finish);w.webContents.send('sheets:flush-request',{requestId});});
+ const shown=async()=>{await flush();return js(`(async()=>{const view=JSON.parse(document.querySelector('[data-tablet=surface]').dataset.sheetViewport);return (await window.notemind.loadSheets())[0].strokes.map(stroke=>(stroke.points[0].x-view.x)/view.width)})()`);};
  const option=async name=>{await click('.sheet-tabs [data-bar=pane-menu]');await pause(60);await click('.float-menu [data-bar='+name+']');await pause(60);};
  const pointer=async(type,x,y,pen=false,cancel=false)=>{await js(`(()=>{const s=document.querySelector('[data-tablet=surface]'),r=s.getBoundingClientRect();s.dispatchEvent(new PointerEvent('${cancel?'pointercancel':type}',{bubbles:true,pointerId:4242,pointerType:'${pen?'pen':'mouse'}',button:0,buttons:${type==='pointerup'?0:1},pressure:${type==='pointerup'?0:.7},clientX:r.left+r.width*${x},clientY:r.top+r.height*${y}}))})()`);await pause(40)};
  const drag=async(a,b,pen=false)=>{await pointer('pointerdown',...a,pen);await pointer('pointermove',...b,pen);await pointer('pointerup',...b,pen);await pause(650)};
@@ -21,15 +24,15 @@ app.on('browser-window-created',(_,w)=>{if(started)return;started=true;w.webCont
   await click('[data-bar=select]');await pointer('pointerdown',.1,.1);
   await pointer('pointermove',.4,.4);
   check(await js(`!!document.querySelector('rect[data-ink-selection=marquee]')&&!document.querySelector('[data-ink-selection=outline] path')`),'Select previews a rectangular marquee');
-  await pointer('pointerup',.4,.4);await drag([.25,.25],[.4,.25]);
-  check(Math.abs((await sheets())[0].strokes[0].points[0].x-.35)<.01&&Math.abs((await sheets())[0].strokes[1].points[0].x-.7)<.01,'dragging a selection moves its ink and leaves other ink alone');
-  await command('pen:undo');check(Math.abs((await sheets())[0].strokes[0].points[0].x-.2)<.01,'one Undo restores the entire selection move');
-  await command('pen:redo');check(Math.abs((await sheets())[0].strokes[0].points[0].x-.35)<.01,'Redo restores the moved ink');
-  await pointer('pointerdown',.4,.25);await pointer('pointermove',.5,.25);await pointer('pointercancel',.5,.25,false,true);await pause(650);check(Math.abs((await sheets())[0].strokes[0].points[0].x-.35)<.01,'cancelling a selection move preserves its original ink');
+  await pointer('pointerup',.4,.4);for(let n=0;n<50&&!await js(`!!document.querySelector('[data-ink-selection=actions] [data-ink-action=delete]')`);n++)await pause(100);await drag([.25,.25],[.4,.25]);
+  check(Math.abs((await shown())[0]-.35)<.01&&Math.abs((await shown())[1]-.7)<.01,'dragging a selection moves its ink and leaves other ink alone');
+  await command('pen:undo');check(Math.abs((await shown())[0]-.2)<.01,'one Undo restores the entire selection move');
+  await command('pen:redo');check(Math.abs((await shown())[0]-.35)<.01,'Redo restores the moved ink');
+  await pointer('pointerdown',.4,.25);await pointer('pointermove',.5,.25);await pointer('pointercancel',.5,.25,false,true);await pause(650);check(Math.abs((await shown())[0]-.35)<.01,'cancelling a selection move preserves its original ink');
   await click('#pen-control [data-tablet=clear]');await pause(650);check((await sheets())[0].strokes.length===0,'Clear Page empties the drawing from the pen bar');await command('pen:undo');check((await sheets())[0].strokes.length===2,'clearing a sheet is undoable');
   await command('pen:clearSelection');await click('[data-capture=ink]');await pause(250);
   check(await js(`document.querySelectorAll('#rich .graphics-pane.floating-graphics').length===1&&Object.keys(doc.assets).some(n=>n.endsWith('.json'))`),'Insert Writing defaults to floating and preserves editable ink');
-  check(await js(`NoteMindGraphics.decode(decodeURIComponent(escape(atob(doc.assets[document.querySelector('#rich img[data-asset]').dataset.asset+'.json'])))).strokes.length===2`),'the stored graphics pane retains both strokes');
+  check(await js(`NoteMindGraphics.decodeBase64(doc.assets[document.querySelector('#rich img[data-asset]').dataset.asset+'.json']).strokes.length===2`),'the stored graphics pane retains both strokes');
   check(await js(`doc.meta.imageWidths[document.querySelector('#rich img[data-asset]').dataset.asset]===640`),'inserted ink uses the Drawing 100% scale');
   await js(`{
     const img=document.querySelector('#rich img[data-asset]');
@@ -42,11 +45,11 @@ app.on('browser-window-created',(_,w)=>{if(started)return;started=true;w.webCont
   await click('.sheet-tabs [data-bar=pane-menu]');await pause(60);
   check(await js(`!!document.querySelector('.float-menu [data-bar=pane-save-original]')`),'editing an embedded drawing offers Save to Original');
   await click('.float-menu [data-bar=pane-save-original]');await pause(300);
-  check(await js(`document.querySelectorAll('#rich .graphics-pane').length===1&&NoteMindGraphics.decode(decodeURIComponent(escape(atob(doc.assets[document.querySelector('#rich img[data-asset]').dataset.asset+'.json'])))).strokes.length===3`),'Save to Original updates the same pane and its editable strokes');
+  check(await js(`document.querySelectorAll('#rich .graphics-pane').length===1&&NoteMindGraphics.decodeBase64(doc.assets[document.querySelector('#rich img[data-asset]').dataset.asset+'.json']).strokes.length===3`),'Save to Original updates the same pane and its editable strokes');
   check(await js(`doc.meta.imageWidths[document.querySelector('#rich img[data-asset]').dataset.asset]===500`),'Save to Original retains the Notepad display width');
   check(await js(`(async()=>{const img=document.querySelector('#rich .graphics-pane.ink-only>img');if(!img)return false;await img.decode();const canvas=document.createElement('canvas');canvas.width=100;canvas.height=100;const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0,100,100);const pixels=ctx.getImageData(0,0,100,100).data;return pixels[3]===0&&pixels.some((value,index)=>index%4===3&&value>0)})()`),'Save to Original preserves the transparent writing and ink');
   await js(`document.querySelector('#rich').focus()`);await command('undoText');
-  check(await js(`NoteMindGraphics.decode(decodeURIComponent(escape(atob(doc.assets[document.querySelector('#rich img[data-asset]').dataset.asset+'.json'])))).strokes.length===2`),'a Notepad Undo restores the original pane and sidecar together');
+  check(await js(`NoteMindGraphics.decodeBase64(doc.assets[document.querySelector('#rich img[data-asset]').dataset.asset+'.json']).strokes.length===2`),'a Notepad Undo restores the original pane and sidecar together');
   await click('[data-tablet=bring-menu]');await pause(60);
   const dock='.float-menu [data-bar=bring-docked]';
   const checked=()=>js(`document.querySelector(${JSON.stringify(dock)})?.getAttribute('aria-checked')`);

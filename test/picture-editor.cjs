@@ -3,7 +3,9 @@ app.disableHardwareAcceleration();
 app.whenReady().then(async()=>{
  if(process.platform==='darwin')app.dock.hide();
  const w=new BrowserWindow({show:false,webPreferences:{contextIsolation:false,nodeIntegration:true}});
+ setTimeout(()=>{console.error('Picture editor check timed out.');app.exit(1);},30000).unref();
  try{
+  w.webContents.on('console-message',event=>{if(event.level==='error')console.error(event.message);});
   await w.loadURL('data:text/html,<html><body></body></html>');
   const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src');
   const geometry=fs.readFileSync(path.join(sourceRoot,'renderer', 'picture-geometry.js'),'utf8');
@@ -15,6 +17,7 @@ app.whenReady().then(async()=>{
    window.url=initial.toDataURL();doc.assets['assets/old.png']=url.split(',')[1];window.assetUrl=()=>url;
    window.original=document.createElement('img');original.dataset.asset='assets/old.png';original.src=url;rich.append(original);
   `);
+  await w.webContents.executeJavaScript(fs.readFileSync(path.join(sourceRoot,'shared', 'asset-name.js'),'utf8'));
   await w.webContents.executeJavaScript(fs.readFileSync(path.join(sourceRoot,'generated', 'document-renderer.js'),'utf8'));
   await w.webContents.executeJavaScript(fs.readFileSync(path.join(sourceRoot,'renderer', 'image-previews.js'),'utf8'));
   await w.webContents.executeJavaScript("NoteMindImagePreviews.mount(rich,()=>doc.assets);NoteMindImagePreviews.apply(original,'assets/old.png',doc.assets['assets/old.png'],'image/png');NoteMindImagePreviews.ensure(original);");

@@ -18,8 +18,10 @@ let tested=false;electron.app.on('browser-window-created',(_,w)=>{if(tested)retu
  await w.webContents.executeJavaScript(`window.__padStateHistory=[];window.notemind.pad.onState(state=>{window.__padStateHistory.push({at:performance.now(),...state});if(window.__padStateHistory.length>100)window.__padStateHistory.shift()});void 0`);
  const watchTablet=window=>window.on('closed',async()=>{if(expectedTabletClose||w.isDestroyed())return;const action={...diagnostics};let state;try{state=await w.webContents.executeJavaScript(`(async()=>({state:await window.notemind.pad.state(),history:window.__padStateHistory}))()`);}catch(error){state={error:error.message};}let setting=null;try{setting=JSON.parse(fs.readFileSync(path.join(root,'pad.json'),'utf8'));}catch{}const report={reason:'unexpected tablet closed event',...action,...state,setting};fs.mkdirSync('test-results',{recursive:true});fs.writeFileSync('test-results/pad-close-diagnostics.json',JSON.stringify(report,null,2));console.error('Unexpected tablet close: '+JSON.stringify(report));});watchTablet(child);
  child.webContents.setBackgroundThrottling(false);
- await child.webContents.executeJavaScript(`(()=>{const button=document.querySelector('[data-bar=pane-menu]'),r=button.getBoundingClientRect();button.dispatchEvent(new PointerEvent('pointerover',{pointerType:'pen',pointerId:4242,buttons:0,clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true}));})()`);
- let tooltipVisible=false;for(let i=0;i<25;i++){await wait(100);tooltipVisible=await child.webContents.executeJavaScript(`(()=>{const tip=document.querySelector('[role=tooltip]'),r=tip?.getBoundingClientRect();return !!tip&&tip.textContent===document.querySelector('[data-bar=pane-menu]').title&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()`);if(tooltipVisible)break;}
+ // A pen that hovers keeps reporting; one report alone is lost when the new window redraws its bars just then.
+ const hoverButton=()=>child.webContents.executeJavaScript(`(()=>{const button=document.querySelector('[data-bar=pane-menu]'),r=button.getBoundingClientRect();button.dispatchEvent(new PointerEvent('pointerover',{pointerType:'pen',pointerId:4242,buttons:0,clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true}));})()`);
+ await hoverButton();
+ let tooltipVisible=false;for(let i=0;i<25;i++){if(i===12)await hoverButton();await wait(100);tooltipVisible=await child.webContents.executeJavaScript(`(()=>{const tip=document.querySelector('[role=tooltip]'),r=tip?.getBoundingClientRect();return !!tip&&tip.textContent===document.querySelector('[data-bar=pane-menu]').title&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()`);if(tooltipVisible)break;}
  if(!tooltipVisible)throw Error('The Wacom pen did not receive a visible, bounded button tooltip');
  await child.webContents.executeJavaScript(`document.querySelector('[data-bar=pane-menu]').dispatchEvent(new PointerEvent('pointerout',{pointerType:'pen',relatedTarget:document.body,bubbles:true}));void 0`);
  if(await child.webContents.executeJavaScript(`!!document.querySelector('[role=tooltip]')`))throw Error('The pen tooltip remained after leaving its button');
@@ -135,13 +137,22 @@ let tested=false;electron.app.on('browser-window-created',(_,w)=>{if(tested)retu
  await mouseDrag(await mirrorPoint('[data-tablet=surface]',.2,.3),await mirrorPoint('[data-tablet=surface]',.3,.4));
  const firstMouseInk=await shownStrokes();if(firstMouseInk.length!==1||firstMouseInk[0].points.length<2||Math.abs(firstMouseInk[0].points[0].x-.2)>.01||Math.abs(firstMouseInk[0].points[0].y-.3)>.01)throw Error('Real mouse drawing in the sidebar mirror did not reach the pad at the same position');
  await mouseDrag(await mirrorPoint('[data-tablet=surface]',.1,.2),await mirrorPoint('[data-tablet=surface]',.4,.5),'right');
- if(!await child.webContents.executeJavaScript(`!!document.querySelector('[data-tablet=box]')`))throw Error('Right mouse drag in the sidebar did not select drawing content');
+ // A right drag selects ink exactly as the pen's selection button does: an outline and one bar of actions, without colour or width.
+ let selected=false;for(let i=0;i<30&&!selected;i++){selected=await child.webContents.executeJavaScript(`!!document.querySelector('[data-ink-selection=outline]')&&!!document.querySelector('[data-ink-selection=actions] [data-ink-action=delete]')`);if(!selected)await wait(50);}
+ if(!selected)throw Error('Right mouse drag in the sidebar did not select drawing content');
  if((await strokes()).length!==1||!await child.webContents.executeJavaScript(`document.querySelector('[data-bar=pen]').getAttribute('aria-pressed')==='true'`))throw Error('Right mouse selection drew a stroke or changed the active Pen tool');
- await mouseDrag(await mirrorPoint('[data-tablet=surface]',.25,.35),await mirrorPoint('[data-tablet=surface]',.4,.35),'right');
+ await mouseDrag(await mirrorPoint('[data-tablet=surface]',.25,.35),await mirrorPoint('[data-tablet=surface]',.4,.35),'right');await flushDrawing();
  const movedMouseInk=await shownStrokes();if(Math.abs(movedMouseInk[0].points[0].x-.35)>.015||Math.abs(movedMouseInk[0].points[0].y-.3)>.015)throw Error('Dragging a sidebar selection did not move its ink');
- const selectedWidth=await child.webContents.executeJavaScript(`parseFloat(document.querySelector('[data-tablet=box]').style.width)`);
- await mouseDrag(await mirrorPoint('[data-tablet=box] [data-handle=se]'),await mirrorPoint('[data-tablet=surface]',.7,.65),'right');
- if(await child.webContents.executeJavaScript(`parseFloat(document.querySelector('[data-tablet=box]').style.width)`)<=selectedWidth+10)throw Error('The sidebar mouse could not resize selected ink');
+ const drawingMenu=()=>w.webContents.executeJavaScript(`[...document.querySelectorAll('.float-menu')].map(menu=>menu.getAttribute('aria-label')+': '+menu.textContent.trim()).join()`);
+ if(await drawingMenu())throw Error('A right drag opened a menu over the ink it moves: '+await drawingMenu());
+ const inPlace=await mirrorPoint('[data-tablet=surface]',.6,.8);await mouseDrag(inPlace,inPlace,'right');
+ const openMenus=[await drawingMenu(),await child.webContents.executeJavaScript(`[...document.querySelectorAll('.float-menu')].map(menu=>menu.textContent.trim()).join()`)].join('');
+ if(!openMenus.includes('Paste'))throw Error('A right click on the sidebar mirror no longer opens its menu: '+openMenus);
+ for(const view of [w,child])await view.webContents.executeJavaScript(`document.querySelector('.float-menu')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));void 0`);
+ if(await drawingMenu())throw Error('The drawing menu did not close');
+ await mouseDrag(await mirrorPoint('[data-tablet=surface]',.1,.2),await mirrorPoint('[data-tablet=surface]',.6,.5),'right');
+ const bar=await w.webContents.executeJavaScript(`[...document.querySelectorAll('[data-ink-selection=actions] button,[data-ink-selection=actions] input')].map(item=>item.dataset.boxAction||item.dataset.inkAction||item.type)`);
+ if(bar.join()!=='ink,picture,copy,duplicate,delete,clear')throw Error('The sidebar did not offer the actions of the selected ink: '+bar.join());
  const inkBeforeErase=await child.webContents.executeJavaScript(`document.querySelector('[data-tablet="surface"] canvas.ink').toDataURL()`);
  await mouseClick('[data-bar=eraser]');await mouseDrag(await mirrorPoint('[data-tablet=surface]',.4,.35),await mirrorPoint('[data-tablet=surface]',.55,.5));
  if((await strokes()).length)throw Error('The sidebar mouse could not erase the selected drawing');
@@ -191,14 +202,21 @@ let tested=false;electron.app.on('browser-window-created',(_,w)=>{if(tested)retu
 		const client=await child.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[data-tablet="surface"]').getBoundingClientRect();return {clientX:r.left+r.width*${x},clientY:r.top+r.height*${y}};})()`);
 		w.webContents.send('pen:contact-point',{...client,pad:true,start,buttons,pressure,tiltX:0,tiltY:0});await wait(30);
 	};
+	// Plain writing is the driver's: what the display reports of it places nothing, neither alone nor beside the driver's own stroke.
+	await physicalButtons({tip:true,contactPosition:true});
+	await contactPoint(.7,.25,1,true,.25);await contactPoint(.8,.35,1,false,.75);
+	await physicalButtons({contactPosition:true});await flushDrawing();
+	if((await strokes()).length!==1)throw Error('The display drew plain writing that belongs to the driver');
 	await physicalButtons({tip:true,contactPosition:true});
 	await contactPoint(.7,.25,1,true,.25);
-	await physicalPointer('pointerdown',{x:.7,y:.25},{buttons:1,pressure:.6});
+	await physicalPointer('pointerdown',{x:.7,y:.25},{buttons:1,pressure:.25});
 	await contactPoint(.8,.35,1,false,.75);
+	await physicalPointer('pointermove',{x:.8,y:.35},{button:-1,buttons:1,pressure:.75});
 	await physicalButtons({contactPosition:true});
-	await savedStrokeCount(2,'A bare tip without driver motion did not create exactly one stroke');
+	await physicalPointer('pointerup',{x:.8,y:.35});
+	await savedStrokeCount(2,'A bare tip did not create exactly one stroke');
 	const added=(await strokes()).at(-1);
-	if(added.pressures?.[0]!==.25||!added.pressures.includes(.75))throw Error('Passive tip contact lost the pen pressure');
+	if(added.pressures?.[0]!==.25||!added.pressures.includes(.75))throw Error('Plain writing lost the pen pressure');
 	await physicalButtons({lower:true,tip:true,contactPosition:true});
 	await contactPoint(.7,.25,3,true);
 	await physicalButtons({contactPosition:true});
@@ -290,7 +308,7 @@ let tested=false;electron.app.on('browser-window-created',(_,w)=>{if(tested)retu
  await w.webContents.executeJavaScript(`window.__keyErrors=[];window.addEventListener('error',e=>window.__keyErrors.push(e.message));void 0`);
  await display.webContents.executeJavaScript(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}));void 0`);
  if((await w.webContents.executeJavaScript('window.__keyErrors')).length)throw Error('A drawing key forwarded from the display threw');
- const pdf=path.join(root,'sidebar-reference.pdf'),io=require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src'),'document-io.cjs'));
+ const pdf=path.join(root,'sidebar-reference.pdf'),io=require(path.join(process.env.NOTEMIND_TEST_APP||path.resolve(__dirname,'../src'),'document','document-io.cjs'));
  checkpoint('shared document and local Find focus');
  await io.exportFile({text:'# Shared page\n\nFind this sentence from either pane.',assets:{}},pdf);
  await w.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('notemind-preview',{detail:{path:${JSON.stringify(pdf)},name:'Shared page.pdf'}}));void 0`);

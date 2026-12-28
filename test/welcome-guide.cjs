@@ -1,6 +1,6 @@
-const {app,Menu,BrowserWindow}=require('electron'),fs=require('node:fs'),path=require('node:path');
+const {app,Menu,BrowserWindow}=require('electron'),fs=require('node:fs'),path=require('node:path'),{readNote}=require('./helpers/read-note.cjs');
 const root=path.resolve('test-results/welcome-guide-'+Date.now());fs.mkdirSync(root,{recursive:true});process.env.NOTEMIND_DATA=root;app.setPath('documents',root);app.disableHardwareAcceleration();for(const flag of ['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'])app.commandLine.appendSwitch(flag);
-const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve('src'),format=require(path.join(sourceRoot,'archive', 'notepad-format.cjs'));
+const sourceRoot=process.env.NOTEMIND_TEST_APP||path.resolve('src'),graphics=require(path.join(sourceRoot,'shared','graphics-pane.js'));
 const report={root,checks:[]},pause=ms=>new Promise(r=>setTimeout(r,ms));let tested=false;
 app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(false);if(tested)return;tested=true;w.webContents.once('did-finish-load',async()=>{
  const js=(fn,...args)=>w.webContents.executeJavaScript('('+fn.toString()+')('+args.map(x=>JSON.stringify(x)).join(',')+')'),check=(ok,name)=>{if(!ok)throw Error(name);report.checks.push(name);};
@@ -16,11 +16,13 @@ app.on('browser-window-created',(_,w)=>{w.webContents.setBackgroundThrottling(fa
   await pause(500);check(await js(()=>[...document.querySelectorAll('#sidebarTree .tree-row')].some(r=>r.textContent.includes('Welcome to NoteMind'))),'Guide appears in the Default Workspace sidebar');
   check((await js(()=>window.notemind.workspaceList())).find(w=>w.id==='default').files.includes(file),'Sidebar link persists in the workspace registry');
   check(await js(()=>!!rich.querySelector('mark')&&!!rich.querySelector('u')&&!!rich.querySelector('pre code.language-python')),'Formatting and code examples render correctly');
-  const original=format.decode(fs.readFileSync(file));
+  const original=await readNote(file);
   await js(()=>{rich.querySelector('input[type=checkbox]').click();NoteMindTables.focus(rich.querySelector('td'));});
   // Select only the sample cell; ordinary keyboard input then uses the real editor.
   await js(()=>{const cell=rich.querySelector('td'),r=document.createRange();r.selectNodeContents(cell);getSelection().removeAllRanges();getSelection().addRange(r);});await w.webContents.insertText('My edited example');await js(()=>NoteMindNotes.flush());
-  const edited=format.decode(fs.readFileSync(file));check(edited.text.includes('My edited example')&& /\[x\]\s+Tick this box\./.test(edited.text),'Checklist and table edits save through the normal editor');check(JSON.stringify(edited.assets)===JSON.stringify(original.assets),'Editing examples retains the drawing and PDF assets');
+  const edited=await readNote(file);check(edited.text.includes('My edited example')&& /\[x\]\s+Tick this box\./.test(edited.text),'Checklist and table edits save through the normal editor');const drawing=note=>{const sheet=graphics.decode(Buffer.from(note.assets['assets/welcome-ink.svg.json'],'base64'));return JSON.stringify([sheet.name,sheet.aspect,sheet.strokes]);},others=note=>JSON.stringify(Object.entries(note.assets).filter(([name])=>!name.endsWith('.svg.json')).sort());
+  // The first save turns the guide into version 2, which keeps the strokes in a database: the same drawing, in other bytes.
+  check(Object.keys(edited.assets).length===3&&others(edited)===others(original)&&drawing(edited)===drawing(original),'Editing examples retains the drawing and PDF assets');
   await js(()=>NoteMindHelp.welcomeNote());check(await js(()=>tabs.filter(t=>t.doc.path===doc.path).length===1&&currentText().includes('My edited example')&&rich.querySelector('input').checked),'Reopening Help preserves guide edits and uses one tab');
   await js(()=>{const ink=rich.querySelector('img[data-asset="assets/welcome-ink.svg"]');ink.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:100}));});
   await wait(()=>!!document.querySelector('.float-menu [data-menu-label="Edit with Tablet"]'));
