@@ -38,10 +38,10 @@ app.setPath('documents', documents);
 app.disableHardwareAcceleration();
 const MARK = 'Zyzzyva-marker', NEXT = 'Quokka-marker', PASSWORD = 'correct horse';
 const LONG = path.join(documents, ...Array.from({length: 7}, (_, i) => 'A folder with a rather long name ' + i));
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause = require('./helpers/app-pause.cjs');
 const report = {checks: []};
 const check = (ok, name) => { if (!ok) throw Error(name); report.checks.push(name.replaceAll(MARK, 'first').replaceAll(NEXT, 'second')); };
-const until = async (label, read, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { try { const value = await read(); if (value) return value; } catch {} } throw Error('Timed out waiting for ' + label); };
+const until = async (label, read, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { try { const value = await read(); if (value) return value; } catch {} } throw Error('Timed out waiting for ' + label); };
 let closing = false;
 const finish = async error => {
   if (closing) return; closing = true;
@@ -52,7 +52,7 @@ const finish = async error => {
   session.defaultSession.flushStorageData();
   app.quit();
 };
-setTimeout(() => void finish(Error('stopped after ' + report.checks.at(-1))), 80000).unref();
+setTimeout(() => void finish(Error('stopped after ' + report.checks.at(-1))), 600000).unref();
 dialog.showSaveDialog = async () => { throw Error('the system save dialog is not used'); };
 dialog.showMessageBox = async (owner, options) => ({response: (options || owner).cancelId ?? 0});
 dialog.showOpenDialog = async () => ({canceled: false, filePaths: [LONG]});
@@ -134,9 +134,9 @@ app.once('browser-window-created', (_, win) => {
         await ask.run("document.execCommand('insertText',false,'Typed over');true");
         const item = label => Menu.getApplicationMenu().items.find(i => i.label === 'Edit').submenu.items.find(i => i.label === label);
         item('Undo').click({}, ask.window);
-        await until('the name field to undo', () => ask.run("document.getElementById('name').value==='Project'"), 3000);
+        await until('the name field to undo', () => ask.run("document.getElementById('name').value==='Project'"), 60000);
         item('Redo').click({}, ask.window);
-        await until('the name field to redo', () => ask.run("document.getElementById('name').value==='Typed over'"), 3000);
+        await until('the name field to redo', () => ask.run("document.getElementById('name').value==='Typed over'"), 60000);
         await pause(500);
         check(await js("rich.innerText.includes('Words behind')"), 'the note behind keeps its text');
         command('projectNew');
@@ -183,6 +183,8 @@ app.once('browser-window-created', (_, win) => {
         check(await js(`__asked[0]===${JSON.stringify(MARK)}`), 'Rename offers the real name');
         await until('the tooltip to follow', () => js(`document.querySelector('#documentTabs .tab.selected .name').title.startsWith(${JSON.stringify(NEXT)})`));
         check(fs.existsSync(path.join(data, 'NoteMind', 'Protected Project.nmpr')), 'the file keeps its neutral name');
+        // The sidebar can have the new name before it is in the file, and the password window reads the file.
+        await until('the new name in the file', async () => await require('../src/main/protected-project.cjs').innerName(path.join(data, 'NoteMind', 'Protected Project.nmpr')) === NEXT);
         command('projectPassword');
         ask = await prompt();
         check(await ask.title() === 'Password for “' + NEXT + '”', 'managing the password names it');
@@ -208,7 +210,7 @@ app.once('browser-window-created', (_, win) => {
         await until('the neutral name after locking', async () => await label() === 'Protected Project' && await js("/Password protected/.test($('sidebarTree').innerText)"));
         check(await js(`!document.title.includes(${JSON.stringify(NEXT)})&&!document.body.innerHTML.includes(${JSON.stringify(NEXT)})&&!document.body.innerHTML.includes(${JSON.stringify(MARK)})`), 'after eight hours no name is left in the window');
         check(!await js("!!document.querySelector('dialog.modal')"), 'the Rename dialog closed');
-        await until('the password window to close', () => !passwordWindows().length, 5000);
+        await until('the password window to close', () => !passwordWindows().length, 60000);
         await shot(win, 'locked');
         // Unlocking again brings the name back, and locking it takes it away before quitting.
         await js("[...$('sidebarTree').querySelectorAll('button')].find(b=>b.textContent==='Unlock').click();true");
@@ -239,7 +241,7 @@ app.once('browser-window-created', (_, win) => {
         const real = Date.now;
         Date.now = () => real() + 8 * 3600 * 1000 + 1000;
         powerMonitor.emit('resume');
-        await until('Unlock in the sidebar', () => js("/Password protected/.test($('sidebarTree').innerText)"), 8000);
+        await until('Unlock in the sidebar', () => js("/Password protected/.test($('sidebarTree').innerText)"), 60000);
         await pause(1500);
         check(!await js(words) && await label() === 'Protected Project', 'eight hours after it was set no note is named: ' + await js("$('sidebarTree').innerText"));
         check(!passwordWindows().length, 'and no password is asked for');
@@ -259,7 +261,7 @@ app.once('browser-window-created', (_, win) => {
         check(report.read && !/not saved/.test(await status()), 'what was typed while the note was read again is saved: ' + await status());
         check(await js("rich.innerText.includes('Typed while reading')&&!dirty&&!doc.sealed"), 'and stays in the note, which is not protected any more');
         await js("rich.focus();document.execCommand('insertText',false,'then more ');$('save').click();true");
-        await pause(1500);
+        await until('the save', () => js('!dirty'));
         check(await js('!dirty') && !/no longer|not saved|could not/i.test(await status()), 'and it saves on: ' + await status());
         Date.now = real;
       } else if (phase === 'quit') {

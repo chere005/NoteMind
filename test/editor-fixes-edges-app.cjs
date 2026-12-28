@@ -18,7 +18,8 @@ require('./helpers/editor-page.cjs')('editor-fixes-edges-app', async (page, test
   };
   // A deletion that comes without the bare key: with Ctrl or Option held, from a menu or an input method.
   const erase = type => page.js(`rich.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'${type}'}));void 0`).then(() => page.pause(40));
-  const status = () => page.js(`$('status').textContent`), ready = () => page.js(`$('status').textContent='Ready';void 0`);
+  // The draft saves itself a moment later, on a slow machine before the look. It writes over no message, so its own words mean nothing was said.
+  const status = () => page.js(`$('status').textContent.replace(/^Draft saved$/,'Ready')`), ready = () => page.js(`$('status').textContent='Ready';void 0`);
   const CODE = 'before\n\n```\nalpha\nbeta\n```\n\n';
   const code = {typing: 'alpha\nbX', Backspace: 'alpha\nb', Delete: 'alpha\nb', Return: 'alpha\nb\n', pasting: 'alpha\nbX'};
 

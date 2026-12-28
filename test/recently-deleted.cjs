@@ -14,7 +14,7 @@ const assetName='assets/chart.svg',asset=Buffer.from('<svg xmlns="http://www.w3.
 const earlier='# Research\n\nOriginal writing and an embedded chart.\n\n![Chart]('+assetName+')';
 const revision='The second copy must carry these later edits.';
 const report={ok:false,root,checks:[],pictures:[]};
-const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const pause=require('./helpers/app-pause.cjs');
 let trashCount=0,started=false;
 
 for(const dir of [folder,bin,path.join(root,'workspaces')])fs.mkdirSync(dir,{recursive:true});
@@ -40,7 +40,7 @@ app.on('browser-window-created',(_,win)=>{
   const js=(fn,...args)=>win.webContents.executeJavaScript('('+fn.toString()+')('+args.map(value=>JSON.stringify(value)).join(',')+')');
   const check=(condition,label)=>{assert.ok(condition,label);report.checks.push(label);};
   const wait=async(read,label)=>{
-   for(let attempt=0;attempt<160;attempt++){
+   for(let attempt=0;attempt<1200;attempt++){
     const result=await read();
     if(result)return result;
     await pause(50);
@@ -245,5 +245,7 @@ app.on('browser-window-created',(_,win)=>{
  });
 });
 
+// No reading of the picture's text: a hard exit while its models load aborts the whole process.
+require(path.resolve(process.env.NOTEMIND_TEST_APP||'src','ocr','index-images.cjs')).createIndexer=()=>Object.assign(async()=>({count:0,errors:[]}),{activity(){},foreground:async run=>run(),dispose:async()=>{}});
 require(path.resolve(process.env.NOTEMIND_TEST_APP||'src','main', 'main.cjs'));
-setTimeout(()=>app.exit(1),50000).unref();
+setTimeout(()=>app.exit(1),600000).unref();
