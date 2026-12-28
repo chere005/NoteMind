@@ -10,10 +10,10 @@ const CONTENT = {
   'notes-autosave': ['Autosave after typing'], 'notes-meta': ['Autosave after typing'],
   'notes-attach': ['Attaching two files with one name'], 'notes-attach-path': ['Attaching two files with one name'],
   'notes-draft': ['A draft that was never saved'], 'notes-draft-open': ['A draft that was never saved'], 'notes-session': ['A draft that was never saved'], 'notes-recover': ['A draft that was never saved', 'notes-recovery.cjs'], 'notes-resolve': ['A draft that was never saved'],
-  'notes-snapshot': ['An earlier version'], 'notes-versions': ['An earlier version'], 'notes-version': ['An earlier version'],
+  'notes-snapshot': ['An earlier version'], 'notes-versions': ['An earlier version'], 'notes-version': ['An earlier version', 'An earlier version of a Markdown file'],
   'duplicate-entry': ['Duplicate', 'Markdown file moved, renamed and duplicated'], 'rename-entry': ['Rename and move', 'Markdown file moved, renamed and duplicated'], 'move-entry': ['Rename and move', 'Markdown file moved, renamed and duplicated'], 'file-history': ['Rename and move'],
   'trash-entry': ['Recently Deleted and back', 'Markdown file in Recently Deleted and back'], 'notes-restore-deleted': ['Recently Deleted and back', 'Markdown file in Recently Deleted and back'],
-  'convert-markdown': ['Markdown file converted to a note'], 'markdown-companion': ['Markdown file converted to a note'],
+  'import-markdown': ['Markdown file imported as a new note'], 'convert-markdown': ['Markdown file converted to a note'], 'markdown-companion': ['Markdown file converted to a note'],
   'project-import': ['Into a project and out of it', 'Markdown file into a project'], 'project-import-paths': ['Into a project and out of it', 'Markdown file into a project'], 'project-export-note': ['Into a project and out of it'],
   'project-open-file': ['keep-channels.test.cjs'], 'project-export-file': ['keep-channels.test.cjs'], 'project-adopt': ['keep-channels.test.cjs'],
   'copy-project-notepad': ['keep-channels.test.cjs', 'files-fixes-protected.test.cjs'], 'workspace-save': ['Save Project As', 'A linking project converted'], 'workspace-put': ['A linking project converted', 'project-convert-app.test.cjs'],
@@ -53,5 +53,6 @@ const NOT_A_PROPERTY = {
   ...because('a token of the Markdown renderer', 'checked content output unclosedGraphic'),
   ...because('not a note: import.meta, a Map or one call\'s own argument', 'url get set text attachment scanPages'),
   ...because('the app\'s mark on its own Quick Reference', 'quickReference'),
+  ...because('how a stored version of a .md spells its links; "An earlier version of a Markdown file" restores one', 'markdown'),
 };
 module.exports = {CONTENT, NO_CONTENT, OPERATIONS, PROPERTIES, NOT_A_PROPERTY};

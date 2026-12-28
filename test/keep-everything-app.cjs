@@ -22,6 +22,8 @@ const box = async (...args) => { const options = args.at(-1), buttons = options.
 dialog.showMessageBox = box;
 dialog.showMessageBoxSync = (...args) => { const options = args.at(-1), cancel = options.cancelId ?? (options.buttons || ['OK']).length - 1; asked.push({text: [options.title, options.message, options.detail].filter(Boolean).join('\n'), disk: stamp()}); return answer === 'cancel' ? cancel : Math.max(0, (options.buttons || ['OK']).findIndex((_, index) => index !== cancel)); };
 dialog.showErrorBox = (title, text) => asked.push({text: title + '\n' + text, disk: stamp()});
+let picked = null;
+dialog.showOpenDialog = async () => ({canceled: !picked, filePaths: picked ? [picked] : []});
 dialog.showSaveDialog = async () => ({canceled: !target, filePath: target});
 const everyFile = dir => fs.existsSync(dir) ? fs.readdirSync(dir, {recursive: true, withFileTypes: true}).filter(item => item.isFile()).map(item => path.join(item.parentPath, item.name)).sort() : [];
 const snapshot = dir => () => everyFile(dir).map(file => path.relative(dir, file) + ':' + kinds.sha(fs.readFileSync(file))).join('\n');
@@ -115,7 +117,9 @@ app.once('browser-window-created', (_, win) => {
         await through('Save As Markdown from ' + name, async dir => {
           const {doc, want, file: original} = await open(dir), {file, before, result} = await markdown(dir, doc); must(result && !result.error, 'refused: ' + result?.error);
           const got = await markdownInventory(file); must(!original || !lostFrom(want, await note(original)).length, 'the original note changed');
-          must(got.drawnPages === '1,3', 'the marks on the PDF are drawn on pages ' + (got.drawnPages || 'none')); if (got['attached PDF']) got['attached PDF'] = want['attached PDF']; return {want, got, before};
+          must(got.drawnPages === '1,3', 'the marks on the PDF are drawn on pages ' + (got.drawnPages || 'none')); if (got['attached PDF']) got['attached PDF'] = want['attached PDF'];
+          if (fs.existsSync(path.join(dir, 'Text.assets', want['attachment title'] + '.pdf'))) got['attachment title'] = want['attachment title'];   // the title is the name of the file
+          return {want, got, before};
         });
         await through('Cancel of Save As Markdown from ' + name, async dir => { const {doc, want} = await open(dir); answer = 'cancel'; const {file, before} = await markdown(dir, doc); must(asked.length, 'nothing was asked'); must(!fs.existsSync(file) && stamp() === before, 'files were written'); return {want, got: want}; });
       }
@@ -125,7 +129,14 @@ app.once('browser-window-created', (_, win) => {
       await through('Markdown file saved to another folder', async dir => { const {file, want} = await exported(dir); fs.mkdirSync(path.join(dir, 'sub')); target = path.join(dir, 'sub', 'Moved.md'); await page(`const held=await open(${JSON.stringify(file)});await save(held,true);`); fs.renameSync(path.join(dir, 'Text.assets'), path.join(dir, 'gone')); return same(want, await markdownInventory(target)); });
       await through('Markdown file moved, renamed and duplicated', async dir => { const {file, want} = await exported(dir); fs.mkdirSync(path.join(dir, 'sub')); const renamed = await call('renameEntry', file, 'Renamed.md'), moved = await call('moveEntry', renamed, path.join(dir, 'sub')); await call('duplicateEntry', moved); same(want, await markdownInventory(moved)); return same(want, await markdownInventory(path.join(dir, 'sub', 'Renamed copy.md'))); });
       await through('Markdown file in Recently Deleted and back', async dir => { const {file, want} = await exported(dir); await call('trashEntry', file); const item = (await call('notes.deleted')).find(entry => entry.path === file); await call('notes.restoreDeleted', item.id); return same(want, await markdownInventory(file)); });
+      await through('An earlier version of a Markdown file', async dir => {
+        const {file, want} = await exported(dir), before = fs.readFileSync(file, 'utf8');
+        const done = await page(`const file=${JSON.stringify(file)},held=await open(file);await save({...held,text:held.text+'\\nFirst.\\n'},false);const bare=await open(file),saved=await save({...bare,text:'# Replaced\\n',assets:{},meta:{}},false);
+          for(const version of await notes.versions(saved.id)){const old=await notes.version(saved.id,version.id);if(old.text.includes('First.'))return !!await save({...old,id:saved.id,path:file,revision:saved.revision},false);}return false;`);
+        must(done, 'no version holds the text'); must(fs.readFileSync(file, 'utf8') === before + '\nFirst.\n', 'the text is not the one that was there'); return same(want, await markdownInventory(file));
+      });
       await through('Markdown file converted to a note', async dir => { const {file, want} = await exported(dir); target = path.join(dir, 'Converted.nm'); await call('convertMarkdownToNote', file); return {want, got: await note(target)}; });
+      await through('Markdown file imported as a new note', async dir => { const {file, want} = await exported(dir); picked = file; const id = await call('importMarkdown'); picked = null; must(id, 'nothing was imported'); target = path.join(dir, 'Imported.nm'); await page(`await save(await notes.openDraft(${JSON.stringify(id)}),true);`); return {want, got: await note(target)}; });
       await through('Markdown file into a project', async dir => { const {file, want} = await exported(dir), container = await project(dir); await call('project.importPaths', container, [file], []); return {want, got: (await projectNotes(container)).got}; });
 
       // Formats that hold text only: refused, or said beforehand
