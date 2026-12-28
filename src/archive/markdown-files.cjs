@@ -145,6 +145,9 @@ async function readMode(file,text){
  }
  return {path:file,text,assets,mode:'markdown'};
 }
+// Front matter is the person's: nothing in it is taken for a link and rewritten.
+const bodyAt=text=>require('../shared/markdown-mode-model.cjs').layout(text).bodyStart,bodyOf=text=>text.slice(bodyAt(text));
+const inBody=(text,change)=>{const at=bodyAt(text);return text.slice(0,at)+change(text.slice(at));};
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const modeStem=file=>path.basename(file,path.extname(file));
 const modeFolder=file=>modeStem(file)+'.assets';
@@ -274,7 +277,7 @@ async function sameBytes(target,data){
 // `own`: the .md is saved over itself. A picture this tab did not change is then left as it is when another program changed or deleted it (`theirs`,
 // `gone`): the link stays, and nothing is put in its place. Only a version that is restored (doc.restoredVersion) brings it back.
 async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[],own=false}={}){
- const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},infos=doc.meta?.attachments||{},urls=references(doc.text),shown=new Set(urls),seen=await seenIn(file);known||=await rolesOf(doc);
+ const dir=path.dirname(file),folder=modeFolder(file),mapping=Object.create(null),assets={},infos=doc.meta?.attachments||{},urls=references(bodyOf(doc.text)),shown=new Set(urls),seen=await seenIn(file);known||=await rolesOf(doc);
  for(const [name,{role}] of known){
   if(role!=='picture'&&role!=='file')continue;
   const data=flat[name]||doc.assets[name],raw=typeof data!=='string'&&!Buffer.isBuffer(data),spot=flat[name]?null:spotOf(name,dir),stay=item=>{placed.push({asset:name,file:spot,data,...item});if(role==='picture')assets[name]=doc.assets[name];};
@@ -299,10 +302,10 @@ async function prepareMode(doc,file,{made=[],flat={},known,from=null,placed=[],o
  // A link may name a page of an attachment (report.pdf#page=2).
  for(const url of urls){const part=url.replace(/[?#].*$/,'');for(const name of [part,keep().decoded(part)])if(part!==url&&Object.hasOwn(mapping,name)&&!Object.hasOwn(mapping,url))links[url]=mapping[name]+url.slice(part.length);}
  if(from&&path.relative(from,dir)){
-  const pages=htmlUrls(text),moved=await movedLinks([...new Set([...urls,...pages])],from,dir,folder,{made,placed,skip:url=>Object.hasOwn(links,url)||Object.hasOwn(assets,url)});
-  Object.assign(links,moved);text=rewriteHtml(text,links);
+  const pages=htmlUrls(bodyOf(text)),moved=await movedLinks([...new Set([...urls,...pages])],from,dir,folder,{made,placed,skip:url=>Object.hasOwn(links,url)||Object.hasOwn(assets,url)});
+  Object.assign(links,moved);text=inBody(text,body=>rewriteHtml(body,links));
  }
- if(Object.keys(links).length)text=rewriteAll(text,links);
+ if(Object.keys(links).length)text=inBody(text,body=>rewriteAll(body,links));
  // What a .md has no place for is not carried on in the window either; tags and the like of a file are in the library.
  const meta=doc.meta?require('./markdown-metadata.cjs').withDefaults(Object.fromEntries(['tags','pinned','collapsed'].filter(key=>Object.hasOwn(doc.meta,key)).map(key=>[key,doc.meta[key]]))):doc.meta;
  return {...doc,text,assets,...(meta?{meta}:{}),mode:'markdown',...(doc.restoredVersion?{restoredVersion:false}:{})};
@@ -493,7 +496,7 @@ function repointHtml(text,source,target,bytewise){
  return text;
 }
 // `text` with every link into the pictures folder of `source` leading into that of `target`; the same text when none does.
-function repoint(text,source,target,bytewise){const mapping=repointed(text,source,target,bytewise);return repointHtml(Object.keys(mapping).length?rewriteAll(text,mapping):text,source,target,bytewise);}
+const repoint=(whole,source,target,bytewise)=>inBody(whole,text=>{const mapping=repointed(text,source,target,bytewise);return repointHtml(Object.keys(mapping).length?rewriteAll(text,mapping):text,source,target,bytewise);});
 const fold=name=>name.normalize('NFC').toLowerCase();
 // `name` as the folder that lists `listed` has it: a drive that finds a name in another case or Unicode form lists it in its own.
 const asListed=(name,listed)=>listed.includes(name)?name:listed.find(other=>fold(other)===fold(name));
@@ -534,23 +537,25 @@ async function bringing(found,from,home,named=folder=>folder){
 // folders in `along`, which go with it, and not a dead link, which may find its file at the new place. Resolves to {text, files}: what they lead to.
 async function relinked(text,source,target,[own,...along]){
  const from=path.dirname(source),dir=path.dirname(target),taken=new Set(along.map(fold)),mapping=Object.create(null),files=new Set();
- for(const url of new Set([...references(text),...htmlUrls(text)])){
+ const body=bodyOf(text);
+ for(const url of new Set([...references(body),...htmlUrls(body)])){
   let first=keep().decoded(url);while(/^\.[\\/]/.test(first))first=first.slice(2);const folder=fold(first.split(process.platform==='win32'?/[\\/]/:'/')[0]);if(folder===fold(own))continue;
   const found=await linkTarget(url,from).catch(()=>null);if(!found||found.absolute||found.inside&&taken.has(folder))continue;
   if(path.relative(found.file,source))files.add(found.file);
   mapping[url]=path.relative(found.file,source)?linkTo(found.file,dir)+found.suffix:destination(path.basename(target))+found.suffix;
  }
- return Object.keys(mapping).length?{text:rewriteAll(rewriteHtml(text,mapping),mapping),files:[...files]}:{text,files:[]};
+ return Object.keys(mapping).length?{text:inBody(text,body=>rewriteAll(rewriteHtml(body,mapping),mapping)),files:[...files]}:{text,files:[]};
 }
 // The .md at `file` links to `from`, which is at `to` now: the link follows it. Nothing else in the file changes, and it keeps its date.
 async function follow(file,from,to){
  const bytes=await fs.readFile(file),codec=textCodec(bytes),{keyPath,pathText}=require('../main/path-key.cjs'),dir=path.dirname(file),mapping=Object.create(null),gone=keyPath(from);
- for(const url of new Set([...references(codec.text),...htmlUrls(codec.text)])){
+ const body=bodyOf(codec.text);
+ for(const url of new Set([...references(body),...htmlUrls(body)])){
   const part=url.replace(/[?#].*$/,''),place=places.place(part,dir);if(!place?.file||place.never||place.absolute&&!/^file:/i.test(url))continue;
   const at=place.file,there=await places.reach(at,dir).catch(()=>null);if(!there||there.never)continue;const key=pathText(there.real);if(key===gone||key.startsWith(gone+path.sep))mapping[url]=linkTo(path.join(to,path.relative(from,at)),dir)+url.slice(part.length);
  }
  if(!Object.keys(mapping).length)return;
- const out=codec.encode(rewriteAll(rewriteHtml(codec.text,mapping),mapping));if(out.equals(bytes))return;
+ const out=codec.encode(inBody(codec.text,body=>rewriteAll(rewriteHtml(body,mapping),mapping)));if(out.equals(bytes))return;
  const {atime,mtime}=await fs.stat(file);await replaceIfUnchanged(file,out,{sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length});await fs.utimes(file,atime,mtime).catch(()=>{});
 }
 // What the .md files in the folder `source` need when it goes to `target`: a relative link that leads out of the folder it is in leads somewhere else
@@ -560,14 +565,14 @@ async function folderLinks(source,target){
  for(const entry of await fs.readdir(source,{recursive:true,withFileTypes:true})){
   if(!entry.isFile()||!markdown(entry.name))continue;
   const file=path.join(entry.parentPath,entry.name),name=path.relative(source,file),bytes=await fs.readFile(file);if(!/\.\0?\.|%2e/i.test(bytes.toString('latin1')))continue;
-  const codec=textCodec(bytes),from=path.dirname(file),dir=path.dirname(path.join(target,name)),mapping=Object.create(null),leads=[];
-  for(const url of new Set([...references(codec.text),...htmlUrls(codec.text)])){
+  const codec=textCodec(bytes),body=bodyOf(codec.text),from=path.dirname(file),dir=path.dirname(path.join(target,name)),mapping=Object.create(null),leads=[];
+  for(const url of new Set([...references(body),...htmlUrls(body)])){
    if(!keep().decoded(url).split(/[\\/]/).includes('..'))continue;
    const at=await linkTarget(url,from).catch(()=>null);if(!at||at.absolute||at.never)continue;
    const along=places.within(source,at.file),goes=along?path.join(target,path.relative(source,at.file)):at.file;if(!along)leads.push(at.file);
    if(places.place(url.slice(0,url.length-at.suffix.length),dir)?.file!==goes)mapping[url]=linkTo(goes,dir)+at.suffix;
   }
-  const out=Object.keys(mapping).length?codec.encode(rewriteAll(rewriteHtml(codec.text,mapping),mapping)):null;found.push({name,bytes,out:out&&!out.equals(bytes)?out:null,leads});
+  const out=Object.keys(mapping).length?codec.encode(inBody(codec.text,body=>rewriteAll(rewriteHtml(body,mapping),mapping))):null;found.push({name,bytes,out:out&&!out.equals(bytes)?out:null,leads});
  }
  return found;
 }

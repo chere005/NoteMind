@@ -47,3 +47,10 @@ test('a folder with a read-only .md is moved; one whose links cannot be changed 
  try{await assert.rejects(h.files.rename(h.at('Shut'),h.at('sub','Shut')),/"b\.md" lead out of the folder and could not be changed, so the folder was not moved/);assert.deepEqual(tree(h.at()),before);}
  finally{for(const dir of [h.at('Shut','in'),h.at('sub','Shut','in')])try{fs.chmodSync(dir,0o755);}catch{}}
 });
+test('front matter stays as it is when a .md, its folder or what it links to is moved, or a copy is saved elsewhere',async t=>{
+ const h=await setup(t),head='---\nsee: "[a](data.csv) ![p](N.assets/p.png)"\nup: "[u](../files/x)"\n---\n',text=head+'[a](data.csv) ![p](N.assets/p.png)\n';fs.writeFileSync(h.at('N.md'),text);
+ await h.files.rename(h.at('N.md'),h.at('sub','M.md'));const moved=fs.readFileSync(h.at('sub','M.md'),'utf8');assert.ok(moved.startsWith(head));assert.equal(moved.slice(head.length),'[a](../data.csv) ![p](M.assets/p.png)\n');
+ await h.files.rename(h.at('data.csv'),h.at('files','data.csv'));assert.ok(fs.readFileSync(h.at('sub','M.md'),'utf8').startsWith(head));assert.equal(h.leads(h.at('sub','M.md')).p,h.at('sub','M.assets','p.png'));assert.match(fs.readFileSync(h.at('sub','M.md'),'utf8'),/\n\[a\]\(\.\.\/files\/data\.csv\)/);
+ fs.mkdirSync(h.at('Work'));fs.writeFileSync(h.at('Work','n.md'),head+'[q](../q.png)\n');await h.files.rename(h.at('Work'),h.at('sub','Work'));assert.equal(fs.readFileSync(h.at('sub','Work','n.md'),'utf8'),head+'[q](../../q.png)\n');
+ const saved=await markdown.prepareMode({text:head+'[q](q.png)\n',assets:{}},h.at('else.md'),{from:h.at('sub')});assert.ok(saved.text.startsWith(head));
+});
