@@ -262,7 +262,8 @@
     }catch(error){errors.push(error.message);}finally{for(const owned of new Set([next,draft,entry]))if(owned)window.NoteMindDocumentSync?.releaseDocument?.(owned);}
    }
     rememberCurrent();if(tabs.length>1)tabs=tabs.filter(tab=>!initial.includes(tab)||tab.dirty||tab.doc.path||tab.doc.text.trim()||Object.keys(tab.doc.assets||{}).length);
-    ensureActiveTab();const chosen=working||tabs.find(t=>t.doc.id===recovered.active)||activeTab;activeTab=null;activateTab(chosen);$('status').textContent=errors.length||unopened.length?[errors.length&&'Some Notepads could not be restored: '+errors.join('; '),unopened.length&&'Some Notepads could not be opened: '+unopened.join('; ')].filter(Boolean).join(' · '):'Restored '+tabs.length+' Notepad'+(tabs.length===1?'':'s');
+    // Its file was checked when it was opened just now. Checked again, it would be shown only later, and the first tab would have taken its place by then.
+    ensureActiveTab();const chosen=working||tabs.find(t=>t.doc.id===recovered.active)||activeTab;activeTab=null;chosen.externalCheckHandled=true;activateTab(chosen);$('status').textContent=errors.length||unopened.length?[errors.length&&'Some Notepads could not be restored: '+errors.join('; '),unopened.length&&'Some Notepads could not be opened: '+unopened.join('; ')].filter(Boolean).join(' · '):'Restored '+tabs.length+' Notepad'+(tabs.length===1?'':'s');
    }else if(old?.paths?.length){for(const file of old.paths)try{await addTab(await window.notemind.openPath(file));}catch(error){errors.push(error.message);}const chosen=tabs.find(t=>t.doc.path===old.active);if(chosen)activateTab(chosen);}
   }catch(error){$('status').textContent='Draft recovery failed: '+error.message;unread=passing(error);}
   // The saved list of tabs is there but cannot be read right now: it stays as it is and is read again, never in the middle of writing.
