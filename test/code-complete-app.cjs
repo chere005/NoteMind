@@ -18,6 +18,14 @@ app.on('browser-window-created',(_,w)=>{if(started)return;started=true;w.setCont
   const type=t=>js(`document.execCommand('insertText',false,${JSON.stringify(t)})`);
   const key=k=>js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(k)},bubbles:true,cancelable:true}))`);
   const listed=()=>js(`NoteMindCodeComplete.state()?.labels||[]`);
+  // A name typed in full stays as typed: Enter is a new line. In a comment or docstring no list opens by itself.
+  const erase=async n=>{for(let i=0;i<n;i++)await js(`document.execCommand('delete')`);await key('Escape');};
+  await caretIn(0,10);for(const ch of 'next'){await type(ch);await pause(30);}
+  await until('completions for next',async()=>(await listed()).length>1&&await js(`NoteMindCodeComplete.state().word==='next'`),15000).catch(async e=>{throw Error(e.message+' '+JSON.stringify([await listed(),await js(`${block(0)}.textContent`)]));});
+  report.exact=(await listed()).slice(0,6);check((await listed())[0]==='next','a name typed in full is first in the list');
+  await key('Enter');await pause(150);const typed=await js(`${block(0)}.textContent`);check(typed.startsWith('import os\nnext\n')&&!(await js(`NoteMindCodeComplete.state()`)),'Enter after a name typed in full does not replace it');
+  await caretIn(0,14);await erase(4);
+  for(const [text,place] of [['# see nex','a comment'],['"""see nex','a docstring']]){await caretIn(0,10);await type(text);await pause(900);check(!(await js(`NoteMindCodeComplete.state()`)),'no list opens by itself in '+place);await erase(text.length);}
   // Python: module attributes after "."
   await caretIn(0,10);for(const ch of 'os.pa'){await type(ch);await pause(30);}
   await until('Python completions',async()=>(await listed()).includes('path'),60000);

@@ -2,7 +2,8 @@
 // Code completion in code blocks (rendered view) and code files (source view). Typing a name, or ".", "->" or "::",
 // asks the language's engine (main process: clangd, rust-analyzer, Python/jedi); Ctrl+Space asks at once. The list
 // merges the engine's answer with the language's keywords and the words already in the code. ↑↓ choose, Enter or Tab
-// accepts, Esc closes; clicking an entry accepts it. Resting the pointer on a name in a code block shows its documentation;
+// accepts, Esc closes; clicking an entry accepts it. A name typed in full comes first, and Enter then is a new line. The list
+// does not open by itself in a comment or a Python docstring, where Enter must never swap a word. Resting the pointer on a name in a code block shows its documentation;
 // inside a call's parentheses the signature shows above the line with the current parameter in bold.
 (()=>{
  const KEYWORDS={
@@ -39,10 +40,17 @@
 
  function at(ctx){const before=ctx.text.slice(0,ctx.offset),word=(before.match(IDENT)||[''])[0],start=ctx.offset-word.length,lead=before.slice(0,start);
   return {word,start,member:/(\.|->|::)$/.test(lead)&&!/\d\.$/.test(lead),digit:/[0-9]$/.test(lead)};}
+ // Whether the caret is in a comment or a triple-quoted string. Strings are matched so that a # or // inside one is no comment.
+ const PROSE={python:/("""|''')[^]*?(?:\1|$)|"(?:\\[^]|[^"\\\n])*"?|'(?:\\[^]|[^'\\\n])*'?|#.*/g,other:/\/\/.*|\/\*[^]*?(?:\*\/|$)|"(?:\\[^]|[^"\\])*"?|'(?:\\.|[^'\\\n])'/g};
+ function inProse(ctx){
+  const before=ctx.text.slice(0,ctx.offset);let last=null;for(const m of before.matchAll(PROSE[ctx.lang]||PROSE.other))last=m;
+  if(!last||last.index+last[0].length!==before.length)return false;const t=last[0];
+  return /^(#|\/\/)/.test(t)||t.startsWith('/*')&&!(t.length>3&&t.endsWith('*/'))||/^("""|''')/.test(t)&&!(t.length>5&&t.endsWith(t.slice(0,3)));
+ }
  function score(item,word){
   if((item.filter||item.label).startsWith('__')&&!word.startsWith('_'))return -1;
-  if(!word)return 0;const f=item.filter||item.label;if(f.startsWith(word))return f===word?3:0;const lf=f.toLowerCase(),lw=word.toLowerCase();if(lf.startsWith(lw))return 1;
-  let i=0;for(const ch of lf){if(ch===lw[i])i++;if(i===lw.length)return 2;}return -1;
+  if(!word)return 0;const f=item.filter||item.label;if(f.startsWith(word))return f===word?0:1;const lf=f.toLowerCase(),lw=word.toLowerCase();if(lf.startsWith(lw))return 2;
+  let i=0;for(const ch of lf){if(ch===lw[i])i++;if(i===lw.length)return 3;}return -1;
  }
  function local(ctx,place){
   if(place.member)return [];
@@ -52,7 +60,7 @@
  }
  function ranked(items,word){
   const seen=new Set(),out=[];
-  items.forEach((item,i)=>{const s=score(item,word);if(s<0||s===3&&item.local)return;const key=item.insert+'\u0000'+item.label;if(seen.has(key)||item.local&&seen.has(item.insert))return;seen.add(key);seen.add(item.insert);out.push({item,s,i});});
+  items.forEach((item,i)=>{const s=score(item,word);if(s<0)return;const key=item.insert+'\u0000'+item.label;if(seen.has(key)||item.local&&seen.has(item.insert))return;seen.add(key);seen.add(item.insert);out.push({item,s,i});});
   return out.sort((a,b)=>a.s-b.s||(a.item.local?1:0)-(b.item.local?1:0)||a.i-b.i).slice(0,80).map(x=>x.item);
  }
 
@@ -60,8 +68,8 @@
  function show(ctx,place,items){
   const list=ranked(items,place.word);if(!list.length){hide();return;}
   if(list.length===1&&list[0].insert===place.word){hide();return;}
-  const keep=state&&state.start===place.start?state.list[state.index]:null;
-  state={...state,ctx,start:place.start,word:place.word,list,index:Math.max(0,keep?list.indexOf(keep):0)};
+  const same=state&&state.start===place.start,moved=!!same&&!!state.moved,keep=same&&(moved||list[0].insert!==place.word)?state.list[state.index]:null;
+  state={...state,moved,ctx,start:place.start,word:place.word,list,index:Math.max(0,keep?list.indexOf(keep):0)};
   if(!box){box=document.createElement('div');box.className='code-complete';box.setAttribute('role','listbox');box.addEventListener('mousedown',e=>{e.preventDefault();const row=e.target.closest('[data-index]');if(row){state.index=Number(row.dataset.index);accept();}});document.body.append(box);}
   box.replaceChildren(...list.map((item,i)=>{const row=document.createElement('div');row.className='code-complete-item';row.dataset.index=i;row.setAttribute('role','option');row.dataset.kind=item.kind;
    const kind=document.createElement('span');kind.className='code-complete-kind';kind.textContent=LETTER[item.kind]||'·';kind.title=item.kind;
@@ -73,6 +81,7 @@
   box.style.left=Math.max(8,Math.min(r.left-28,innerWidth-box.offsetWidth-8))+'px';box.style.top=(below?r.bottom+4:Math.max(8,r.top-4-h))+'px';
  }
  function select(i){if(!state||!box)return;state.index=(i+state.list.length)%state.list.length;for(const row of box.children)row.toggleAttribute('aria-selected',Number(row.dataset.index)===state.index);box.children[state.index]?.scrollIntoView({block:'nearest'});}
+ function move(i){select(i);if(state)state.moved=true;}
  function accept(){
   if(!state)return false;const item=state.list[state.index],ctx=context();if(!item||!ctx){hide();return false;}
   const place=at(ctx);hide();ctx.replace(place.start,ctx.offset,item.insert);return true;
@@ -81,7 +90,7 @@
  async function ask(force=false){
   const ctx=context();if(!ctx){hide();return;}
   const place=at(ctx);
-  if(!force&&(place.digit||!place.member&&!place.word)){hide();return;}
+  if(!force&&(place.digit||!place.member&&!place.word||inProse(ctx))){hide();return;}
   // Same word start as the open list: narrow it at once, then refresh from the engine.
   if(state&&state.start===place.start&&state.ctx.lang===ctx.lang&&state.items)show(ctx,place,state.items);
   const id=++seq;clearTimeout(timer);
@@ -99,10 +108,11 @@
   if(e.ctrlKey&&!e.metaKey&&(e.key===' '||e.code==='Space')&&context()){e.preventDefault();e.stopImmediatePropagation();ask(true);return;}
   if(!state||!box)return;
   const stop=()=>{e.preventDefault();e.stopImmediatePropagation();};
-  if(e.key==='ArrowDown'&&!e.shiftKey&&!e.metaKey&&!e.altKey){stop();select(state.index+1);}
-  else if(e.key==='ArrowUp'&&!e.shiftKey&&!e.metaKey&&!e.altKey){stop();select(state.index-1);}
-  else if(e.key==='PageDown'){stop();select(Math.min(state.list.length-1,state.index+8));}
-  else if(e.key==='PageUp'){stop();select(Math.max(0,state.index-8));}
+  if(e.key==='ArrowDown'&&!e.shiftKey&&!e.metaKey&&!e.altKey){stop();move(state.index+1);}
+  else if(e.key==='ArrowUp'&&!e.shiftKey&&!e.metaKey&&!e.altKey){stop();move(state.index-1);}
+  else if(e.key==='PageDown'){stop();move(Math.min(state.list.length-1,state.index+8));}
+  else if(e.key==='PageUp'){stop();move(Math.max(0,state.index-8));}
+  else if(e.key==='Enter'&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&state.list[state.index]?.insert===state.word)hide();
   else if((e.key==='Enter'||e.key==='Tab')&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey){stop();accept();}
   else if(e.key==='Escape'){stop();hide();}
   else if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)||e.metaKey||e.ctrlKey||e.altKey)hide();
