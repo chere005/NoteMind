@@ -454,4 +454,14 @@ const sameMeta=(a,b)=>JSON.stringify(sorted(a??{}))===JSON.stringify(sorted(b??{
 const body=source=>parse(source).text;
 // Asset paths the Markdown itself references through metadata (drawing strokes, PDF ink pages).
 function referencedAssets(meta){const out=new Set();for(const info of Object.values(meta?.attachments||{}))for(const page of Object.values(info?.reference?.pages||{}))if(typeof page?.asset==='string')out.add(page.asset);return [...out];}
-module.exports={frontMatterBlock,parse,serialize,additions,merge,read,withDefaults,body,referencedAssets,sourceText,fromSource,bodyOffset,sourceOffset,sameMeta,current,normalizeTags,escapeLabel,USER_KEYS,ID_KEY,MARKER,imageWidth};
+// The keys a front matter names, in its order.
+const frontMatterKeys=raw=>typeof raw==='string'?[...new Set(entries(raw.split(LINE)).map(entry=>entry.key).filter(key=>key!==null))]:[];
+// The text of a .md file (§8.1 rule 1): the body exactly as it is, no {…} and no guard, after the front matter the person has. Of the keys NoteMind
+// knows, only those already in it follow what was set since; none is added.
+function plainText(text,meta){
+ text=String(text??'');const raw=meta?.frontMatter;if(typeof raw!=='string')return text;
+ const keys=frontMatterKeys(raw),bom=text.startsWith('\ufeff'),body=bom?text.slice(1):text,sample=/^[^\n]*\r\n/.test(body)?'\r\n':'\n';
+ const head=serialize(sample,{frontMatter:raw,...Object.fromEntries(keys.filter(key=>KNOWN.includes(key)&&has(meta,key)).map(key=>[key,meta[key]]))}).text;
+ return (bom?'\ufeff':'')+head.slice(0,head.length-sample.length)+body;
+}
+module.exports={frontMatterKeys,plainText,frontMatterBlock,parse,serialize,additions,merge,read,withDefaults,body,referencedAssets,sourceText,fromSource,bodyOffset,sourceOffset,sameMeta,current,normalizeTags,escapeLabel,USER_KEYS,ID_KEY,MARKER,imageWidth};
