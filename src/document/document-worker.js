@@ -1,5 +1,6 @@
 import {textOfBlocks} from '../pdf/pdf-text.mjs';
 import {openPDF} from '../pdf/pdf-loading-task.mjs';
+import {extrasOf} from '../pdf/pdf-extras.mjs';
 import * as pdfjs from '../vendor/pdfjs/pdf.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('../vendor/pdfjs/pdf.worker.mjs',import.meta.url).href;
 const fromBase64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
@@ -16,7 +17,8 @@ window.documentTools={
   try{const pdf=await task.promise;const pages=[];let imageBytes=0;if(pdf.numPages>300)throw Error('Import up to 300 pages at a time.');
    for(let index=1;index<=pdf.numPages;index++){const page=await pdf.getPage(index),viewport=page.getViewport({scale:Math.min(2,1800/Math.max(page.getViewport({scale:1}).width,page.getViewport({scale:1}).height))}),content=await page.getTextContent();
     const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;const blocks=content.items.filter(i=>'str'in i&&i.str.trim()).map(i=>{const t=pdfjs.Util.transform(viewport.transform,i.transform),h=Math.hypot(t[2],t[3]);return {text:i.str,x:t[4]/viewport.width,y:(t[5]-h)/viewport.height,width:i.width*viewport.scale/viewport.width,height:h/viewport.height};});const image=await imageOutput(canvas,owned?.owner);imageBytes+=typeof image==='string'?image.length*.75:image.bytes;if(imageBytes>150*1024*1024)throw Error('These page images exceed 150 MB. Open a smaller section of the PDF.');pages.push({page:index,text:textOfBlocks(blocks),blocks,width:canvas.width,height:canvas.height,image});canvas.width=canvas.height=1;page.cleanup();
-   }return pages;
+   }if(pages.length)pages[0].extras=await extrasOf(pdf).catch(error=>({error:error.message}));return pages;
   }finally{await task.destroy();}
- }
+ },
+ async pdfExtras(data,password,only){const owned=source(data),task=openPDF(pdfjs,owned?.bytes||fromBase64(data),password);try{return await extrasOf(await task.promise,only);}finally{await task.destroy();}}
 };

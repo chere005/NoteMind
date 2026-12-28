@@ -138,6 +138,8 @@ export function PDFReferenceWorkspace({doc,active,onClose,colour,width,showEdito
    controller.owner=target;controller.cancel=()=>{selection.abort();cancel();};controller.dispose=()=>disposing||=(async()=>{clearPersist();try{await dispose();await persist();}finally{clearPersist();budget.dispose();adapter.dispose();}})();importer.current=controller;
    pages ||=await choosePDFPages({document:dialogDocument,count:s.source.pageCount,page,signal:selection.signal});
    const result=await controller.start({owner:target,pages,readText,includeImages,onProgress:setProgress});if(flushFailure)throw flushFailure;setStatus(result.cancelled?'Import cancelled':'');
+   // An attached PDF stays in its Notepad whole; one that is only a file is named for what its pages did not bring.
+   if(!result.cancelled&&doc.path&&!doc.attachment)try{const warnings=await window.notemind.pdfLeftOut(doc.path,{password:password||requestOptions?.password,mode:!includeImages?'text':readText?'both':'images',pages});window.dispatchEvent(new CustomEvent('notemind-import-left',{detail:{warnings}}));}catch(error){window.dispatchEvent(new CustomEvent('notemind-import-left',{detail:{warnings:['The PDF could not be checked for comments and embedded files. '+error.message]}}));}
   }catch(e){if(e.name!=='AbortError')setStatus(e.message);}finally{
    clearPersist();try{if(controller)await controller.dispose();else{budget?.dispose();adapter?.dispose();}}catch(error){setStatus(error.message);}finally{clearPersist();budget?.dispose();adapter?.dispose();}
    if(importer.current===controller)importer.current=null;

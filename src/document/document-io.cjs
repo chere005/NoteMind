@@ -43,11 +43,26 @@ async function convertIndexImageFile(file,type,options={},imageHost){
 }
 // A page's text is text, not Markdown: its characters stay characters and each line keeps its end, as when single pages are added.
 const pageText=text=>String(text).replace(/\r/g,'').split(/\n\s*\n/).map(part=>toMarkdown('<p>'+part.split('\n').map(line=>line.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c])).join('<br>')+'</p>').trim()).filter(Boolean).join('\n\n');
+// What an import of a PDF does not take in: the pictures of the pages show marks and filled fields, the text alone does not.
+function pdfLeftOut(extras,mode){
+ if(!extras)return[];if(extras.error)return['The PDF could not be checked for comments and embedded files. '+extras.error];
+ const count=(number,one)=>number===1?'1 '+one:number+' '+one+'s',lines=[];
+ if(extras.files.length)lines.push('Files in the PDF: '+require('../word/word-file.cjs').shortList([...new Set(extras.files)]));
+ if(mode==='text'&&extras.marks)lines.push(count(extras.marks,'mark')+' on the pages, with '+(extras.comments?count(extras.comments,'comment'):'no comments'));
+ else if(extras.comments)lines.push('The text of '+count(extras.comments,'comment'));
+ if(mode==='text'&&extras.fields)lines.push(count(extras.fields,'filled form field'));
+ const ways=[...(extras.links?[count(extras.links,'link')]:[]),...(extras.outline?['the outline']:[])];if(ways.length)lines.push('Links and outline: '+ways.join(' and '));
+ return lines;
+}
+async function pdfFileLeftOut(file,{password,mode='both',pages}={}){
+ requireOpen();if(!['both','text','images'].includes(mode)||pages!==undefined&&(!Array.isArray(pages)||pages.some(page=>!Number.isInteger(page))))throw Error('Invalid PDF request.');
+ const bytes=await require('../main/read-limited.cjs').readLimited(file,150*1024*1024,'Import PDFs up to 150 MB.');return pdfLeftOut(await call('pdfExtras',bytes,password,pages),mode);
+}
 async function importPDF(bytes,{mode='both',password,language='auto',signal,onProgress=()=>{}}={}){
  requireOpen();checkAbort(signal);onProgress('Reading PDF pages');const pages=await callCancelable('pdf',[bytes,password],signal),assets={},parts=[];
  for(const page of pages){checkAbort(signal);onProgress('Reading page '+page.page+' of '+pages.length);let text=page.text;if(mode!=='images'&&text.replace(/\s/g,'').length<15){const result=await reader.read(Buffer.isBuffer(page.image)?page.image:Buffer.from(page.image,'base64'),{language,signal});text=result.text;}
   const name='assets/page-'+page.page+'.png';if(mode!=='text')assets[name]=Buffer.isBuffer(page.image)?base64(page.image):page.image;parts.push('## Page '+page.page+'\n\n'+(mode!=='text'?'![Page '+page.page+']('+name+')\n\n':'')+(mode!=='images'?pageText(text):''));
- }return {path:null,text:parts.join('\n\n---\n\n'),assets,warnings:[]};
+ }return {path:null,text:parts.join('\n\n---\n\n'),assets,warnings:pdfLeftOut(pages[0]?.extras,mode)};
 }
 async function importWordPath(file,{signal,admitDocument,expectedRevision}={}){
  checkAbort(signal);if(codec.hasRawAssetScope())return codec.importWordFile(file,{signal,admitDocument,expectedRevision});
@@ -78,7 +93,7 @@ async function previewFile(file,password){
  if(ext==='.docx')return require('../word/word-preview.cjs').previewWord(bytes,{importWord,render});
  const type=mime(file);if(!type)throw Error('Choose a PDF, Word document, or image.');const image=await call('image',bytes,type);if(Buffer.isBuffer(image.data))image.data=base64(image.data);return {kind:'image',pages:[{...image,image:image.data,page:1,text:'',blocks:[]}]};
 }
-const publicPages=pages=>pages.map(page=>({...page,image:Buffer.isBuffer(page.image)?base64(page.image):page.image}));
+const publicPages=pages=>pages.map(({extras,...page})=>({...page,image:Buffer.isBuffer(page.image)?base64(page.image):page.image}));
 // `damaged` receives the pictures the page could not read, each as its description and name.
 async function renderPDF(doc,options,damaged=[]){
  const {geometry,printOptions,pictureCompression}=require('../pdf/pdf-options.cjs');
@@ -149,6 +164,7 @@ function register(getWin,getPad=()=>null,seedDocument=(_,doc)=>doc,loadDocument=
  ipcMain.handle('document-preview-capture',async(e,rect,fromPad=false)=>{const r={};for(const key of ['x','y','width','height']){if(!Number.isFinite(rect[key]))throw Error('Invalid selection');r[key]=Math.max(0,Math.round(rect[key]));}if(!r.width||!r.height)throw Error('Select a visible part of the page.');if(fromPad&&e.sender!==getWin()?.webContents)throw Error('Invalid display request');const target=fromPad?getPad():e.sender;if(!target||target.isDestroyed())throw Error('The display is no longer available.');return (await target.capturePage(r)).toPNG().toString('base64')});
  ipcMain.handle('document-preview',(_,file,password)=>previewFile(file,password));
  ipcMain.handle('document-convert-path',async(event,file,options={})=>{requireOpen();const id=typeof options.id==='string'?options.id.slice(0,128):crypto.randomUUID(),key=String(event.sender?.id||0)+':'+id,controller=new AbortController(),destroyed=()=>controller.abort();if(conversions.has(key))throw Error('This conversion is already running.');conversions.set(key,controller);event.sender?.once?.('destroyed',destroyed);try{return await loadDocument(event,admitDocument=>importFile(file,{password:options.password,expectedRevision:options.expectedRevision,signal:controller.signal,admitDocument}),{signal:controller.signal});}finally{conversions.delete(key);event.sender?.removeListener?.('destroyed',destroyed);}});
+ ipcMain.handle('document-pdf-left-out',(_,file,options)=>pdfFileLeftOut(file,options));
  ipcMain.handle('document-convert-cancel',(event,id)=>{const key=String(event.sender?.id||0)+':'+String(id);conversions.get(key)?.abort();});
  ipcMain.handle('document-open-default',async(_,file)=>{const error=await shell.openPath(file);if(error)throw Error(error)});
  ipcMain.handle('ocr-available',()=>available());
