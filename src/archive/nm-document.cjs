@@ -66,7 +66,7 @@ async function backupOriginal(file,{root=defaultBackupRoot()}={}){
 // straight from the archive, never unpacked): pictures and attachments are listed in `lazy` ({memory name: {entry, bytes}}) and
 // read on demand (readAsset / streamAsset), ink sidecars are in `sidecars` (Map name -> Buffer). assets:'inline' also returns
 // every picture and attachment as base64 in `assets` (what version 1 readers and tests expect).
-async function read(file,{directory=require('node:os').tmpdir(),assets:mode='lazy',archive:given,documentText,prefix=''}={}){
+async function read(file,{directory=require('node:os').tmpdir(),assets:mode='lazy',archive:given,documentText,manifest:held,prefix=''}={}){
  const opened=given?null:await zip.openArchive(file,{legacy:false}),archive=prefix&&!given?zip.prefixView(opened,prefix):given||opened;
  try{
   const manifest=JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8'));
@@ -74,7 +74,7 @@ async function read(file,{directory=require('node:os').tmpdir(),assets:mode='laz
   const text=typeof documentText==='string'?documentText:(await zip.readEntry(archive,archive.byName.get('document.md'))).toString('utf8');
   const entryNames=archive.entries.map(entry=>entry.name).filter(name=>name.startsWith('img/')||name.startsWith('assets/'));
   const load=name=>{const entry=archive.byName.get(name);return entry?zip.readEntrySync(file,entry):null;};
-  const result=compat.readV2({text,entryNames,getDatabase:id=>load(compat.strokeEntryName(id)),readEntry:load,directory});
+  const result=compat.readV2({text,entryNames,getDatabase:id=>load(compat.strokeEntryName(id)),readEntry:load,directory,unplaced:(held||manifest).unplaced,inkIds:archive.entries.map(entry=>compat.strokeEntryId(entry.name)).filter(Boolean)});
   const orphans=archive.entries.map(entry=>entry.name).filter(name=>name.startsWith('strokes/'));
   const base={id:manifest.id,created:manifest.created,text:result.text,meta:result.meta,problems:result.problems,orphans,stored:result.stored,dangling:result.dangling,loose:result.loose};
   if(mode==='lazy'){
@@ -141,7 +141,7 @@ async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('nod
  try{
   await fsp.rm(path.join(folder,'strokes'),{recursive:true,force:true});await fsp.rm(path.join(folder,'img'),{recursive:true,force:true});await fsp.rm(path.join(folder,'assets'),{recursive:true,force:true});
   const put=async(name,data)=>{const target=path.join(folder,...name.split('/'));await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.writeFile(target,data);};
-  await put('manifest.json',JSON.stringify({format:'notemind',version:2,id,created}));
+  await put('manifest.json',JSON.stringify({format:'notemind',version:2,id,created,...(plan.unplaced?{unplaced:plan.unplaced}:{})}));
   await put('document.md',plan.text);
   for(const [from,to] of plan.names){const value=doc.assets[from];if(isRaw(value)){await streamRaw(path.join(folder,...to.split('/')),value,{readRaw});continue;}const data=bytesOf(value);if(!data)throw Error('Asset '+from+' is not available.');await put(to,data);}
   for(const [name,data] of plan.backdrops)await put(name,data);

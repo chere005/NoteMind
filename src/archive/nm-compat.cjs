@@ -50,6 +50,25 @@ function inkKept(key,info,{have,unchanged,served}){
  const id=inkOf(info),pages=inkPages(key,info),listed=new Set(pages.map(page=>page.page));
  return !!pages.length&&ink.validInkId(info.reference.id)&&pages.every(page=>have(page.asset)&&unchanged(page.asset,id))&&[...served(id)].every(page=>listed.has(page));
 }
+// What the note knows of a file that its text has no place for (a PDF linked by reference, a file or drawing nothing links to) goes into the
+// manifest, by entry name (section 2.3): the ink above all, the title, the pane, the width. null: nothing.
+const UNPLACED_BYTES=48*1024,isObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+function unplacedOf(cache,text,entryNames){
+ const present=new Set(entryNames),out={},put=(kind,key,value)=>{(out[kind]||={})[key]=value;};
+ for(const [key,info] of Object.entries(cache.attachments||{})){
+  if(!present.has(key)||!isObject(info))continue;
+  const id=inkOf(info),value={};
+  if(id&&!text.includes(id))value.ink=id;
+  if(typeof info.title==='string'&&info.title&&info.title!==key.split('/').pop())value.title=info.title;
+  if(info.thumbnail!==key+'.preview.png'&&present.has(info.thumbnail))value.thumbnail=info.thumbnail;
+  if(Object.keys(value).length||/\.pdf$/i.test(key)&&typeof info.title==='string')put('attachments',key,value);
+ }
+ for(const [key,pane] of Object.entries(cache.graphicsPanes||{}))if(present.has(key)&&isObject(pane)){const {strokes:_strokes,...rest}=pane;put('drawings',key,rest);}
+ for(const [key,width] of Object.entries(cache.imageWidths||{}))if(present.has(key))put('widths',key,width);
+ if(!Object.keys(out).length)return null;
+ if(Buffer.byteLength(JSON.stringify(out))>UNPLACED_BYTES)throw Error('This note has too many files that its text does not link to, so nothing was saved. Link to them or remove some.');
+ return out;
+}
 function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[],deltaBase=()=>null,occupied=new Set(),longest=255}={}){
  const assetNames=Object.keys(doc.assets||{}),have=new Set(assetNames),meta=structuredClone(doc.meta||{});
  const databases=new Map(),deltas=new Map(),backdrops=new Map(),consumed=new Map(),used=new Set(),unread=[],inks=new Map(),pdfInks=new Map(),problems=[];
@@ -118,15 +137,41 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[]
  const remapped=lazy.files.remapMeta(meta,metaMapping);
  for(const key of ['graphicsPanes'])if(!Object.keys(remapped[key]||{}).length)delete remapped[key];
  const entryNames=[...new Set([...archiveNames.values(),...backdrops.keys()])];
- const fileText=metadata.serialize(text,remapped,{assetNames:entryNames,v2:true}).text;
- return {text:fileText,names:archiveNames,consumed,databases,deltas,backdrops,problems,meta:remapped,unread,inks,pdfInks};
+ const {text:fileText,cache}=metadata.serialize(text,remapped,{assetNames:entryNames,v2:true});
+ return {text:fileText,unplaced:unplacedOf(cache,fileText,entryNames),names:archiveNames,consumed,databases,deltas,backdrops,problems,meta:remapped,unread,inks,pdfInks};
 }
 // ---------- file -> memory ----------
+// What the text says of a file goes first; the manifest has the rest.
+function place({meta},{unplaced,present}){
+ if(!isObject(unplaced))return;
+ const each=(kind,use)=>{for(const [key,value] of Object.entries(isObject(unplaced[kind])?unplaced[kind]:{}))if(present.has(key))use(key,value);};
+ each('attachments',(key,value)=>{
+  if(!isObject(value))return;
+  const info=(meta.attachments||={})[key]||={};
+  info.title||=typeof value.title==='string'?value.title:key.split('/').pop();if(!info.inkId&&!info.reference&&ink.validInkId(value.ink))info.inkId=value.ink;if(!info.thumbnail&&present.has(value.thumbnail))info.thumbnail=value.thumbnail;
+ });
+ each('drawings',(key,value)=>{if(isObject(value)&&!meta.graphicsPanes?.[key])(meta.graphicsPanes||={})[key]=structuredClone(value);});
+ each('widths',(key,value)=>{if(metadata.imageWidth(value)&&meta.imageWidths?.[key]===undefined)(meta.imageWidths||={})[key]=value;});
+}
+// Earlier versions kept the ink of a PDF without an inline link in the file and forgot whose it was. The database names the PDF by its hash:
+// it goes back to the one PDF that has it, unless a later version has said what that PDF has.
+function adoptInk({meta,links},{unplaced,entryNames,inkIds,getDatabase,readEntry,directory}){
+ const attachments=meta.attachments||{},free=entryNames.filter(name=>/\.pdf$/i.test(name)&&!links?.[name]&&!inkOf(attachments[name])&&!unplaced?.attachments?.[name]);if(!free.length)return;
+ const named=new Set([...Object.values(meta.graphicsPanes||{}).map(pane=>pane?.ink),...Object.values(attachments).map(inkOf)]),left=new Map();
+ for(const id of inkIds){
+  if(named.has(id))continue;const bytes=getDatabase(id);if(!bytes)continue;let source;try{source=openBytes(bytes,{directory});}catch{continue;}
+  try{const drawing=source.handle.readDrawing();if(drawing?.kind==='pdf'&&!drawing.unreadable&&drawing.pages.some(page=>page.strokes.length))left.set(drawing.sourceHash,[...left.get(drawing.sourceHash)||[],id]);}finally{source.close();}
+ }
+ if(!left.size)return;
+ const owners=new Map();for(const name of free){const bytes=readEntry(name);if(!bytes)continue;const hash=ink.sha256(bytes);owners.set(hash,[...owners.get(hash)||[],name]);}
+ for(const [hash,ids] of left){const pdfs=owners.get(hash);if(ids.length===1&&pdfs?.length===1)((meta.attachments||={})[pdfs[0]]||={}).inkId=ids[0];}
+}
 // text: document.md; entries: archive asset entry names (img/, assets/); databases: Map(ink id -> bytes) lazily via getDatabase(id).
 // Returns {text, meta, id, names (archive->memory), sidecars: Map(memory name -> Buffer), consumedEntries: Set(archive names), problems,
 // stored: Map(sidecar name -> {id,page} of the database it comes from), dangling: ids named without a database, loose: Map(ink-page asset
 // that a file has beside its database -> entry)}. A problem is {id,key,page?,reason}: ink that is in the file and is not shown.
-function readV2({text,entryNames,getDatabase,readEntry,legacy,directory}){
+// `unplaced`: that member of the manifest. `inkIds`: every database of the file.
+function readV2({text,entryNames,getDatabase,readEntry,legacy,directory,unplaced=null,inkIds=[]}){
  const present=new Set(entryNames),names=new Map(),used=new Set();
  for(const name of entryNames)if(name.startsWith('assets/'))used.add(name);
  for(const name of entryNames){
@@ -135,10 +180,12 @@ function readV2({text,entryNames,getDatabase,readEntry,legacy,directory}){
   used.add(target);names.set(name,target);
  }
  const parsed=metadata.read(text,{},{assetNames:entryNames,legacy});
+ place(parsed,{unplaced,present});if(inkIds.length)adoptInk(parsed,{unplaced,entryNames,inkIds,getDatabase,readEntry,directory});
  const mapping={},metaMapping={};
  for(const [from,to] of names)if(from!==to){metaMapping[from]=to;mapping[from]=from.startsWith('img/')&&to==='assets/'+from.slice(4)?swap('assets'):to;}
  const body=Object.keys(mapping).length?lazy.files.rewriteAll(parsed.text,mapping):parsed.text;
  const meta=Object.keys(metaMapping).length?lazy.files.remapMeta(parsed.meta,metaMapping):parsed.meta;
+ const listed=new Set(names.values());for(const [key,info] of Object.entries(meta.attachments||{}))if(info&&!info.thumbnail&&listed.has(key+'.preview.png'))info.thumbnail=key+'.preview.png';
  const sidecars=new Map(),stored=new Map(),dangling=new Set(),loose=new Map(),consumedEntries=new Set(),problems=[];
  const open=(id,key)=>{const bytes=getDatabase(id);if(!bytes){dangling.add(id);return null;}try{return openBytes(bytes,{directory});}catch(error){problems.push({id,key,reason:error.message});return null;}};
  const free=name=>{let next=name;for(let n=2;used.has(next)||sidecars.has(next);n++)next=name.replace(/(\.json)$/,'-'+n+'$1');return next;};

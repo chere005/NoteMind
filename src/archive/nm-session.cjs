@@ -122,7 +122,7 @@ class Session{
   if(!this.exists){return {id:this.manifest.id,created:this.manifest.created,text,meta:{},assets:{},problems:[],orphans:[]};}
   const archive=await this.openArchive();
   try{
-   const read=await nmdoc.read(this.file,{assets:'lazy',archive,documentText:text});
+   const read=await nmdoc.read(this.file,{assets:'lazy',archive,documentText:text,manifest:this.manifest});
    const assets={};this.served.clear();this.known.clear();this.issued.clear();this.rememberInk(read);this.loaded=this.shown=true;this.loose=new Map(read.loose);for(const [name,entry] of read.loose)this.known.set(name,entry);
    // Listed many at a time (on a cloud drive each picture's header is a round trip), with sizes kept between sessions.
    const lazy=Object.entries(read.lazy),values=new Array(lazy.length),sizes=require('../main/picture-sizes.cjs').shared(),now=lazyAssets.probeNow(read.text,lazy.map(([name])=>name)),later=[];
@@ -159,7 +159,7 @@ class Session{
  // stroke database each drawing has, so an unchanged drawing keeps its ink id (and its strokes) instead of losing them.
  async ensureKnown(){
   if(this.loaded||!this.exists)return;
-  const text=await this.readText(),read=await nmdoc.read(this.file,{assets:'lazy',documentText:text,prefix:this.prefix});
+  const text=await this.readText(),read=await nmdoc.read(this.file,{assets:'lazy',documentText:text,manifest:this.manifest,prefix:this.prefix});
   for(const [name,{entry}] of Object.entries(read.lazy))if(!this.known.has(name))this.known.set(name,entry);
   this.rememberInk(read);this.stored.clear();this.loose=new Map(read.loose);for(const [name,entry] of read.loose)this.known.set(name,entry);this.loaded=true;   // the document was not given this ink: it is not taken to have it
  }
@@ -320,7 +320,7 @@ class Session{
   if(!existing||!existing.equals(textBytes)){await working.atomicWrite(documentFile,textBytes);this.dirty.add('document.md');changed=true;}
   // manifest.json: the identity is the document's (a copy made outside NoteMind gets a new one here, section 2.3)
   const id=String(doc.id||this.manifest.id);
-  if(id!==this.manifest.id||!fs.existsSync(path.join(folder,'manifest.json'))){this.manifest={...this.manifest,id};await working.atomicWrite(path.join(folder,'manifest.json'),JSON.stringify(this.manifest));this.manager.rename(this,id);this.dirty.add('manifest.json');changed=true;}
+  if(id!==this.manifest.id||JSON.stringify(plan.unplaced||undefined)!==JSON.stringify(this.manifest.unplaced)||!fs.existsSync(path.join(folder,'manifest.json'))){this.manifest={...this.manifest,id,unplaced:plan.unplaced||undefined};await working.atomicWrite(path.join(folder,'manifest.json'),JSON.stringify(this.manifest));this.manager.rename(this,id);this.dirty.add('manifest.json');changed=true;}
   // pictures and attachments
   const nextKnown=new Map(),removed=new Set(this.removed);
   if(!over)for(const [name,entry] of this.loose)if(assets[name]===undefined&&!this.served.has(name))nextKnown.set(name,entry);   // ink this window was never given is not removed by it
