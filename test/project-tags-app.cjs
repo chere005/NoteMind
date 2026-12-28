@@ -35,7 +35,7 @@ dialog.showMessageBox = async (owner, options) => { const r = options || owner; 
         await pause(1000);
         const made = await js(file => window.notemind.project.newNote(file, []), projectFile);
         report.made = made;
-        await js(() => window.dispatchEvent(new Event('notemind-workspace-changed')));
+        await js(() => window.dispatchEvent(new Event('notemind-protection')));   // what the sidebar reads the project again for
         await until('the project note row', () => js(() => !!document.querySelector('#sidebarTree .project-row.note-row')));
         const label = await js(async () => { const row = document.querySelector('#sidebarTree .project-row.note-row'); row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: 60, clientY: 120})); await new Promise(r => setTimeout(r, 150)); const items = [...document.querySelectorAll('.shell-menu [role=menuitem], .shell-menu button, .float-menu button')].map(b => b.textContent.trim()); document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return items; });
         report.menu = label;
@@ -43,7 +43,7 @@ dialog.showMessageBox = async (owner, options) => { const r = options || owner; 
         await js(async (made) => { const items = window.NoteMindLibrary.tagItems({id: made.id, path: made.path}); const priority = items.find(i => i.label === 'Priority'); await priority.run(); }, made);
         await until('the tag to be saved', async () => ((await js(file => window.notemind.project.tree(file), projectFile)).rows || []).some(r => (r.tags || []).includes('Priority')));
         check(true, 'tagging a project note from its menu saves the tag');
-        await js(() => window.dispatchEvent(new Event('notemind-workspace-changed')));
+        await js(() => window.dispatchEvent(new Event('notemind-protection')));
         await until('the tag dot on the project row', () => js(() => !!document.querySelector('#sidebarTree .project-row.note-row .note-tag-dots')));
         check(true, 'the project row shows the tag dot');
         for (const theme of ['light', 'dark']) { nativeTheme.themeSource = theme; await pause(500); const f = path.join(root, 'project-tags-' + theme + '.png'); fs.writeFileSync(f, (await win.webContents.capturePage()).toPNG()); report.pictures.push(f); }
