@@ -10,7 +10,8 @@ Object.assign(process.env, {NOTEMIND_DATA: data, NOTEMIND_HOME: home, NOTEMIND_T
 app.setPath('documents', root);
 app.disableHardwareAcceleration();
 const asked = [];
-dialog.showMessageBox = async (...args) => { asked.push(args.at(-1).message); return {response: 1}; };
+let agree = null, detail = '';
+dialog.showMessageBox = async (...args) => { const box = args.at(-1), at = box.buttons?.indexOf(agree) ?? -1; asked.push(box.message); detail = box.detail || ''; return {response: at < 0 ? 1 : at}; };
 dialog.showErrorBox = () => {};
 const pause = require('./helpers/app-pause.cjs');
 const until = async (test, ms = 60000) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (await test()) return true; return false; };
@@ -132,12 +133,13 @@ app.on('browser-window-created', (_, w) => {
       await caretToFirst(); await type('q');
       check(/First wordsq/.test((await tab('Edited')).text), 'the unsaved text can be edited', await tab('Edited'));
 
-      // A file that never comes back: Save As keeps the text that is shown as an ordinary note.
+      // A file that never comes back: Save As keeps the text that is shown as an ordinary note, once the person was told what is only in that file.
       await show('Gone');
-      check(await js(`window.NoteMindNotes.saveTab(activeTab,true,${JSON.stringify(root)})`), 'Save As works for a note whose file is gone');
-      const copy = await js('activeTab.doc.path'), rest = await status();
+      const listing = () => fs.readdirSync(root).sort().join('\n'), there = listing(), saveGone = () => js(`window.NoteMindNotes.saveTab(activeTab,true,${JSON.stringify(root)})`);
+      check(!await saveGone() && listing() === there && await js('!!activeTab.unavailable') && /could not be read from "Gone\.nm"/.test(detail), 'the person is told before anything is written what stays behind, and Cancel writes nothing', detail);
+      agree = 'Save Without Them'; check(await saveGone(), 'Save As works for a note whose file is gone'); agree = null;
+      const copy = await js('activeTab.doc.path');
       check(copy !== file.Gone && fs.existsSync(copy) && /First words/.test((await nmdoc.read(copy)).text) && !fs.existsSync(file.Gone), 'the text is in the new file', copy);
-      check(/only in "Gone\.nm"/.test(rest), 'and the person is told what stayed behind', rest);
       check(!await notice() && !await js('!!activeTab.unavailable'), 'the tab is an ordinary one');
 
       // Everything can be read again: shown tabs open at once, the others by themselves.
