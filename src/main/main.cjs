@@ -533,7 +533,7 @@ ipcMain.handle('convert-markdown',(event,file)=>fileOperationRequests.run(async(
 // A .md as a Notepad with every local file it links to. Those that cannot be taken in are named before anything is written; null is Cancel.
 async function takeMarkdown(file,action,dir=null){
  const files=require('../archive/markdown-files.cjs'),left=[],doc=await files.noteFromMarkdown(file,{left,dir});
- if(left.length&&(await dialog.showMessageBox(win,{type:'warning',title:action,message:'The Notepad will not have every file "'+path.basename(file)+'" links to.',detail:files.leftText(left)+'\n\nThe links stay in the text.',buttons:[action,'Cancel'],defaultId:1,cancelId:1,noLink:true})).response!==0)return null;
+ if(left.length&&(await dialog.showMessageBox(win,files.leftQuestion(left,file,action))).response!==0)return null;
  return doc;
 }
 // Import › Markdown as Notepad: an unsaved Notepad of its own, read as Convert reads it. Resolves to its id.
@@ -1079,6 +1079,11 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   if(!['.nm','.wm','.md','.markdown'].includes(ext)&&Object.keys(doc.assets||{}).length)throw Error('Save as .nm to keep attachments.');
   const keep=require('../archive/keep-check.cjs'),known=archive?null:await markdownFiles.rolesOf(doc),lost=keep.cannotHold(doc,own?previousPath:file,{known});let agreed=!lost.length;
   if(lost.length&&!chosen)throw Error(keep.refusal(lost,file));
+  // A .md that becomes a Notepad: what of its links the Notepad will not hold is named as Convert names it.
+  if(archive&&wasMd&&chosen){
+   const left=[],taken=await markdownFiles.withLinkedFiles(doc,path.dirname(previousPath),{dir:path.dirname(file),left}),box=left.length&&markdownFiles.leftQuestion(left,previousPath,'Save'),host=win&&!win.isDestroyed()?win:null;
+   if(box&&(await(host?dialog.showMessageBox(host,box):dialog.showMessageBox(box))).response!==0)return null;doc=taken;
+  }
   // A protected note whose key is not known at its path (another password was set elsewhere, and its file took another name since): that password is
   // asked for. Without it the new file has none only when the person says so.
   const seal=require('../archive/nm-seal.cjs'),source=saveAs&&previousPath?seal.containerOf(previousPath):null,guarded=!!source&&(!!doc.sealed||seal.isProtected(previousPath));
@@ -1143,7 +1148,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    const folder=path.join(path.dirname(file),markdownFiles.modeFolder(file));if(!await fs.lstat(folder).catch(()=>null))left.folder=folder;
    doc=await markdownFiles.prepareMode(doc,file,{made:left.made,flat,known,placed,from:wasMd&&!own?path.dirname(previousPath):null});
   }catch(error){await undo();throw error;}
-  if(archive){if(wasMd&&chosen)doc=await markdownFiles.withLinkedFiles(doc,path.dirname(previousPath),{dir:path.dirname(file)});doc=await markdownFiles.canonicalAsync(doc);}
+  if(archive)doc=await markdownFiles.canonicalAsync(doc);
   let bytes,revision,prepared,committed=false,failure,readOnly=false;const saveWarnings=[];
   // Pictures and attachments this window never got from the note's file (NotesStore.draft): only a version 2 file keeps them by itself.
   const unloaded=(doc.unloadedAssets||[]).filter(name=>!Object.hasOwn(doc.assets||{},name));
