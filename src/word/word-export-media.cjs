@@ -155,7 +155,8 @@ async function spool(value, file, storage, signal, {handle:borrowedHandle}={}) {
 function discard(bytes) {
   if (bytes?.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && !isMarkedAsUntransferable?.(bytes.buffer) && typeof bytes.buffer.transfer === "function") bytes.buffer.transfer(0);
 }
-async function exportInScope(doc, file, options, services, expected) {
+// `source` is the note as it was before its graphics became pictures.
+async function exportInScope(doc, file, options, services, expected, source = doc) {
   const { storage, convertImageFile } = services, controller = new AbortController(), links = [], link = (signal2) => {
     if (!signal2) return;
     const stop = () => controller.abort();
@@ -248,15 +249,20 @@ async function exportInScope(doc, file, options, services, expected) {
       else delete images[name];
     }
     check(signal);
-    const { signal: _, clean: __, onWarning: ___, ...wireOptions } = options;
+    const { signal: _, clean: __, onWarning: ___, confirm, ...wireOptions } = options;
     // Every image is now a checked private file; the final worker needs no raw descriptor.
     await require("../document/document-continuation.cjs").releaseDocumentInputs();
+    const kept = damaged.filter((name) => images[name]);
+    if (confirm) {
+      const lines = require("../document/left-out.cjs").leftOut(doc, "docx", { shown: (name) => Object.hasOwn(images, name), damaged: kept, source, markdownMode: options.markdownMode });
+      if (lines.length && !await confirm(lines)) return null;
+      check(signal);
+    }
     const attachments = Object.fromEntries(Object.entries(doc.meta?.attachments || {}).map(([name, value]) => [name, {thumbnail: value?.thumbnail}]));
     // The width a picture was resized to goes with it, for the pictures that go into the file.
     const imageWidths = Object.fromEntries(Object.entries(doc.meta?.imageWidths || {}).filter(([name, width]) => Object.hasOwn(images, name) && Number.isInteger(width)));
     const packet = {text: doc.text, title: doc.title, assets: {}, meta: {attachments, imageWidths}};
     receipt = await (services.wordJobs || require("./word-export-jobs.cjs").jobs).run(packet, images, wireOptions, { file, spoolRoot: directory, expected }, {signal, onStarted:services.onPackage, beforeStart:async()=>{working=await waitWorking(storage,signal);link(working.signal);check(signal);}});
-    const kept = damaged.filter((name) => images[name]);
     if (kept.length) (receipt.warnings ||= []).push("Damaged pictures, which may show only in part or not at all: " + require("./word-file.cjs").shortList(kept) + ".");
     return receipt;
   } catch (error) {
@@ -291,11 +297,11 @@ async function exportWordOperation(doc, file, options = {}, services = {}) {
   const storage = services.storage || require("../archive/archive-codec.cjs"), settings = { ...services, storage, tempRoot: services.tempRoot || os.tmpdir() }, captured = captureWordDocument(doc), plain = require("../document/plain-markdown.cjs").plainMarkdown(captured), snapshot = plain || graphicsAsPictures(captured), expected = await (services.guard || require("../main/guarded-write.cjs")).fingerprintFile(file);
   check(options.signal);
   if (plain) options = { ...options, markdownMode: true };
-  if (storage.hasRawAssetScope()) return exportInScope(snapshot, file, options, settings, expected);
+  if (storage.hasRawAssetScope()) return exportInScope(snapshot, file, options, settings, expected, plain || captured);
   const owner = require("node:crypto").randomUUID(), lease = await storage.preflightRawAssets([], { owner });
   let receipt, failure;
   try {
-    receipt = await lease.run(() => exportInScope(snapshot, file, options, settings, expected));
+    receipt = await lease.run(() => exportInScope(snapshot, file, options, settings, expected, plain || captured));
     return receipt;
   } catch (error) {
     failure = error;

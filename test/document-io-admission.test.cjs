@@ -44,6 +44,7 @@ function fixture({writeGate,writeStarted,prepareGate,stageGate,stageStarted,guar
   if(name==='../word/word-preview-ipc.cjs')return{registerWordPreviewIPC:()=>({dispose:()=>Promise.resolve()})};
   if(name==='../word/word-export-jobs.cjs')return{installWordShutdown(){}};
   if(name.startsWith('node:'))return require(name);
+  if(name==='./left-out.cjs')return require('../src/document/left-out.cjs');
   throw Error('Unexpected dependency admission: '+name);
  };
  const context=vm.createContext({require:requireMock,module:output,exports:{},__dirname:path.resolve(__dirname,'../src'),Buffer,structuredClone,AbortController,setTimeout,clearTimeout,setInterval,clearInterval,console,Promise,performance});vm.runInContext(source,context);return{api:output.exports,handlers,calls,get publicCreates(){return publicCreates;},get publicReads(){return publicReads;}};

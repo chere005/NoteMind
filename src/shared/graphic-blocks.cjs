@@ -127,11 +127,12 @@ function closed(token, src) {
  return new RegExp('^' + (token.markup[0] === '~' ? '~' : '`') + '{' + token.markup.length + ',}\\s*$').test(last);
 }
 // The lines a kind could not read, which the graphic does not draw; listed under it so no text is hidden.
+const NOTICE_LINES = 5, NOTICE_CHARS = 200;
 function notice(kind, content) {
  const lines = unread(kind, content).map(line => line.trim());
  if (!lines.length) return '';
- const shown = lines.slice(0, 5).map(line => '<code>' + escapeHtml(line.length > 200 ? line.slice(0, 200) + '…' : line) + '</code>').join('');
- return '<div class="notemind-graphic-problems" title="Double-click to fix">' + (lines.length === 1 ? '1 line is not shown' : lines.length + ' lines are not shown') + ' (double-click to fix):' + shown + (lines.length > 5 ? '<span>…and ' + (lines.length - 5) + ' more</span>' : '') + '</div>';
+ const shown = lines.slice(0, NOTICE_LINES).map(line => '<code>' + escapeHtml(line.length > NOTICE_CHARS ? line.slice(0, NOTICE_CHARS) + '…' : line) + '</code>').join('');
+ return '<div class="notemind-graphic-problems" title="Double-click to fix">' + (lines.length === 1 ? '1 line is not shown' : lines.length + ' lines are not shown') + ' (double-click to fix):' + shown + (lines.length > NOTICE_LINES ? '<span>…and ' + (lines.length - NOTICE_LINES) + ' more</span>' : '') + '</div>';
 }
 // The rendered view: the graphic only, not editable text. The source and the fence's exact info string ride along for saving.
 function html(kind, content, markup = '```', options = {}, info = kind.name) {
@@ -158,6 +159,15 @@ function svgFile(name, content, options = {}) {
  return '<?xml version="1.0" encoding="UTF-8"?>\n' + renderKind(kind, content, options).svg + '\n';
 }
 
+// The unread lines of all graphics of a text. `printed`: without those the notice under the graphic shows whole.
+function unreadLines(md, text, { printed = false } = {}) {
+ if (typeof text !== 'string' || !/`{3,}|~{3,}/.test(text)) return [];
+ return md.parse(text, {}).filter(t => t.type === 'fence' && t.map && kindOf(t.info) && closed(t, text)).flatMap(t => {
+  const lines = unread(kindOf(t.info), t.content).map(line => line.trim());
+  return printed ? lines.filter((line, index) => index >= NOTICE_LINES || line.length > NOTICE_CHARS) : lines;
+ });
+}
+
 // Word export: each graphic fence becomes a picture of its light-theme SVG. The live document is not changed.
 function graphicsAsImages(md, doc, { scale = 2 } = {}) {
  if (!doc || typeof doc.text !== 'string' || !/`{3,}|~{3,}/.test(doc.text)) return doc;
@@ -179,4 +189,4 @@ function graphicsAsImages(md, doc, { scale = 2 } = {}) {
  return { ...doc, text: lines.join('\n'), assets };
 }
 
-module.exports = { kinds, register, kindOf, infoName, fenceFor, block, html, markdownOf, infoOf, closed, notice, unread, PAGE_WIDTH, WIDTH_MIN, WIDTH_MAX, widthOf, minWidthOf, withWidth, sizedSvg, svgFile, renderKind, graphicsAsImages, escapeHtml };
+module.exports = { kinds, register, kindOf, infoName, fenceFor, block, html, markdownOf, infoOf, closed, notice, unread, PAGE_WIDTH, WIDTH_MIN, WIDTH_MAX, widthOf, minWidthOf, withWidth, sizedSvg, svgFile, renderKind, graphicsAsImages, unreadLines, escapeHtml };
