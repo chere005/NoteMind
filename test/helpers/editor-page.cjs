@@ -93,11 +93,12 @@ module.exports = function editorPage(name, run, limit = 240000) {
         },
         enter: modifiers => page.key('Enter', '\r', modifiers),
         async type(text) { for (const char of text) await page.key(char, char); },
-        // Where `text` is on screen: its start, middle or end.
+        // Where `text` is on screen: its start, middle or end. Rounded up, the end can be on the link behind the text: then one pixel less.
         spot: (text, edge = 'end') => js(`(()=>{const walk=document.createTreeWalker(rich,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode()){
           const at=n.nodeValue.indexOf(${JSON.stringify(text)});if(at<0||n.parentElement.closest('[data-editor-control]'))continue;
           const r=document.createRange();r.setStart(n,at);r.setEnd(n,at+${text.length});n.parentElement.scrollIntoView({block:'nearest'});const b=r.getClientRects()[0];
-          return{x:Math.round('${edge}'==='start'?b.left:'${edge}'==='end'?b.right-1:b.left+b.width/2),y:Math.round(b.top+b.height/2)};}throw Error('no text '+${JSON.stringify(text)});})()`),
+          const x=Math.round('${edge}'==='start'?b.left:'${edge}'==='end'?b.right-1:b.left+b.width/2),y=Math.round(b.top+b.height/2),link=e=>e?.closest('a');
+          return{x:'${edge}'==='end'&&link(document.elementFromPoint(x,y))!==link(n.parentElement)?x-1:x,y};}throw Error('no text '+${JSON.stringify(text)});})()`),
         async caret(text, edge) { await page.click(await page.spot(text, edge)); },
         async through(from, to) { await page.caret(from, 'start'); await page.click(await page.spot(to, 'end'), 1, ['shift']); },
         // One, two and three clicks at one place, as a person selects a word or a paragraph.
