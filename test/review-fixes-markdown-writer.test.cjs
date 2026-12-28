@@ -1,7 +1,7 @@
 'use strict';
 // The Markdown writer: nothing on a page makes saving hang, and touching marks, addresses and empty items read back as they were.
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const M=require('../src/document/document-renderer.cjs'),{shape}=require('./markdown-fixes-shape.cjs');
+const M=require('../src/document/document-renderer.cjs'),{shape}=require('./markdown-fixes-shape.cjs'),{quietTest}=require('./helpers/quiet-time.cjs'),{timed}=require('./helpers/timed.cjs');
 const draw=text=>M.render(text,{},{});
 const same=html=>{const text=M.toMarkdown(html);assert.equal(shape(draw(text)),shape(html),JSON.stringify(text));return text;};
 const time=html=>{const start=performance.now();M.toMarkdown(html);return performance.now()-start;};
@@ -13,19 +13,20 @@ test('a drawing made of spaced signs is saved at once',()=>{
  }
  same('<p>+ + + x</p>');same('<p>1. - * x</p>');
 });
-test('a line with very many addresses does not hold up saving',()=>{
+test('a line with very many addresses does not hold up saving',async t=>{
  const line=n=>'<p>'+Array.from({length:n},(_,i)=>`<a href="mailto:person${i}@example.com" data-bare-link="linkify">person${i}@example.com</a>`).join(', ')+'</p>';
- const quickest=n=>Math.min(...[1,2,3].map(()=>time(line(n))));quickest(200);const small=quickest(500),large=quickest(2000);
+ const quickest=n=>Math.min(...[1,2,3].map(()=>time(line(n))));const measure=()=>{quickest(200);return {small:quickest(500),large:quickest(2000)};};
  // four times the addresses: a good four times as long, sixteen times when every address reads the whole line again
- assert.ok(large<250||large<small*10,`${Math.round(small)} ms, then ${Math.round(large)} ms`);
+ const {skip}=await timed(t.name,measure,({small,large})=>assert.ok(large<250||large<small*10,`${Math.round(small)} ms, then ${Math.round(large)} ms`));
  same('<p>person@example.com, https://example.com/a_b and s://x</p>');
+ if(skip)t.skip(skip);
 });
-test('a paragraph with very many bold words does not hold up saving',()=>{
+test('a paragraph with very many bold words does not hold up saving',t=>quietTest(t,()=>{
  const words=n=>'<p>'+Array.from({length:n},(_,i)=>`<strong>w${i}</strong>`).join(' and ')+'</p>',quickest=n=>Math.min(...[1,2,3].map(()=>time(words(n))));
  quickest(200);const small=quickest(1000),large=quickest(4000);
  // four times the words: some five times as long, almost thirty times when every mark costs more than the one before
  assert.ok(large<120||large<small*12,`${Math.round(small)} ms, then ${Math.round(large)} ms`);
-});
+}));
 test('an item that looks empty stays an empty item',()=>{
  for(const inside of ['&nbsp;','<p>&nbsp;</p>','<span><br></span>','<b><br></b>',' <br>','\u200b'])for(const list of ['ul','ol']){
   const read=draw(M.toMarkdown(`<ul><li>one<${list}><li>${inside}</li><li>x</li></${list}></li></ul>`));

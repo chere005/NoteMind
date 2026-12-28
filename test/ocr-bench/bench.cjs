@@ -10,6 +10,7 @@ const fs = require('node:fs'), path = require('node:path'), cp = require('node:c
 const { readingOrder } = require('../../src/ocr/ocr-reading-order.cjs');
 const { score } = require('./metrics.cjs');
 const { swift } = require('./make-corpus.cjs');
+const { yieldToQuiet } = require('../helpers/quiet-time.cjs');
 
 const here = __dirname, root = path.resolve(here, '../..'), corpus = path.join(here, 'corpus');
 const work = path.join(root, 'test-results/ocr-bench');
@@ -111,7 +112,8 @@ function command(name, repeat) {
 }
 
 // One process over the given files; resolves with its JSON lines and the time to its first result.
-function run(name, files, repeat) {
+async function run(name, files, repeat) {
+  await yieldToQuiet('OCR bench');
   const { exe, args, env } = command(name, repeat);
   return new Promise((resolve, reject) => {
     const started = performance.now();
