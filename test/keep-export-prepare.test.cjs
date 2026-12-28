@@ -16,7 +16,8 @@ test('the strokes of an open drawing sheet and of an open PDF are in the note be
 });
 test('strokes that cannot be put into the note are named before the export, and Cancel stops it',async()=>{
  for(const failed of [()=>Promise.reject(Error('disk')),()=>Promise.resolve(undefined)]){
-  const p=page({answer:false,flush:({promises})=>promises.push(failed())});await p.c.window.NoteMindPdf.exportPdf();assert.equal(p.asked.length,1);assert.match(p.asked[0],/newest strokes of the open drawing/);assert.equal(p.dialog,undefined);assert.deepEqual(p.exports,[]);
+  const p=page({answer:false,flush:({promises})=>promises.push(failed())});const done=p.c.window.NoteMindPdf.exportPdf();for(let n=0;n<20&&!p.dialog;n++)await tick();
+  p.dialog?.querySelector('[data-cancel]').onclick();await done;assert.equal(p.asked.length,1);assert.match(p.asked[0],/newest strokes of the open drawing/);assert.equal(p.dialog,undefined);assert.deepEqual(p.exports,[]);
  }
 });
 test('the options of a PDF name the tags and properties that are not printed, and nothing when there are none',async()=>{
