@@ -42,3 +42,12 @@ test('a picture put into a Notepad behind another one gets a free name with its 
  assert.deepEqual({...h.a.doc.assets},{'assets/p.svg':'OLD','assets/p.svg.json':'OLDSHEET','assets/P-2.svg':'NEW','assets/P-2.svg.json':'NEWSHEET'});
  assert.match(h.a.doc.text,/!\[Drawing\]\(assets\/P-2\.svg\)/);assert.equal(h.a.doc.meta.graphicsPanes['assets/p.svg'].ink,'one');assert.equal(h.a.doc.meta.graphicsPanes['assets/P-2.svg'].inkOnly,true);assert.equal(h.a.doc.meta.imageWidths['assets/P-2.svg'],320);
 });
+// insertAsset of renderer.js in the same page, with the caret in the source.
+function direct(h){const code=fs.readFileSync(require.resolve('../src/renderer/renderer.js'),'utf8'),start=code.indexOf('function insertAsset(');Object.assign(h.c,{NoteMindGraphics:graphics,markDirty(){},alert(message){throw Error(message);}});vm.runInContext(code.slice(start,code.indexOf("$('insertImage')",start)),h.c);return h.c.insertAsset;}
+test('a picture or drawing put in directly does not take the place of a file with its name; one the note has is shown again as it is',()=>{
+ const h=page(),insert=direct(h),doc=h.a.doc,pane={version:1,docked:true,ink:'own-ink'};doc.assets={'assets/d.svg':b64('one'),'assets/d.svg.json':b64('ink'),'assets/p.png':b64('first')};doc.meta={graphicsPanes:{'assets/d.svg':pane}};
+ insert('assets/P.png',b64('second'));insert('assets/d.svg',b64('two'),{name:'d',aspect:1,strokes:[]});
+ assert.equal(doc.assets['assets/p.png'],b64('first'));assert.equal(doc.assets['assets/P-2.png'],b64('second'));assert.equal(doc.assets['assets/d.svg'],b64('one'));assert.equal(doc.assets['assets/d.svg.json'],b64('ink'));assert.equal(doc.assets['assets/d-2.svg'],b64('two'));assert.ok(doc.assets['assets/d-2.svg.json']);
+ assert.match(h.source.value,/\(assets\/P-2\.png\)/);assert.match(h.source.value,/\(assets\/d-2\.svg\)/);
+ const names=Object.keys(doc.assets).length;insert('assets/d.svg',b64('one'));assert.equal(Object.keys(doc.assets).length,names);assert.deepEqual({...doc.meta.graphicsPanes['assets/d.svg']},pane);assert.match(h.source.value,/\(assets\/d\.svg\)/);
+});
