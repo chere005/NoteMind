@@ -35,7 +35,7 @@ test('a pasted table brings in only what is seen in it',()=>{
 });
 test('copying a selection with a picture gives other programs what is seen, and the app all of it',()=>{
  const note='Intro\n\n![cat](assets/cat.png)\n\n[x]: # (a comment)\n[r]: https://x.y\n\nTail',{window,listeners,context}=clipboard(D.render(note,{'assets/cat.png':'data:image/png;base64,AAAA'},{})),data={};
- let given;window.NoteMindNotes={captureInsertion:()=>({}),insertMarkdownFor:(_,text)=>{given=text;return true;}};context.doc.meta={};
+ const tab={doc:context.doc};Object.assign(context,{activeTab:tab,tabs:[tab],currentText:()=>''});let given;window.NoteMindNotes={captureInsertion:()=>({tab}),insertMarkdownFor:(_,text)=>{given=text;return true;}};context.doc.meta={};
  listeners.copy({defaultPrevented:false,preventDefault(){},clipboardData:{setData:(type,value)=>{data[type]=value;}}});
  assert.equal(data['text/plain'],'Intro\n\nTail');assert.match(data['text/html'],/Intro[^]*Tail/);assert.doesNotMatch(data['text/html'],/notemind-source|comment/);
  assert.equal(window.NoteMindClipboard.paste({clipboardData:{files:[],getData:type=>data[type]||''}}),true);assert.match(given,/\[x\]: # \(a comment\)\n\[r\]: https:\/\/x\.y/);

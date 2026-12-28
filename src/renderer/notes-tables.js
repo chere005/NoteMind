@@ -223,12 +223,14 @@
   }
   function paste(event) {
     if(!visual)return false;
-    const entry=target(anchor()),html=event.clipboardData.getData('text/html'),text=event.clipboardData.getData('text/plain');
+    const clip=window.NoteMindClipboard,entry=target(anchor()),html=clip.htmlOf(event),text=event.clipboardData.getData('text/plain');
     const parsed=html?new DOMParser().parseFromString(html,'text/html'):null,table=parsed?.querySelector('table');
-    if(!table && (!entry||!text.includes('\t')))return false;
+    if(!table && (!entry||!text.includes('\t')||clip.holds(event)))return false;
+    // What is gone, and what a cell cannot hold, is asked about first; after a yes the same paste comes here again.
+    if(clip.goneFirst(event)){event.preventDefault();return true;}
     // Round-trip external markup through the Markdown allowlist before inserting it.
     let values;
-    const clip=window.NoteMindClipboard,own=entry&&table?clip.freshTable(event):null;
+    const own=entry&&table?clip.freshTable(event):null;
     if(own?.stopped){event.preventDefault();return true;}
     // Cells this app copied with their files: the files go into this note first, then the cells are drawn with them.
     if(own) { if(table.rows.length>1000||[...table.rows].some(row=>row.cells.length>100)){$('status').textContent='Paste a table with at most 1,000 rows and 100 columns.';return true;}

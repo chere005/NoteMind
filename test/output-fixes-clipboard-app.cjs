@@ -123,11 +123,15 @@ require('./helpers/editor-page.cjs')('output-fixes-clipboard-app', async (page, 
     const dir = page.report.root, file = require('node:path').join(dir, 'plain.md'), code = require('node:path').join(dir, 'list.txt');
     await note('Tighten^[To [12] Nm | cold.] and <u>check</u> ==now==.'); await take('cut', `rich.querySelector('p')`);
     await page.open('Start[^1]\n\n[^1]: First.\n', file); await page.js(end); await paste();
+    // The underline and the highlight cannot come along: that is asked before, and Cancel is the button Return presses.
+    page.equal(await page.js(`[document.querySelector('dialog.ask-before').textContent.includes('Underline, highlight and colour'),document.activeElement.textContent,currentText()]`), [true, 'Cancel', 'Start[^1]\n\n[^1]: First.\n']);
+    await page.js(`[...document.querySelectorAll('dialog.ask-before button')].at(-1).click();void 0`); await page.pause(300);
     page.equal(await page.js('currentText()'), 'Start[^1]\n\nTighten[^2] and check now.\n\n[^1]: First.\n\n[^2]: To [12] Nm | cold.\n');
     page.equal(await page.js(`rich.querySelectorAll('.footnotes li').length`), 2, 'the list');
-    // Any other text file gets the words.
+    // Any other text file gets the words, once it is said that the footnote stays behind.
     await page.js(`addTab({path:${JSON.stringify(code)},text:'a',assets:{},meta:{}});switchMode(false);source.focus();window.__left=0;source.addEventListener('paste',e=>{window.__left=e.defaultPrevented?1:2;},{once:true});source.dispatchEvent(new ClipboardEvent('paste',{clipboardData:window.__clip,bubbles:true,cancelable:true}));void 0`);
-    page.equal(await page.js('[window.__left,source.value]'), [2, 'a'], 'left to the ordinary paste of plain text');
+    page.equal(await page.js(`[window.__left,source.value,document.querySelector('dialog.ask-before').textContent.includes('cannot hold 1 footnote')]`), [1, 'a', true], 'asked first');
+    await page.js(`[...document.querySelectorAll('dialog.ask-before button')].at(-1).click();void 0`); await page.pause(200); page.ok(/^a?Tighten.* and check now\.a?$/s.test(await page.js('source.value')), 'the words: ' + await page.js('source.value'));
   });
   await test('raised and lowered digits of a web page stay raised and lowered', async () => {
     const put = async (text, html) => { await page.js(`(()=>{const data=window.__clip=new DataTransfer();data.setData('text/plain',${JSON.stringify(text)});data.setData('text/html',${JSON.stringify(html)});})()`); await paste(); };

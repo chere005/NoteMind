@@ -11,8 +11,9 @@ require('./helpers/editor-page.cjs')('keep-clipboard-app', async (page, test) =>
   const INK = Buffer.from(codec.encode({sourceHash: HASH, page: 2, aspect: .75, strokes: [line('#aa00bb')]})).toString('base64');
   const dir = page.report.root, md = path.join(dir, 'plain.md').replace(/\\/g, '/'), txt = path.join(dir, 'list.txt').replace(/\\/g, '/');
   const note = async (text, assets = {}, meta = {}, file = null) => { await page.js(`addTab({path:${JSON.stringify(file)},text:${JSON.stringify(text)},assets:${JSON.stringify(assets)},meta:${JSON.stringify(meta)}});switchMode(true);rich.focus();void 0`); await page.pause(150); };
-  // Every question of the page is kept in `asked` and answered with `answer`.
-  const answer = value => page.js(`window.__asked=[];window.confirm=text=>{window.__asked.push(text);return ${value};};void 0`), asked = () => page.js('window.__asked');
+  // Every question of the page is kept in `asked` and answered with `answer`: its named button, or Cancel. `focus` is the button Return presses.
+  await page.js(`window.__asked=[];window.__focus=[];window.__names=[];new MutationObserver(list=>{for(const d of list.flatMap(change=>[...change.addedNodes]))if(d.matches?.('dialog.ask-before')){window.__asked.push([...d.querySelectorAll('p')].map(p=>p.textContent).join('\\n'));window.__focus.push(document.activeElement?.textContent);window.__names.push([...d.querySelectorAll('button')].map(b=>b.textContent).join());setTimeout(()=>[...d.querySelectorAll('button')].find(b=>(b.textContent!=='Cancel')===window.__answer)?.click());}}).observe(document.body,{childList:true});void 0`);
+  const answer = value => page.js(`window.__answer=${value};window.__asked=[];window.__focus=[];window.__names=[];window.confirm=text=>{window.__asked.push(text);window.__focus.push('OK');return ${value};};void 0`), asked = () => page.js('window.__asked');
   const take = async (type, node = 'rich', target = 'rich') => {
     await page.js(`(()=>{if('${target}'==='rich'){const r=document.createRange();r.selectNodeContents(${node});getSelection().removeAllRanges();getSelection().addRange(r);}
       const data=window.__clip=new DataTransfer(),event=new ClipboardEvent('${type}',{clipboardData:data,bubbles:true,cancelable:true});${target}.dispatchEvent(event);
@@ -102,8 +103,11 @@ require('./helpers/editor-page.cjs')('keep-clipboard-app', async (page, test) =>
     await answer(false); await note(rich.text, assets, meta); await take('cut'); await paste(); page.equal(await asked(), []); const after = (await state()).meta; page.equal([after.attachments['assets/offer.pdf']?.inkId, Object.values(after.graphicsPanes || {})[0]?.ink], ['0b7c2d1e-1111-4111-8111-111111111111', 'ink/new.ink']);
   });
   await test('markdown L13: a size or colour that a Markdown file cannot hold is named', async () => {
-    await answer(true); await note('![p](assets/p.png)\n\n<u>under</u>', {'assets/p.png': PNG}, {imageWidths: {'assets/p.png': 300}}); await take('copy'); await note('Start', {}, {}, md.replace('plain', 'sizes')); await paste();
-    page.ok(/Pasted without the size of the picture and without underline/.test(await status()), 'in the footer'); page.equal(Object.values((await state()).assets), [PNG], 'the picture');
+    await answer(false); await note('![p](assets/p.png)\n\n<u>under</u>', {'assets/p.png': PNG}, {imageWidths: {'assets/p.png': 300}}); await take('copy'); await note('Start', {}, {}, md.replace('plain', 'sizes')); await paste();
+    page.ok(/The size of the picture and underline, highlight and colour cannot be kept/.test((await asked())[0]), 'before anything is written: ' + await asked()); page.equal([await page.saved(), await page.js('window.__focus'), await page.js('window.__names')], ['Start', ['Cancel'], ['Cancel,Paste Anyway']], 'Cancel is the default and changes nothing');
+    await answer(true); await paste(); page.equal(Object.values((await state()).assets), [PNG], 'the picture');
+    // Only a footnote written in the text is no loss: it becomes a numbered one.
+    await answer(false); await note('A fact^[Its source] here'); await take('copy'); await note('', {}, {}, md.replace('plain', 'note')); await paste(); page.equal(await asked(), [], 'no question'); page.ok(/Its source/.test(await page.saved()), await page.saved());
   });
   await test('L20: dropped files of other kinds and the pictures of a web page are named', async () => {
     await note('Here'); await page.js(`(()=>{const data=new DataTransfer();data.items.add(new File(['zip'],'plans.zip'));rich.dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true,clientX:300,clientY:200}));})()`); await page.pause(200);
@@ -117,5 +121,87 @@ require('./helpers/editor-page.cjs')('keep-clipboard-app', async (page, test) =>
     const original = await save('Original PDF…'); page.ok(original.buttons.includes('With My Marks…'), original.buttons.join()); page.equal(original.saved, {name: 'offer.pdf', data: PDF}, 'the original');
     const marked = await save('With My Marks…'); page.equal(marked.saved?.name, 'offer annotated.pdf'); const drawn = await lib.PDFDocument.load(Buffer.from(marked.saved.data, 'base64')); page.ok(/0\.66\d* 0 0\.73/.test(await contents(drawn, 1)), 'the line is drawn');
     page.equal((await save(null)).saved, null, 'closing the question saves nothing'); page.equal((await state()).assets['assets/offer.pdf'], PDF, 'the note keeps the original');
+    // Marks this version cannot read: only a yes saves the PDF without them.
+    await answer(false); await note('[offer.pdf](assets/offer.pdf)', {'assets/offer.pdf': PDF}, {attachments: {'assets/offer.pdf': {title: 'offer.pdf', inkId: '0b7c2d1e-1111-4111-8111-111111111111'}}});
+    page.equal((await save(null).catch(() => ({saved: null}))).saved, null, 'Cancel saves nothing'); page.ok(/could not be read/.test((await asked())[0] || ''), 'asked'); page.equal([await page.js('window.__focus'), await page.js('window.__names')], [['Cancel'], ['Cancel,Save Original PDF…']]);
+  });
+
+  // Nine newer copies push the record of the one in `window.__clip` out, as another window or a restart does.
+  const forget = async () => { await page.js('window.__old=window.__clip;void 0'); await note('![a](assets/a.png)', {'assets/a.png': PNG}); for (let n = 0; n < 9; n++) await take('copy'); await page.js('window.__clip=window.__old;void 0'); };
+  await test('a table whose files are gone is asked about outside a table too, and leaves no dead link', async () => {
+    const table = '| Leaf | Use |\n| --- | --- |\n| ![p](assets/p.png) mint | [offer.pdf](assets/offer.pdf) |';
+    for (const [text, around] of [[table, false], ['Before\n\n' + table + '\n\nAfter[^a]\n\n[^a]: Its source', true]]) {
+      await answer(false); await note(text, {'assets/p.png': PNG, 'assets/offer.pdf': PDF}, {attachments: {'assets/offer.pdf': {title: 'offer.pdf'}}});
+      if (around) await take('copy'); else { await page.js(`rich.querySelector('td').focus?.();getSelection().collapse(rich.querySelector('td'),0);void 0`); await page.js(`(()=>{const copy=window.notemind.copyTable;const cell=rich.querySelector('td'),holder=rich.querySelector('table').cloneNode(true),box=document.createElement('div');box.append(holder);const token=NoteMindClipboard.keep(box);window.__clip=new DataTransfer();window.__clip.setData('text/plain','Leaf\\tUse');window.__clip.setData('text/html',NoteMindClipboard.marker(token)+box.innerHTML+'</div>');})()`); }
+      await forget(); await note('Here'); await paste(); page.ok(/no longer available/.test((await asked())[0] || ''), 'asked: ' + await asked()); page.equal(await page.saved(), 'Here', 'Cancel pastes nothing');
+      await answer(true); await paste(); const now = await page.saved(); page.ok(/mint/.test(now) && /offer\.pdf/.test(now) && /\|/.test(now), 'the table: ' + now); page.ok(!/assets\//.test(now) && !/\[\^/.test(now), 'no dead link: ' + now);
+      page.equal((await asked()).length, 1, 'one question'); if (around) page.ok(/Before/.test(now) && /After/.test(now), now);
+      await answer(false); await note('| x | y |\n| --- | --- |\n| one | two |'); await page.js(`getSelection().collapse(rich.querySelector('tbody td').firstChild,1);void 0`); const was = await page.saved(); await paste(); page.equal([(await asked()).length, await page.saved()], [1, was], 'in a cell'); await answer(true); await paste(); page.ok(/mint/.test(await page.saved()) && !/assets\//.test(await page.saved()), await page.saved());
+    }
+  });
+  await test('text with a tab and a picture goes into a cell with its picture', async () => {
+    await answer(false); await note('one\ttwo ![p](assets/p.png)', {'assets/p.png': PNG}); await take('copy'); await page.js(`window.__clip.setData('text/plain','one\\ttwo');void 0`); await note('| x | y |\n| --- | --- |\n| a | b |'); await page.js(`getSelection().collapse(rich.querySelector('tbody td').firstChild,1);void 0`); await paste(); page.equal(Object.values((await state()).assets), [PNG], await page.saved());
+  });
+  await test('footnotes of a copy whose record is gone are asked about', async () => {
+    await answer(false); await note('A fact[^a] here\n\n[^a]: Its source'); await page.js(`(()=>{const r=document.createRange();r.selectNodeContents(rich.querySelector('p'));getSelection().removeAllRanges();getSelection().addRange(r);window.__clip=new DataTransfer();rich.dispatchEvent(new ClipboardEvent('copy',{clipboardData:window.__clip,bubbles:true,cancelable:true}));})()`);
+    await forget(); await note('Here'); await paste(); page.ok(/footnotes of this copy are no longer available/.test((await asked())[0] || ''), 'asked: ' + await asked()); page.equal(await page.saved(), 'Here');
+  });
+  await test('text dragged in from a page says which pictures it left', async () => {
+    await note('Here'); await page.js(`(()=>{const data=new DataTransfer();data.setData('text/plain','Words');data.setData('text/html','<p>Words</p><img src="https://example.com/a.png">');rich.dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true,clientX:300,clientY:200}));})()`); await page.pause(150);
+    page.ok(/without 1 picture of the page/.test(await status()), 'named'); page.ok(/Words/.test(await page.saved()));
+  });
+
+  // A copy or cut of a note with a PDF whose newest marks are not in it yet. They arrive when `gate` opens; `fail` is how many times that fails.
+  await page.js(`(()=>{const codec=window.NoteMindPDFInkCodec,encode=codec.encodeAsync.bind(codec);window.__gate=Promise.resolve();window.__fail=0;window.NoteMindPDFInkCodec={...codec,encodeAsync:async(...args)=>{await window.__gate;if(window.__fail-->0)throw Error('no space');return encode(...args);}};})()`);
+  const hold = () => page.js(`window.__gate=new Promise(resolve=>window.__open=resolve);void 0`), open = async () => { await page.js(`window.__open?.();window.__gate=Promise.resolve();void 0`); await page.pause(700); };
+  const late = async (type, text, {fail = 0} = {}) => {
+    await note(text, rich.assets, rich.meta); await page.js(`window.__fail=${fail};void 0`);
+    await page.js(`(()=>{const refs=NoteMindPDFReferences,b=refs.captureAttachment(activeTab,'assets/offer.pdf');refs.register(b.bindingId,{id:'service-'+Math.random(),sourceHash:${JSON.stringify(HASH)},pageCount:2,index:null});refs.edited(b.bindingId,1,[${JSON.stringify(line('#0055ff'))}],.75);})()`);
+    await take(type);
+  };
+  // The status line itself also shows that the marks of these tests have no file to go into.
+  await page.js(`(()=>{const footer=window.NoteMindFooter,tell=footer.tell;window.__told=[];window.NoteMindFooter=Object.defineProperties({},{...Object.getOwnPropertyDescriptors(footer),tell:{value:text=>{window.__told.push(text);return tell(text);}}});})()`);
+  const told = async () => (await page.js('window.__told.splice(0)')).join('\n');
+  const tabNow = () => page.js(`(window.__tabs||=new Map(),window.__tabs.set(activeTab.id,activeTab),activeTab.id)`), show = async id => { await page.js(`activateTab(window.__tabs.get(${JSON.stringify(id)}));void 0`); await page.pause(120); };
+  const pagesNow = async () => { const back = await reopened(), info = Object.values(back.meta.attachments || {})[0]; return Object.fromEntries(Object.entries(info?.reference?.pages || {}).map(([n, value]) => [n, codec.decode(Buffer.from(back.assets[value.asset], 'base64')).strokes[0].colorHex])); };
+  const LATE = 'Fact[^a] and [offer.pdf](assets/offer.pdf)\n\n[^a]: Its source';
+  await test('a paste that waits goes into the note it was made in, with its footnotes, and Undo takes it back there', async () => {
+    await answer(true); await hold(); await late('copy', LATE); await note('Mine'); await page.js(`getSelection().selectAllChildren(rich);getSelection().collapseToEnd();void 0`); const mine = await tabNow(); await paste();
+    await note('Other\n\n[^a]: Of the other'); const other = await tabNow(); await open();
+    page.equal(await page.saved(), 'Other\n\n[^a]: Of the other', 'the note that is shown'); page.equal(Object.keys((await state()).assets), []); { const said = await told(); page.ok(/Pasted into “Mine” at its end/.test(said), 'said where it went: ' + said); }
+    await show(mine); const text = await page.saved(); page.ok(/^Mine/.test(text) && /Fact\[\^/.test(text) && /\]: Its source/.test(text) && /offer\.pdf\]\(assets\//.test(text), text); page.equal(await pagesNow(), {1: '#0055ff', 2: '#aa00bb'}, 'the marks');
+    await page.command('undoText'); page.equal(await page.saved(), 'Mine', 'Undo'); await page.command('redoText'); page.equal(await page.saved(), text, 'Redo'); page.equal(await pagesNow(), {1: '#0055ff', 2: '#aa00bb'}, 'the marks after Redo');
+    await show(other); page.equal(await page.saved(), 'Other\n\n[^a]: Of the other');
+  });
+  await test('a paste that waits for a note that is closed stops and says so', async () => {
+    await answer(true); await hold(); await late('copy', LATE); await note('Mine'); await paste(); await page.js(`(()=>{const tab=activeTab;tab.dirty=false;dirty=false;removeTrashedTabs([tab]);})()`); await page.pause(100); await note('Other'); await open();
+    page.equal(await page.saved(), 'Other'); { const said = await told(); page.ok(/Nothing was pasted\. The Notepad it was pasted into is closed/.test(said), 'said: ' + said); }
+  });
+  await test('two pastes that wait and what is typed meanwhile all stay, in their order', async () => {
+    await answer(true); await hold(); await late('copy', 'One [offer.pdf](assets/offer.pdf)'); await page.js('window.__one=window.__clip;void 0'); await late('copy', 'Two [offer.pdf](assets/offer.pdf)'); await page.js('window.__two=window.__clip;void 0');
+    await note('Start\n\nLast'); await page.js(`getSelection().collapse(rich.querySelector('p').firstChild,5);window.__clip=window.__one;void 0`); await paste(); await page.js('window.__clip=window.__two;void 0'); await paste();
+    await page.js(`getSelection().collapse(rich.querySelectorAll('p')[1].firstChild,4);document.execCommand('insertText',false,' typed');void 0`); await open(); await page.pause(500);
+    const text = await page.saved(); page.ok(/^Start[^]*One[^]*Two[^]*Last typed$/.test(text), text); page.equal((text.match(/offer\.pdf\]\(assets/g) || []).length, 2);
+    await page.command('undoText'); page.ok(/One/.test(await page.saved()) && !/Two/.test(await page.saved()), 'one step back: ' + await page.saved()); await page.command('undoText'); page.equal(await page.saved(), 'Start\n\nLast typed');
+  });
+  await test('marks that fail to be taken along are tried again, and named when they fail again', async () => {
+    await answer(true); await late('cut', LATE, {fail: 1}); await page.pause(50); await note(''); await paste(); await page.pause(500); page.equal(await asked(), [], 'no question'); page.equal(await pagesNow(), {1: '#0055ff', 2: '#aa00bb'});
+    await answer(false); await late('cut', LATE, {fail: 1000}); await note('Here'); await paste(); await page.pause(300); page.ok(/The newest marks on offer\.pdf could not be copied/.test((await asked())[0] || ''), 'asked: ' + await asked()); page.equal([await page.saved(), await page.js('window.__focus')], ['Here', ['Cancel']]);
+    await answer(true); await paste(); await page.pause(300); page.ok(/Fact/.test(await page.saved()), await page.saved()); page.equal(await pagesNow(), {2: '#aa00bb'}, 'the marks that were there'); await page.js('window.__fail=0;void 0');
+  });
+  await test('marks drawn into a copy stand where they were written, on turned and cropped pages', async () => {
+    const pdf = await lib.PDFDocument.create(), at = {x: .2, y: .3}, to = {x: .4, y: .3}, kinds = [[0, null], [90, null], [180, null], [270, null], [0, [60, 90, 200, 150]], [90, [60, 90, 200, 150]], [270, [60, 90, 200, 150]]];
+    for (const [turn, crop] of kinds) { const leaf = pdf.addPage([300, 400]); if (crop) leaf.setCropBox(...crop); leaf.setRotation(lib.degrees(turn)); }
+    const source = Buffer.from(await pdf.save()), hash = createHash('sha256').update(source).digest('hex'), assets = {'assets/turned.pdf': source.toString('base64')}, pages = {};
+    kinds.forEach((_, n) => { const name = 'assets/pdf-ink-t' + n + '.json'; assets[name] = Buffer.from(codec.encode({sourceHash: hash, page: n + 1, aspect: .75, strokes: [{colorHex: '#ff0000', width: 8, points: [at, to]}]})).toString('base64'); pages[n + 1] = {asset: name, revision: 'r' + n}; });
+    await note('[turned.pdf](assets/turned.pdf)', assets, {attachments: {'assets/turned.pdf': {title: 'turned.pdf', reference: {version: 1, id: 'turned', sourceHash: hash, pages}}}});
+    const drawn = await page.js(`NoteMindAttachmentCopy.annotated(doc.assets,'assets/turned.pdf',doc.meta.attachments['assets/turned.pdf']).then(copy=>window.__read(copy.assets,'assets/turned.pdf'))`);
+    // The pages as the app itself shows them, and the red in them.
+    const shown = await require('../src/document/document-io.cjs').call('pdf', drawn); page.equal(shown.length, kinds.length);
+    for (const [n, leaf] of shown.entries()) {
+      const image = require('electron').nativeImage.createFromBuffer(Buffer.isBuffer(leaf.image) ? leaf.image : Buffer.from(leaf.image, 'base64')), {width, height} = image.getSize(), bits = image.toBitmap(); let left = width, right = 0, top = height, bottom = 0;
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { const i = (y * width + x) * 4; if (bits[i + 2] > 200 && bits[i] < 60 && bits[i + 1] < 60) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); } }
+      const box = [left / width, right / width, (top + bottom) / 2 / height], near = [at.x, to.x, at.y].every((value, k) => Math.abs(value - box[k]) < .012); page.ok(near, 'page ' + (n + 1) + ' turned ' + kinds[n][0] + (kinds[n][1] ? ' cropped' : '') + ' ' + width + 'x' + height + ': ' + box.map(value => value.toFixed(3)));
+    }
   });
 });
