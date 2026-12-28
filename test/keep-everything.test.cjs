@@ -14,8 +14,8 @@ test('nothing a note holds is lost by any path that writes, copies or converts i
 }, () => {
   const {run, result} = hiddenCheck('keep-everything-app', 600000);
   assert.ok(result, 'the check wrote no report: ' + (run.stderr || run.error || '').toString().slice(0, 600));
-  assert.deepEqual(result.losses, [], result.error);
-  assert.equal(result.ok, true, result.error); assert.equal(run.status, 0);
+  assert.deepEqual(result.losses, [], ['these would be lost:', ...result.losses, result.error || ''].join('\n'));
+  assert.equal(result.ok, true, result.error || 'the check did not finish'); assert.equal(run.status, 0);
   const named = [...new Set(Object.values(CONTENT).flat().concat(Object.values(OPERATIONS)))].filter(by => by && !/\.cjs$/.test(by));
   assert.deepEqual(named.filter(name => !result.checks.includes(name)), [], 'these paths did not run');
 });

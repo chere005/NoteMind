@@ -15,14 +15,15 @@ const CONTENT = {
   'trash-entry': ['Recently Deleted and back', 'Markdown file in Recently Deleted and back'], 'notes-restore-deleted': ['Recently Deleted and back', 'Markdown file in Recently Deleted and back'],
   'convert-markdown': ['Markdown file converted to a note'], 'markdown-companion': ['Markdown file converted to a note'],
   'project-import': ['Into a project and out of it', 'Markdown file into a project'], 'project-import-paths': ['Into a project and out of it', 'Markdown file into a project'], 'project-export-note': ['Into a project and out of it'],
-  'project-open-file': ['library-fixes-project-copy.test.cjs'], 'project-export-file': ['library-fixes-project-copy.test.cjs'], 'project-adopt': ['project-container-app.test.cjs'],
-  'copy-project-notepad': ['Duplicate', 'library-fixes-project-copy.test.cjs'], 'workspace-save': ['Save Project As', 'A linking project converted'], 'workspace-put': ['A linking project converted', 'project-convert-app.test.cjs'],
+  'project-open-file': ['keep-channels.test.cjs'], 'project-export-file': ['keep-channels.test.cjs'], 'project-adopt': ['keep-channels.test.cjs'],
+  'copy-project-notepad': ['keep-channels.test.cjs', 'files-fixes-protected.test.cjs'], 'workspace-save': ['Save Project As', 'A linking project converted'], 'workspace-put': ['A linking project converted', 'project-convert-app.test.cjs'],
   'protect-manage': ['Password set and removed', 'protected-project.test.cjs'], 'compact-file': ['nm-session.test.cjs'],
-  'document-export': ['document-export-reliability.test.cjs', 'export-fixes-app.test.cjs'], 'document-print-html': ['export-fixes-app.test.cjs'], 'export-image': ['export-fixes-app.test.cjs'],
-  'document-import': ['document-import-route.test.cjs'], 'document-convert-path': ['document-import-route.test.cjs'],
-  'copy-drawing': ['drawing-clipboard.test.cjs'], 'read-drawing-clipboard': ['drawing-clipboard.test.cjs'], 'copy-table': ['output-fixes-clipboard-app.test.cjs'], 'copy-png': ['output-fixes-clipboard-app.test.cjs'], 'edit-native': ['output-fixes-clipboard-app.test.cjs'],
+  'document-export': ['export-fixes-app.test.cjs', 'keep-export-left-out.test.cjs'], 'document-print-html': ['keep-channels.test.cjs'], 'export-image': ['feature-publication.test.cjs'],
+  'document-pdf-left-out': ['keep-export-left-out.test.cjs'],
+  'document-import': ['document-io-lifecycle.test.cjs', 'keep-import-left-out.test.cjs'], 'document-convert-path': ['keep-channels.test.cjs'],
+  'copy-drawing': ['drawing-clipboard.test.cjs', 'keep-drawing-clipboard.test.cjs'], 'read-drawing-clipboard': ['drawing-clipboard.test.cjs', 'keep-drawing-clipboard.test.cjs'], 'copy-table': ['keep-channels.test.cjs'], 'copy-png': ['keep-channels.test.cjs'], 'edit-native': ['keep-channels.test.cjs', 'keep-clipboard-app.test.cjs'],
   'open-pane': ['drawing-open-transport.test.cjs'], 'save-pane': ['drawing-file-guard.test.cjs'], 'drawing-save-begin': ['drawing-file-guard.test.cjs'], 'drawing-save-write': ['drawing-file-guard.test.cjs'], 'drawing-save-cancel': ['drawing-file-guard.test.cjs'],
-  'pdf-reference-call': ['Save after marking one PDF page again', 'pdf-reference-export.test.cjs'], 'notes-attachment-export': ['pdf-reference-export.test.cjs'],
+  'pdf-reference-call': ['Save after marking one PDF page again', 'pdf-reference-export.test.cjs'], 'notes-attachment-export': ['keep-channels.test.cjs'],
 };
 const because = (reason, names) => Object.fromEntries(names.split(' ').map(name => [name, reason]));
 const NO_CONTENT = {
@@ -39,7 +40,7 @@ const NO_CONTENT = {
 };
 // What the page asks through the one `document-call` channel.
 const OPERATIONS = {
-  draft: 'A draft that was never saved', autosave: 'Autosave after typing', save: 'Save', snapshot: 'An earlier version', exportDocument: 'document-export-reliability.test.cjs', printHtml: 'export-fixes-app.test.cjs', exportAttachment: 'pdf-reference-export.test.cjs',
+  draft: 'A draft that was never saved', autosave: 'Autosave after typing', save: 'Save', snapshot: 'An earlier version', exportDocument: 'keep-export-left-out.test.cjs', printHtml: 'keep-channels.test.cjs', exportAttachment: 'keep-channels.test.cjs',
   indexImages: null, previewImages: null, previewAttachment: null, scanPDF: null, ocrAsset: null, validateImport: null, overviewThumbnail: null, pdfReconcile: null, pdfMatch: null,   // read only
 };
 // A property of a note, and the kinds of content (helpers/keep-kinds.cjs) that hold it.
