@@ -43,7 +43,7 @@ test('a .md read as a Notepad takes in only what really is in its folder; the re
  const {at,md}=await folder(t);fs.symlinkSync(at('keys','id_rsa'),at('work','Notes','innocent.png'));fs.symlinkSync(at('keys'),at('work','Notes','sub'));fs.symlinkSync('in.csv',at('work','Notes','same.csv'));pipe(at('work','Notes','pipe.pdf'));
  fs.writeFileSync(md,'[a](../../keys/id_rsa) [e]('+encodeURIComponent(at('keys','id_rsa'))+') ![s](innocent.png) [d](sub/id_rsa) [p](pipe.pdf) [i](in.csv) [l](same.csv) [z](/dev/zero) <img src="innocent.png">\n');
  const left=[],doc=await files.noteFromMarkdown(md,{left,dir:at('work','New')});
- assert.deepEqual(held(doc),['1,2']);assert.deepEqual(left.filter(item=>item.why==='outside').map(item=>item.file).sort(),['/dev/zero',at('keys','id_rsa'),at('keys','id_rsa'),at('work','Notes','innocent.png'),at('work','Notes','sub','id_rsa')].sort());assert.deepEqual(left.filter(item=>item.why==='special').map(item=>item.file),[at('work','Notes','pipe.pdf')]);
+ assert.deepEqual(held(doc),['1,2']);assert.deepEqual(left.filter(item=>item.why==='outside').map(item=>item.file).sort(),['/dev/zero',at('keys','id_rsa')].sort());assert.deepEqual(left.filter(item=>item.why==='special').map(item=>item.file),[at('work','Notes','pipe.pdf')]);
  const text=files.leftText(left);assert.ok(text.includes('"'+at('keys','id_rsa')+'" is not in the folder of the Markdown file'));assert.match(text,/pipe\.pdf" is not an ordinary file/);
  assert.match(doc.text,/\[a\]\(\.\.\/\.\.\/keys\/id_rsa\)/);assert.match(doc.text,/!\[s\]\(\.\.\/Notes\/innocent\.png\)/);assert.match(doc.text,/\[z\]\(\/dev\/zero\)/);
  // Without a place of its own yet, the links are whole addresses.
@@ -77,4 +77,10 @@ test('a file that becomes a link to another one between the look at it and the r
   const left=[],doc=await files.withLinkedFiles({text:'[i](in.csv)',assets:{},meta:{}},dir,{left});assert.deepEqual(swapped,[csv]);assert.deepEqual(doc.assets,{});assert.deepEqual(left.map(item=>item.why),['unreadable']);
   for(const reader of ['readMode','read']){fs.rmSync(pic,{force:true});fs.writeFileSync(pic,PNG);assert.deepEqual((await files[reader](md,'![p](p.png)')).assets,{},reader);}assert.equal(swapped.length,3);
  }finally{links.follow=follow;source.linkedAssetPath=linkedAssetPath;}
+});
+test('a file outside is named once, however many links lead to it and however they are written',{skip:unix},async t=>{
+ const {at,md}=await folder(t),dir=path.dirname(md),left=[];fs.symlinkSync(at('keys','id_rsa'),at('work','Notes','way'));
+ const text='[a](../../keys/id_rsa) [b](..%2F..%2Fkeys/id_rsa) [c](../../keys/./id_rsa#top) [d]('+at('keys','id_rsa')+') [e](way) [f](../../keys/s.png) [m](no.csv) [n](./no.csv)\n\n<img src="../../keys/s.png">\n';
+ const doc=await files.withLinkedFiles({text,assets:{},meta:{}},dir,{left});assert.deepEqual(files.leftText(left).split('\n'),['• "'+at('keys','id_rsa')+'" is not in the folder of the Markdown file','• "'+at('keys','s.png')+'" is not in the folder of the Markdown file','• "no.csv" was not found']);
+ assert.equal(doc.text,text);
 });

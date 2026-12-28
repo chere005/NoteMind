@@ -336,13 +336,14 @@ const modeBytes=doc=>Buffer.from(doc.text,'utf8');
 // A Notepad holds what its text links to: every file a link in `doc` (its text as it is in the folder `from`) leads to becomes an attachment when it really
 // is in that folder or below. What is outside it nobody chose: such a link, and one to a note or a folder, stays a link, and leads back from `dir`,
 // the folder the Notepad goes to (null: it has none yet).
-// `left` gets what is not taken in: {url, name, file, why: 'outside' | 'missing' | 'large' | 'unreadable' | 'special' | 'html'}, `file` the whole path.
+// `left` gets what is not taken in, each file once however its links are written: {url, name, file, why: 'outside' | 'missing' | 'large' | 'unreadable' | 'special' | 'html'}, `file` the whole path.
 async function withLinkedFiles(doc,from,{dir=from,left=[]}={}){
  const {ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES}=require('./archive-limits.cjs'),codec=require('./archive-codec.cjs'),assets={...doc.assets},attachments={...doc.meta?.attachments},mapping=Object.create(null),shown=keep().labels(doc.text);
  const size=data=>typeof data==='string'?Math.floor(data.length*3/4):data?.bytes||0;let total=Object.values(assets).reduce((sum,data)=>sum+size(data),0);
+ const told=new Set(),leftOut=(item,at)=>{if(!told.has(at)){told.add(at);left.push(item);}};
  for(const url of references(doc.text)){
   if(Object.hasOwn(assets,url))continue;const at=places.place(url,from);if(!at)continue;
-  const name=path.basename(keep().decoded(url.replace(/[?#].*$/,'')))||url,leave=(why,file)=>left.push({url,name,why,...(file?{file}:{})});let found;
+  const name=path.basename(keep().decoded(url.replace(/[?#].*$/,'')))||url,leave=(why,file)=>leftOut({url,name,why,...(file?{file}:{})},found?.real||found?.file||at.file||url);let found;
   try{found=await linkTarget(url,from);}catch{leave('unreadable');continue;}
   if(!found){if(!at.absolute)leave('missing');continue;}   // /docs/page is a place on a website as often as one on a disk
   let taken=false;
@@ -364,7 +365,7 @@ async function withLinkedFiles(doc,from,{dir=from,left=[]}={}){
   if(!taken&&!found.absolute&&(!dir||path.relative(from,dir)))mapping[url]=linkTo(found.file,dir)+found.suffix;
  }
  // A Notepad shows an <img> tag as text: its file stays where it is.
- const tags=Object.create(null);for(const url of new Set(htmlUrls(doc.text))){const found=await linkTarget(url,from).catch(()=>null);if(!found)continue;left.push({url,name:path.basename(found.file),why:'html',file:found.file});if(!found.absolute&&(!dir||path.relative(from,dir)))tags[url]=linkTo(found.file,dir)+found.suffix;}
+ const tags=Object.create(null);for(const url of new Set(htmlUrls(doc.text))){const found=await linkTarget(url,from).catch(()=>null);if(!found)continue;leftOut({url,name:path.basename(found.file),why:'html',file:found.file},found.real||found.file);if(!found.absolute&&(!dir||path.relative(from,dir)))tags[url]=linkTo(found.file,dir)+found.suffix;}
  return {...doc,text:Object.keys(mapping).length?rewriteAll(rewriteHtml(doc.text,tags),mapping):rewriteHtml(doc.text,tags),assets,meta:{...doc.meta,...(Object.keys(attachments).length?{attachments}:{})}};
 }
 // Convert to NoteMind note (§8.1 rule 6), also for Import and for a .md that joins a project: the legacy reader supplies a version 1 companion's
