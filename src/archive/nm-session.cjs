@@ -38,8 +38,7 @@ async function exportNoteWorkingCopy({folder,state,target,removed=[]}){
  if(state?.source?.path){seal.coverLike(temp,state.source.path);}
  try{
   const id=randomUUID(),copy=async name=>{const from=path.join(folder,...name.split('/'));if(fs.existsSync(from))await copyOwned(from,path.join(temp,...name.split('/')));};
-  const walk=async relative=>{let items=[];try{items=await fsp.readdir(path.join(folder,relative),{withFileTypes:true});}catch{return;}for(const item of items){const name=relative?relative+'/'+item.name:item.name;if(item.isDirectory()){if(['img','assets','strokes'].includes(name.split('/')[0]))await walk(name);}else if(item.isFile()&&zip.nameAllowed(name))await copy(name);}};
-  await walk('');
+  for(const name of (await pack.scanFolder(folder)).keys())await copy(name);
   let manifest={format:'notemind',version:2,created:new Date().toISOString()};
   try{manifest={...manifest,...JSON.parse(fs.readFileSync(path.join(folder,'manifest.json'),'utf8'))};}catch{}
   manifest.id=id;await fsp.writeFile(path.join(temp,'manifest.json'),JSON.stringify(manifest));
@@ -252,6 +251,15 @@ class Session{
    }catch(error){await handle.close().catch(()=>{});await fsp.rm(temp,{force:true}).catch(()=>{});throw error;}
   })();
  }
+ // A file of the folder that is `name` but for its case takes that spelling, for most disks have one file for both and keep the first spelling.
+ async spell(name){
+  let at=this.folder;
+  for(const part of name.split('/')){
+   let items;try{items=await fsp.readdir(at);}catch(error){if(error.code==='ENOENT')return;throw error;}
+   const other=items.includes(part)?null:items.find(item=>item.toLowerCase()===part.toLowerCase());
+   if(other)await working.renameWithRetry(path.join(at,other),path.join(at,part));at=path.join(at,part);
+  }
+ }
  // Make the folder hold `doc`. Only what differs is written; returns {changed}. `replaceAll` (Save As over an existing file)
  // removes every entry of the old file the document does not have.
  applyDocument(doc,options={}){return this.enqueue(()=>this.applyNow(doc,options));}
@@ -289,7 +297,7 @@ class Session{
      const id=compat.inkOf(info),file=id&&await base(id);if(id)bases.set(id,file);
      for(const page of Object.values(info.reference.pages||{}))if(page&&!(file&&unchanged(page.asset,id)))await load(page.asset);
     }
-    plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,served,occupied,deltaBase:id=>bases.get(id)||null});
+    plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,served,occupied,longest:255-this.prefix.length,deltaBase:id=>bases.get(id)||null});
     lost.length=0;
     for(const [id,delta] of plan.deltas){
      const title=delta.pdf&&(doc.meta.attachments[delta.pdf.name]?.title||delta.pdf.name),done=await this.changeInk(delta,title);
@@ -306,7 +314,7 @@ class Session{
   }
   for(const key of [...this.inks.keys()])if(key.startsWith('pdf:')&&!doc.meta?.attachments?.[key.slice(4)])this.inks.delete(key);   // attached again later, it starts without the ink it had
   let changed=false;
-  const put=async(name,data)=>{const target=path.join(folder,...name.split('/'));await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.writeFile(target,data);this.dirty.add(name);changed=true;};
+  const put=async(name,data)=>{await this.spell(name);const target=path.join(folder,...name.split('/'));await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.writeFile(target,data);this.dirty.add(name);changed=true;};
   // document.md
   const textBytes=Buffer.from(plan.text,'utf8'),documentFile=path.join(folder,'document.md');let existing=null;try{existing=fs.readFileSync(documentFile);}catch{}
   if(!existing||!existing.equals(textBytes)){await working.atomicWrite(documentFile,textBytes);this.dirty.add('document.md');changed=true;}
@@ -316,18 +324,27 @@ class Session{
   // pictures and attachments
   const nextKnown=new Map(),removed=new Set(this.removed);
   if(!over)for(const [name,entry] of this.loose)if(assets[name]===undefined&&!this.served.has(name))nextKnown.set(name,entry);   // ink this window was never given is not removed by it
+  // The same bytes under another name (a picture became a link or the reverse) are set apart first: another file may take the old name now.
+  const moving=new Map(),staging=path.join(folder,'.moving');
+  try{
+   for(const [name,target] of plan.names){
+    const previous=this.known.get(name);if(!previous||previous===target||this.served.get(name)!==print(name)||BACKDROP.test(previous)&&!plan.text.includes(target))continue;
+    const from=path.join(folder,...previous.split('/')),aside=path.join(staging,String(moving.size));
+    if(fs.existsSync(from))await copyOwned(from,aside);else{const data=await nmdoc.readAsset(this.file,previous,{prefix:this.prefix});if(!data)throw Error('Asset '+name+' is not available.');await fsp.mkdir(staging,{recursive:true});await fsp.writeFile(aside,data);}
+    moving.set(name,aside);
+   }
   for(const [name,target] of plan.names){
-   const value=assets[name],print=fingerprint(value),previous=this.known.get(name),was=this.served.get(name);
-   if(was===print&&(previous===target||BACKDROP.test(previous)&&!plan.text.includes(target))){nextKnown.set(name,previous);continue;}   // a drawing names its backdrop as it is
-   if(was===print&&previous){   // the same bytes under another name (a picture became a link or the reverse)
-    const from=path.join(folder,...previous.split('/')),to=path.join(folder,...target.split('/'));
-    if(fs.existsSync(from))await copyOwned(from,to);else if(this.exists){await fsp.mkdir(path.dirname(to),{recursive:true});await fsp.writeFile(to,await nmdoc.readAsset(this.file,previous,{prefix:this.prefix}));}
+   const value=assets[name],previous=this.known.get(name),was=this.served.get(name);
+   if(was===print(name)&&(previous===target||BACKDROP.test(previous)&&!plan.text.includes(target))){nextKnown.set(name,previous);continue;}   // a drawing names its backdrop as it is
+   if(moving.has(name)){
+    await this.spell(target);await copyOwned(moving.get(name),path.join(folder,...target.split('/')));
     this.dirty.add(target);removed.add(previous);changed=true;nextKnown.set(name,target);continue;
    }
-   if(isRaw(value)||lazyAssets.isLazy(value))await this.streamTo(path.join(folder,...target.split('/')),value,{readRaw});else{const data=await this.bytesOf(value,{readRaw});if(!data)throw Error('Asset '+name+' is not available.');await put(target,data);}
+   if(isRaw(value)||lazyAssets.isLazy(value)){await this.spell(target);await this.streamTo(path.join(folder,...target.split('/')),value,{readRaw});}else{const data=await this.bytesOf(value,{readRaw});if(!data)throw Error('Asset '+name+' is not available.');await put(target,data);}
    this.dirty.add(target);changed=true;if(previous&&previous!==target)removed.add(previous);
    nextKnown.set(name,target);
   }
+  }finally{if(moving.size)await fsp.rm(staging,{recursive:true,force:true}).catch(()=>{});}
   for(const [name,data] of plan.backdrops)await put(name,data);
   for(const [inkId,data] of plan.databases)await put(compat.strokeEntryName(inkId),data);
   for(const id of applied.keys()){this.dirty.add(compat.strokeEntryName(id));changed=true;}
@@ -345,7 +362,9 @@ class Session{
   // The picture under a drawing goes only when the drawing goes, whoever asked for it (an earlier version may have moved it to assets/).
   const pictures=[...removed].filter(name=>BACKDROP.test(name.replace(/^assets\//,'img/')));
   if(pictures.length){const used=await this.backdropsOf(inks,plan.databases);for(const name of pictures)if(!used||used.has(name.replace(/^assets\//,'img/')))removed.delete(name);}
-  for(const name of removed)if(!this.removed.has(name))await unlinkQuiet(path.join(folder,...name.split('/')));   // left in the folder it would be packed again
+  // Left in the folder it would be packed again. One that differs from a file of the document in case only is that file on most disks.
+  const held=new Set([...targets,...plan.backdrops.keys()].map(name=>name.toLowerCase()));
+  for(const name of removed)if(!this.removed.has(name)&&!held.has(name.toLowerCase()))await unlinkQuiet(path.join(folder,...name.split('/')));
   // remember what the document now is, so the next save writes only what differs
   for(const name of Object.keys(assets)){if(plan.names.has(name)||plan.consumed.has(name))this.served.set(name,fingerprint(assets[name]));}
   for(const name of [...this.served.keys()])if(!(name in assets))this.served.delete(name);

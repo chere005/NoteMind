@@ -6,14 +6,16 @@ const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),seal=requi
 const INDEX_NAME='working.index.json',SNAPSHOT_DIR='.pack-tmp';
 class PackConflict extends Error{constructor(message,details={}){super(message);this.name='PackConflict';this.code='TARGET_CHANGED';Object.assign(this,details);}}
 // ---------- the working folder's own entries ----------
+// A folder that cannot be listed, or a picture or file that no entry can be named after, stops the pack: it would be left out without a word.
 async function scanFolder(folder,profile='nm'){
- const found=new Map(),project=profile==='project',tops=project?['notes','files']:['img','assets','strokes'];
+ const found=new Map(),project=profile==='project',content=project?/^(?:notes\/[^/]+\/(?:img|assets)\/|files\/[^/]+\/[^/]+$)/:/^(?:img|assets)\//,tops=project?['notes','files']:['img','assets','strokes'];
  const walk=async(relative)=>{
-  let items;try{items=await fsp.readdir(path.join(folder,relative),{withFileTypes:true});}catch{return;}
+  let items;try{items=await fsp.readdir(path.join(folder,relative),{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return;throw error;}
   for(const item of items){
    const name=relative?relative+'/'+item.name:item.name;
    if(item.isDirectory()){if(tops.includes(name.split('/')[0]))await walk(name);continue;}
-   if(!item.isFile()||!zip.nameAllowed(name,{project}))continue;
+   if(!item.isFile())continue;
+   if(!zip.nameAllowed(name,{project})){if(content.test(name))throw Error('"'+item.name+'" has a name that cannot be saved, so nothing was written.');continue;}
    const file=path.join(folder,name),stat=await fsp.stat(file);found.set(name,{name,file,size:stat.size,mtimeMs:Math.floor(stat.mtimeMs)});
   }
  };
@@ -169,6 +171,8 @@ async function pack(options){
   const removed=[...live.keys()].filter(name=>!folderEntries.has(name)&&removedNames.has(name));
   // An overwrite keeps nothing of the changed file that the folder (filled by keepKnownEntries) does not have.
   if(!overwrite)for(const [name,entry] of live)if(!folderEntries.has(name)&&!removedNames.has(name))current.set(name,{unchanged:true,entry,item:null});
+  // A reader refuses a file with two names that are one on most disks.
+  const lower=new Map();for(const name of current.keys()){const key=name.toLowerCase(),other=lower.get(key);if(other!==undefined)throw Error('"'+other+'" and "'+name+'" differ in case only, so nothing was saved.');lower.set(key,name);}
   if(isV2&&!changed.size&&!removed.length&&!forceCompact){
    await rememberAll(folder,folderEntries,current);await cleanup(tempRoot);
    const next={...state,packed:now().toISOString()};delete next.packing;await working.writeState(folder,next);

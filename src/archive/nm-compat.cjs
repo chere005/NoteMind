@@ -40,6 +40,7 @@ function openBytes(bytes,{directory=os.tmpdir()}={}){
 //   unchanged(name,id)  the sidecar / ink-page asset is exactly what the database `id` holds. That database is left as it is.
 //   deltaBase(id)       that database as a file, to change in place: only what differs is written (applied by the caller).
 //   served(id)          the PDF pages the document was given from it. One of these the document no longer names was removed.
+//   longest             how long an entry name may be (a note of a project has less room)
 //   occupied            ids whose database may not be changed (damaged, or of a newer version): new strokes get a database of their own.
 // `unread`: drawings and PDFs whose database is named but whose strokes are not in the document. The caller sees that it goes along.
 const inkOf=info=>ink.validInkId(info?.reference?.id)?info.reference.id:ink.validInkId(info?.inkId)?info.inkId:null;
@@ -49,7 +50,7 @@ function inkKept(key,info,{have,unchanged,served}){
  const id=inkOf(info),pages=inkPages(key,info),listed=new Set(pages.map(page=>page.page));
  return !!pages.length&&ink.validInkId(info.reference.id)&&pages.every(page=>have(page.asset)&&unchanged(page.asset,id))&&[...served(id)].every(page=>listed.has(page));
 }
-function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[],deltaBase=()=>null,occupied=new Set()}={}){
+function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[],deltaBase=()=>null,occupied=new Set(),longest=255}={}){
  const assetNames=Object.keys(doc.assets||{}),have=new Set(assetNames),meta=structuredClone(doc.meta||{});
  const databases=new Map(),deltas=new Map(),backdrops=new Map(),consumed=new Map(),used=new Set(),unread=[],inks=new Map(),pdfInks=new Map(),problems=[];
  const claim=(...wanted)=>{const id=wanted.find(value=>ink.validInkId(value)&&!used.has(value)&&!occupied.has(value))||ink.newInkId();used.add(id);return id;};
@@ -105,7 +106,8 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[]
   if(!MEMORY_NAME.test(name))throw Error('Invalid asset name: '+name);
   const backdrop=backdropOf(name);if(backdrop){archiveNames.set(name,backdrop);continue;}
   const folder=folderOf(name);let target=folder+'/'+name.slice('assets/'.length);
-  if(taken.has(lowerKey(target))){const ext=path.posix.extname(target),stem=target.slice(0,target.length-ext.length);let n=2;while(taken.has(lowerKey(stem+'-'+n+ext)))n++;target=stem+'-'+n+ext;}
+  // An entry name holds only so much (section 2.5): a longer one is cut, with a number when that name is taken.
+  if(target.length>longest||taken.has(lowerKey(target))){const last=path.posix.extname(target),ext=last.length>20?'':last,stem=target.slice(0,target.length-ext.length),cut=end=>stem.slice(0,longest-ext.length-end.length)+end+ext;let next=cut('');for(let n=2;taken.has(lowerKey(next));n++)next=cut('-'+n);target=next;}
   taken.add(lowerKey(target));archiveNames.set(name,target);
   if(target!==name)mapping[name]=target.startsWith('img/')&&target===folder+'/'+name.slice('assets/'.length)?swap('img'):target;
  }
