@@ -40,7 +40,7 @@ test('a linking project with an open Notepad that cannot be saved is not convert
 });
 test('ink of a PDF linked by reference stays with it when its long name is shortened for a project',async t=>{
  const h=await setup(t),name='assets/'+'r'.repeat(225)+'.pdf',source=path.join(h.root,'Long.nm'),made=await h.projectService.create(path.join(h.notes,'Uni','Term.nmpr'));
- await nmdoc.write({...pdfNote({2:[.25]},{name,id:name}),text:'[r][p]\n\n[p]: '+name+'\n'},source,{workRoot:path.join(h.root,'w')});
+ await nmdoc.write({...pdfNote({2:[.25]},{name,id:name,hash:require('node:crypto').createHash('sha256').update('%PDF-1.4 '+name).digest('hex')}),text:'[r][p]\n\n[p]: '+name+'\n'},source,{workRoot:path.join(h.root,'w')});
  const {notes:[id]}=await h.run('project-import-paths',made.file,[source],[]);await h.nmFiles.projectSessions().get(made.file)?.close();const doc=await nmdoc.read(made.file,{assets:'inline',prefix:'notes/'+id+'/'});
  const short=Object.keys(doc.assets).find(item=>item.endsWith('.pdf'));assert.ok(short.length<name.length);assert.equal(doc.assets[short],b64('%PDF-1.4 '+name));assert.deepEqual(ysOf(doc,short),{2:[.25]});
 });

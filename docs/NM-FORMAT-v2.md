@@ -48,7 +48,7 @@ A `.nm` is a ZIP archive: the Markdown text, its pictures and attachments, and o
 | `version` | `2`. A reader MUST reject any other value except `1` (§6) |
 | `id` | String, 1–1000 characters; writers generate a lowercase UUID v4. Kept across saves |
 | `created` | ISO 8601 UTC, kept across saves |
-| `unplaced` | Optional. What the note knows of an entry that `document.md` has no place for: `attachments` (`{"<entry>": {"ink", "title", "thumbnail"}}`, every member optional), `drawings` (`{"<entry>": {"version": 1, "ink", …}}`) and `widths` (`{"<entry>": <number>}`). What `document.md` says of the same entry wins; a name that is no entry is ignored. A database named here is not an orphan (§5.6) |
+| `unplaced` | Optional. What the note knows of an entry that `document.md` has no place for: `attachments` (`{"<entry>": {"ink", "title", "thumbnail"}}`, every member optional), `drawings` (`{"<entry>": {"version": 1, "ink", …}}`) and `widths` (`{"<entry>": <number>}`). What `document.md` says of the same entry wins; a name that is no entry is ignored, and so is the `ink` of a PDF whose SHA-256 is not the `source_hash` of that database. A database named here is not an orphan (§5.6) |
 
 UTF-8 JSON, at most 64 KiB. Unknown members MUST be preserved. The title is derived from the document body (front matter excluded); the modification time is the file's. Caches (attachment sizes, page counts, previews, search text) MUST NOT be stored in the file.
 

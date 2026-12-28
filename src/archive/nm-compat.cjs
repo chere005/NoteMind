@@ -173,14 +173,19 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false,deltaBase=()=
  return {text:fileText,unplaced:unplacedOf(cache,fileText,entryNames),names:archiveNames,consumed,databases,deltas,backdrops,problems,meta:remapped,unread,inks,pdfInks};
 }
 // ---------- file -> memory ----------
-// What the text says of a file goes first; the manifest has the rest.
-function place({meta},{unplaced,present}){
+// What the text says of a file goes first; the manifest has the rest. Ink that the manifest gives a PDF is the PDF's only while the hash in its
+// database says so: an earlier version keeps the manifest as it is and may have put another PDF under that name.
+function place({meta},{unplaced,present,getDatabase,readEntry,directory}){
  if(!isObject(unplaced))return;
+ const foreign=(key,id)=>{
+  const bytes=getDatabase(id);let source=null;if(!bytes)return false;try{source=openBytes(bytes,{directory});}catch{return false;}
+  try{const {kind,sourceHash,unreadable}=source.handle.readDrawing({strokes:false})||{};return kind==='pdf'&&!unreadable&&sourceHash!==ink.sha256(readEntry(key));}finally{source.close();}
+ };
  const each=(kind,use)=>{for(const [key,value] of Object.entries(isObject(unplaced[kind])?unplaced[kind]:{}))if(present.has(key))use(key,value);};
  each('attachments',(key,value)=>{
   if(!isObject(value))return;
   const info=(meta.attachments||={})[key]||={};
-  info.title||=typeof value.title==='string'?value.title:key.split('/').pop();if(!info.inkId&&!info.reference&&ink.validInkId(value.ink))info.inkId=value.ink;if(!info.thumbnail&&present.has(value.thumbnail))info.thumbnail=value.thumbnail;
+  info.title||=typeof value.title==='string'?value.title:key.split('/').pop();if(!info.inkId&&!info.reference&&ink.validInkId(value.ink)&&!foreign(key,value.ink))info.inkId=value.ink;if(!info.thumbnail&&present.has(value.thumbnail))info.thumbnail=value.thumbnail;
  });
  each('drawings',(key,value)=>{if(isObject(value)&&!meta.graphicsPanes?.[key])(meta.graphicsPanes||={})[key]=structuredClone(value);});
  each('widths',(key,value)=>{if(metadata.imageWidth(value)&&meta.imageWidths?.[key]===undefined)(meta.imageWidths||={})[key]=value;});
@@ -212,7 +217,7 @@ function readV2({text,entryNames,getDatabase,readEntry,legacy,directory,unplaced
   used.add(target);names.set(name,target);
  }
  const parsed=metadata.read(text,{},{assetNames:entryNames,legacy});
- place(parsed,{unplaced,present});if(inkIds.length)adoptInk(parsed,{unplaced,entryNames,inkIds,getDatabase,readEntry,directory});
+ place(parsed,{unplaced,present,getDatabase,readEntry,directory});if(inkIds.length)adoptInk(parsed,{unplaced,entryNames,inkIds,getDatabase,readEntry,directory});
  const mapping={},metaMapping={};
  for(const [from,to] of names)if(from!==to){metaMapping[from]=to;mapping[from]=from.startsWith('img/')&&to==='assets/'+from.slice(4)?swap('assets'):to;}
  const body=Object.keys(mapping).length?lazy.files.rewriteAll(parsed.text,mapping):parsed.text;

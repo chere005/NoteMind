@@ -16,6 +16,12 @@ for(const [kind,text] of Object.entries(texts))test('ink of a PDF with '+kind+' 
  await third.applyDocument({...held,assets:{...held.assets,[pages[1].asset]:encoded(pageSheet(1,[],hash))}});await third.close();
  assert.deepEqual(ysOf(await read(file),PDF),{1:[],3:[.3]},'a page cleared on purpose stays cleared');
 });
+test('another PDF put under the name by an earlier version does not get the ink of the one before it',async t=>{
+ const root=temp(t),file=path.join(root,'N.nm');await nmdoc.write(inked(texts.reference),file,{workRoot:path.join(root,'w')});const held=await inkEntries(file);
+ await changeEntry(root,file,name=>name===PDF?Buffer.from('%PDF-1.4 another'):null);assert.ok(JSON.parse((await entries(file)).get('manifest.json')).unplaced.attachments[PDF].ink);
+ const sessions=manager(root),{doc}=await sessions.openDocument(file);assert.equal(doc.meta.attachments[PDF].inkId,undefined);assert.equal(doc.meta.attachments[PDF].reference,undefined);
+ doc.text+='typed\n';await sessions.save(doc,file,{pack:true});await sessions.get(file).close();assert.deepEqual(await inkEntries(file),held,'it stays in the file');assert.equal(JSON.parse((await entries(file)).get('manifest.json')).unplaced.attachments[PDF].ink,undefined);
+});
 test('a file an earlier version wrote without the name of the PDF: the ink goes back to the PDF it was made on, and to no other',async t=>{
  const root=temp(t),file=path.join(root,'N.nm'),note=inked(texts.reference);note.assets['assets/b.pdf']=b64('%PDF-1.4 other');await nmdoc.write(note,file,{workRoot:path.join(root,'w')});
  await oldManifest(root,file);assert.equal(JSON.parse((await entries(file)).get('manifest.json')).unplaced,undefined);
