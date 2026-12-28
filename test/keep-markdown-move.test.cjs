@@ -26,3 +26,24 @@ test('edited after the move, a .md that is moved back keeps its edits and its li
  const h=await setup(t),from=h.at('N.md'),to=h.at('sub','N.md');fs.writeFileSync(from,TEXT);await h.files.rename(from,to);fs.appendFileSync(to,'more\r\n');await h.files.step('undo');
  const lead=h.leads(from);assert.equal(lead.a,h.at('files','a b.pdf'));assert.equal(lead.c,h.at('data.csv'));assert.ok(fs.existsSync(lead.p));assert.match(fs.readFileSync(from,'utf8'),/more\r\n$/);
 });
+test('a folder that is moved: the .md files in it still lead to what stays, and to each other; Undo brings every byte back',async t=>{
+ const h=await setup(t);fs.mkdirSync(h.at('Work','deep'),{recursive:true});fs.mkdirSync(h.at('sub','far'));fs.writeFileSync(h.at('Work','own.csv'),'3');
+ const top='\ufeff[a](<../files/a b.pdf>) [c](../data.csv#row=2) [o](own.csv) [w](../Work/own.csv) [dead](../gone.pdf) <img src="../q.png">\r\n',deep='![p](../../N.assets/p.png) [t](../top.md)\n';
+ fs.writeFileSync(h.at('Work','top.md'),top);fs.writeFileSync(h.at('Work','deep','low.md'),Buffer.from('\ufeff'+deep,'utf16le'));const old=new Date(1.6e12);fs.utimesSync(h.at('Work','top.md'),old,old);const before=tree(h.at());
+ await h.files.rename(h.at('Work'),h.at('sub','far','Work'));const at=(...names)=>h.at('sub','far','Work',...names),text=fs.readFileSync(at('top.md'),'utf8'),lead=h.leads(at('top.md'));
+ assert.equal(lead.a,h.at('files','a b.pdf'));assert.equal(lead.c,h.at('data.csv'));assert.match(text,/data\.csv#row=2\)/);assert.equal(lead.o,at('own.csv'));assert.equal(lead.w,at('own.csv'));assert.match(text,/\[dead\]\(\.\.\/gone\.pdf\)/);assert.match(text,/<img src="\.\.\/\.\.\/\.\.\/q\.png">\r\n$/);assert.equal(fs.statSync(at('top.md')).mtimeMs,1.6e12);
+ const low=fs.readFileSync(at('deep','low.md'),'utf16le');assert.match(low,/\.\.\/\.\.\/\.\.\/\.\.\/N\.assets\/p\.png/);assert.match(low,/\[t\]\(\.\.\/top\.md\)/);
+ const moved=tree(h.at());await h.files.step('undo');assert.deepEqual(tree(h.at()),before);await h.files.step('redo');assert.deepEqual(tree(h.at()),moved);
+ // What it links to can go after it; words typed since stay when it goes back.
+ await h.files.rename(h.at('data.csv'),h.at('files','data.csv'));assert.equal(h.leads(at('top.md')).c,h.at('files','data.csv'));await h.files.step('undo');
+ fs.appendFileSync(at('top.md'),'more\r\n');await h.files.step('undo');const back=h.leads(h.at('Work','top.md'));assert.equal(back.a,h.at('files','a b.pdf'));assert.equal(back.c,h.at('data.csv'));assert.match(fs.readFileSync(h.at('Work','top.md'),'utf8'),/more\r\n$/);
+ // Only the name changes: what leads out stays as it is, what leads in by the old name follows.
+ await h.files.rename(h.at('Work'),h.at('Job'));assert.equal(h.leads(h.at('Job','top.md')).w,h.at('Job','own.csv'));assert.deepEqual(fs.readFileSync(h.at('Job','deep','low.md')),Buffer.from(before['Work/deep/low.md'],'base64'));
+});
+test('a folder with a read-only .md is moved; one whose links cannot be changed is not, and says why',{skip:process.platform==='win32'&&'needs a folder that takes no files'},async t=>{
+ const h=await setup(t);for(const dir of ['Work','Shut','Shut/in'])fs.mkdirSync(h.at(dir));for(const name of ['Work/a.md','Shut/a.md'])fs.writeFileSync(h.at(name),'[c](../data.csv)\n');fs.writeFileSync(h.at('Shut','in','b.md'),'[c](../../data.csv)\n');fs.chmodSync(h.at('Work','a.md'),0o444);
+ await h.files.rename(h.at('Work'),h.at('sub','Work'));assert.equal(h.leads(h.at('sub','Work','a.md')).c,h.at('data.csv'));assert.equal(fs.statSync(h.at('sub','Work','a.md')).mode&0o777,0o444);
+ const before=tree(h.at());fs.chmodSync(h.at('Shut','in'),0o555);
+ try{await assert.rejects(h.files.rename(h.at('Shut'),h.at('sub','Shut')),/"b\.md" lead out of the folder and could not be changed, so the folder was not moved/);assert.deepEqual(tree(h.at()),before);}
+ finally{for(const dir of [h.at('Shut','in'),h.at('sub','Shut','in')])try{fs.chmodSync(dir,0o755);}catch{}}
+});

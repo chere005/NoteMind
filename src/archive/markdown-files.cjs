@@ -327,6 +327,8 @@ async function noteFromMarkdown(file,{left=[],dir=path.dirname(file)}={}){
  for(const name of Object.keys(doc.assets))if(NOTES.test(name)||name.endsWith('.json')&&!linked.has(name)&&!inks.has(name)&&!imageName(name.slice(0,-5))){delete doc.assets[name];if(doc.meta?.attachments)delete doc.meta.attachments[name];}
  return canonicalAsync(await withLinkedFiles(doc,path.dirname(file),{left,dir}));
 }
+// The question before a Notepad is made of the .md at `file` without all of what `left` names. The first button goes on, Cancel is the default.
+const leftQuestion=(left,file,action)=>({type:'warning',title:action,message:'The Notepad will not have every file "'+path.basename(file)+'" links to.',detail:leftText(left)+'\n\nThe links stay in the text.',buttons:[action,'Cancel'],defaultId:1,cancelId:1,noLink:true});
 // What `left` says, for a dialog.
 function leftText(left){
  const why={missing:'was not found',large:'is too large for a Notepad',unreadable:'could not be read',html:'is in an <img> tag, which a Notepad shows as text',outside:'is not in the folder of the Markdown file',special:'is not an ordinary file'},whole=['outside','special'],lines=[...new Map(left.map(item=>[item.url,'• "'+(whole.includes(item.why)?item.file:item.name)+'" '+why[item.why]])).values()];
@@ -511,6 +513,45 @@ async function follow(file,from,to){
  const out=codec.encode(rewriteAll(rewriteHtml(codec.text,mapping),mapping));if(out.equals(bytes))return;
  const {atime,mtime}=await fs.stat(file);await replaceIfUnchanged(file,out,{sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length});await fs.utimes(file,atime,mtime).catch(()=>{});
 }
+const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+// What the .md files in the folder `source` need when it goes to `target`: a relative link that leads out of the folder it is in leads somewhere else
+// from there. [{name, bytes, out, leads}], `out` null when nothing changes, `leads` the files outside that it links to.
+async function folderLinks(source,target){
+ const found=[];
+ for(const entry of await fs.readdir(source,{recursive:true,withFileTypes:true})){
+  if(!entry.isFile()||!markdown(entry.name))continue;
+  const file=path.join(entry.parentPath,entry.name),name=path.relative(source,file),bytes=await fs.readFile(file);if(!/\.\0?\.|%2e/i.test(bytes.toString('latin1')))continue;
+  const codec=textCodec(bytes),from=path.dirname(file),dir=path.dirname(path.join(target,name)),mapping=Object.create(null),leads=[];
+  for(const url of new Set([...references(codec.text),...htmlUrls(codec.text)])){
+   if(!keep().decoded(url).split(/[\\/]/).includes('..'))continue;
+   const at=await linkTarget(url,from).catch(()=>null);if(!at||at.absolute||at.never)continue;
+   const along=places.within(source,at.file),goes=along?path.join(target,path.relative(source,at.file)):at.file;if(!along)leads.push(at.file);
+   if(places.place(url.slice(0,url.length-at.suffix.length),dir)?.file!==goes)mapping[url]=linkTo(goes,dir)+at.suffix;
+  }
+  const out=Object.keys(mapping).length?codec.encode(rewriteAll(rewriteHtml(codec.text,mapping),mapping)):null;found.push({name,bytes,out:out&&!out.equals(bytes)?out:null,leads});
+ }
+ return found;
+}
+// Moves a folder with the .md files in it. Resolves to what the way back needs: `texts` {name -> {sha256, bytes}}, what each of them is now and was before.
+async function moveFolder(source,target,took){
+ const plan=await folderLinks(source,target),done=[],texts=new Map(),{moveEntry}=require('./move-entry.cjs');
+ // One that is as the last move left it gets back every byte it had before that.
+ for(const item of plan){const last=took?.texts?.get(item.name);if(last&&last.sha256===digest(item.bytes))item.out=last.bytes.equals(item.bytes)?null:last.bytes;}
+ await moveEntry(source,target);
+ const write=async(item,from,to)=>{const file=path.join(target,item.name),{atime,mtime,mode}=await fs.stat(file),shut=!(mode&0o200);
+  if(shut)await fs.chmod(file,mode&0o777|0o200);   // a read-only one is moved like any other, and stays read-only
+  try{await replaceIfUnchanged(file,to,{sha256:digest(from),bytes:from.length});}finally{await fs.utimes(file,atime,mtime).catch(()=>{});await fs.chmod(file,mode&0o777).catch(()=>{});}};
+ for(const item of plan){
+  texts.set(item.name,{sha256:digest(item.out||item.bytes),bytes:item.bytes});if(!item.out)continue;
+  try{await write(item,item.bytes,item.out);done.push(item);}
+  catch(error){
+   const failed=Error('The links in "'+path.basename(item.name)+'" lead out of the folder and could not be changed, so the folder was not moved: '+String(error.message).replace(/\.$/,'')+'.',{cause:error});
+   try{for(const changed of done)await write(changed,changed.out,changed.bytes);await moveEntry(target,source);}catch(cleanup){failed.moveCleanupError=cleanup.message;}
+   throw failed;
+  }
+ }
+ return {texts,leads:plan.flatMap(({name,leads})=>leads.map(to=>({name,to})))};
+}
 // The files in pictures folders that the Markdown files in `dir` but `self` show, or null when one of those cannot be read. `folder`: only that one
 // matters, so a file that does not name it is not taken apart (that is slow, and there can be thousands beside it).
 async function shownIn(dir,{self,folder}={}){
@@ -544,7 +585,7 @@ async function awaited(folder,deleted){
 // A move resolves to what it made at the new place: the pictures folder that went along (`folders`), copies of pictures the file shows out of other
 // folders (`files`, each with its original, and `made`, the folders made for them), and which those pictures are (`shown`). `own` is where its own folder
 // is now, `stayed` whether the old place has it too, `foreign` one of its name there that is not its own: it was there before, or holds copies.
-// `before` are the file's bytes, or null when they moved as they were. `took` is that of the move this one takes back.
+// `before` are the file's bytes, or null when they moved as they were. `took` is that of the move this one takes back. For a folder see moveFolder.
 async function copyInScope(source,target,{duplicate=false,move=false,took=null,deleted=null}={}){
  if(duplicate&&/\.(nm|wm)$/i.test(source)&&/\.(nm|wm)$/i.test(target)){
   const salt=await require('./nm-seal.cjs').sealedId(source);if(salt)return duplicateSealed(source,target,salt);
@@ -554,6 +595,7 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
   return;
  }
  if(!markdown(source)||!markdown(target)||(await fs.stat(source)).isDirectory()){
+  if(move&&(await fs.lstat(source)).isDirectory())return moveFolder(source,target,took);
   if(move)await require('./move-entry.cjs').moveEntry(source,target);else await fs.cp(source,target,{recursive:true,force:false,errorOnExist:true});return;
  }
  return withFileLock(source,async()=>{
@@ -729,7 +771,7 @@ async function restoreWithPictures(saved,target,from,listed){
 const copy=(source,target,options)=>scopedAssets(()=>copyInScope(source,target,options)),capture=(source,saved)=>scopedAssets(()=>captureInScope(source,saved)),restore=(saved,target,from)=>scopedAssets(()=>restoreInScope(saved,target,from));
 module.exports={readMode,prepareMode,modeBytes,legacyCompanion,noteFromMarkdown,modeFolder,imageName,markdown,read,prepare,writeMetadata,fileText,canonical,canonicalAsync,references,rewrite,sidecarFolder,copy,capture,keepPictures,restore};
 module.exports.legacyFolder=legacyFolder;
-Object.assign(module.exports,{storable,restored,restoredOlder,follow,withLinkedFiles,leftText,rolesOf,strokeBytes,flattenMarked,checkKept,placeFile,linkTarget,linkTo,destination});
+Object.assign(module.exports,{storable,restored,restoredOlder,follow,withLinkedFiles,leftText,leftQuestion,rolesOf,strokeBytes,flattenMarked,checkKept,placeFile,linkTarget,linkTo,destination});
 module.exports.remapMeta=remapMeta;
 module.exports.remapAttributes=remapAttributes;
 module.exports.assetMapping=assetMapping;

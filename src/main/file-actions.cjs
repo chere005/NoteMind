@@ -33,14 +33,16 @@ module.exports=function fileActions(backupRoot,trash,{replaceDeletedAtPath,clear
    catch(error){await require('../archive/markdown-files.cjs').copy(temp,from,{move:true}).catch(()=>{});throw error;}
    return {from,to};
   }
-  await absent(to);trip.took=await require('../archive/markdown-files.cjs').copy(from,to,{move:true,took:trip.took,deleted});await followed(from,to,trip.took?.leads);return {from,to};};
+  await absent(to);trip.took=await require('../archive/markdown-files.cjs').copy(from,to,{move:true,took:trip.took,deleted});trip.away=!trip.away;await followed(from,to,trip);return {from,to};};
  // A .md that was moved links back to files that stayed (`leads`). When one of those is moved after it, the link goes along.
  let led=[];
- const followed=async(from,to,leads)=>{
+ const followed=async(from,to,trip)=>{
   const {keyPath}=require('./path-key.cjs'),old=keyPath(from),at=file=>{const key=keyPath(file);return key===old?to:key.startsWith(old+path.sep)?path.join(to,path.relative(from,file)):file;};
   for(const file of new Set(led.filter(item=>at(item.to)!==item.to&&keyPath(item.file)!==old).map(item=>at(item.file))))await require('../archive/markdown-files.cjs').follow(file,from,to).catch(()=>{});   // it is changed or gone: nothing to mend
-  led=led.filter(item=>keyPath(item.file)!==old).map(item=>({file:at(item.file),to:at(item.to)}));
-  for(const lead of leads||[])led.push({file:to,to:lead});
+  led=led.filter(item=>keyPath(item.file)!==old).map(item=>({...item,file:at(item.file),to:at(item.to)}));
+  led=led.filter(item=>item.trip!==trip);
+  // Of a folder these are the links of the .md files in it, {name, to}; back in its place they are as they were, and stay so.
+  for(const lead of trip.took?.leads||[])if(!lead.name)led.push({file:to,to:lead});else if(trip.away)led.push({file:path.join(to,lead.name),to:lead.to,trip});
  };
  const snapshot=async source=>{const saved=path.join(backupRoot,crypto.randomUUID());await fs.mkdir(backupRoot,{recursive:true});await require('../archive/markdown-files.cjs').capture(source,saved);return saved;};
  const restore=async(saved,target)=>{await absent(target);await require('../archive/markdown-files.cjs').restore(saved,target);return {restored:target};};
