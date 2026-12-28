@@ -286,70 +286,103 @@ function restHeader(file){
  return file;
 }
 // ---------- per-stroke update (section 5.3: rows are immutable; an edit deletes the row and inserts another) ----------
-// Bring the single-page `pane` database at `file` to `drawing` by deleting the strokes that are gone and inserting the new ones,
-// keeping every unchanged row (id and points untouched). The database is verified on opening (section 5.7) and must be a plain
-// version 1 pane with only page 0 and only known point formats; otherwise nothing is changed and `null` is returned, and the
-// caller rebuilds the whole database. Returns {inserted, deleted, renumbered, vacuumed} when applied.
-function updateDatabase(file,drawing){
- if(!drawing||drawing.kind!=='pane'||(drawing.pages||[]).length!==1||drawing.pages[0].page!==0)return null;
+// The page's strokes become those of `wanted`: the ones that are gone are deleted, the new ones inserted, every other row keeps its id and points.
+// A stroke in memory has no tool, so a row with one this version does not know keeps it.
+function syncStrokes(handle,pageId,strokes){
+ const wanted=(strokes||[]).filter(stroke=>!stroke.unknown).map(stroke=>({row:encodeStroke(stroke),tool:stroke.tool}));
+ if(wanted.length>MAX_STROKES_PER_PAGE||wanted.reduce((sum,{row})=>sum+row.point_count,0)>MAX_POINTS_PER_PAGE)throw new StrokeDbError('INVALID_DRAWING','Too many strokes.');
+ const digest=row=>row.color+'|'+row.width+'|'+row.format+'|'+row.point_count+'|'+createHash('sha256').update(row.points).digest('hex');
+ const rows=handle.prepare('SELECT id,order_index,tool,color,width,format,point_count,points FROM strokes WHERE page_id=? ORDER BY order_index').all(pageId);
+ const pool=new Map();for(const row of rows){const key=digest(row);(pool.get(key)||pool.set(key,[]).get(key)).push(row);}
+ const plan=wanted.map(({row,tool})=>{const queue=pool.get(digest(row))||[],at=tool===undefined?0:queue.findIndex(old=>old.tool===tool);return at>=0&&at<queue.length?{keep:queue.splice(at,1)[0]}:{insert:row};});
+ const removed=[...pool.values()].flat();
+ for(const row of removed)handle.prepare('DELETE FROM strokes WHERE id=?').run(row.id);
+ // Retained rows keep their order_index when their relative order is unchanged and the new rows fit in the gaps between them
+ // (gaps are allowed); otherwise the page is renumbered 0..n-1 in two passes (park on negative values, then place).
+ const keptOrder=plan.filter(item=>item.keep).map(item=>item.keep.order_index);
+ let increasing=keptOrder.every((value,index)=>index===0||value>keptOrder[index-1]);
+ const assigned=new Array(plan.length);
+ if(increasing){
+  let at=0;
+  while(at<plan.length&&increasing){
+   if(plan[at].keep){assigned[at]=plan[at].keep.order_index;at++;continue;}
+   let end=at;while(end<plan.length&&!plan[end].keep)end++;
+   const low=at===0?-1:assigned[at-1],high=end===plan.length?Infinity:plan[end].keep.order_index;
+   if(high-low-1<end-at){increasing=false;break;}
+   for(let i=at;i<end;i++)assigned[i]=low+1+(i-at);
+   at=end;
+  }
+ }
+ let renumbered=false;
+ if(!increasing){
+  renumbered=true;
+  const park=handle.prepare('UPDATE strokes SET order_index=? WHERE id=?');let i=0;
+  for(const item of plan)if(item.keep)park.run(-1-(i++),item.keep.id);
+  plan.forEach((item,index)=>{assigned[index]=index;});
+  const place=handle.prepare('UPDATE strokes SET order_index=? WHERE id=?');
+  plan.forEach((item,index)=>{if(item.keep)place.run(index,item.keep.id);});
+ }
+ let inserted=0;plan.forEach((item,index)=>{if(item.insert){handle.insertRow(pageId,assigned[index],item.insert);inserted++;}});
+ return {inserted,deleted:removed.length,renumbered};
+}
+// The page's own row, written only where it differs; its id is returned.
+function syncPageRow(handle,old,page){
+ const e=page.extent,paper=jsonText(page.paper===undefined?'{}':page.paper,'paper')??'{}',values=[page.aspect,e?e.x:null,e?e.y:null,e?e.width:null,e?e.height:null,paper,page.backdrop??null];
+ if(!old)return Number(handle.prepare('INSERT INTO pages(page,aspect,extent_x,extent_y,extent_w,extent_h,paper,backdrop) VALUES(?,?,?,?,?,?,?,?)').run(page.page,...values).lastInsertRowid);
+ if([old.aspect,old.extent_x,old.extent_y,old.extent_w,old.extent_h,old.paper,old.backdrop].some((value,index)=>(value??null)!==values[index]))handle.prepare('UPDATE pages SET aspect=?,extent_x=?,extent_y=?,extent_w=?,extent_h=?,paper=?,backdrop=? WHERE id=?').run(...values,old.id);
+ return old.id;
+}
+// Keys this version does not use stay, and so does `extra`, which it does not read into memory (section 5.3).
+function syncMeta(handle,drawing){
+ const wanted=metaRows(drawing);
+ for(const key of OWN_META)if(!(key in wanted)&&key!=='extra')handle.prepare('DELETE FROM meta WHERE key=?').run(key);
+ for(const [key,value] of Object.entries(wanted)){const old=handle.prepare('SELECT value FROM meta WHERE key=?').get(key);if(!old||old.value!==value)handle.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value);}
+}
+// Verified on opening (section 5.7). `run` returns null for a database it may not change; so does this for one that cannot be read. Nothing is changed then.
+function updating(file,run){
  let handle;try{handle=openDatabase(file,{readOnly:false,wal:false,quick:true});}catch{return null;}
  try{
-  if(handle.getMeta('kind')!=='pane')return null;
-  const pages=handle.prepare('SELECT * FROM pages').all();if(pages.length>1||pages.some(page=>page.page!==0))return null;
   if(handle.prepare('SELECT COUNT(*) AS n FROM strokes WHERE page_id NOT IN (SELECT id FROM pages)').get().n)return null;
-  if(handle.prepare('SELECT COUNT(*) AS n FROM strokes WHERE format NOT IN (1,2)').get().n)return null;
-  checkHeader(drawing);const page=drawing.pages[0];checkPage(drawing,page);
-  const wanted=(page.strokes||[]).filter(stroke=>!stroke.unknown).map(stroke=>encodeStroke(stroke));
-  if(wanted.length>MAX_STROKES_PER_PAGE||wanted.reduce((sum,row)=>sum+row.point_count,0)>MAX_POINTS_PER_PAGE)return null;
-  const digest=row=>row.tool+'|'+row.color+'|'+row.width+'|'+row.format+'|'+row.point_count+'|'+createHash('sha256').update(row.points).digest('hex');
-  const rows=pages.length?handle.prepare('SELECT id,order_index,tool,color,width,format,point_count,points FROM strokes WHERE page_id=? ORDER BY order_index').all(pages[0].id):[];
-  const pool=new Map();for(const row of rows){const key=digest(row);(pool.get(key)||pool.set(key,[]).get(key)).push(row);}
-  const plan=wanted.map(row=>{const queue=pool.get(digest(row));return queue&&queue.length?{keep:queue.shift()}:{insert:row};});
-  const removed=[...pool.values()].flat();
-  return handle.transaction(()=>{
-   let pageId=pages.length?pages[0].id:null;const e=page.extent,paper=jsonText(page.paper===undefined?'{}':page.paper,'paper')??'{}';
-   if(pageId===null)pageId=Number(handle.prepare('INSERT INTO pages(page,aspect,extent_x,extent_y,extent_w,extent_h,paper,backdrop) VALUES(?,?,?,?,?,?,?,?)').run(0,page.aspect,e?e.x:null,e?e.y:null,e?e.width:null,e?e.height:null,paper,page.backdrop??null).lastInsertRowid);
-   else{const old=pages[0];if(old.aspect!==page.aspect||old.paper!==paper||(old.backdrop??null)!==(page.backdrop??null)||(old.extent_x??null)!==(e?e.x:null)||(old.extent_y??null)!==(e?e.y:null)||(old.extent_w??null)!==(e?e.width:null)||(old.extent_h??null)!==(e?e.height:null))handle.prepare('UPDATE pages SET aspect=?,extent_x=?,extent_y=?,extent_w=?,extent_h=?,paper=?,backdrop=? WHERE id=?').run(page.aspect,e?e.x:null,e?e.y:null,e?e.width:null,e?e.height:null,paper,page.backdrop??null,pageId);}
-   const metaWanted=metaRows(drawing);
-   for(const key of OWN_META)if(!(key in metaWanted))handle.prepare('DELETE FROM meta WHERE key=?').run(key);
-   for(const [key,value] of Object.entries(metaWanted)){const old=handle.prepare('SELECT value FROM meta WHERE key=?').get(key);if(!old||old.value!==value)handle.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value);}
-   for(const row of removed)handle.prepare('DELETE FROM strokes WHERE id=?').run(row.id);
-   // Retained rows keep their order_index when their relative order is unchanged and the new rows fit in the gaps between them
-   // (gaps are allowed); otherwise the page is renumbered 0..n-1 in two passes (park on negative values, then place).
-   const keptOrder=plan.filter(item=>item.keep).map(item=>item.keep.order_index);
-   let increasing=keptOrder.every((value,index)=>index===0||value>keptOrder[index-1]);
-   const assigned=new Array(plan.length);
-   if(increasing){
-    let at=0;
-    while(at<plan.length&&increasing){
-     if(plan[at].keep){assigned[at]=plan[at].keep.order_index;at++;continue;}
-     let end=at;while(end<plan.length&&!plan[end].keep)end++;
-     const low=at===0?-1:assigned[at-1],high=end===plan.length?Infinity:plan[end].keep.order_index;
-     if(high-low-1<end-at){increasing=false;break;}
-     for(let i=at;i<end;i++)assigned[i]=low+1+(i-at);
-     at=end;
-    }
-   }
-   let renumbered=false;
-   if(!increasing){
-    renumbered=true;
-    const park=handle.prepare('UPDATE strokes SET order_index=? WHERE id=?');let i=0;
-    for(const item of plan)if(item.keep)park.run(-1-(i++),item.keep.id);
-    plan.forEach((item,index)=>{assigned[index]=index;});
-    const place=handle.prepare('UPDATE strokes SET order_index=? WHERE id=?');
-    plan.forEach((item,index)=>{if(item.keep)place.run(index,item.keep.id);});
-   }
-   let inserted=0;plan.forEach((item,index)=>{if(item.insert){handle.insertRow(pageId,assigned[index],item.insert);inserted++;}});
-   return {inserted,deleted:removed.length,renumbered};
-  });
- }catch(error){if(error instanceof StrokeDbError||/SQLITE|constraint|database/i.test(error.message))return null;throw error;}
+  return run(handle);
+ }catch(error){if(error.code!=='NEWER_STROKES'&&(error instanceof StrokeDbError||/SQLITE|constraint|database/i.test(error.message)))return null;throw error;}
  finally{
   try{const free=Number(handle.db.prepare('PRAGMA freelist_count').get().freelist_count),total=Number(handle.db.prepare('PRAGMA page_count').get().page_count);if(free>=16&&free*4>total)handle.db.exec('VACUUM');}catch{}
   handle.close({atRest:false});
   for(const suffix of ['-wal','-shm','-journal'])fs.rmSync(file+suffix,{force:true});
  }
 }
+// Bring the single-page `pane` database at `file` to `drawing`. It must be a plain version 1 pane with only page 0 and only known point formats;
+// otherwise nothing is changed and null is returned: the caller leaves that database as it is and gives the drawing another one.
+function updateDatabase(file,drawing){
+ if(!drawing||drawing.kind!=='pane'||(drawing.pages||[]).length!==1||drawing.pages[0].page!==0)return null;
+ return updating(file,handle=>{
+  if(handle.getMeta('kind')!=='pane')return null;
+  const pages=handle.prepare('SELECT * FROM pages').all();if(pages.length>1||pages.some(page=>page.page!==0))return null;
+  if(handle.prepare('SELECT COUNT(*) AS n FROM strokes WHERE format NOT IN (1,2)').get().n)return null;
+  checkHeader(drawing);const page=drawing.pages[0];checkPage(drawing,page);
+  return handle.transaction(()=>{const id=syncPageRow(handle,pages[0],page);syncMeta(handle,drawing);return syncStrokes(handle,id,page.strokes);});
+ });
+}
+// The same for the ink of one PDF: the pages in `put` are written, the ones in `drop` go, every other page of the database stays as it is. `keep` are
+// pages that must be in it already. null: the database cannot be read, is another PDF's, or lacks one of those. `absent` pages are only looked for.
+// A page with strokes of a newer version is not changed (section 5.4): writing on it is refused.
+function updatePdf(file,{name,sourceHash,pageCount=1,put=[],keep=[],drop=[],absent=[],generator}){
+ return updating(file,handle=>{
+  if(handle.getMeta('kind')!=='pdf'||handle.getMeta('source_hash')!==sourceHash)return null;
+  const rows=new Map(handle.prepare('SELECT * FROM pages').all().map(row=>[row.page,row]));if(keep.some(page=>!rows.has(page)))return null;
+  const newer=page=>rows.has(page)&&handle.prepare('SELECT COUNT(*) AS n FROM strokes WHERE page_id=? AND format NOT IN (1,2)').get(rows.get(page).id).n>0;
+  for(const {page} of put)if(newer(page))throw Object.assign(new StrokeDbError('NEWER_STROKES','Page '+page+' has ink of a newer NoteMind.'),{page});
+  const had=handle.getMeta('page_count'),drawing={kind:'pdf',name,sourceHash,pageCount:Math.max(pageCount,Number.isInteger(had)?had:1),generator};
+  checkHeader(drawing);for(const page of put)checkPage(drawing,page);
+  return handle.transaction(()=>{
+   syncMeta(handle,drawing);const done={inserted:0,deleted:0,missing:absent.filter(page=>!rows.has(page))};
+   for(const page of put){const {inserted,deleted}=syncStrokes(handle,syncPageRow(handle,rows.get(page.page),page),page.strokes);done.inserted+=inserted;done.deleted+=deleted;}
+   for(const page of drop)if(rows.has(page)&&!newer(page)){done.deleted+=Number(handle.prepare('DELETE FROM strokes WHERE page_id=?').run(rows.get(page).id).changes);handle.prepare('DELETE FROM pages WHERE id=?').run(rows.get(page).id);}
+   return done;
+  });
+ });
+}
 // Validate a database file on disk without keeping it open (section 5.7): throws a StrokeDbError.
 function verifyFile(file){const db=openDatabase(file,{readOnly:true});try{return db.problems();}finally{db.close({atRest:false});}}
 const newInkId=()=>randomUUID();
-module.exports={APPLICATION_ID,USER_VERSION,PAGE_SIZE,DDL,COLUMNS,INK_ID,StrokeDb,StrokeDbError,createDatabase,openDatabase,updateDatabase,verifyFile,verifyOpen,encodeStroke,decodePoints,boundsOf,newInkId,restHeader,MAX_DB_BYTES};
+module.exports={APPLICATION_ID,USER_VERSION,PAGE_SIZE,DDL,COLUMNS,INK_ID,StrokeDb,StrokeDbError,createDatabase,openDatabase,updateDatabase,updatePdf,verifyFile,verifyOpen,encodeStroke,decodePoints,boundsOf,newInkId,restHeader,MAX_DB_BYTES};

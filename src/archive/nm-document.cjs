@@ -76,9 +76,9 @@ async function read(file,{directory=require('node:os').tmpdir(),assets:mode='laz
   const load=name=>{const entry=archive.byName.get(name);return entry?zip.readEntrySync(file,entry):null;};
   const result=compat.readV2({text,entryNames,getDatabase:id=>load(compat.strokeEntryName(id)),readEntry:load,directory});
   const orphans=archive.entries.map(entry=>entry.name).filter(name=>name.startsWith('strokes/'));
-  const base={id:manifest.id,created:manifest.created,text:result.text,meta:result.meta,problems:result.problems,orphans};
+  const base={id:manifest.id,created:manifest.created,text:result.text,meta:result.meta,problems:result.problems,orphans,stored:result.stored,dangling:result.dangling,loose:result.loose};
   if(mode==='lazy'){
-   const lazy={};for(const [from,to] of result.names)lazy[to]={entry:from,bytes:archive.byName.get(from).size};
+   const lazy={};for(const [from,to] of result.names)if(!result.loose.has(to))lazy[to]={entry:from,bytes:archive.byName.get(from).size};
    return {...base,assets:{},lazy,sidecars:result.sidecars,names:result.names};
   }
   const assets={};
@@ -86,6 +86,22 @@ async function read(file,{directory=require('node:os').tmpdir(),assets:mode='laz
   for(const [name,data] of result.sidecars)assets[name]=data.toString('base64');
   return {...base,assets};
  }finally{if(opened)await opened.close();}
+}
+// The strokes of a drawing that this version cannot show go along as they are, with the picture under them: `inkSource.find(id)` looks for
+// them in the documents that are open (nm-open-files.cjs) and gives {data, pictures: [[entry name, bytes]]} or null. A drawing that named no
+// strokes in the first place (`dangling`) loses nothing. Anything else stops the save: it says what would be left out.
+const inkSource={find:async()=>null,dangling:()=>false};
+const inkLost=({key,pdf},title)=>Object.assign(Error((pdf?'The ink on "':'The drawing "')+(title||key.split('/').pop())+'" could not be read, so it would be left out. Nothing was saved. Open the note it comes from and try again, or remove it from this note.'),{code:'INK_UNREAD'});
+async function carryInk(doc,unread,{has=async()=>false,find=id=>inkSource.find(id),dangling=id=>inkSource.dangling(id)}={}){
+ const carried=new Map(),problems=[];
+ for(const item of unread){
+  const name=compat.strokeEntryName(item.id);if(carried.has(name)||await has(item.id))continue;
+  const found=await find(item.id);
+  if(found){carried.set(name,found.data);for(const [picture,bytes] of found.pictures)carried.set(picture,bytes);}
+  else if(item.present&&!dangling(item.id))throw inkLost(item,doc.meta?.attachments?.[item.key]?.title);
+  else problems.push('The ink of '+item.key+' is in no file that is open.');
+ }
+ return {carried,problems};
 }
 // One picture or attachment: the whole entry, or a byte range of it (a stored entry is read by offset).
 async function readAsset(file,entryName,{archive:given,prefix=''}={}){
@@ -116,6 +132,7 @@ async function readAssetRange(file,entryName,offset,length,{prefix=''}={}){
 async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('node:os').tmpdir(),hooks={},overwrite=false,readRaw=defaultReadRaw,backupRoot=defaultBackupRoot()}={}){
  const sidecars=await readSidecars(doc,{readRaw});
  const plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory});
+ const {carried,problems}=await carryInk(doc,plan.unread);
  const id=String(doc.id||randomUUID()),created=doc.created||new Date().toISOString();
  const folder=await claimFolder(workRoot,id,file);
  const lock=working.acquireLock(folder);
@@ -129,6 +146,7 @@ async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('nod
   for(const [from,to] of plan.names){const value=doc.assets[from];if(isRaw(value)){await streamRaw(path.join(folder,...to.split('/')),value,{readRaw});continue;}const data=bytesOf(value);if(!data)throw Error('Asset '+from+' is not available.');await put(to,data);}
   for(const [name,data] of plan.backdrops)await put(name,data);
   for(const [inkId,data] of plan.databases)await put(compat.strokeEntryName(inkId),data);
+  for(const [name,data] of carried)await put(name,data);
   let state=working.readState(folder);
   const exists=fs.existsSync(file);
   if(!state){state=working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}});}
@@ -140,7 +158,7 @@ async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('nod
   try{const archive=await zip.openArchive(file);try{for(const entry of archive.entries)removedNames.add(entry.name);}finally{await archive.close();}}catch{}
   const result=await pack.pack({folder,target:file,removedNames,overwrite:overwrite||(exists&&!state.source.directory),hooks});
   await working.removeFolder(folder);   // a clean close deletes the working folder
-  return {...result,problems:plan.problems};
+  return {...result,problems:[...plan.problems,...problems]};
  }finally{working.releaseLock(folder,lock.record);}
 }
 // Duplicate: the live entries of a version 2 file as one new generation under a new identity (section 2.3), as bytes.
@@ -226,4 +244,4 @@ async function documentId(file){
  if(/\.nmpr$/i.test(file)){const {archive,project}=await require('./nm-project.cjs').readContainer(file);await archive.close();return project.id;}
  const archive=await zip.openArchive(file,{legacy:false});try{return JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8')).id;}finally{await archive.close();}
 }
-module.exports={documentId,duplicateBytes,kind,read,documentText,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultWorkRoot,defaultBackupRoot,backupOriginal,claimFolder,isRaw,valueBytes,streamRaw,readSidecars,defaultReadRaw};
+module.exports={inkSource,carryInk,documentId,duplicateBytes,kind,read,documentText,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultWorkRoot,defaultBackupRoot,backupOriginal,claimFolder,isRaw,valueBytes,streamRaw,readSidecars,defaultReadRaw};

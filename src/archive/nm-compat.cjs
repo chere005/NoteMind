@@ -36,44 +36,61 @@ function openBytes(bytes,{directory=os.tmpdir()}={}){
 // ---------- memory -> file ----------
 // doc: {text, meta, assets}; readSidecar(name) -> Buffer for a sidecar/ink-page asset (or null). Throws if ink cannot be converted
 // without loss: the caller leaves the original untouched (section 6).
-// unchanged(name) says that a sidecar / ink-page asset is exactly what was read from the file: its database is then neither
-// rebuilt nor written (the entry stays as it is), and the sidecar is not stored as an asset.
-function planEncode(doc,{readSidecar,directory,unchanged=()=>false,deltaBase=()=>null}={}){
+// For a file that holds ink already:
+//   unchanged(name,id)  the sidecar / ink-page asset is exactly what the database `id` holds. That database is left as it is.
+//   deltaBase(id)       that database as a file, to change in place: only what differs is written (applied by the caller).
+//   served(id)          the PDF pages the document was given from it. One of these the document no longer names was removed.
+//   occupied            ids whose database may not be changed (damaged, or of a newer version): new strokes get a database of their own.
+// `unread`: drawings and PDFs whose database is named but whose strokes are not in the document. The caller sees that it goes along.
+const inkOf=info=>ink.validInkId(info?.reference?.id)?info.reference.id:ink.validInkId(info?.inkId)?info.inkId:null;
+const inkPages=(key,info)=>Object.entries(info?.reference?.pages||{}).map(([number,entry])=>{const page=Number(number);if(!Number.isInteger(page)||page<1||page>10000)throw Error('Invalid PDF ink page '+number+' of '+key+'.');return {page,asset:entry&&entry.asset};});
+// Whether the ink of one PDF is what its database holds: every page as it was given, and none of those gone.
+function inkKept(key,info,{have,unchanged,served}){
+ const id=inkOf(info),pages=inkPages(key,info),listed=new Set(pages.map(page=>page.page));
+ return !!pages.length&&ink.validInkId(info.reference.id)&&pages.every(page=>have(page.asset)&&unchanged(page.asset,id))&&[...served(id)].every(page=>listed.has(page));
+}
+function planEncode(doc,{readSidecar,directory,unchanged=()=>false,served=()=>[],deltaBase=()=>null,occupied=new Set()}={}){
  const assetNames=Object.keys(doc.assets||{}),have=new Set(assetNames),meta=structuredClone(doc.meta||{});
- const databases=new Map(),deltas=new Map(),backdrops=new Map(),consumed=new Set(),usedIds=new Set(),problems=[];
+ const databases=new Map(),deltas=new Map(),backdrops=new Map(),consumed=new Map(),used=new Set(),unread=[],inks=new Map(),pdfInks=new Map(),problems=[];
+ const claim=(...wanted)=>{const id=wanted.find(value=>ink.validInkId(value)&&!used.has(value)&&!occupied.has(value))||ink.newInkId();used.add(id);return id;};
+ const need=(name,what)=>{const bytes=readSidecar(name);if(!bytes)throw Error('The ink of '+what+' could not be read, so nothing was saved.');return bytes;};
  meta.graphicsPanes&&typeof meta.graphicsPanes==='object'||(meta.graphicsPanes={});
  // Drawings: a pane (a .drawing picture) or any picture with an adjacent sheet that reads as one.
- const keys=new Set(Object.keys(meta.graphicsPanes));
+ const keys=new Set(Object.keys(meta.graphicsPanes)),changed=[],attachments=[];
  for(const name of assetNames)if(name.endsWith('.json')&&have.has(name.slice(0,-5)))keys.add(name.slice(0,-5));
+ // What stays as it is keeps its database to itself, so it is settled before anything new gets one.
  for(const key of keys){
-  const sidecar=key+'.json';if(!have.has(sidecar))continue;
-  if(unchanged(sidecar)){consumed.add(sidecar);const kept=meta.graphicsPanes[key];if(kept&&typeof kept==='object')delete kept.strokes;continue;}
-  const bytes=readSidecar(sidecar);if(!bytes)continue;
-  let sheet;try{sheet=graphics.decode(bytes);}catch(error){if(meta.graphicsPanes[key])throw Error('The drawing '+key+' could not be converted: '+error.message);continue;}
-  const pane=meta.graphicsPanes[key]&&typeof meta.graphicsPanes[key]==='object'?meta.graphicsPanes[key]:(meta.graphicsPanes[key]={version:1});
-  let id=ink.validInkId(pane.ink)?pane.ink:ink.newInkId();while(usedIds.has(id))id=ink.newInkId();usedIds.add(id);pane.ink=id;delete pane.strokes;
-  const paneDrawing=ink.sheetToPane(sheet,{backdrops}),base=deltaBase(id);
-  // With a database already in the working folder only the changed strokes are written to it (applied by the caller after the plan succeeds).
-  if(base)deltas.set(id,{file:base,pane:{generator:'NoteMind',...paneDrawing}});else databases.set(id,buildDatabase(paneDrawing,{directory}));consumed.add(sidecar);
+  const sidecar=key+'.json',held=meta.graphicsPanes[key],pane=held&&typeof held==='object'?held:null;
+  if(!have.has(sidecar)){if(ink.validInkId(pane?.ink)&&(have.has(key)||doc.text.includes(key))){used.add(pane.ink);unread.push({id:pane.ink,key,present:have.has(key)});}continue;}
+  if(pane&&unchanged(sidecar,pane.ink)&&!used.has(pane.ink)){consumed.set(sidecar,{id:pane.ink});used.add(pane.ink);delete pane.strokes;}else changed.push(key);
  }
- // PDF ink pages (version 1 ink files named by the reference).
  for(const [key,info] of Object.entries(meta.attachments||{})){
-  const reference=info&&info.reference;if(!reference||typeof reference!=='object')continue;
-  const pageAssets=Object.values(reference.pages||{}).map(entry=>entry&&entry.asset);
-  if(pageAssets.length&&ink.validInkId(reference.id)&&pageAssets.every(asset=>have.has(asset)&&unchanged(asset))){for(const asset of pageAssets)consumed.add(asset);continue;}
+  const reference=info&&info.reference,id=inkOf(info);
+  if(!reference||typeof reference!=='object'){if(id){used.add(id);unread.push({id,key,present:have.has(key),pdf:true});}continue;}
+  if(!used.has(id)&&inkKept(key,info,{have:name=>have.has(name),unchanged,served})){used.add(id);for(const {page,asset} of inkPages(key,info))consumed.set(asset,{id,page});}else attachments.push([key,info]);
+ }
+ for(const key of changed){
+  const sidecar=key+'.json',held=meta.graphicsPanes[key],bytes=held?need(sidecar,'the drawing '+key):readSidecar(sidecar);if(!bytes)continue;
+  let sheet;try{sheet=graphics.decode(bytes);}catch(error){if(held)throw Error('The drawing '+key+' could not be converted: '+error.message);continue;}
+  const pane=held&&typeof held==='object'?held:(meta.graphicsPanes[key]={version:1}),id=claim(pane.ink);pane.ink=id;delete pane.strokes;inks.set(key,id);
+  const drawing=ink.sheetToPane(sheet,{backdrops}),file=deltaBase(id);
+  if(file)deltas.set(id,{file,pane:{generator:'NoteMind',...drawing}});else databases.set(id,buildDatabase(drawing,{directory}));consumed.set(sidecar,{id});
+ }
+ // PDF ink pages (version 1 ink files named by the reference). A database is one PDF's whole ink: it is changed page by page, or made of every page.
+ for(const [key,info] of attachments){
+  const reference=info.reference,pages=inkPages(key,info),listed=new Set(pages.map(page=>page.page)),max=Math.max(1,...listed);
   if(!/^[a-f0-9]{64}$/i.test(reference.sourceHash||''))throw Error('The PDF ink reference for '+key+' has no valid source hash.');
-  const sourceHash=reference.sourceHash.toLowerCase(),pages=[];let max=1;
-  for(const [number,entry] of Object.entries(reference.pages||{})){
-   const page=Number(number),asset=entry&&entry.asset;if(!Number.isInteger(page)||page<1||page>10000)throw Error('Invalid PDF ink page '+number+'.');
-   max=Math.max(max,page);if(!have.has(asset)){problems.push('PDF ink page '+page+' of '+key+' has no stored ink.');continue;}
-   const bytes=readSidecar(asset);if(!bytes)continue;
-   let sheet;try{sheet=graphics.decode(bytes);}catch(error){throw Error('The PDF ink for '+key+' page '+page+' could not be read: '+error.message);}
-   pages.push(ink.pdfPageFromSheet(sheet,{sourceHash:sheet.paper&&sheet.paper.pdfReference?.sourceHash||sourceHash,page}));consumed.add(asset);
+  const sourceHash=reference.sourceHash.toLowerCase(),before=inkOf(info),id=claim(reference.id,info.inkId),file=id===before?deltaBase(id):null,put=[],keep=[],absent=[];
+  for(const {page,asset} of pages){
+   if(!have.has(asset)){absent.push(page);continue;}
+   consumed.set(asset,{id,page});if(file&&unchanged(asset,id)){keep.push(page);continue;}
+   const bytes=need(asset,key+' page '+page);let sheet;try{sheet=graphics.decode(bytes);}catch(error){throw Error('The PDF ink for '+key+' page '+page+' could not be read: '+error.message);}
+   put.push(ink.pdfPageFromSheet(sheet,{sourceHash:sheet.paper&&sheet.paper.pdfReference?.sourceHash||sourceHash,page}));
   }
-  const count=[info.pageCount,info.pages].find(value=>Number.isInteger(value)&&value>=max&&value<=10000)??max;
-  let id=ink.validInkId(reference.id)?reference.id:ink.validInkId(info.inkId)?info.inkId:ink.newInkId();while(usedIds.has(id))id=ink.newInkId();usedIds.add(id);
-  reference.id=id;
-  databases.set(id,buildDatabase({kind:'pdf',name:key,sourceHash,pageCount:count,pages},{directory}));
+  const pageCount=[info.pageCount,info.pages].find(value=>Number.isInteger(value)&&value>=max&&value<=10000)??max;
+  reference.id=id;pdfInks.set(key,id);
+  if(file)deltas.set(id,{file,pdf:{name:key,sourceHash,pageCount,put,keep,absent,drop:[...served(id)].filter(page=>!listed.has(page)),generator:'NoteMind'}});
+  else{for(const page of absent)problems.push('PDF ink page '+page+' of '+key+' has no stored ink.');databases.set(id,buildDatabase({kind:'pdf',name:key,sourceHash,pageCount,pages:put},{directory}));}
  }
  // Folders (section 2.6): a picture goes to img/, any other file to assets/.
  const pictures=new Set([...pictureTargets(doc.text)].map(value=>value)),mapping={},archiveNames=new Map(),taken=new Set();
@@ -100,11 +117,13 @@ function planEncode(doc,{readSidecar,directory,unchanged=()=>false,deltaBase=()=
  for(const key of ['graphicsPanes'])if(!Object.keys(remapped[key]||{}).length)delete remapped[key];
  const entryNames=[...new Set([...archiveNames.values(),...backdrops.keys()])];
  const fileText=metadata.serialize(text,remapped,{assetNames:entryNames,v2:true}).text;
- return {text:fileText,names:archiveNames,consumed,databases,deltas,backdrops,problems,meta:remapped};
+ return {text:fileText,names:archiveNames,consumed,databases,deltas,backdrops,problems,meta:remapped,unread,inks,pdfInks};
 }
 // ---------- file -> memory ----------
 // text: document.md; entries: archive asset entry names (img/, assets/); databases: Map(ink id -> bytes) lazily via getDatabase(id).
-// Returns {text, meta, id, names (archive->memory), sidecars: Map(memory name -> Buffer), consumedEntries: Set(archive names), problems}.
+// Returns {text, meta, id, names (archive->memory), sidecars: Map(memory name -> Buffer), consumedEntries: Set(archive names), problems,
+// stored: Map(sidecar name -> {id,page} of the database it comes from), dangling: ids named without a database, loose: Map(ink-page asset
+// that a file has beside its database -> entry)}. A problem is {id,key,page?,reason}: ink that is in the file and is not shown.
 function readV2({text,entryNames,getDatabase,readEntry,legacy,directory}){
  const present=new Set(entryNames),names=new Map(),used=new Set();
  for(const name of entryNames)if(name.startsWith('assets/'))used.add(name);
@@ -118,36 +137,47 @@ function readV2({text,entryNames,getDatabase,readEntry,legacy,directory}){
  for(const [from,to] of names)if(from!==to){metaMapping[from]=to;mapping[from]=from.startsWith('img/')&&to==='assets/'+from.slice(4)?swap('assets'):to;}
  const body=Object.keys(mapping).length?lazy.files.rewriteAll(parsed.text,mapping):parsed.text;
  const meta=Object.keys(metaMapping).length?lazy.files.remapMeta(parsed.meta,metaMapping):parsed.meta;
- const sidecars=new Map(),consumedEntries=new Set(),problems=[];
- const open=id=>{const bytes=getDatabase(id);if(!bytes)return null;try{return openBytes(bytes,{directory});}catch(error){problems.push({id,reason:error.message});return null;}};
+ const sidecars=new Map(),stored=new Map(),dangling=new Set(),loose=new Map(),consumedEntries=new Set(),problems=[];
+ const open=(id,key)=>{const bytes=getDatabase(id);if(!bytes){dangling.add(id);return null;}try{return openBytes(bytes,{directory});}catch(error){problems.push({id,key,reason:error.message});return null;}};
+ const free=name=>{let next=name;for(let n=2;used.has(next)||sidecars.has(next);n++)next=name.replace(/(\.json)$/,'-'+n+'$1');return next;};
  for(const pane of Object.values(meta.graphicsPanes||{}))if(pane&&typeof pane==='object')delete pane.strokes;   // a version 1 strokes= value is read and ignored
  for(const [key,pane] of Object.entries(meta.graphicsPanes||{})){
   if(!pane||!ink.validInkId(pane.ink))continue;
-  const source=open(pane.ink);if(!source)continue;
+  const source=open(pane.ink,key);if(!source)continue;
   try{
    const drawing=source.handle.readDrawing();
-   if(!drawing||drawing.unreadable||drawing.kind!=='pane'){if(drawing?.unreadable)problems.push({id:pane.ink,reason:drawing.unreadable});continue;}
-   if(drawing.unknownFormat){problems.push({id:pane.ink,reason:'This drawing has strokes this version cannot edit.'});continue;}
+   if(!drawing||drawing.unreadable||drawing.kind!=='pane'){problems.push({id:pane.ink,key,reason:drawing?.unreadable||'This is not the ink of a drawing.'});continue;}
+   if(drawing.unknownFormat){problems.push({id:pane.ink,key,reason:'It has strokes of a newer NoteMind.'});continue;}
    // NoteMind up to 3.3.0 could move a backdrop to assets/ when the text was saved; its name holds its digest, so it is the same picture.
    const sheet=ink.paneToSheet(drawing,{backdropBytes:name=>{const held=present.has(name)?name:name.replace(/^img\//,'assets/'),bytes=present.has(held)?readEntry(held):null;if(bytes)consumedEntries.add(held);return bytes;}});
-   if(sheet)sidecars.set(key+'.json',ink.sidecarBytes(sheet));
+   if(sheet){sidecars.set(key+'.json',ink.sidecarBytes(sheet));stored.set(key+'.json',{id:pane.ink});}
   }finally{source.close();}
  }
+ const inked=[];
  for(const [key,info] of Object.entries(meta.attachments||{})){
   const id=info&&(info.inkId||info.reference?.id);if(!ink.validInkId(id)||info.reference?.pages)continue;
-  const source=open(id);if(!source)continue;
+  const source=open(id,key);if(!source)continue;
   try{
    const drawing=source.handle.readDrawing();
-   if(!drawing||drawing.unreadable||drawing.kind!=='pdf'){if(drawing?.unreadable)problems.push({id,reason:drawing.unreadable});continue;}
+   if(!drawing||drawing.unreadable||drawing.kind!=='pdf'){problems.push({id,key,reason:drawing?.unreadable||'This is not the ink of a PDF.'});continue;}
    const pages={};
    for(const page of drawing.pages){
-    if(page.strokes.some(stroke=>stroke.unknown))continue;
-    const bytes=ink.sidecarBytes(ink.pdfPageToSheet(drawing,page)),asset=ink.pdfInkAssetName(id,page.page);
-    sidecars.set(asset,bytes);pages[page.page]={asset,revision:ink.sha256(bytes)};
+    if(page.strokes.some(stroke=>stroke.unknown)){problems.push({id,key,page:page.page,reason:'It has strokes of a newer NoteMind.'});continue;}
+    const bytes=ink.sidecarBytes(ink.pdfPageToSheet(drawing,page)),asset=free(ink.pdfInkAssetName(id,page.page));
+    sidecars.set(asset,bytes);stored.set(asset,{id,page:page.page});pages[page.page]={asset,revision:ink.sha256(bytes)};
    }
-   info.reference={version:1,id,sourceHash:drawing.sourceHash,pages};
+   info.reference={version:1,id,sourceHash:drawing.sourceHash,pages};inked.push({info,pages,held:new Set(drawing.pages.map(page=>page.page))});
   }finally{source.close();}
  }
- return {text:body,meta,id:parsed.id,names,sidecars,consumedEntries,problems};
+ // Earlier versions could leave the pages of a PDF that had not changed beside a database that lacked them. Each names its PDF and page, so it
+ // is shown again where it belongs; the next save puts it into the database. A page the database has, or two PDFs could have, stays as it is.
+ if(inked.length)for(const [entry,name] of names){
+  if(!/^assets\/pdf-ink-[\w-]+\.json$/.test(entry)||text.includes(entry)||meta.attachments[name])continue;
+  let sheet;try{sheet=graphics.decode(readEntry(entry));}catch{continue;}
+  const at=sheet.paper?.pdfReference,owners=inked.filter(item=>item.info.reference.sourceHash===at?.sourceHash);
+  if(at?.version!==1||owners.length!==1||!Number.isInteger(at.page)||at.page<1||at.page>10000||owners[0].held.has(at.page))continue;
+  const bytes=readEntry(entry);owners[0].held.add(at.page);owners[0].pages[at.page]={asset:name,revision:ink.sha256(bytes)};sidecars.set(name,bytes);loose.set(name,entry);
+ }
+ return {text:body,meta,id:parsed.id,names,sidecars,consumedEntries,problems,stored,dangling,loose};
 }
-module.exports={planEncode,readV2,buildDatabase,openBytes,strokeEntryName,strokeEntryId,STROKES_DIR,pictureTargets,swap};
+module.exports={planEncode,readV2,inkOf,inkKept,buildDatabase,openBytes,strokeEntryName,strokeEntryId,STROKES_DIR,pictureTargets,swap};

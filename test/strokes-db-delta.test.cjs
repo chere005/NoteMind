@@ -62,13 +62,13 @@ test('a session saves a changed drawing as a delta of its database, packs it, an
  const back=graphics.decode(Buffer.from(side[1],'base64'));assert.equal(back.strokes.length,1);assert.deepEqual(back.strokes[0].points,next.strokes[1].points);
  const archive=await zip.openArchive(file);try{for(const entry of archive.entries)if(entry.name.startsWith('strokes/'))assert.ok(!/-wal|-shm/.test(entry.name));}finally{await archive.close();}
 });
-test('a damaged database in the file falls back to a full rebuild from the drawing the editor holds',async()=>{
+test('a drawing whose database is damaged is saved whole into one of its own; the damaged one stays as it is (section 5.7)',async()=>{
  const {file,root}=await fixture(),sessions=new NmSessions({workRoot:root});
- const {session,doc}=await sessions.openDocument(file);const key='assets/d0.svg.json',ink=doc.meta.graphicsPanes['assets/d0.svg'].ink;
- fs.mkdirSync(path.join(session.folder,'strokes'),{recursive:true});fs.writeFileSync(path.join(session.folder,'strokes',ink+'.sqlite'),Buffer.alloc(8192,1));
+ const {session,doc}=await sessions.openDocument(file);const key='assets/d0.svg.json',ink=doc.meta.graphicsPanes['assets/d0.svg'].ink,damaged=Buffer.alloc(8192,1);
+ fs.mkdirSync(path.join(session.folder,'strokes'),{recursive:true});fs.writeFileSync(path.join(session.folder,'strokes',ink+'.sqlite'),damaged);
  const decoded=graphics.decode(Buffer.from(doc.assets[key],'base64'));
  await session.applyDocument({...doc,assets:{...doc.assets,[key]:b64(graphics.encode({...decoded,strokes:[stroke(3)]}))}});
- assert.deepEqual(sdb.verifyFile(path.join(session.folder,'strokes',ink+'.sqlite')),[]);
+ assert.ok(fs.readFileSync(path.join(session.folder,'strokes',ink+'.sqlite')).equals(damaged));const own=fs.readdirSync(path.join(session.folder,'strokes')).filter(name=>name!==ink+'.sqlite');assert.equal(own.length,1);assert.deepEqual(sdb.verifyFile(path.join(session.folder,'strokes',own[0])),[]);
  await session.close();
  const reread=await nmdoc.read(file,{assets:'inline'}),side=Object.entries(reread.assets).find(([name])=>name.endsWith('d0.svg.json'));assert.equal(graphics.decode(Buffer.from(side[1],'base64')).strokes.length,1);
 });

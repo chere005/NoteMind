@@ -39,6 +39,7 @@ class ProjectSession extends Session{
   this.project=project;this.newer=newer;this.notes=new Map();this.openFiles=new Map();this.pendingRaw=null;this.kind='project';
  }
  get isProject(){return true;}
+ inkHolders(){return [...this.notes.values()];}
  get projectId(){return this.project.id;}
  // ----- reading -----
  overlay(name){const file=inFolder(this.folder,name);return !this.readOnly&&fs.existsSync(file)?file:null;}

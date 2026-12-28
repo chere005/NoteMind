@@ -5,13 +5,23 @@ const seal=require('./nm-seal.cjs'),fs=seal.fs,path=require('node:path');
 const {NmSessions,keyOf}=require('./nm-session.cjs'),{ProjectSessions}=require('./nm-project-session.cjs'),{createRecovery}=require('./nm-recovery.cjs'),nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs');
 let shared=null,projects=null,recovery=null,packMinutes=5,options={};
 const configure=(next={})=>{options=next;shared=null;projects=null;recovery=null;return sessions();};
-const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,...options.sessions});
+// Ink this version cannot show stays in the file and goes along with every copy; the person is told, or a drawing would seem to be empty.
+const onUnreadInk=({file,problems,attachments})=>{
+ const {dialog,getWindow}=options;if(!dialog?.showMessageBox)return;
+ const lines=problems.map(({key,page,reason})=>{const name=attachments[key]?.title||String(key||'').split('/').pop();return (page?'Page '+page+' of "'+name+'"':'"'+name+'"')+': '+reason;});
+ const box={type:'warning',title:'Ink Not Shown',message:'Some ink in "'+path.basename(file,path.extname(file))+'" cannot be shown.',detail:lines.slice(0,8).join('\n')+(lines.length>8?'\n…':'')+'\n\nIt stays in the file as it is, and goes along when you save the Notepad as another .nm file.',buttons:['OK'],noLink:true},win=getWindow?.();
+ void Promise.resolve(win&&!win.isDestroyed?.()?dialog.showMessageBox(win,box):dialog.showMessageBox(box)).catch(()=>{});
+};
+const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,onUnreadInk,...options.sessions});
 // `run(file,box)` makes what was left for a file under the password it had before readable again (main/protect.cjs, which can ask for one).
 // `left(box)` offers at a start what was left for protected files that are gone.
 let earlier=null,gone=null;const onEarlier=(run,left)=>{earlier=run;gone=left;};
 const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dialog:options.dialog,getWindow:options.getWindow,log:options.log,alive:options.alive,earlier:(...args)=>earlier?.(...args),gone:box=>gone?.(box)});
 // The open projects (docs/NM-FORMAT-v2.md section 8.2) share the document sessions' options, timers and dialogs.
-const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,beforeOpen:file=>recoverer().beforeOpen(file),...options.sessions});
+const projectSessions=()=>projects||=new ProjectSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,onUnreadInk,beforeOpen:file=>recoverer().beforeOpen(file),...options.sessions});
+// Where a copy finds ink it was not given: the documents and projects that are open.
+nmdoc.inkSource.find=async(id,except)=>{for(const manager of [shared,projects]){const found=await manager?.findInk(id,except);if(found)return found;}return null;};
+nmdoc.inkSource.dangling=id=>[shared,projects].some(manager=>manager?.isDangling(id));
 const setPackMinutes=minutes=>{if(Number.isFinite(minutes)&&minutes>=1)packMinutes=minutes;};
 // After a successful Save As to another path the old path's working copy is closed without packing (its changes are in the new file).
 // The bytes of `doc` as a .nm without a password. They are made below a folder that is encrypted with a key nobody else has, so none of the text is

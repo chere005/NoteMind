@@ -101,7 +101,7 @@ async function exportProjectWorkingCopy({folder,state,target,removed=[]}){
 class Session{
  constructor(manager,{file,folder,lock,manifest,readOnly=false,exists}){
   Object.assign(this,{manager,file,prefix:'',key:keyOf(file),folder,lock,manifest,readOnly,exists,closed:false,closing:null,blocked:false,keepFolder:false,tail:Promise.resolve(),debounce:null,interval:null});
-  this.served=new Map();this.known=new Map();this.inks=new Map();this.loaded=false;this.removed=new Set();this.dirty=new Set();this.revisions=new Set();this.issued=new Map();this.lastError=null;this.asking=null;
+  this.served=new Map();this.known=new Map();this.inks=new Map();this.stored=new Map();this.moved=new Map();this.loose=new Map();this.dangling=new Set();this.shown=false;this.loaded=false;this.removed=new Set();this.dirty=new Set();this.revisions=new Set();this.issued=new Map();this.lastError=null;this.asking=null;
  }
  get state(){return working.readState(this.folder);}
  // The archive this document's entries are read from; a note of a project reads its own `notes/<id>/` part as if it were a .nm.
@@ -124,7 +124,7 @@ class Session{
   const archive=await this.openArchive();
   try{
    const read=await nmdoc.read(this.file,{assets:'lazy',archive,documentText:text});
-   const assets={};this.served.clear();this.known.clear();this.issued.clear();this.rememberInks(read.meta);this.loaded=true;
+   const assets={};this.served.clear();this.known.clear();this.issued.clear();this.rememberInk(read);this.loaded=this.shown=true;this.loose=new Map(read.loose);for(const [name,entry] of read.loose)this.known.set(name,entry);
    // Listed many at a time (on a cloud drive each picture's header is a round trip), with sizes kept between sessions.
    const lazy=Object.entries(read.lazy),values=new Array(lazy.length),sizes=require('../main/picture-sizes.cjs').shared(),now=lazyAssets.probeNow(read.text,lazy.map(([name])=>name)),later=[];
    for(let at=0;at<lazy.length;at+=DESCRIBE_AT_ONCE)await Promise.all(lazy.slice(at,at+DESCRIBE_AT_ONCE).map(async([name,{entry,bytes}],index)=>{
@@ -134,6 +134,7 @@ class Session{
    lazyAssets.fillSizes({file:this.file,prefix:this.prefix,entries:later,sizes,text:read.text});
    lazy.forEach(([name,{entry}],index)=>{const value=values[index];this.known.set(name,entry);assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);});
    for(const [name,data] of read.sidecars){const value=adoptSidecar?await adoptSidecar({name,bytes:data.length,read:async()=>data}):data.toString('base64');assets[name]=value;this.served.set(name,fingerprint(value));if(isRaw(value))this.issued.set(value.rawAssetToken,name);}
+   if(read.problems.length&&!this.listing)this.manager.unread(this,read.problems,read);
    return {id:this.manifest.id,created:this.manifest.created,text:read.text,meta:read.meta,assets,problems:read.problems,orphans:read.orphans};
   }finally{await archive.close();}
  }
@@ -161,23 +162,57 @@ class Session{
   if(this.loaded||!this.exists)return;
   const text=await this.readText(),read=await nmdoc.read(this.file,{assets:'lazy',documentText:text,prefix:this.prefix});
   for(const [name,{entry}] of Object.entries(read.lazy))if(!this.known.has(name))this.known.set(name,entry);
-  this.rememberInks(read.meta);this.loaded=true;
+  this.rememberInk(read);this.stored.clear();this.loose=new Map(read.loose);for(const [name,entry] of read.loose)this.known.set(name,entry);this.loaded=true;   // the document was not given this ink: it is not taken to have it
  }
- rememberInks(meta,names=null){
-  const back=names?new Map([...names].map(([memory,target])=>[target,memory])):null;
-  for(const [key,pane] of Object.entries(meta?.graphicsPanes||{}))if(pane&&typeof pane==='object'&&inkIds.validInkId(pane.ink))this.inks.set(back?.get(key)||key,pane.ink);
+ // `stored`: which database each sidecar and ink page of the document comes from. Only these can be left as they are by a save; ink that is
+ // anywhere else (a file beside its database, a value kept from before) is not stored until a save has put it into one.
+ rememberInk({meta,stored,dangling}){
+  this.stored=new Map(stored);this.dangling=new Set(dangling);
+  for(const [key,pane] of Object.entries(meta?.graphicsPanes||{}))if(inkIds.validInkId(pane?.ink))this.inks.set(key,pane.ink);
+  for(const [key,info] of Object.entries(meta?.attachments||{})){const id=compat.inkOf(info);if(id)this.inks.set('pdf:'+key,id);}
  }
  // The document as planEncode should see it: a drawing whose pane lost (or never had) its ink id gets the one it has in the file.
+ // One that had to get another database (`moved`: its own is damaged or newer) keeps to that one. The same goes for the ink of a PDF.
  withInks(doc){
-  const panes=doc.meta?.graphicsPanes;if(!panes||typeof panes!=='object')return doc;
-  let meta=null;
-  for(const [key,pane] of Object.entries(panes))if(pane&&typeof pane==='object'&&!inkIds.validInkId(pane.ink)&&this.inks.has(key)){meta ||= structuredClone(doc.meta);meta.graphicsPanes[key].ink=this.inks.get(key);}
+  let meta=null;const own=()=>meta||=structuredClone(doc.meta||{}),now=(key,id)=>inkIds.validInkId(id)?this.moved.get(key+' '+id):this.inks.get(key);
+  for(const [key,pane] of Object.entries(doc.meta?.graphicsPanes||{}))if(pane&&typeof pane==='object'){const id=now(key,pane.ink);if(id)own().graphicsPanes[key].ink=id;}
+  for(const [key,info] of Object.entries(doc.meta?.attachments||{}))if(info?.reference&&typeof info.reference==='object'){const id=now('pdf:'+key,info.reference.id);if(id)own().attachments[key].reference.id=id;}
+  for(const [name,{id,page}] of this.stored){const key=name.slice(0,-5);if(page===undefined&&Object.hasOwn(doc.assets||{},name)&&!(meta||doc.meta)?.graphicsPanes?.[key]){own();meta.graphicsPanes={...meta.graphicsPanes,[key]:{version:1,ink:id}};}}
   return meta?{...doc,meta}:doc;
+ }
+ // ----- the stroke databases -----
+ async hasInk(id){
+  const name=compat.strokeEntryName(id);if(fs.existsSync(path.join(this.folder,...name.split('/'))))return true;
+  if(!this.exists||this.removed.has(name))return false;
+  const archive=await this.openArchive();try{return archive.byName.has(name);}finally{await archive.close();}
+ }
+ // One database as it is, with the pictures under its drawing, for a document this one's ink goes to. Their names are read from the bytes: the
+ // database may be one this version cannot open.
+ async inkFor(id){
+  const read=async(archive,name)=>{const local=path.join(this.folder,...name.split('/')),entry=this.removed.has(name)?null:archive?.byName.get(name);return fs.existsSync(local)?fs.readFileSync(local):entry?zip.readEntry(archive,entry):null;};
+  const archive=this.exists?await this.openArchive():null;
+  try{
+   const data=await read(archive,compat.strokeEntryName(id));if(!data)return null;
+   const pictures=[];for(const name of new Set(data.toString('latin1').match(/img\/backdrop-[0-9a-f]{16}\.[a-z]{3,4}/g)||[])){const bytes=await read(archive,name)||await read(archive,name.replace(/^img\//,'assets/'));if(bytes)pictures.push([name,bytes]);}
+   return {data,pictures};
+  }finally{await archive?.close();}
+ }
+ inkHolders(){return [this];}
+ // What `delta` says is written into the database `file` of the working folder. null: it may not be changed.
+ async changeInk({file,pane,pdf},title){
+  const before=fs.readFileSync(file),sealed=!!seal.coverOf(file),work=sealed?path.join(this.manager.tempDirectory,'notemind-ink-'+randomUUID()+'.sqlite'):file;
+  try{
+   if(sealed)await fsp.writeFile(work,before,{mode:0o600});
+   const strokes=require('./strokes-db.cjs'),result=pdf?strokes.updatePdf(work,pdf):strokes.updateDatabase(work,pane);if(!result)return null;
+   const after=fs.readFileSync(work),changed=!before.equals(after);if(changed&&sealed)await fsp.writeFile(file,after);
+   return {before,changed,missing:result.missing||[]};
+  }catch(error){if(error.code==='NEWER_STROKES')throw Object.assign(Error('Page '+error.page+' of "'+title+'" has ink of a newer NoteMind, so it cannot be changed here. Nothing was saved. Undo what was written on that page, or update NoteMind.'),{code:error.code});throw error;}
+  finally{if(sealed)await unlinkQuiet(work);}
  }
  // What the file holds and the window never loaded is not a removal (its note came from a recovery copy while the file could not be
  // opened): the entries it names in `unloadedAssets`, and any its text still shows, are put back as they are in the file.
  withUnloaded(doc){
-  const assets=doc.assets||{},missing=[...this.known.keys()].filter(name=>!Object.hasOwn(assets,name));if(!missing.length)return doc;
+  const assets=doc.assets||{},missing=[...this.known.keys()].filter(name=>!Object.hasOwn(assets,name)&&!this.loose.has(name));if(!missing.length)return doc;
   const named=new Set(doc.unloadedAssets||[]),{md}=require('../document/document-renderer.cjs'),unused=new Set(require('../shared/prune-replaced-assets.js')(md,{...doc,assets:Object.fromEntries(missing.map(name=>[name,'']))},missing).removed);
   const kept=missing.filter(name=>named.has(name)||!unused.has(name));if(!kept.length)return doc;
   for(const name of kept)if(!this.served.has(name))this.served.set(name,'entry:'+this.known.get(name));
@@ -226,18 +261,50 @@ class Session{
   if(!this.state)throw Error('The working copy is unreadable.');   // its key is gone: nothing is written in the clear
   await this.ensureKnown();doc=this.withInks(replaceAll&&!doc.unloadedAssets?doc:this.withUnloaded(doc));   // a Save As over another file replaces all of it
   const assets=doc.assets||{},folder=this.folder;
-  // Ink sidecars that changed are read whole (they are the drawing); the rest never leave the model.
-  const unchanged=name=>this.served.has(name)&&assets[name]!==undefined&&this.served.get(name)===fingerprint(assets[name]);
-  const candidates=new Set(Object.keys(assets).filter(name=>name.endsWith('.json')));
-  for(const info of Object.values(doc.meta?.attachments||{}))for(const page of Object.values(info?.reference?.pages||{}))if(page&&typeof page.asset==='string')candidates.add(page.asset);
-  const sidecars=new Map();
-  for(const name of candidates)if(assets[name]!==undefined&&!unchanged(name)){const bytes=await this.bytesOf(assets[name],{readRaw});if(bytes)sidecars.set(name,bytes);}
-  // A changed drawing whose database is in the file is updated stroke by stroke in the working folder (section 7.1: it is unpacked
-  // the first time its strokes are needed); a missing or damaged database is rebuilt whole.
-  const strokeFile=id=>path.join(folder,'strokes',id+'.sqlite');
-  for(const name of sidecars.keys()){if(!name.endsWith('.json'))continue;const key=name.slice(0,-5),id=this.inks.get(key)||doc.meta?.graphicsPanes?.[key]?.ink;if(inkIds.validInkId(id)&&!fs.existsSync(strokeFile(id)))await this.materializeInk(id);}
-  const plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,deltaBase:id=>fs.existsSync(strokeFile(id))?strokeFile(id):null});
-  this.rememberInks(plan.meta,plan.names);
+  // A Save As over a file this window never showed: nothing of that file is kept, its ink included.
+  const over=replaceAll&&!this.shown,strokeFile=id=>path.join(folder,'strokes',id+'.sqlite');
+  // Ink that is in its database already is left there. Any other sidecar is read whole (it is the drawing); so is every page of a PDF whose
+  // ink gets a database of its own, for that holds them all.
+  const prints=new Map(),print=name=>prints.get(name)||(prints.set(name,fingerprint(assets[name])),prints.get(name));
+  const unchanged=(name,id)=>{const at=this.stored.get(name);return !over&&!!at&&at.id===id&&assets[name]!==undefined&&this.served.get(name)===print(name);};
+  const served=id=>new Set(over?[]:[...this.stored.values()].filter(at=>at.id===id&&at.page!==undefined).map(at=>at.page));
+  const sidecars=new Map(),load=async name=>{
+   if(sidecars.has(name)||assets[name]===undefined)return;
+   const bytes=await this.bytesOf(assets[name],{readRaw})||(this.known.has(name)?await this.readAssetRange(name,0,Infinity):null);if(bytes)sidecars.set(name,bytes);
+  };
+  // A changed drawing whose database is in the file is updated stroke by stroke in the working folder (section 7.1: it is unpacked the first
+  // time its strokes are needed), a PDF page by page. A database that cannot be changed (damaged, or of a newer version) stays as it is and
+  // the strokes get one of their own; one that is missing is made whole.
+  const occupied=new Set(),applied=new Map(),base=async id=>{if(over||!inkIds.validInkId(id)||occupied.has(id))return null;if(!fs.existsSync(strokeFile(id)))await this.materializeInk(id);return fs.existsSync(strokeFile(id))?strokeFile(id):null;};
+  let plan,carry;const lost=[];
+  try{
+   for(let again=true;again;){
+    again=false;const bases=new Map();
+    for(const name of Object.keys(assets))if(name.endsWith('.json')){
+     const key=name.slice(0,-5),pane=doc.meta?.graphicsPanes?.[key];if(!pane&&assets[key]===undefined||unchanged(name,pane?.ink))continue;
+     await load(name);if(pane?.ink)bases.set(pane.ink,await base(pane.ink));
+    }
+    for(const [key,info] of Object.entries(doc.meta?.attachments||{})){
+     if(!info?.reference||typeof info.reference!=='object'||compat.inkKept(key,info,{have:name=>assets[name]!==undefined,unchanged,served}))continue;
+     const id=compat.inkOf(info),file=id&&await base(id);if(id)bases.set(id,file);
+     for(const page of Object.values(info.reference.pages||{}))if(page&&!(file&&unchanged(page.asset,id)))await load(page.asset);
+    }
+    plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory:this.manager.tempDirectory,unchanged,served,occupied,deltaBase:id=>bases.get(id)||null});
+    lost.length=0;
+    for(const [id,delta] of plan.deltas){
+     const title=delta.pdf&&(doc.meta.attachments[delta.pdf.name]?.title||delta.pdf.name),done=await this.changeInk(delta,title);
+     if(!done){occupied.add(id);again=true;continue;}
+     if(done.changed&&!applied.has(id))applied.set(id,{file:delta.file,before:done.before});
+     for(const page of done.missing)lost.push('PDF ink page '+page+' of '+delta.pdf.name+' has no stored ink.');
+    }
+   }
+   carry=await nmdoc.carryInk(doc,plan.unread,{has:id=>over?false:this.hasInk(id),find:async id=>await this.manager.findInk(id,this)||await nmdoc.inkSource.find(id,this)||(over&&await this.hasInk(id)?this.inkFor(id):null),dangling:id=>this.dangling.has(id)||this.manager.isDangling(id)||nmdoc.inkSource.dangling(id)});
+  }catch(error){for(const {file,before} of applied.values())await fsp.writeFile(file,before);throw error;}   // nothing of a save that stops stays behind
+  for(const [prefix,map] of [['',plan.inks],['pdf:',plan.pdfInks]])for(const [key,id] of map){
+   const asked=prefix?compat.inkOf(doc.meta.attachments[key]):doc.meta.graphicsPanes?.[key]?.ink;
+   if(inkIds.validInkId(asked)&&asked!==id)this.moved.set(prefix+key+' '+asked,id);this.inks.set(prefix+key,id);
+  }
+  for(const key of [...this.inks.keys()])if(key.startsWith('pdf:')&&!doc.meta?.attachments?.[key.slice(4)])this.inks.delete(key);   // attached again later, it starts without the ink it had
   let changed=false;
   const put=async(name,data)=>{const target=path.join(folder,...name.split('/'));await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.writeFile(target,data);this.dirty.add(name);changed=true;};
   // document.md
@@ -248,6 +315,7 @@ class Session{
   if(id!==this.manifest.id||!fs.existsSync(path.join(folder,'manifest.json'))){this.manifest={...this.manifest,id};await working.atomicWrite(path.join(folder,'manifest.json'),JSON.stringify(this.manifest));this.manager.rename(this,id);this.dirty.add('manifest.json');changed=true;}
   // pictures and attachments
   const nextKnown=new Map(),removed=new Set(this.removed);
+  if(!over)for(const [name,entry] of this.loose)if(assets[name]===undefined&&!this.served.has(name))nextKnown.set(name,entry);   // ink this window was never given is not removed by it
   for(const [name,target] of plan.names){
    const value=assets[name],print=fingerprint(value),previous=this.known.get(name),was=this.served.get(name);
    if(was===print&&(previous===target||BACKDROP.test(previous)&&!plan.text.includes(target))){nextKnown.set(name,previous);continue;}   // a drawing names its backdrop as it is
@@ -262,14 +330,8 @@ class Session{
   }
   for(const [name,data] of plan.backdrops)await put(name,data);
   for(const [inkId,data] of plan.databases)await put(compat.strokeEntryName(inkId),data);
-  for(const [inkId,{file,pane}] of plan.deltas){
-   const before=fs.readFileSync(file),sealed=!!seal.coverOf(file),work=sealed?path.join(this.manager.tempDirectory,'notemind-ink-'+randomUUID()+'.sqlite'):file;
-   try{
-    if(sealed)await fsp.writeFile(work,before,{mode:0o600});
-    if(require('./strokes-db.cjs').updateDatabase(work,pane)){const after=fs.readFileSync(work);if(!before.equals(after)){if(sealed)await fsp.writeFile(file,after);this.dirty.add(compat.strokeEntryName(inkId));changed=true;}}
-    else await put(compat.strokeEntryName(inkId),compat.buildDatabase(pane,{directory:this.manager.tempDirectory}));
-   }finally{if(sealed)await unlinkQuiet(work);}
-  }
+  for(const id of applied.keys()){this.dirty.add(compat.strokeEntryName(id));changed=true;}
+  for(const [name,data] of carry.carried)await put(name,data);
   // what the model no longer has
   const targets=new Set(nextKnown.values());
   for(const [name,target] of this.known)if(!nextKnown.has(name)&&!targets.has(target)){removed.add(target);changed=true;}
@@ -277,9 +339,9 @@ class Session{
   if(replaceAll&&this.exists){
    const archive=await this.openArchive();   // a project's note sees only its own entries
    // A drawing the plan leaves as it is (unchanged, or changed stroke by stroke) keeps its database: Save As over the note's own file.
-   try{const keep=new Set([...targets,...plan.backdrops.keys(),...[...plan.databases.keys(),...inks].map(compat.strokeEntryName),'manifest.json','document.md']);for(const entry of archive.entries)if(!keep.has(entry.name)){removed.add(entry.name);changed=true;}}finally{await archive.close();}
+   try{const keep=new Set([...targets,...plan.backdrops.keys(),...carry.carried.keys(),...[...plan.databases.keys(),...inks].map(compat.strokeEntryName),'manifest.json','document.md']);for(const entry of archive.entries)if(!keep.has(entry.name)){removed.add(entry.name);changed=true;}}finally{await archive.close();}
   }
-  for(const name of targets)removed.delete(name);
+  for(const name of [...targets,...plan.backdrops.keys(),...carry.carried.keys(),...[...plan.databases.keys(),...plan.deltas.keys()].map(compat.strokeEntryName)])removed.delete(name);
   // The picture under a drawing goes only when the drawing goes, whoever asked for it (an earlier version may have moved it to assets/).
   const pictures=[...removed].filter(name=>BACKDROP.test(name.replace(/^assets\//,'img/')));
   if(pictures.length){const used=await this.backdropsOf(inks,plan.databases);for(const name of pictures)if(!used||used.has(name.replace(/^assets\//,'img/')))removed.delete(name);}
@@ -287,11 +349,11 @@ class Session{
   // remember what the document now is, so the next save writes only what differs
   for(const name of Object.keys(assets)){if(plan.names.has(name)||plan.consumed.has(name))this.served.set(name,fingerprint(assets[name]));}
   for(const name of [...this.served.keys()])if(!(name in assets))this.served.delete(name);
-  this.known=nextKnown;
+  this.known=nextKnown;this.stored=new Map(plan.consumed);this.shown=true;for(const name of [...this.loose.keys()])if(!nextKnown.has(name))this.loose.delete(name);
   if(removed.size!==this.removed.size||[...removed].some(name=>!this.removed.has(name)))changed=true;
   this.removed=removed;
   if(changed)await this.markChanged();
-  return {changed,problems:plan.problems};
+  return {changed,problems:[...plan.problems,...lost,...carry.problems]};
  }
  async markChanged(){
   const state=this.state;if(!state)throw Error('The working copy is unreadable.');
@@ -433,13 +495,21 @@ async function rekey(folder,key){
 }
 
 class NmSessions{
- constructor({workRoot=nmdoc.defaultWorkRoot(),packMinutes=()=>5,debounceMs=DEBOUNCE_MS,setTimer=setTimeout,clearTimer=clearTimeout,now=()=>new Date(),packImpl=require('./nm-pack-host.cjs').packInWorker,hooks={},resolveConflict=null,onReport=null,tempDirectory=os.tmpdir()}={}){
-  Object.assign(this,{workRoot,packMinutes,debounceMs,setTimer,clearTimer,now,packImpl,hooks,resolveConflict,onReport,tempDirectory});
+ constructor({workRoot=nmdoc.defaultWorkRoot(),packMinutes=()=>5,debounceMs=DEBOUNCE_MS,setTimer=setTimeout,clearTimer=clearTimeout,now=()=>new Date(),packImpl=require('./nm-pack-host.cjs').packInWorker,hooks={},resolveConflict=null,onReport=null,onUnreadInk=null,tempDirectory=os.tmpdir()}={}){
+  Object.assign(this,{workRoot,packMinutes,debounceMs,setTimer,clearTimer,now,packImpl,hooks,resolveConflict,onReport,onUnreadInk,tempDirectory});
   this.sessions=new Map();this.opening=new Map();this.ids=new Map();
  }
  get(file){const session=this.sessions.get(keyOf(file));return session&&!session.closed?session:null;}
  list(){return [...this.sessions.values()].filter(session=>!session.closed);}
  report(kind,session,error){try{this.onReport?.({kind,file:session?.file,error});}catch{}}
+ // The strokes of `id` from another document that is open here, or in the other working copies of this process.
+ async findInk(id,except=null){
+  for(const session of this.list())for(const holder of session.inkHolders())if(holder!==except&&!holder.closed)try{const found=await holder.inkFor(id);if(found)return found;}catch(error){this.report('ink',holder,error);}
+  return null;
+ }
+ isDangling(id){return this.list().some(session=>session.inkHolders().some(holder=>holder.dangling.has(id)));}
+ // Ink that is in the file and cannot be shown: the person is told once each time the document is opened.
+ unread(session,problems,read){const told=JSON.stringify(problems);if(session.told===told)return;session.told=told;try{this.onUnreadInk?.({file:session.file,problems,text:read.text,attachments:read.meta?.attachments||{}});}catch(error){this.report('unread',session,error);}}
  packed(session,result){this.onPacked?.(session,result);}
  forget(session){if(this.sessions.get(session.key)===session)this.sessions.delete(session.key);if(this.ids.get(session.manifest.id)?.key===session.key)this.ids.delete(session.manifest.id);}
  rename(session,id){if(this.ids.get(session.manifest.id)?.key===session.key)this.ids.delete(session.manifest.id);this.ids.set(id,{key:session.key,file:session.file});}
