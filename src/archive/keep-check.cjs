@@ -88,6 +88,9 @@ function cannotHold(doc,file,{bytes,known}={}){
   const name=of===null?'a PDF':quoted(label(of)),where='Marks on '+count(pages.length,'page')+' of '+name;
   add('ink',of===null?'':label(of),of!==null&&has(assets,of)&&target==='markdown'?where+' can no longer be edited':where+(of!==null&&has(assets,of)?'':', which is not in this Notepad'),pages.map(([,asset])=>asset));
  }
+ // Marks of a newer NoteMind that this one keeps in the Notepad but cannot show, and so cannot draw into the PDF either.
+ const unseen=new Map();for(const {key,title,page} of require('./nm-compat.cjs').inkNotShown(doc))unseen.set(key,{title,pages:[...(unseen.get(key)?.pages||[]),...(page===null?[]:[page])]});
+ for(const {title,pages} of unseen.values())add('unseen',title,'Marks'+(pages.length?' on '+(pages.length===1?'page ':'pages ')+pages.join(', ')+' of ':' on ')+quoted(title)+' that were made with a newer NoteMind and that this version cannot show');
  if(target==='markdown'){
   const sized=Object.keys(meta.imageWidths||{}).filter(name=>meta.imageWidths[name]&&(has(assets,name)||shown.has(name)));
   for(const name of sized)add('width',label(name),'The chosen size of '+quoted(label(name)));

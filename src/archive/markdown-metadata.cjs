@@ -434,6 +434,8 @@ function read(source,legacyMeta,{assetNames,id,legacy}={}){
  const parsed=parse(source,{assetNames,frontMatter:legacy!=='archive',attributes:!legacy});
  return {text:parsed.text,meta:merge(legacyMeta,parsed),id:parsed.id??id};
 }
+// What a file gets: `notShown` of a PDF (nm-compat.cjs) is only true of the document that is open.
+function storedCache(...args){const written=serialize(...args);for(const info of Object.values(written.cache.attachments||{}))if(info&&typeof info==='object')delete info.notShown;return written;}
 // The Markdown source view: the whole file text, and back. Values the text no longer carries come from the cache only.
 const sourceText=(text,meta,options)=>serialize(text,meta,options).text;
 function fromSource(source,meta,{assetNames}={}){
@@ -464,4 +466,4 @@ function plainText(text,meta){
  const head=serialize(sample,{frontMatter:raw,...Object.fromEntries(keys.filter(key=>KNOWN.includes(key)&&has(meta,key)).map(key=>[key,meta[key]]))}).text;
  return (bom?'\ufeff':'')+head.slice(0,head.length-sample.length)+body;
 }
-module.exports={frontMatterKeys,plainText,frontMatterBlock,parse,serialize,additions,merge,read,withDefaults,body,referencedAssets,sourceText,fromSource,bodyOffset,sourceOffset,sameMeta,current,normalizeTags,escapeLabel,USER_KEYS,ID_KEY,MARKER,imageWidth};
+module.exports={storedCache,frontMatterKeys,plainText,frontMatterBlock,parse,serialize,additions,merge,read,withDefaults,body,referencedAssets,sourceText,fromSource,bodyOffset,sourceOffset,sameMeta,current,normalizeTags,escapeLabel,USER_KEYS,ID_KEY,MARKER,imageWidth};

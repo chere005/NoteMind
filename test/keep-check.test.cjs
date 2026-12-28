@@ -22,3 +22,9 @@ test('names are safe on every disk, and a long list is cut with a count',()=>{
  assert.ok(Buffer.byteLength(keep.fileName('a.pdf',{title:'ż'.repeat(300)}))<=125);
  const lines=keep.describe(Array.from({length:30},(_,i)=>({text:'item '+i}))).split('\n');assert.equal(lines.length,12);assert.equal(lines.at(-1),'• and 19 more');
 });
+test('marks of a newer NoteMind that are not shown are named by PDF and page, and that note is in no file',async()=>{
+ const metadata=require('../src/archive/markdown-metadata.cjs'),format=require('../src/archive/notepad-format.cjs'),ink='11111111-2222-4333-8444-555555555555',info=notShown=>({title:'Report',notShown}),doc={path:'/n/A.nm',text:'[Report](assets/r.pdf)\n',assets:{'assets/r.pdf':'JVBERi0='},meta:{attachments:{'assets/r.pdf':info({ink,pages:[2,5]})}}};
+ for(const file of ['/n/A.md','/n/A.txt']){const named=keep.cannotHold(doc,file).filter(item=>item.kind==='unseen');assert.deepEqual(named.map(item=>item.text),['Marks on pages 2, 5 of "Report" that were made with a newer NoteMind and that this version cannot show']);}
+ assert.match(keep.cannotHold({...doc,meta:{attachments:{'assets/r.pdf':info({ink})}}},'/n/A.md').find(item=>item.kind==='unseen').text,/^Marks on "Report" that/);assert.deepEqual(keep.cannotHold(doc,'/n/B.nm'),[]);
+ assert.ok(metadata.serialize(doc.text,doc.meta).cache.attachments['assets/r.pdf'].notShown,'the open document keeps it');assert.doesNotMatch(Buffer.from(format.encode({...doc,id:'x'})).toString('latin1'),/notShown/);assert.equal(JSON.stringify(metadata.storedCache(doc.text,doc.meta).cache).includes('notShown'),false);assert.ok(doc.meta.attachments['assets/r.pdf'].notShown);
+});

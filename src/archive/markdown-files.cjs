@@ -115,7 +115,7 @@ async function read(file,text){
 const fileText=doc=>require('./markdown-metadata.cjs').serialize(doc.text,doc.meta,{id:doc.id}).text;
 // notemind.json beside the file is only a cache (attachment sizes, pages, previews, search text, the strokes files list)
 // plus a copy of the front matter id, so the library still recognises a moved Notepad by its old folder.
-async function writeMetadata(doc,file){await require('../main/notes-store.cjs').atomic(path.join(path.dirname(file),sidecarFolder(file),'notemind.json'),JSON.stringify({sourceName:path.basename(file),id:doc.id,title:doc.title,created:doc.created,meta:require('./markdown-metadata.cjs').serialize(doc.text,doc.meta,{id:doc.id}).cache,extraAssets:Object.keys(doc.assets||{}).filter(n=>n.endsWith('.json'))}));}
+async function writeMetadata(doc,file){await require('../main/notes-store.cjs').atomic(path.join(path.dirname(file),sidecarFolder(file),'notemind.json'),JSON.stringify({sourceName:path.basename(file),id:doc.id,title:doc.title,created:doc.created,meta:require('./markdown-metadata.cjs').storedCache(doc.text,doc.meta,{id:doc.id}).cache,extraAssets:Object.keys(doc.assets||{}).filter(n=>n.endsWith('.json'))}));}
 async function prepare(doc,file,{metadata=true}={}){const assets={},dir=path.dirname(file),folder=sidecarFolder(file),input={...doc.assets},mapping=await assetMappingAsync(input,async name=>folder+'/'+(await assetHashAsync(input,name)).slice(0,24)+path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g,''));
  if(Object.keys(input).length)await fs.mkdir(path.join(dir,folder),{recursive:true});
  for(const [name,data]of Object.entries(input)){const targetName=mapping[name];await writeAsset(path.join(dir,targetName),data);assets[targetName]=data;}
