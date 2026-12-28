@@ -8,7 +8,7 @@
  // What is still on its way into the note, the newest strokes of an open drawing and of an open PDF, goes in before the note is read.
  // True at once when there is nothing on its way: the export then holds the note as it is at the click.
  function prepare(){
-  if(preparing)return false;   // a second click while the first one waits
+  if(preparing){$('status').textContent='Still adding the newest strokes to the Notepad. The export opens after that.';return false;}   // a second click while the first one waits
   const promises=[];window.dispatchEvent?.(new CustomEvent('notemind-flush-drawings',{detail:{tabId:activeTab.id,promises}}));
   return !promises.length&&!window.NoteMindPDFReferences?.hasPending?.(activeTab)||hold(settle(activeTab,promises));
  }
@@ -17,10 +17,17 @@
   preparing=true;$('status').textContent='Adding the newest strokes to the Notepad…';
   try{return await done;}finally{preparing=false;$('status').textContent='Ready';}
  }
- async function settle(tab,promises){
-  const drawings=await Promise.allSettled(promises);if(!tabs.includes(tab))return false;
-  if(drawings.some(result=>result.status==='rejected'||!result.value)&&!await window.NoteMindAsk({title:'Export',message:'The newest strokes of the open drawing could not be put into this Notepad.',go:'Export Without Them'}))return false;
-  await window.NoteMindPDFReferences?.prepareImport?.(tab);if(activeTab!==tab)activateTab(tab);return true;
+ // What `work` gives, or LATE when it has not ended after `limit` milliseconds: an export never waits for ever.
+ const LATE={};
+ async function within(work,limit){let timer;try{return await Promise.race([work,new Promise(resolve=>{timer=setTimeout(()=>resolve(LATE),limit);})]);}finally{clearTimeout(timer);}}
+ async function settle(tab,promises,limit=30000){
+  const until=Date.now()+limit,missing=[],stop=new AbortController();
+  const drawings=await within(Promise.allSettled(promises),limit);if(!tabs.includes(tab))return false;
+  if(drawings===LATE||drawings.some(result=>result.status==='rejected'||!result.value))missing.push('of the open drawing');
+  const marks=await within(Promise.resolve(window.NoteMindPDFReferences?.prepareImport?.(tab,{signal:stop.signal})).then(()=>true,()=>LATE),Math.max(5000,until-Date.now()));stop.abort();if(!tabs.includes(tab))return false;
+  if(marks===LATE)missing.push('of the open PDF');
+  if(missing.length&&!await window.NoteMindAsk({title:'Export',message:'The newest strokes '+missing.join(' and ')+' could not be put into this Notepad.',go:'Export Without Them'}))return false;
+  if(!tabs.includes(tab))return false;if(activeTab!==tab)activateTab(tab);return true;
  }
  // Properties of the note are never part of the page. The options say so, as asking each time would stop every note that has a tag.
  function propertiesNote(kind,value=doc){
