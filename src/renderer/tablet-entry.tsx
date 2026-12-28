@@ -3,6 +3,7 @@ import {DRAWING_ZOOM as drawingZoomLevels} from '../ink/precision-view.cjs';
 import {confirmCloseWrite,SheetActions,syncClosePaper,closeFlushState,watchCloseChanges,flushToQuiescence} from '../main/close-flush-drain.js';
 import {PageModels} from '../camera/camera-models.js';
 import {PreviewDocuments} from './preview-documents.js';
+import {whenReleasedInPlace} from '../ink/drawing-menu-press.cjs';
 import {PDFReferenceViews} from '../pdf/pdf-reference-views.cjs';
 import {applyCameraRescan} from '../camera/camera-rescan.js';
 import '../tablet/renderer/scanPages';
@@ -277,7 +278,7 @@ const sheetsSnapshot=()=>{const kept=liveSheets.current.filter(s=>!s.private);re
   event.preventDefault();
   const ownerDocument=event.currentTarget.ownerDocument,root=menuRoot(ownerDocument);
   const point=root===ownerDocument.body?{x:event.clientX,y:event.clientY}:elementPoint(root,event);
-  window.notemindMenu([{label:'Paste',icon:'image',run:pasteDrawing}],point.x,point.y,{ownerDocument,label:'Drawing actions'});
+  whenReleasedInPlace(event,()=>window.notemindMenu([{label:'Paste',icon:'image',run:pasteDrawing}],point.x,point.y,{ownerDocument,label:'Drawing actions'}));
  };
  useEffect(()=>{
   const paste=event=>{
