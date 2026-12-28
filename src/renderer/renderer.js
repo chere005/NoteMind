@@ -318,7 +318,9 @@ $('run').onclick = () => action(async () => { const target = activeTab; if (!/\.
 
 $('closeOutput').onclick = () => $('output').hidden = true; $('paneToggle').onclick = () => { $('pane').hidden = !$('pane').hidden; window.dispatchEvent(new CustomEvent('tablet-visibility', { detail: !$('pane').hidden })); };
 
-window.addEventListener('tablet-insert', e => {try{const {insertion,name,data,sheet,sidecar,sidecarChunks,inkOnly,docked,displayWidth}=e.detail,args=[name,data,sheet,sidecar,sidecarChunks];if(inkOnly===true||typeof docked==='boolean'||displayWidth!==undefined)args.push(null,inkOnly===true,docked,displayWidth);const ok=insertion?window.NoteMindNotes.insertAssetFor(insertion,...args):insertAsset(...args);if(ok===false)e.preventDefault();}catch(error){e.preventDefault();alert(error.message);}});
+window.addEventListener('tablet-insert', e => {try{const {insertion,name,data,sheet,sidecar,sidecarChunks,inkOnly,docked,displayWidth}=e.detail,flat=markdownDoc(insertion?.tab?.doc||doc),args=flat?[name,data]:[name,data,sheet,sidecar,sidecarChunks];
+ // A Markdown file holds the picture only; the strokes stay on the drawing sheet, which says so.
+ if(flat){if(sheet||sidecar)setTimeout(()=>window.NoteMindFooter?.tell('Added as a picture. Its strokes stay on the drawing sheet.'));}else if(inkOnly===true||typeof docked==='boolean'||displayWidth!==undefined)args.push(null,inkOnly===true,docked,displayWidth);const ok=insertion?window.NoteMindNotes.insertAssetFor(insertion,...args):insertAsset(...args);if(ok===false)e.preventDefault();}catch(error){e.preventDefault();alert(error.message);}});
 
 // A file that is gone is not an error to click through: its row leaves the lists and the status line says so.
 async function forgetMissingFile(file){

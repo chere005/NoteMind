@@ -143,7 +143,7 @@
     const values=matrix(whole),html=tableHtml(values.map(row=>row.map(td=>td.innerHTML)));
     // Pictures, attachments and footnotes of the cells go along as from a selection: the page names the record of them.
     const token=window.NoteMindClipboard.keep(new DOMParser().parseFromString(html,'text/html').body);
-    return {text:values.map(row=>row.map(td=>td.innerText.replace(/\n/g,' ')).join('\t')).join('\n'),html:token?'<div data-notemind-clip="'+token+'">'+html+'</div>':html,token};
+    return {text:values.map(row=>row.map(td=>td.innerText.replace(/\n/g,' ')).join('\t')).join('\n'),html:token?window.NoteMindClipboard.marker(token)+html+'</div>':html,token};
   }
   async function copy(whole=false) { const {text,html}=clipboardData(whole); await window.notemind.copyTable({text,html}); }
   function clearContents() {
@@ -229,6 +229,7 @@
     // Round-trip external markup through the Markdown allowlist before inserting it.
     let values;
     const clip=window.NoteMindClipboard,own=entry&&table?clip.freshTable(event):null;
+    if(own?.stopped){event.preventDefault();return true;}
     // Cells this app copied with their files: the files go into this note first, then the cells are drawn with them.
     if(own) { if(table.rows.length>1000||[...table.rows].some(row=>row.cells.length>100)){$('status').textContent='Paste a table with at most 1,000 rows and 100 columns.';return true;}
       try{if(Object.keys(own.assets).length||own.attachments.length)own.markdown=window.NoteMindNotes.addFilesFor(window.NoteMindNotes.captureInsertion(),own);}catch(error){event.preventDefault();$('status').textContent=error.message;return true;}

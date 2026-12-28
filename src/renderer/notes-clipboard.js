@@ -70,7 +70,7 @@
 
  // Copying a selection that holds pictures, attachments or footnotes keeps them: the clipboard names a record of the selection's
  // Markdown and assets, and pasting copies those assets into the target Notepad under fresh names.
- const clipType='application/x-notemind-clip',clips=new Map();
+ const clipType='application/x-notemind-clip',countType='application/x-notemind-clip-files',clips=new Map();
  const hasPicture=()=>!!window.NoteMindPicture?.selected?.();
  function clipRange(){
   const picture=window.NoteMindPicture?.selected?.();
@@ -80,9 +80,9 @@
   const range=selection.getRangeAt(0);
   return rich.contains(range.commonAncestorContainer)?range:null;
  }
- // Where Markdown names the file `name`: the address ends at the bracket or, before a title, at a space.
+ // Where Markdown names the file `name`, in a link or in a definition: the address ends at the bracket or, before a title, at a space.
  const literal=text=>text.replace(/[\\^$.*+?()[\]{}|]/g,'\\$&');
- const address=name=>{const link=NoteMindDocument.md.normalizeLink(name);return new RegExp('\\(<?(?:'+[...new Set([name,link,link.replace(/[()]/g,'\\$&')])].map(literal).join('|')+')>?(?=[)\\s])','g');};
+ const address=name=>{const link=NoteMindDocument.md.normalizeLink(name);return new RegExp('(\\(|\\]:[ \\t]*)<?(?:'+[...new Set([name,link,link.replace(/[()]/g,'\\$&')])].map(literal).join('|')+')>?(?=[)\\s]|$)','g');};
  // The footnote marks [^label] of a text; what stands in code is none.
  const eachMark=(text,run)=>text.replace(/(`+)(?!`)[^]*?[^`]\1(?!`)|\[\^([^\]\s]+)\]/g,(all,ticks,label)=>ticks?all:run(label)??all);
  const decoded=value=>{try{return decodeURIComponent(value||'');}catch{return value||'';}};
@@ -116,25 +116,59 @@
   }
   return {markdown,standard,notes:[...notes.values(),...own]};
  }
- // Makes the record of `holder`, a copy of a part of the page, and gives its token. The visible text of a page says nothing of a
- // picture, of an attachment's file or of what a footnote says; a part with none of them needs no record and gets none.
+ const ownAssets=list=>[...new Set(list)].filter(name=>Object.hasOwn(doc.assets,name));
+ // A PDF, or a picture attached as a link with details of its own, is a file with its details; any other picture is only a picture.
+ const isFile=name=>!NoteMindDocument.mime(name)||Object.keys(doc.meta?.attachments?.[name]||{}).length>0;
+ // Makes the record of a part of this note and gives its token: `names` are its pictures, `files` its attached files.
+ function record({markdown,standard,notes=[],edges=['','']},names,files){
+  const token=crypto.randomUUID(),clip={markdown,standard,notes,edges,names,panes:{},widths:{},note:doc.id,ready:null};
+  // What was written on a PDF a moment ago is not in the note yet: it is taken now and joins the record when it is ready.
+  const fill=value=>{
+   const attachments=Object.fromEntries(files.map(name=>[name,{...value.meta?.attachments?.[name]}])),details=Object.values(attachments),has=list=>list.filter(name=>Object.hasOwn(value.assets,name));
+   const all=[...names,...has(names.map(name=>name+'.json')),...files,...has([...details.map(info=>info.thumbnail),...details.flatMap(info=>Object.values(info.reference?.pages||{}).map(page=>page?.asset))])];
+   clip.attachments=attachments;clip.assets=window.NoteMindDocumentSync?.copyAssets?window.NoteMindDocumentSync.copyAssets(value.assets,all):Object.fromEntries(all.map(name=>[name,value.assets[name]]));
+  };
+  fill(doc);
+  for(const name of names){const pane=doc.meta?.graphicsPanes?.[name],width=doc.meta?.imageWidths?.[name];if(pane)clip.panes[name]={...pane};if(width)clip.widths[name]=width;}
+  const references=window.NoteMindPDFReferences;
+  if(files.some(name=>/\.pdf$/i.test(name))&&references?.hasPending?.(activeTab)){
+   clip.ready=references.prepareSnapshot(activeTab,{...doc,assets:window.NoteMindDocumentSync?.copyAssets?.(doc.assets)||{...doc.assets},meta:structuredClone(doc.meta||{})}).then(value=>{fill(value);clip.ready=null;});
+   void clip.ready.catch(()=>{});
+  }
+  clips.set(token,clip);while(clips.size>8)clips.delete(clips.keys().next().value);
+  return token;
+ }
+ // The record of `holder`, a copy of a part of the page. The visible text of a page says nothing of a picture, of an attachment's file or
+ // of what a footnote says; a part with none of them needs no record and gets none.
  function keep(holder){
   const images=[...holder.querySelectorAll('img[data-asset]')].filter(image=>!image.closest('.attachment-card')),cards=[...holder.querySelectorAll('.attachment-card[data-attachment]')];
-  const own=list=>[...new Set(list)].filter(name=>Object.hasOwn(doc.assets,name)),names=own(images.map(image=>image.getAttribute('data-asset'))),files=own(cards.map(card=>card.getAttribute('data-attachment')));
+  const links=ownAssets([...holder.querySelectorAll('a[href]:not([data-attachment])')].map(link=>NoteMindDocument.resolveAssetName(link.getAttribute('href'),doc.assets)));
+  const names=ownAssets([...images.map(image=>image.getAttribute('data-asset')),...links.filter(name=>!isFile(name))]),files=ownAssets([...cards.map(card=>card.getAttribute('data-attachment')),...links.filter(isFile)]).filter(name=>!names.includes(name));
   if(!names.length&&!files.length&&!holder.querySelector('sup[data-notemind-footnote],sup[data-footnote-label]'))return null;
   holder.querySelectorAll('[data-editor-control],button').forEach(node=>node.remove());
-  const token=crypto.randomUUID(),{markdown,standard,notes}=written(holder,token),inNotes=notes.map(note=>note.body).join('\n');
+  const {markdown,standard,notes}=written(holder,crypto.randomUUID()),inNotes=notes.map(note=>note.body).join('\n');
   // A footnote can name a file as well.
-  if(inNotes.includes('('))for(const name of Object.keys(doc.assets))if(!names.includes(name)&&!files.includes(name)&&address(name).test(inNotes))(NoteMindDocument.mime(name)?names:files).push(name);
-  const attachments=Object.fromEntries(files.map(name=>[name,{...doc.meta?.attachments?.[name]}])),details=Object.values(attachments);
-  const sidecars=names.map(name=>name+'.json').filter(name=>Object.hasOwn(doc.assets,name)),ink=details.flatMap(info=>Object.values(info.reference?.pages||{}).map(page=>page?.asset)),all=[...names,...sidecars,...files,...own([...details.map(info=>info.thumbnail),...ink])];
-  const panes={},widths={};
-  for(const name of names){const pane=doc.meta?.graphicsPanes?.[name],width=doc.meta?.imageWidths?.[name];if(pane)panes[name]={...pane};if(width)widths[name]=width;}
+  if(inNotes.includes('('))for(const name of Object.keys(doc.assets))if(!names.includes(name)&&!files.includes(name)&&address(name).test(inNotes))(isFile(name)?files:names).push(name);
   // Spaces at the ends of a piece of a line belong to it.
   const edge=(node,space)=>node?.nodeType===3&&space.test(node.data)?' ':'';
-  clips.set(token,{markdown,standard,notes,edges:[edge(holder.firstChild,/^[ \u00a0]/),edge(holder.lastChild,/[ \u00a0]$/)],assets:window.NoteMindDocumentSync?.copyAssets?window.NoteMindDocumentSync.copyAssets(doc.assets,all):Object.fromEntries(all.map(name=>[name,doc.assets[name]])),names,panes,widths,attachments,note:doc.id});
-  while(clips.size>8)clips.delete(clips.keys().next().value);
-  return token;
+  return record({markdown,standard,notes,edges:[edge(holder.firstChild,/^[ \u00a0]/),edge(holder.lastChild,/[ \u00a0]$/)]},names,files);
+ }
+ const countOf=token=>{const clip=clips.get(token);return clip?clip.names.length+Object.keys(clip.attachments).length:0;};
+ const marker=token=>'<div data-notemind-clip="'+token+'" data-notemind-files="'+countOf(token)+'">';
+ // The Markdown view: its text goes to other programs as it is; the files it names go with the record, as from the page.
+ function copySource(event){
+  if(event.defaultPrevented||visual)return false;
+  const {selectionStart:start,selectionEnd:end,value}=source;if(start===end)return false;
+  const text=value.slice(start,end),codec=window.NoteMindMode?.markdown?.()?null:NoteMindDocument.metadata,found=[];
+  currentText();   // what was typed in this view counts too
+  // The page keeps the properties of pictures and links apart from the text; those at the top of the note stay text here.
+  let body=codec?codec.fromSource(text,doc.meta||{},{assetNames:Object.keys(doc.assets)}).text:text;const front=/^---[ \t]*\r?\n[^]*?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[0];if(front&&!body.startsWith('---'))body=front+body;
+  const read=tokens=>{for(const token of tokens||[]){if(token.type==='image')found.push(token.attrGet('src'));else if(token.type==='link_open')found.push(token.attrGet('href'));read(token.children);}};
+  read(NoteMindDocument.md.parse(body,{notemindFootnotes:[]}));
+  const own=ownAssets(found.map(name=>NoteMindDocument.resolveAssetName(name,doc.assets))),files=own.filter(isFile);if(!own.length)return false;
+  const token=record({markdown:body,standard:body},own.filter(name=>!files.includes(name)),files);
+  event.clipboardData.setData('text/plain',text);event.clipboardData.setData(clipType,token);event.clipboardData.setData(countType,String(countOf(token)));
+  event.preventDefault();return true;
  }
  // `content`, taken out of `node` with `range`, in a copy of that node. A numbered list starts at the first item copied, so item 3 stays 3.
  function within(node,content,range){
@@ -156,14 +190,14 @@
   // browser itself would copy.
   const seen=dropComments(holder.cloneNode(true)),plain=[...holder.querySelectorAll('img[data-asset]')].some(image=>!image.closest('.attachment-card'))?NoteMindDocument.toMarkdown(seen.innerHTML).trim().replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\n{3,}/g,'\n\n').trim():getSelection().toString();
   event.clipboardData.setData('text/plain',plain);
-  event.clipboardData.setData('text/html','<div data-notemind-clip="'+token+'">'+seen.innerHTML+'</div>');
-  event.clipboardData.setData(clipType,token);
+  event.clipboardData.setData('text/html',marker(token)+seen.innerHTML+'</div>');
+  event.clipboardData.setData(clipType,token);event.clipboardData.setData(countType,String(countOf(token)));
   event.preventDefault();
   return true;
  }
  // A picture that was cut leaves its note's file when that note is saved: the clip takes its own copy, for a paste after the note is closed.
  async function ownCut(clip){
-  const sync=window.NoteMindDocumentSync;
+  await clip.ready;const sync=window.NoteMindDocumentSync;
   for(const [name,data] of Object.entries(clip.assets))if(sync?.isRef?.(data))
    clip.assets[name]=await sync.withAssetBytes(clip.assets,name,{},bytes=>NoteMindGraphics.bytesBase64(bytes));
  }
@@ -190,24 +224,30 @@
  // its first table.
  function fresh(clip,into=doc,table=false){
   const sync=window.NoteMindDocumentSync,assets={},graphics=[],attachments=[];
-  let whole=window.NoteMindMode?.of(into)?clip.standard:clip.markdown;if(table)whole=/^\|.*(?:\n\|.*)*/m.exec(whole)?.[0]||whole;
+  // A Markdown file holds the pictures and files, and nothing the app knows about them (`terms` has said so).
+  const plain=!!window.NoteMindMode?.of(into),same=!!into.id&&into.id===clip.note;
+  let whole=plain?clip.standard:clip.markdown;if(table)whole=/^\|.*(?:\n\|.*)*/m.exec(whole)?.[0]||whole;
   const {markdown,marks,definitions}=footnotes(clip,whole,into),texts=[markdown,...definitions];
   const named=name=>{const extension=/\.[^./]+$/.exec(name)?.[0]||'',stem=name.replace(/^.*\//,'').replace(/\.[^.]+$/,'').replace(/^\d+-\d+-/,'').replace(/[^a-zA-Z0-9._-]/g,'-')||'image';return 'assets/'+Date.now()+'-'+(serial++)+'-'+stem+extension;};
   const carry=(name,next)=>{const data=assets[next]=clip.assets[name],chunks=sync?.assetChunks?.(clip.assets,name);if(chunks)sync.hint(assets,next,data,chunks);};
   // Gives the file its new name where the texts name it, or null when none does.
-  const point=name=>{const next=named(name),place=address(name);let found=false;for(const index of texts.keys())texts[index]=texts[index].replace(place,()=>{found=true;return '('+next;});return found?next:null;};
+  const point=name=>{const next=named(name),place=address(name);let found=false;for(const index of texts.keys())texts[index]=texts[index].replace(place,(_,lead)=>{found=true;return lead+next;});return found?next:null;};
   for(const name of clip.names){
    const next=point(name);if(!next)continue;
-   for(const suffix of ['','.json'])if(Object.hasOwn(clip.assets,name+suffix))carry(name+suffix,next+suffix);
-   if(clip.panes[name]||clip.widths[name])graphics.push({name:next,pane:clip.panes[name],width:clip.widths[name]});
+   for(const suffix of plain?['']:['','.json'])if(Object.hasOwn(clip.assets,name+suffix))carry(name+suffix,next+suffix);
+   let pane=clip.panes[name];
+   // Strokes this version could not read are in the file of the note they were copied from: only that note can name them.
+   if(pane?.ink&&!same&&!Object.hasOwn(clip.assets,name+'.json')){pane={...pane};delete pane.ink;}
+   if(!plain&&(pane||clip.widths[name]))graphics.push({name:next,pane,width:clip.widths[name]});
   }
   // An attachment keeps its file in the note it was copied in. Any other note gets a copy of the file, of its preview and of what was
   // written on its pages; from then on each note has its own.
   for(const [name,{reference,inkId,...info}] of Object.entries(clip.attachments)){
-   if(into.id&&into.id===clip.note&&Object.hasOwn(into.assets,name))continue;
-   const next=point(name),preview=info.thumbnail,pages={};if(!next)continue;carry(name,next);delete info.thumbnail;
+   if(same&&Object.hasOwn(into.assets,name))continue;
+   const next=point(name),preview=info.thumbnail,pages={};if(!next)continue;carry(name,next);if(plain)continue;delete info.thumbnail;
    if(preview&&Object.hasOwn(clip.assets,preview)){info.thumbnail=named(preview);carry(preview,info.thumbnail);}
    for(const [number,page] of Object.entries(reference?.pages||{}))if(page&&Object.hasOwn(clip.assets,page.asset)){const asset='assets/pdf-ink-'+crypto.randomUUID()+'.json';carry(page.asset,asset);pages[number]={asset,revision:page.revision};}
+   if(same&&!reference?.pages){if(inkId)info.inkId=inkId;if(reference?.id)info.reference={...reference};}
    if(Object.keys(pages).length)info.reference={version:1,id:crypto.randomUUID(),sourceHash:reference.sourceHash,pages};
    attachments.push({name:next,info});
   }
@@ -232,18 +272,64 @@
   const blocks=alone||/\n/.test(markdown)?[]:NoteMindDocument.md.parse(markdown,{notemindFootnotes:[]}),inline=blocks.length===3&&blocks[0].type==='paragraph_open';
   return oneStep(()=>{const done=window.NoteMindNotes.insertMarkdownFor(target,alone?'\n\n'+markdown+'\n\n':inline?clip.edges[0]+markdown+clip.edges[1]:markdown,{assets,graphics,attachments,inline,footnoteLabels});settle(part);return done;});
  }
+ const plural=(count,one)=>count===1?'1 '+one:count+' '+one+'s',titleOf=(clip,name)=>clip.attachments[name]?.title||name.split('/').pop(),listed=names=>names.slice(0,4).join(', ')+(names.length>4?' and '+(names.length-4)+' more':'');
+ const pagesOf=info=>Object.values(info?.reference?.pages||{}).filter(Boolean).length;
+ // What was written on a file and is not in the record, because this version could not read it.
+ const unreadInk=clip=>[...clip.names.filter(name=>clip.panes[name]?.ink&&!Object.hasOwn(clip.assets,name+'.json')).map(name=>'a drawing'),...Object.entries(clip.attachments).filter(([,info])=>(info.inkId||info.reference?.id)&&!info.reference?.pages||Object.values(info.reference?.pages||{}).some(page=>page&&!Object.hasOwn(clip.assets,page.asset))).map(([name])=>titleOf(clip,name))];
+ const holdsFiles=file=>!file||/\.(?:nm|wm|md|markdown)$/i.test(file);
+ // Asks before a paste leaves something behind; false when it must not go on. `now` is for a caller that cannot wait.
+ function terms(clip,into,now=false){
+  const plain=!!window.NoteMindMode?.of(into),same=!!into.id&&into.id===clip.note,unread=same?[]:unreadInk(clip),lines=[];
+  if(unread.length)lines.push('What was written on '+listed(unread)+' could not be read and stays in the file of the note it was copied from.');
+  if(plain){
+   const drawings=clip.names.filter(name=>Object.hasOwn(clip.assets,name+'.json')).length,marked=Object.entries(clip.attachments).filter(([,info])=>pagesOf(info));
+   if(drawings)lines.push((drawings===1?'The drawing becomes a picture; its strokes':'The '+drawings+' drawings become pictures; their strokes')+' can no longer be edited.');
+   for(const [name,info] of marked)lines.push('The marks on '+plural(pagesOf(info),'page')+' of '+titleOf(clip,name)+' are drawn into the PDF and can no longer be edited.');
+   if(now&&marked.length){say('Paste '+listed(marked.map(([name])=>titleOf(clip,name)))+' outside the table.');return false;}
+  }
+  return !lines.length||confirm((plain?'A Markdown file cannot hold everything that was copied.':'Not everything that was copied can be pasted.')+'\n\n'+lines.join('\n')+'\n\nPaste it this way?');
+ }
+ // For a Markdown file: the same record with the marks drawn into its PDFs.
+ async function withMarksDrawn(clip,done){
+  const marked=Object.entries(clip.attachments).filter(([,info])=>pagesOf(info));if(!marked.length)return clip;
+  const sync=window.NoteMindDocumentSync,next={...clip,assets:sync.copyAssets(clip.assets),attachments:{...clip.attachments}};
+  for(const [name,info] of marked){const {reference,inkId,...rest}=info,drawn=await window.NoteMindAttachmentCopy.annotated(clip.assets,name,info);Object.defineProperty(next.assets,name,{value:drawn.assets[name],enumerable:true,writable:true,configurable:true});sync.copyHints(drawn.assets,next.assets);next.attachments[name]=rest;done.push(drawn);}
+  return next;
+ }
+ // What a Markdown file has no place for and shows at once: said after the paste, which Undo takes back.
+ const flattened=clip=>[...(Object.keys(clip.widths).length?['the size of the picture']:[]),...(clip.markdown!==clip.standard?['underline, highlight or colour']:[])];
+ function pasteClip(clip){
+  const target=window.NoteMindNotes.captureInsertion(),into=target?.tab?.doc||doc,plain=!!window.NoteMindMode?.of(into);
+  const put=value=>{insertClip(value,target);const lost=plain?flattened(clip):[];if(lost.length)tell('Pasted without '+lost.join(' and without ')+', which a Markdown file cannot hold.');};
+  const go=()=>{if(!terms(clip,into))return;if(!plain||!Object.values(clip.attachments).some(pagesOf))return put(clip);say('Drawing the marks into the PDF…');const drawn=[];return withMarksDrawn(clip,drawn).then(put).finally(()=>{for(const value of drawn)void window.NoteMindDocumentSync.releaseDocument?.(value);});};
+  const failed=error=>say('Nothing was pasted. '+error.message);
+  if(clip.ready){say('Copying the newest marks…');void clip.ready.then(go).catch(failed);return;}
+  try{void go()?.catch(failed);}catch(error){say(error.message);}
+ }
+ const tell=text=>window.NoteMindFooter?.tell?window.NoteMindFooter.tell(text):say(text);
  rich.addEventListener('copy',event=>{copyPictures(event);});
+ source.addEventListener('copy',event=>{copySource(event);});
+ source.addEventListener('cut',event=>{if(!copySource(event))return;void ownCut([...clips.values()].at(-1)).catch(()=>{});document.execCommand('delete');markDirty();});
  // Text without a picture in it is removed as the browser's own cut would remove it.
  rich.addEventListener('cut',event=>{if(!copyPictures(event))return;void ownCut([...clips.values()].at(-1)).catch(()=>{});if(window.NoteMindImageGaps?.removeSelection?.()===false&&!getSelection().isCollapsed){document.execCommand('delete');richChanged=true;markDirty();}window.NoteMindReferences?.refreshFootnotes();});
  const insertHtml=html=>{const markdown=markdownFromHtml(html);if(markdown)window.NoteMindWriting.insertMarkdown(markdown);return !!markdown;};
- const clipOf=data=>clips.get(/data-notemind-clip="([\w-]+)"/.exec(data.getData('text/html'))?.[1]||data.getData(clipType));
+ const tokenOf=data=>/data-notemind-clip="([\w-]+)"/.exec(data.getData('text/html'))?.[1]||data.getData(clipType),clipOf=data=>clips.get(tokenOf(data));
+ // The files a copy of this app had, when its record is gone: another window, a restart or many newer copies.
+ const goneFiles=data=>{if(!tokenOf(data)||clipOf(data))return 0;const html=data.getData('text/html');return Number(/data-notemind-files="(\d+)"/.exec(html)?.[1]??(data.getData(countType)||(html.match(/<img\b[^>]*data-asset=|data-attachment=/g)||[]).length));};
+ const GONE='The pictures and files of this copy are no longer available here. Copy them again in the note they come from.';
+ // Whether a paste that can only take the text may go on: what the clipboard has beside it is named first.
+ function textOnly(data,clip,reason){const text=data.getData('text/plain');if(!text.trim()){tell(reason);return false;}return confirm(reason+'\n\nPaste the text only?');}
+ const without=(clip,place)=>{const names=[...(clip.names.length?[plural(clip.names.length,'picture')]:[]),...Object.keys(clip.attachments).map(name=>titleOf(clip,name))];return names.length?place+' cannot hold '+listed(names)+'.':'';};
  // True when the clipboard was handled here; plain text and single tables stay with the editor's own paste.
  function paste(event){
   const data=event.clipboardData,text=data.getData('text/plain'),html=data.getData('text/html'),images=[...data.files].filter(file=>types[file.type]);
   if(handled.has(event))return true;
   const clip=clipOf(data);
-  // A file that is no note holds plain text only; for a picture the reason is said.
-  if(clip&&(clip.names.length||!doc.path||/\.(?:nm|wm|md|markdown)$/i.test(doc.path))){handled.add(event);try{insertClip(clip);}catch(error){say(error.message);}return true;}
+  if(clip&&holdsFiles(doc.path)){handled.add(event);pasteClip(clip);return true;}
+  const reason=clip?without(clip,'A text file'):goneFiles(data)?GONE:'';
+  if(reason&&!textOnly(data,clip,reason)){handled.add(event);return true;}
+  const outside=!clip&&!tokenOf(data)&&text?(html.match(/<img\b/gi)||[]).length:0;
+  if(outside)setTimeout(()=>tell('Pasted the text without '+plural(outside,'picture')+' of the page. Copy a picture by itself to paste it.'));
   if(!text&&images.length){handled.add(event);queueImages(images).catch(error=>say(error.message));return true;}
   if(!text&&html)return insertHtml(html);
   const kept=visual?raisedText(text,html):text;
@@ -258,7 +344,9 @@
    event.preventDefault();if(event.currentTarget===rich)caretAt(event);
    const images=files.filter(file=>types[file.type]);
    if(images.length)queueImages(images).catch(error=>say(error.message));
-   for(const file of files.filter(file=>!types[file.type])){const path=window.notemind.pathForFile?.(file);if(path&&openable.test(path))window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:path}));}
+   const refused=[];
+   for(const file of files.filter(file=>!types[file.type])){const path=window.notemind.pathForFile?.(file);if(path&&openable.test(path))window.dispatchEvent(new CustomEvent('notemind-open-path',{detail:path}));else refused.push(file.name||path||'a file');}
+   if(refused.length)tell('Not added: '+listed(refused)+'. Use Attach Files… to put '+(refused.length===1?'it':'them')+' in this Notepad.');
    return;
   }
   if(internal){internal=false;return;}
@@ -333,7 +421,7 @@
   const text=markdownToCopy();
   try{await navigator.clipboard.writeText(text);}
   catch{await window.notemind.copyTable({text,html:'<pre>'+escapeHtml(text)+'</pre>'});}
-  say('Copied as Markdown');
+  const named=(text.match(/\]\(<?(?:[^)\s/]+\.)?assets\//g)||[]).length;say('Copied as Markdown'+(named?'. The text names '+plural(named,'file')+' but does not hold '+(named===1?'it':'them')+'.':''));
  }
  for(const element of [rich,source]){
   element.addEventListener('dragover',event=>{if(event.dataTransfer.types.includes('Files'))event.preventDefault();});
@@ -384,5 +472,13 @@
  }
  rich.addEventListener('contextmenu',editorMenu);
  source.addEventListener('contextmenu',editorMenu);
- window.NoteMindClipboard={keep,ownCut:token=>ownCut(clips.get(token)),freshTable:event=>{const clip=clipOf(event.clipboardData);return clip?fresh(clip,doc,true):null;},settle,oneStep,held:()=>[...clips.values()].map(clip=>clip.assets),paste,holds:event=>!!clipOf(event.clipboardData),insertHtml,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
+ window.NoteMindClipboard={keep,ownCut:token=>ownCut(clips.get(token)),marker,
+  // For a paste into table cells, which cannot wait: null when no record is there, `stopped` when it must not go on.
+  freshTable:event=>{const data=event.clipboardData,clip=clipOf(data);if(!clip)return goneFiles(data)&&!textOnly(data,null,GONE)?{stopped:true}:null;
+   if(!holdsFiles(doc.path)){const reason=without(clip,'A text file');if(reason&&!textOnly(data,clip,reason))return {stopped:true};return fresh({...clip,names:[],attachments:{}},doc,true);}
+   if(clip.ready){tell('The newest marks are still being copied. Paste again in a moment.');return {stopped:true};}
+   return terms(clip,doc,true)?fresh(clip,doc,true):{stopped:true};},
+  // Code holds text only. False when the person does not want it without the files.
+  asCode:event=>{const data=event.clipboardData,clip=clipOf(data),reason=clip?without(clip,'A code block'):goneFiles(data)?GONE:'';return !reason||textOnly(data,clip,reason);},
+  settle,oneStep,held:()=>[...clips.values()].map(clip=>clip.assets),paste,holds:event=>!!clipOf(event.clipboardData),insertHtml,drop,items,foreign,markdownFromHtml,markdownToCopy,copyMarkdown};
 })();
