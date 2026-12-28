@@ -7,3 +7,8 @@ test('yielding sheet validation retains exact acceptance rules and cancels large
  for(const backdrop of backgrounds){const input=[{...base,backdrop}];assert.equal(await validSheetsAsync(input),validSheets(input));}for(const ink of invalidInk){const input=[{...base,strokes:[ink]}];assert.equal(await validSheetsAsync(input),validSheets(input));}
  const input=[{...base,strokes:Array.from({length:10000},()=>({...stroke,pressures:[.5]})),backdrop:'data:image/svg+xml;base64,'+'YQ=='.repeat(40000)}];let pauses=0;assert.equal(await validSheetsAsync(input,{yieldControl:async()=>{pauses++}}),true);assert.ok(pauses>1);const controller=new AbortController();await assert.rejects(validSheetsAsync(input,{signal:controller.signal,yieldControl:async()=>controller.abort()}),{name:'AbortError'});
 });
+test('a drawing without paper of its own is still a valid sheet after a version 2 file kept it',()=>{
+ const ink=require('../src/archive/nm-ink.cjs'),paper={kind:'grid',spacing:'medium',colour:'cream'};
+ for(const own of [undefined,null,{}]){const drawing=ink.sheetToPane({name:'Old drawing',aspect:2.5,paper:own,backdrop:null,strokes:[stroke]}),page=drawing.pages[0];page.paper=JSON.stringify(page.paper);const sheet=ink.paneToSheet(drawing);assert(validSheets([sheet]));assert.equal('paper' in sheet,false);assert.equal(sheet.strokes.length,1);}
+ const drawing=ink.sheetToPane({name:'Grid',aspect:1,paper,strokes:[stroke]});drawing.pages[0].paper=JSON.stringify(drawing.pages[0].paper);assert.deepEqual(ink.paneToSheet(drawing).paper,paper);
+});

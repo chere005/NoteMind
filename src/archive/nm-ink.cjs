@@ -37,7 +37,9 @@ const toRow=stroke=>({colorHex:stroke.colorHex,width:stroke.width,points:stroke.
 function paneToSheet(drawing,{backdropBytes}={}){
  const page=drawing.pages.find(item=>item.page===0);
  if(!page)return null;
- const sheet={name:drawing.name||'Drawing',aspect:page.aspect,paper:JSON.parse(page.paper||'{}'),backdrop:null,strokes:page.strokes.filter(stroke=>!stroke.unknown).map(stroke=>({colorHex:stroke.colorHex,width:stroke.width,points:stroke.points,...(stroke.pressures?{pressures:stroke.pressures}:{})}))};
+ const paper=JSON.parse(page.paper||'{}');
+ // '{}' in the file means the drawing has no paper of its own; the editor's word for that is a missing paper, and it refuses an empty one.
+ const sheet={name:drawing.name||'Drawing',aspect:page.aspect,...(Object.keys(paper).length?{paper}:{}),backdrop:null,strokes:page.strokes.filter(stroke=>!stroke.unknown).map(stroke=>({colorHex:stroke.colorHex,width:stroke.width,points:stroke.points,...(stroke.pressures?{pressures:stroke.pressures}:{})}))};
  if(page.extent)sheet.extent=page.extent;
  if(page.backdrop){const bytes=backdropBytes?.(page.backdrop);if(bytes)sheet.backdrop=backdropUrl(page.backdrop,bytes);}
  return sheet;
