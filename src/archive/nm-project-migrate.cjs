@@ -58,7 +58,7 @@ async function convertProject(project,{choose=null,confirm=null,backupRoot=requi
   await fsp.mkdir(folder,{recursive:true});
   // notes first: ids, then entries (links between the notes follow replaced ids)
   const noteEntries=[],otherEntries=[],left=[];
-  for(const link of taken)for(const item of link.skipped){skipped.push(item);external.push(projectfile.writtenPath(item.path,file));}
+  for(const link of taken)for(const item of link.skipped){skipped.push(item);if(!item.hidden)external.push(projectfile.writtenPath(item.path,file));}   // a hidden item was no link of this project
   for(const link of taken)for(const entry of link.entries){
    if(entry.size>zip.PROJECT_LIMITS.asset){skipped.push({path:entry.path,reason:'larger than 50 MiB'});external.push(projectfile.writtenPath(entry.path,file));continue;}
    (entry.note?noteEntries:otherEntries).push({link,entry});
@@ -92,8 +92,8 @@ async function convertProject(project,{choose=null,confirm=null,backupRoot=requi
    nmproject.addFile(made,fileId+'/'+segment,path.basename(entry.path),{parent});
   }
   left.unshift(...skipped);
-  if(left.length&&!confirm)throw new MigrationError('The project was not converted, for this would be left out:\n'+imports.listLeft(left),'MIGRATION_LEFT_OUT',{left});
-  if(left.length&&!await confirm(left))throw new MigrationError('The project was not converted.','MIGRATION_CANCELLED');
+  const ask=imports.worthAsking(left);if(ask&&!confirm)throw new MigrationError('The project was not converted, for this would be left out:\n'+imports.listLeft(left),'MIGRATION_LEFT_OUT',{left});
+  if(ask&&!await confirm(left))throw new MigrationError('The project was not converted.','MIGRATION_CANCELLED');
   if(external.length)made.external=[...new Set(external)];
   for(const key of Object.keys(project.extra||{}))if(!(key in made))made[key]=project.extra[key];   // unknown members of the old file are kept
   await fsp.writeFile(path.join(folder,'project.json'),nmproject.printProject(made));

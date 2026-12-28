@@ -262,8 +262,8 @@ class ProjectSession extends Session{
     for(const entry of entries)if(await seal.sealedId(entry.path))throw Error(path.basename(entry.path)+' is password protected. Remove its password before adding it to a project.');
     for(const entry of notes)prepared.push({entry,...await imports.prepareNote(entry.path,{tempRoot:this.manager.tempDirectory})});
     left=[...left,...prepared.flatMap(item=>item.left||[])];
-    if(left.length&&!confirm)throw imports.leftOut(left);
-    if(left.length&&!await confirm(left)){this.project=before;return null;}
+    const ask=imports.worthAsking(left);if(ask&&!confirm)throw imports.leftOut(left);
+    if(ask&&!await confirm(left)){this.project=before;return null;}
     const catalog=await this.catalogNow(),taken=new Set([...catalog.notes.keys(),...nmproject.references(this.project.items).notes,...this.notes.keys()]);
     sources=await imports.noteEntries(prepared.map(item=>item.file),{taken});
     const raw=new Map(),ids=[],refs=[];

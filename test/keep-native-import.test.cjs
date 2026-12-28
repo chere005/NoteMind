@@ -30,7 +30,15 @@ test('a linking project is converted only when what stays out was named; it is l
  const root=fs.realpathSync(temp(t)),{at,want}=folder(root),file=path.join(root,'Old.nmpr'),project={file,folders:[at],files:[],excluded:[],version:2},options={backupRoot:path.join(root,'originals'),tempRoot:root};put(file,JSON.stringify({version:2,folders:['Section'],files:[]}));const before=fs.readFileSync(file);
  await assert.rejects(convertProject(project,options),{code:'MIGRATION_LEFT_OUT'});let asked;
  await assert.rejects(convertProject(project,{...options,confirm:async left=>{asked=left.map(item=>path.basename(item.path)).sort();assert.ok(fs.readFileSync(file).equals(before));return false;}}),{code:'MIGRATION_CANCELLED'});assert.deepEqual(asked,want);assert.ok(fs.readFileSync(file).equals(before));
- const done=await convertProject(project,{...options,confirm:async()=>true});assert.equal(done.notes,1);const {external}=await holds(file);for(const name of want.filter(name=>name!=='out.png'))assert.ok(external.some(item=>item.endsWith(name)),name);
+ const done=await convertProject(project,{...options,confirm:async()=>true});assert.equal(done.notes,1);const {external=[]}=await holds(file);for(const name of want.filter(name=>name==='Linked'))assert.ok(external.some(item=>item.endsWith(name)),name);assert.ok(!external.some(item=>/(^|\/)\./.test(item)),'a hidden item was no link of the project: '+external);
+});
+test('settings files of other programs and of the system are no question of their own; a hidden folder is one, and it is named with them',async t=>{
+ const root=fs.realpathSync(temp(t)),at=path.join(root,'Section'),options={backupRoot:path.join(root,'originals'),tempRoot:root};put(path.join(at,'Plan.md'),'plan');for(const name of ['.gitignore','.gitattributes','.DS_Store','Thumbs.db','desktop.ini'])put(path.join(at,name));
+ const old=name=>{const file=put(path.join(root,name),JSON.stringify({version:2,folders:['Section'],files:[]}));return {file,folders:[at],files:[],excluded:[],version:2};},quiet=old('Quiet.nmpr');
+ await convertProject(quiet,options);assert.deepEqual(await holds(quiet.file),{notes:1,files:[],external:undefined});
+ const h=await setup(t),made=await h.projectService.create(path.join(h.notes,'Uni','Term.nmpr'));await h.run('project-import-paths',made.file,[at],[]);assert.deepEqual(h.dialogs,[]);
+ put(path.join(at,'.git','HEAD'));put(path.join(at,'.obsidian','app.json'));const loud=old('Loud.nmpr');let asked;await convertProject(loud,{...options,confirm:async left=>{asked=left.map(item=>path.basename(item.path)).sort();return true;}});
+ assert.deepEqual(asked,['.git','.gitattributes','.gitignore','.obsidian']);assert.deepEqual(await holds(loud.file),{notes:1,files:[],external:undefined});
 });
 test('a linking project with an open Notepad that cannot be saved is not converted',async t=>{
  const h=await setup(t),doc=await h.note(path.join(h.notes,'Topic','Loose.nm'),'first words'),outside=await h.note(path.join(h.root,'x','Outside.nm'),'outside words');await h.close(outside.path);

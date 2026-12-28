@@ -586,7 +586,7 @@ Each note and file appears in at most one item. A note or file with entries but 
 1. Every linked file and every file under a linked folder, except `excluded` ones, is copied in, whether inside or outside the project file's folder. Originals are left untouched and are no longer part of the project; the editor MUST say so once.
 2. A `.nm` or `.wm` becomes a note (§6 if version 1); a Markdown file becomes a note by §8.1 rule 6; every other file goes to `files/`.
 3. Folders become groups; the sidebar order, folded state and hidden sections become item order, `collapsed` and `hidden`. Duplicate ids are resolved as for importing several notes.
-4. If the total to copy exceeds the limits the editor MUST NOT convert as is; above 500 MiB or 5,000 files it MUST ask first. The user chooses which links to take in; each link left out is recorded in `external` as written.
+4. If the total to copy exceeds the limits the editor MUST NOT convert as is; above 500 MiB or 5,000 files it MUST ask first. The user chooses which links to take in; each link left out is recorded in `external` as written. Hidden items of a linked folder are not taken in and are no links.
 
 ### 8.3 Other local files
 

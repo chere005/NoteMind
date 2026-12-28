@@ -174,10 +174,11 @@ async function writeNew(target,bytes){
 }
 // Files to take in, from paths (files and folders): [{path, groups:[folder names], note:boolean}] with folders walked in name order.
 // Hidden items, links, what is not a file and what cannot be read are not taken: `skipped` gets them, [{path, reason}]. Only what the system
-// itself puts into a folder goes unsaid.
-const JUNK=/^(?:\.DS_Store|\.localized|\._.*|\.Spotlight-V100|\.Trashes|\.fseventsd)$/;
+// itself puts into a folder goes unsaid. `hidden`: only its name keeps it out. `plain`: a settings file of another program, not worth a question.
+const JUNK=/^(?:\.DS_Store|\.localized|\._.*|\.Spotlight-V100|\.Trashes|\.fseventsd|\.directory|Icon\r|(?:eh)?thumbs\.db|desktop\.ini)$/i;
+const PLAIN=/^\.(?:[\w-]*ignore|gitattributes|gitmodules|gitkeep|keep|nojekyll|editorconfig)$/i,worthAsking=left=>left.some(item=>!item.plain);
 async function collect(paths,{excluded=()=>false,order=()=>null,skipped=[]}={}){
- const plan=[],skip=(at,reason)=>skipped.push({path:at,reason});
+ const plan=[],skip=(at,reason,more)=>skipped.push({path:at,reason,...more});
  async function walk(dir,groups){
   let items;try{items=await fsp.readdir(dir,{withFileTypes:true});}catch{skip(dir,'the folder could not be read');return;}
   items.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
@@ -185,7 +186,7 @@ async function collect(paths,{excluded=()=>false,order=()=>null,skipped=[]}={}){
   for(const item of items){
    if(JUNK.test(item.name))continue;
    const full=path.join(dir,item.name);if(excluded(full))continue;
-   if(item.name.startsWith('.')){skip(full,item.isDirectory()?'a hidden folder':'a hidden file');continue;}
+   if(item.name.startsWith('.')){skip(full,item.isDirectory()?'a hidden folder':'a hidden file',{hidden:true,...(item.isFile()&&PLAIN.test(item.name)?{plain:true}:{})});continue;}
    if(item.isSymbolicLink()){skip(full,'a link to another place');continue;}
    if(item.isDirectory())await walk(full,[...groups,item.name]);
    else if(item.isFile())plan.push({path:full,groups,note:isMarkdown(full)||isNoteFile(full)});
@@ -201,4 +202,4 @@ async function collect(paths,{excluded=()=>false,order=()=>null,skipped=[]}={}){
  }
  return plan;
 }
-module.exports={leftPictures,listLeft,leftOut,fits,writeReplacing,safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};
+module.exports={worthAsking,leftPictures,listLeft,leftOut,fits,writeReplacing,safeSegment,rewriteLinks,prepareNote,assignIds,linkMap,entriesFor,noteEntries,exportNoteBytes,writeNew,collect,isMarkdown,isNoteFile};
