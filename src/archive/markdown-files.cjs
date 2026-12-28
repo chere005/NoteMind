@@ -382,7 +382,9 @@ async function noteFromMarkdown(file,{left=[],dir=path.dirname(file)}={}){
 const leftQuestion=(left,file,action)=>({type:'warning',title:action,message:'The Notepad will not have every file "'+path.basename(file)+'" links to.',detail:leftText(left)+'\n\nThe links stay in the text.',buttons:[action,'Cancel'],defaultId:1,cancelId:1,noLink:true});
 // What `left` says, for a dialog.
 function leftText(left){
- const why={missing:'was not found',large:'is too large for a Notepad',unreadable:'could not be read',html:'is in an <img> tag, which a Notepad shows as text',outside:'is not in the folder of the Markdown file',special:'is not an ordinary file'},whole=['outside','special'],lines=[...new Map(left.map(item=>[item.url,'• "'+(whole.includes(item.why)?item.file:item.name)+'" '+why[item.why]])).values()];
+ const why={missing:'was not found',large:'is too large for a Notepad',unreadable:'could not be read',html:'is in an <img> tag, which a Notepad shows as text',outside:'is not in the folder of the Markdown file',special:'is not an ordinary file'},whole=['outside','special'],named=new Map();for(const item of left)named.set(item.name,(named.get(item.name)||new Set()).add(item.url));
+ // Two files of one name are told apart by their links, as the text has them.
+ const lines=[...new Map(left.map(item=>[item.url,'• "'+(whole.includes(item.why)?item.file:named.get(item.name).size>1?item.url:item.name)+'" '+why[item.why]])).values()];
  return lines.length>12?[...lines.slice(0,11),'• and '+(lines.length-11)+' more'].join('\n'):lines.join('\n');
 }
 

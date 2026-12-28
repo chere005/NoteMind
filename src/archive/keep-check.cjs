@@ -116,5 +116,5 @@ function describe(lost,{most=12}={}){const lines=lost.map(item=>'• '+item.text
 // refusing would keep every word typed after it out of the file.
 const refusing=lost=>lost.filter(({kind})=>kind!=='width');
 // Why they did not write. The window knows it by its first words (notes-core.js).
-function refusal(lost,file){return 'Not saved: '+quoted(path.basename(file))+' cannot keep everything. '+lost[0].text+(lost.length>1?' (and '+(lost.length-1)+' more)':'')+'. Use Save As: a .nm keeps it all.';}
+function refusal(lost,file){const said=lost.map(item=>item.text);return 'Not saved: '+quoted(path.basename(file))+' cannot keep everything. '+(said.length>10?[...said.slice(0,10),'and '+(said.length-10)+' more']:said).join('; ')+'. Use Save As: a .nm keeps it all.';}
 module.exports={cannotHold,roles,kindOf,fileName,describe,refusing,refusal,labels,imageName,bare,decoded};
