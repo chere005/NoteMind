@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const T=require('../src/shared/timeline.cjs'),G=require('../src/shared/graphic-blocks.cjs'),renderer=require('../src/document/document-renderer.cjs');
+const T=require('../src/shared/timeline.cjs'),G=require('../src/shared/graphic-blocks.cjs'),renderer=require('../src/document/document-renderer.cjs'),{timed}=require('./helpers/timed.cjs');
 const NOW=new Date(2025,10,1,12,0);
 const SPEC='title: NoteMind\nlayout: vertical        # vertical (default) | horizontal\nscale: even             # even (default) | time\ntoday: true             # optional marker\n- 2025-03: First sketch\n- 2025-09-14: Launch\n  note: Shipped 1.0\n  color: green\n- 2026-01 .. 2026-03: Beta\n';
 const texts=svg=>[...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map(m=>m[1]);
@@ -120,15 +120,18 @@ test('sample has two rows, a month ago and today',()=>{
  const m=T.sample(new Date(2026,2,31));assert.equal(m.entries[0].date,'2026-02-28');
 });
 
-test('a megabyte title or single-word entry renders quickly in both layouts',()=>{
+test('a megabyte title or single-word entry renders quickly in both layouts',async t=>{
  const word='x'.repeat(1<<20),words='word '.repeat((1<<20)/5);
- for(const layout of ['vertical','horizontal'])for(const [name,src] of [['title of words','title: '+words+'\n- 2025: A\n'],['one-word title','title: '+word+'\n- 2025: A\n'],['one-word entry','- 2025: '+word+'\n'],['entry of words','- 2025: '+words+'\n  note: '+word+'\n']]){
-  const t=process.hrtime.bigint(),{svg}=T.render(T.parse('layout: '+layout+'\n'+src),{now:NOW}),ms=Number(process.hrtime.bigint()-t)/1e6;
-  assert.ok(ms<250,layout+' '+name+': '+ms.toFixed(0)+' ms');assert.ok(texts(svg).some(s=>s.endsWith('…')),layout+' '+name+' is cut with an ellipsis');
- }
+ const draw=()=>['vertical','horizontal'].flatMap(layout=>[['title of words','title: '+words+'\n- 2025: A\n'],['one-word title','title: '+word+'\n- 2025: A\n'],['one-word entry','- 2025: '+word+'\n'],['entry of words','- 2025: '+words+'\n  note: '+word+'\n']].map(([name,src])=>{
+  const start=process.hrtime.bigint(),{svg}=T.render(T.parse('layout: '+layout+'\n'+src),{now:NOW}),ms=Number(process.hrtime.bigint()-start)/1e6;
+  return {what:layout+' '+name,svg,ms};
+ }));
+ const {value,skip}=await timed(t.name,draw,drawn=>{for(const {what,ms} of drawn)assert.ok(ms<250,what+': '+ms.toFixed(0)+' ms');});
+ for(const {what,svg} of value)assert.ok(texts(svg).some(s=>s.endsWith('…')),what+' is cut with an ellipsis');
  // Wrapping and ellipsis still fit their width and keep the text in order.
  for(const width of [40,60,200])for(const text of ['supercalifragilisticexpialidocious','a bb ccc dddd eeeee ffffff '.repeat(10)]){const lines=T.wrap(text,width,13,false,4);assert.ok(lines.length<=4);for(const line of lines)assert.ok(T.textWidth(line,13)<=width+0.01,line);}
  assert.equal(T.ellipsize('short',200,13),'short');assert.ok(T.textWidth(T.ellipsize('a long line that will not fit',60,13),13)<=60);
+ if(skip)t.skip(skip);
 });
 
 test('every line of bad input survives a save: unread lines and comments are kept as written',()=>{

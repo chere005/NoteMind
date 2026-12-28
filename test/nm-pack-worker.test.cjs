@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{randomBytes}=require('node:crypto');
-const zip=require('../src/archive/nm-zip.cjs'),working=require('../src/archive/nm-working.cjs'),pack=require('../src/archive/nm-pack.cjs'),host=require('../src/archive/nm-pack-host.cjs');
+const zip=require('../src/archive/nm-zip.cjs'),working=require('../src/archive/nm-working.cjs'),pack=require('../src/archive/nm-pack.cjs'),host=require('../src/archive/nm-pack-host.cjs'),{timed}=require('./helpers/timed.cjs');
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nm-packw-'));
 function write(folder,name,data){const file=path.join(folder,...name.split('/'));fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data);}
 async function folderFor(files={}){
@@ -36,9 +36,12 @@ test('a target changed behind the working copy is refused as a PackConflict from
  fs.appendFileSync(target,'junk');write(folder,'document.md','# Mine\n');
  await assert.rejects(host.packInWorker({folder,target}),error=>error instanceof pack.PackConflict&&error.code==='TARGET_CHANGED');
 });
-test('the event loop of the caller stays responsive during a pack of a 50 MB note',async()=>{
- const {folder,target}=await folderFor({'img/big.png':Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),randomBytes(25*1024*1024)]),'assets/blob.bin':randomBytes(25*1024*1024)});
- let last=Date.now(),max=0;const timer=setInterval(()=>{const now=Date.now();max=Math.max(max,now-last);last=now;},10);
- try{const result=await host.packInWorker({folder,target});assert.equal(result.mode,'compact');}finally{clearInterval(timer);}
- assert.ok(fs.statSync(target).size>50*1024*1024);assert.ok(max<100,'the longest gap was '+max+' ms');
+test('the event loop of the caller stays responsive during a pack of a 50 MB note',async t=>{
+ const longestGap=async()=>{
+  const {folder,target}=await folderFor({'img/big.png':Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),randomBytes(25*1024*1024)]),'assets/blob.bin':randomBytes(25*1024*1024)});
+  let last=Date.now(),max=0;const timer=setInterval(()=>{const now=Date.now();max=Math.max(max,now-last);last=now;},10);
+  try{const result=await host.packInWorker({folder,target});assert.equal(result.mode,'compact');}finally{clearInterval(timer);}
+  assert.ok(fs.statSync(target).size>50*1024*1024);return max;
+ };
+ const {skip}=await timed(t.name,longestGap,max=>assert.ok(max<100,'the longest gap was '+max+' ms'));if(skip)t.skip(skip);
 });

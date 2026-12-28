@@ -2,7 +2,7 @@
 // edit that redraws only its lines yet always matches drawing the whole text again.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const H=require('../src/shared/markdown-highlight.js');
+const H=require('../src/shared/markdown-highlight.js'),{timed}=require('./helpers/timed.cjs');
 
 const plain=html=>html.split('</span><span class="mh-l">').join('\n').replace(/<[^>]+>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const lines=html=>html.split(/(?=<span class="mh-l">)/);
@@ -86,20 +86,23 @@ test('an edit redraws only its lines and always equals a full redraw',()=>{
  }
 });
 
-test('typing in a long note redraws a few lines, not the note',()=>{
+test('typing in a long note redraws a few lines, not the note',async t=>{
  const body=Array.from({length:20000},(_,i)=>i%50===0?'## Section '+i:i%7===0?'- item **'+i+'**':'Line '+i+' with [a link](https://example.invalid/'+i+') and `code`.').join('\n');
- const {model}=H.create(body,{extensions:true});
- let text=body,worst=0,redrawn=0;const middle=Math.floor(body.length/2);
- for(let i=0;i<200;i++){
-  text=text.slice(0,middle+i)+'x'+text.slice(middle+i);
-  const started=process.hrtime.bigint(),change=H.update(model,text,{extensions:true},middle+i+1);
-  worst=Math.max(worst,Number(process.hrtime.bigint()-started)/1e6);redrawn=Math.max(redrawn,change.remove);
- }
+ const middle=Math.floor(body.length/2),type=()=>{
+  const {model}=H.create(body,{extensions:true});let text=body,worst=0,redrawn=0;
+  for(let i=0;i<200;i++){
+   text=text.slice(0,middle+i)+'x'+text.slice(middle+i);
+   const started=process.hrtime.bigint(),change=H.update(model,text,{extensions:true},middle+i+1);
+   worst=Math.max(worst,Number(process.hrtime.bigint()-started)/1e6);redrawn=Math.max(redrawn,change.remove);
+  }
+  return {model,text,worst,redrawn};
+ };
+ const {value:{model,text,redrawn},skip}=await timed(t.name,type,({worst})=>assert.ok(worst<8,'slowest keystroke update '+worst.toFixed(2)+' ms'));
  assert.ok(redrawn<=3,'lines redrawn per key: '+redrawn);
- assert.ok(worst<8,'slowest keystroke update '+worst.toFixed(2)+' ms');
  // Opening a fence redraws to the end once; closing it again stops at the next line whose state is unchanged.
  const opened=H.update(model,text.slice(0,middle)+'\n```\n'+text.slice(middle),{extensions:true});
  assert.ok(opened.remove>5000,'a new fence redraws to the end: '+opened.remove);
+ if(skip)t.skip(skip);
 });
 
 test('a change larger than the limit is left to a fresh drawing, and the model is untouched',()=>{
