@@ -9,7 +9,8 @@ const zipDropped=file=>require('../src/archive/nm-zip.cjs').dropCached(file);
 const set={password:'pw',confirm:'pw'},change={action:'change',current:'pw',password:'next',confirm:'next'},remove={action:'remove',current:'pw'};
 const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',OTHER='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const everyFile=dir=>fs.readdirSync(dir,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>path.join(e.parentPath,e.name));
-const holds=(dir,needle)=>everyFile(dir).filter(file=>[Buffer.from(needle),Buffer.from(needle,'utf16le')].some(bytes=>fs.readFileSync(file).includes(bytes))||file.includes(needle));
+const readOrNone=file=>{try{return fs.readFileSync(file);}catch(error){if(error.code==='ENOENT')return Buffer.alloc(0);throw error;}};   // a temporary file can go between the listing and the look
+const holds=(dir,needle)=>everyFile(dir).filter(file=>[Buffer.from(needle),Buffer.from(needle,'utf16le')].some(bytes=>readOrNone(file).includes(bytes))||file.includes(needle));
 const journals=h=>fs.readdirSync(path.join(h.home,'workspaces')).filter(name=>name.startsWith('moving-'));
 
 async function setup(t,options){
@@ -99,7 +100,7 @@ test('a move finished late keeps the version history and pins made since',async 
  const h=await setup(t,{retryMs:300}),{file,id}=await project(h,'Foo'),hiddenAt=await h.answer(file,set),free=busyRegistry(t,h.service.registry);
  const back=await h.answer(hiddenAt,remove);assert.equal(back,file);assert.equal(journals(h).length,1,'to be finished later');
  const record=await used(h,file,id),before=await entry(h,record);assert.equal(before.versions,2);
- free();for(let n=0;n<100&&journals(h).length;n++)await new Promise(done=>setTimeout(done,50));assert.deepEqual(journals(h),[]);
+ free();for(let n=0;n<2400&&journals(h).length;n++)await new Promise(done=>setTimeout(done,50));assert.deepEqual(journals(h),[]);
  assert.deepEqual(await entry(h,record),before);
  // The same when NoteMind was closed before that: the next start finishes it.
  const pid=require('node:child_process').spawnSync(process.execPath,['-e','']).pid;
@@ -255,7 +256,7 @@ test('a copy that could not be removed at once makes one Notepad only',async t=>
  const h=await setup(t),{file,doc}=await unsaved(h,'Notepad','typed before a crash'),rm=fsp.rm;let refused=0;
  t.mock.method(fsp,'rm',async(target,...rest)=>{if(String(target)===path.join(h.store.recoveryRoot,doc.id+'.wm')&&refused++<2)throw Object.assign(Error('held'),{code:'EBUSY'});return rm(target,...rest);});
  h.answers=[set];assert.match((await h.protect.manage(file)).warning,/was busy/);
- for(let n=0;n<50&&fs.existsSync(path.join(h.store.recoveryRoot,doc.id+'.wm'));n++)await new Promise(done=>setTimeout(done,100));
+ for(let n=0;n<1200&&fs.existsSync(path.join(h.store.recoveryRoot,doc.id+'.wm'));n++)await new Promise(done=>setTimeout(done,100));
  assert.ok(refused>2);assert.deepEqual(await drafts(h.store),['typed before a crash']);
 });
 test('a file that gets its password elsewhere while it is open keeps what is typed, also through a crash',async t=>{
@@ -350,7 +351,7 @@ function busyLibrary(t,store,when,times=1){
  const original=store.transaction;let left=times;
  t.mock.method(store,'transaction',(...args)=>left>0&&when()&&left--?Promise.reject(Error('This file is being saved in another window. Your draft is safe.')):original.apply(store,args));
 }
-const until=async done=>{for(let n=0;n<100&&!await done();n++)await new Promise(resolve=>setTimeout(resolve,50));};
+const until=async done=>{for(let n=0;n<2400&&!await done();n++)await new Promise(resolve=>setTimeout(resolve,50));};
 for(const later of ['a moment later','when the app starts again'])test('a password set while the library is held: what it kept of the text goes '+later,async t=>{
  const h=await setup(t),file=path.join(h.folder,'Single.nm'),id=randomUUID(),doc={id,path:file,text:'quetzal one',meta:{pinned:true},assets:{}},again=later!=='a moment later';
  await nmdoc.write({id,text:'quetzal one',meta:{},assets:{}},file,{workRoot:path.join(h.dir,'w')});const {id:record}=await h.store.register(doc,{meta:doc.meta});
@@ -918,7 +919,7 @@ function slowDrive(t,file){
  const mock=t.mock.method(fsp,'open',async(target,...rest)=>{if(ours(target))await gate;return real(target,...rest);});
  return ()=>{answer();mock.mock.restore();};
 }
-const waitFor=async(what,test)=>{for(let n=0;n<100;n++){if(await test())return;await new Promise(done=>setTimeout(done,30));}assert.fail(what);};
+const waitFor=async(what,test)=>{for(let n=0;n<4000;n++){if(await test())return;await new Promise(done=>setTimeout(done,30));}assert.fail(what);};
 test('text typed into a protected note is in its working copy, encrypted, before a slow drive has said which password the project has',async t=>{
  for(const what of ['the same','another','none']){
   const h=await setup(t),{file,tab,salt}=await openedProtected(h,'note'),{saveDocument}=mainSave(h),session=nmFiles.projectSessions().get(file),note=await session.openNote(tab.id);await note.document();

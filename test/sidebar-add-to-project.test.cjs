@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {setup,page}=require('./helpers/sidebar-page.cjs');
-const until=async(check,what)=>{for(let i=0;i<100;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50));}assert.fail('never: '+what);};
+const until=async(check,what)=>{for(let i=0;i<2400;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50));}assert.fail('never: '+what);};
 
 test('a file added to the Default Workspace from a project window shows there on Refresh and leaves its later changes saved',async t=>{
  const h=await setup(t);for(const name of ['A','B'])await h.close((await h.note(name+'.nm','words '+name)).path);

@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const noop=()=>{},tick=()=>new Promise(setImmediate),copy=value=>structuredClone(value);
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject};}
-async function until(predicate){for(let n=0;n<30;n++){if(predicate())return;await tick();}assert.fail('Expected asynchronous operation did not start.');}
+const {until}=require('./helpers/until.cjs');
 async function fixture({paths=true,count=2}={}){
  const makeTab=(id,text)=>({id,doc:{id,path:paths?'/fixture/'+id+'.nm':null,text,assets:{},meta:{},revision:'old-'+id},dirty:id==='A',visual:false});
  const a=makeTab('A','Latest A'),b=makeTab('B','Other B'),cTab=makeTab('C','Other C'),elements={status:{}},events=[],sessions=[],stored=new Map(),hooks={},listeners={};let generation=0;

@@ -12,7 +12,7 @@ const keepStart = source.indexOf('onKeep:async(to,on)=>{');
 const keepEnd = source.indexOf('}:null;', keepStart);
 assert.ok(keepStart >= 0 && keepEnd > keepStart, 'the drawing options contain the production keep handler');
 const keepImplementation = 'globalThis.keep=' + source.slice(keepStart + 'onKeep:'.length, keepEnd);
-async function until(read){for(let at=0;at<50;at++){if(read())return;await new Promise(setImmediate);}assert.fail('Expected owned save preparation did not dispatch.');}
+const {until}=require('./helpers/until.cjs');
 const stroke = x => ({ colorHex: '#123456', width: 3, points: [{ x, y: .3 }] });
 const sheet = name => ({ name, page: { aspect: 2, strokes: [stroke(.2)], backdrop: null }, paper: { kind: 'blank', spacing: 'medium', colour: 'white' } });
 

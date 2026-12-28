@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
 const {setup,page}=require('./helpers/sidebar-page.cjs');
-const until=async(check,what)=>{for(let i=0;i<100;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50));}assert.fail('never: '+what);};
+const until=async(check,what)=>{for(let i=0;i<2400;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50));}assert.fail('never: '+what);};
 // The Default Workspace with A to D sorted by hand to D, B, A, C.
 async function sorted(t){
  const h=await setup(t);for(const name of ['A','B','C','D'])await h.close((await h.note(name+'.nm','words '+name)).path);

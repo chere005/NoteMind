@@ -27,7 +27,7 @@ test('final print disposal waits for an active file-backed export consumer befor
 });
 test('owner cleanup failures are observed and keep the entry charged until automatic retry succeeds',async()=>{
  let attempts=0,allow=false;const leases=new PrintFileLeases({idleMs:10,create:async()=>({bytes:23,url:()=>'',release:async()=>{attempts++;if(!allow)throw Error('owner cleanup failed')}})}),window=owner();await leases.open(window,{});window.emit('destroyed');await tick();assert.equal(attempts,1);assert.equal(leases.entries.size,1);assert.equal(leases.bytes,23);allow=true;
- for(let n=0;n<30&&leases.entries.size;n++)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(leases.entries.size,0);assert.equal(leases.bytes,0);await leases.dispose();
+ await require('./helpers/until.cjs').until(()=>!leases.entries.size);assert.equal(leases.entries.size,0);assert.equal(leases.bytes,0);await leases.dispose();
 });
 test('failed staging and failed removal retain private cleanup authority and quota for final retry',async()=>{
  let folder,blocked=true;const filesystem={...fs,mkdtemp:async prefix=>(folder=await fs.mkdtemp(prefix)),writeFile:async()=>{throw Error('staging write failed')},rm:async(...args)=>{if(blocked)throw Error('cleanup I/O failed');return fs.rm(...args)}},leases=new PrintFileLeases({create:doc=>print.createPrintFiles(doc,{filesystem})});

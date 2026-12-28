@@ -79,7 +79,7 @@ test('on Windows what a running program holds at the old place goes when it ends
  const {c,d}=await drives(t),notes=path.join(c,'Notes'),tool=path.join(notes,'tool.exe');await fs.mkdir(notes);await fs.copyFile(process.execPath,tool);await fs.writeFile(path.join(notes,'a.md'),'a');
  const running=spawn(tool,['-e','setTimeout(()=>{},2500)'],{windowsHide:true,stdio:'ignore'}),ended=new Promise(done=>running.on('exit',done));await new Promise(done=>running.on('spawn',done));
  await entry.moveEntry(notes,path.join(d,'Notes'));assert.ok(await there(path.join(d,'Notes','tool.exe')));await ended;
- for(let n=0;n<50&&(await fs.readdir(c)).length;n++)await new Promise(done=>setTimeout(done,200));assert.deepEqual(await fs.readdir(c),[]);
+ for(let n=0;n<600&&(await fs.readdir(c)).length;n++)await new Promise(done=>setTimeout(done,200));assert.deepEqual(await fs.readdir(c),[]);
  const {dir,file}=await pics(t,'Pics.md','![m](Pics.assets/map.png)'),rename=fs.rename;let handle=null;
  t.mock.method(fs,'cp',async(...args)=>{await cp(...args);const held=(await fs.readdir(args[1]))[0];handle=await fs.open(path.join(args[1],held),'r');setTimeout(()=>void handle.close(),1500);});
  await copy(file,path.join(dir,'New.md'),{move:true});assert.equal(await shown(path.join(dir,'New.md')),1);

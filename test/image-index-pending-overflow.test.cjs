@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),{createHa
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(maxPending){const reads=[];const index=createIndexer({storage:{},maxPending,activityMs:0,prepare:async doc=>({rows:Object.entries(doc.assets).map(([name,data])=>({name,hash:createHash('sha256').update(data).digest('hex'),source:{file:data},type:'image/png'})),cleanup:async()=>{}}),store:{ocrCache:async()=>({}),indexText:async()=>{}},documentIO:{convertImageFile:async data=>({data:Buffer.from(data,'base64')}),reader:{read:(bytes,options)=>new Promise((resolve,reject)=>{reads.push({resolve});options.signal.addEventListener('abort',()=>reject(Object.assign(Error('cancelled'),{name:'AbortError'})),{once:true})})}},send(){}});return{index,reads};}
 const doc=id=>({id,assets:{'assets/a.png':'AAAA'}});
-async function until(test){for(let i=0;i<200&&!test();i++)await tick();assert.ok(test());}
+const {until}=require('./helpers/until.cjs');
 test('searches beyond the pending limit wait for a slot instead of failing',async()=>{
  const {index,reads}=setup(2),a=index(null,doc('A'),{background:true}),b=index(null,doc('B'),{background:true}),c=index(null,doc('C'),{background:true});
  let settled=false;c.then(()=>settled=true,()=>settled=true);await until(()=>reads.length===1);await tick();assert.equal(settled,false);

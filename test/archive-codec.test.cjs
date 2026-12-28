@@ -22,7 +22,7 @@ test('archive work is serialized, bounded and freezes queued document state',asy
  answer(h.workers[0],Uint8Array.from([2]));assert.deepEqual(await second,Buffer.from([2]));assert.equal(h.codec.bytes,0);await h.codec.dispose();
 });
 test('a failed worker rejects only its active job, ignores late replies and recovers queued work',async()=>{
- const h=fixture(),a=h.codec.encode({text:'a'}),rejected=assert.rejects(a,/crashed/),b=h.codec.encode({text:'b'}),old=h.workers[0];old.emit('error',Error('crashed'));await rejected;for(let turn=0;h.workers.length<2&&turn<100;turn++)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(h.workers.length,2);answer(old,Uint8Array.from([9]));answer(h.workers[1],Uint8Array.from([2]));assert.deepEqual(await b,Buffer.from([2]));await h.codec.dispose();
+ const h=fixture(),a=h.codec.encode({text:'a'}),rejected=assert.rejects(a,/crashed/),b=h.codec.encode({text:'b'}),old=h.workers[0];old.emit('error',Error('crashed'));await rejected;await require('./helpers/until.cjs').until(()=>h.workers.length>1);assert.equal(h.workers.length,2);answer(old,Uint8Array.from([9]));answer(h.workers[1],Uint8Array.from([2]));assert.deepEqual(await b,Buffer.from([2]));await h.codec.dispose();
 });
 test('disposing archive work releases pending memory and rejects outstanding work',async()=>{
  const h=fixture(),a=h.codec.encode({text:'a'}).catch(e=>e.message),b=h.codec.encode({text:'b'}).catch(e=>e.message);await h.codec.dispose();assert.match(await a,/closing/);assert.match(await b,/closing/);assert.equal(h.codec.bytes,0);assert.equal(h.workers[0].stopped,true);await assert.rejects(h.codec.encode({text:'c'}),/closing/);

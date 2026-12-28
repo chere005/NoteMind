@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events');
 const {TextReader}=require('../src/ocr/ocr.cjs'),{createIndexer}=require('../src/ocr/index-images.cjs');
-const tick=()=>new Promise(setImmediate),until=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,1))}assert.fail('Expected private pixel phase');};
+const tick=()=>new Promise(setImmediate),{until}=require('./helpers/until.cjs');
 test('actual index pixel adapter holds unchanged phase claims through ACK and model actual-exit retirement',async()=>{
  const workers=[],resizes=[],writes=[],converted=[];let claims=0,leases=0;
  class Worker extends EventEmitter{postMessage(job,transfer){this.job=structuredClone(job,{transfer})}terminate(){this.stopping=true;return Promise.resolve(0)}}

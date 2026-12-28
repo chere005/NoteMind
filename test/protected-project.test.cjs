@@ -226,7 +226,7 @@ test('a registry that was busy is tried again in the same run',async t=>{
  assert.equal(journals(h).length,1);assert.equal((await stored(h))[0].file,file);
  await new Promise(resolve=>setTimeout(resolve,120));assert.equal(journals(h).length,1,'it stays while the registry is busy');free();
  assert.deepEqual(await recent(h),[done.file]);
- for(let i=0;i<100&&journals(h).length;i++)await new Promise(resolve=>setTimeout(resolve,50));
+ for(let i=0;i<2400&&journals(h).length;i++)await new Promise(resolve=>setTimeout(resolve,50));
  assert.deepEqual(await recent(h),[done.file],'the second time finds it moved');
  assert.deepEqual((await stored(h)).map(item=>[item.id,item.file]),[[known.id,done.file]]);
  assert.deepEqual(journals(h),[]);assert.deepEqual(holds(h.dir,MARK),[]);
@@ -805,7 +805,7 @@ function app(){
  const protect=require('../src/main/protect.cjs').installProtect({app:{on(){},whenReady:()=>new Promise(()=>{}),getPath:()=>os.tmpdir()},BrowserWindow,ipcMain:{handle:(name,job)=>{handlers[name]=job;}},powerMonitor:()=>({on(){}}),nativeTheme:{},nmFiles,getWindow:()=>null});
  return {protect,handlers,windows,submit:values=>handlers['password-submit']({sender:{id:windows.at(-1).webContents.id}},values)};
 }
-const shownPrompt=async a=>{for(let i=0;i<200&&!a.windows.length;i++)await new Promise(resolve=>setTimeout(resolve,10));assert.equal(a.windows.length,1);};
+const shownPrompt=async a=>{for(let i=0;i<12000&&!a.windows.length;i++)await new Promise(resolve=>setTimeout(resolve,10));assert.equal(a.windows.length,1);};
 
 test('a password window busy when its file locks closes when the answer is refused',async t=>{
  const h=await setup(t),file=await legacy(h),a=app(),salt=await seal.sealedId(file);

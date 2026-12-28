@@ -103,7 +103,7 @@ test('the worker reads with onnxruntime-node, and with the wasm runtime only whe
 
 test('the worker retires an owned PNG and its decoder scratch before asking for model admission',{timeout:60000},async()=>{
  const w=worker(),source=Uint8Array.from(makePNG({width:1,height:1}).bytes),pending=w.send({id:71,bytes:source,ownedPNG:true,phaseAdmission:true,japanese:false});
- for(let i=0;i<50&&!w.replies.length;i++)await new Promise(setImmediate);
+ await require('./helpers/until.cjs').until(()=>w.replies.length);
  assert.equal(w.replies[0].phase,'decoded');assert.equal(w.replies[0].encodedReleased,true);assert.equal(source.byteLength,0);assert.deepEqual(w.used,[]);
  await w.send({id:71,admit:true});await pending;assert.deepEqual(w.used,['native']);assert.deepEqual(Array.from(w.replies.at(-1).lines),[]);assert.equal(w.replies.at(-1).encodedReleased,true);assert.equal(w.replies.at(-1).error,undefined);
 });

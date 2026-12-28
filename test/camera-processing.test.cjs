@@ -3,7 +3,7 @@ const view={size:{width:10,height:20},shown:{x:0,y:0,width:10,height:20},zoom:nu
 const deferred=()=>{let resolve;const promise=new Promise(next=>resolve=next);return {promise,resolve}};
 function moduleFor(bitmap){return load('src/tablet/renderer/cameraProcessing.ts',{Blob,Buffer,TextEncoder,TextDecoder,AbortController,structuredClone,Uint8Array,ArrayBuffer,DataView,setTimeout,clearTimeout,setImmediate,createImageBitmap:bitmap})}
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-async function until(test){for(let i=0;i<50;i++){if(test())return;await tick()}throw Error('Capture stage did not start');}
+const {until}=require('./helpers/until.cjs');
 
 test('camera worker receives independent binary ink and owns the transferred bitmap only once',async()=>{
  let closed=0,terminated=0,packet;const bitmap={close(){closed++}},blob=new Blob(['fixture'],{type:'image/png'}),{CameraProcessing}=moduleFor(async()=>bitmap);

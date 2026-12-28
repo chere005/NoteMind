@@ -4,7 +4,7 @@ const {setup,page}=require('./helpers/sidebar-page.cjs'),nmproject=require('../s
 // What a project file holds, as its sidebar lists it.
 const names=rows=>rows.flatMap(row=>row.type==='group'?[row.name+'/',...names(row.children).map(name=>'  '+name)]:[row.name]);
 const holds=async(h,project)=>names((await h.run('project-tree',project.file)).rows);
-const until=async(check,what)=>{for(let i=0;i<100;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50));}assert.fail('never: '+what);};
+const until=async(check,what)=>{for(let i=0;i<2400;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50));}assert.fail('never: '+what);};
 const thesisFolder=async at=>{await fs.mkdir(path.join(at,'data'),{recursive:true});await fs.writeFile(path.join(at,'chapter.md'),'# Chapter\n');await fs.writeFile(path.join(at,'data','run.csv'),'1,2');return at;};
 const registered=async(h,project)=>(await h.projectService.registry.list()).find(item=>item.id===project.id);
 

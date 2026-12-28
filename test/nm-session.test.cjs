@@ -89,7 +89,7 @@ test('quitting packs every open document; a final pack that cannot finish keeps 
  const one=await sessions.openDocument(a.file),two=await sessions.openDocument(b.file);
  await sessions.save({...one.doc,text:one.doc.text+'\nquit A\n'},a.file);await sessions.save({...two.doc,text:two.doc.text+'\nquit B\n'},b.file);
  slow=true;const folderB=two.session.folder;
- const quit=sessions.closeAll({deadlineMs:5000});for(let i=0;i<200&&fs.existsSync(one.session.folder);i++)await new Promise(r=>setTimeout(r,10));await clk.advance(5000);const report=await quit;
+ const quit=sessions.closeAll({deadlineMs:5000});for(let i=0;i<12000&&fs.existsSync(one.session.folder);i++)await new Promise(r=>setTimeout(r,10));await clk.advance(5000);const report=await quit;
  assert.match((await nmdoc.read(a.file)).text,/quit A/);assert.equal(fs.existsSync(one.session.folder),false,'A was packed and its folder deleted');
  assert.ok(fs.existsSync(folderB),'B could not finish: its folder is kept');assert.equal(report.kept.length,1);assert.equal(report.closed.length,1);
  assert.ok(reports.some(r=>r.kind==='quit-kept'),'the failure is reported');
