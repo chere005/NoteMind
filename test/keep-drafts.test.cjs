@@ -86,3 +86,15 @@ test('a draft that two windows had open comes back twice, as the window asks for
  const store=h.start(),list=await store.recover({compact:true}),docs=await Promise.all(list.tabs.map(tab=>store.loadDraft(tab.id)));assert.deepEqual(docs.map(doc=>doc.text.trim()).sort(),['Plan\n\nonly here','Plan\n\nonly there']);
  const mine=docs.find(doc=>/only here/.test(doc.text));assert.equal(list.active,mine.id);assert.equal(mine.dirty,true);assert.equal(list.tabs.find(tab=>tab.id===mine.id).scroll,3);assert.ok(list.tabs.every(tab=>tab.recoveryPending));
 });
+
+test('Save As that writes no file leaves the library and the working copies as they were',{skip:process.platform==='win32'||process.getuid?.()===0},async t=>{
+ const h=await library(t),nmdoc=require('../src/archive/nm-document.cjs'),locked=path.join(h.notes,'Locked');await fs.mkdir(locked);t.after(()=>fs.chmod(locked,0o755).catch(()=>{}));
+ const free=await h.store.draft({path:null,text:'Words',meta:{},assets:{},dirty:true}),from=await h.note('From.nm','Saved words'),records=async()=>JSON.stringify((await h.store.readIndex()).records),before=await records();await fs.chmod(locked,0o555);
+ for(const [doc,name] of [[free,'Free.nm'],[from,'Copy.nm']]){
+  const file=h.dialog.picked=path.join(locked,name);await assert.rejects(h.save({...doc,text:doc.text+' and more'},true));
+  assert.equal(await h.exists(file),false);assert.equal(Object.values((await h.store.readIndex()).records).some(record=>record.path===file),false,name+' is not listed');assert.equal(await records(),before);
+  assert.equal(h.nmFiles.sessions().get(file),null);assert.equal((await nmdoc.scan(h.nmFiles.sessions().workRoot,{alive:()=>false})).some(entry=>entry.state?.source?.path===file),false,'nothing of it is offered at the next start');
+ }
+ assert.equal((await h.store.loadDraft(free.id)).text,'Words');await fs.chmod(locked,0o755);
+ const saved=await h.save({...free,text:'Words and more'},true);assert.equal(saved.path,h.dialog.picked);assert.equal(await h.text(saved.path),'Words and more');
+});

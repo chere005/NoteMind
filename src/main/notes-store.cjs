@@ -338,6 +338,14 @@ class NotesStore {
   const index=await this.readIndex(),had=new Set(Object.values(index.records).filter(record=>record.path&&!record.deleted&&!record.replaced&&keyPath(record.path)===keyPath(doc.path)).map(record=>record.id)),shown=await this.registerInIndex(index,doc,{...options,history:false});
   return {doc:shown,listed:had.has(shown.id)};
  }
+ // What the library says now of `file` and of the note `id`. The function it resolves to puts that back, after a save that wrote no file.
+ async listing(file,id) {
+  const key=keyPath(file),about=record=>record.id===id||record.path&&keyPath(record.path)===key,before=Object.values((await this.readIndex()).records).filter(about);
+  return ()=>this.transaction(index=>{
+   for(const record of Object.values(index.records))if(about(record)&&!before.some(old=>old.id===record.id)&&!record.versions?.length)delete index.records[record.id];
+   for(const old of before){const versions=index.records[old.id]?.versions;index.records[old.id]={...old,...(versions?{versions}:{})};}
+  });
+ }
  // The library's entry for one file, or nothing.
  async at(file) {
   const index=await this.readIndex(),key=keyPath(file),live=Object.values(index.records).filter(r=>r.path&&!r.deleted),found=recordAt(live,key);

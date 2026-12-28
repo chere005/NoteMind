@@ -1069,6 +1069,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  if(!file){const suggested=(doc.title||await resolveTitleOf(doc.text)).replace(/[\\/:*?"<>|]/g,'-')+'.nm';const result=await dialog.showSaveDialog(win,{defaultPath:await saveAsDefault(doc,suggested),filters:[{name:'Notepad',extensions:['nm','wm']},{name:'Markdown',extensions:['md','markdown']},{name:'Python',extensions:['py']},{name:'C',extensions:['c','h']},{name:'C++',extensions:['cpp','cc','cxx','hpp','hh']},{name:'Rust',extensions:['rs']},{name:'Text',extensions:['txt']}]});if(result.canceled)return null;file=result.filePath;}
  file=physicalPath(file);
  const key=keyPath(file);
+ let relist=null,fresh=false;   // what the library said before, and whether the working copy is of this save, until the file that was picked is written
  const write=async()=>{
   const ext=path.extname(file).toLowerCase();if(!['.nm','.wm','.md','.markdown','.txt','.py','.c','.h','.cc','.cpp','.cxx','.hpp','.hh','.rs'].includes(ext))throw Error('Choose a .nm, .md, .txt or code (.py, .c, .cpp, .rs) file.');
   const bare=automatic&&['.nm','.wm'].includes(ext)&&await samePassword(file,doc.sealed);
@@ -1131,7 +1132,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    if(left.folder)await fs.rmdir(left.folder).catch(()=>{});
    if(left.own)await notesStore.dropRecords([left.own]).catch(()=>{});else if(left.version)await notesStore.dropVersion(doc.id,left.version).catch(()=>{});
   };
-  if(!freed)await registered((...args)=>notesStore.register(...args),originalId);
+  if(!freed){if(chosen)relist=await notesStore.listing?.(file,originalId);await registered((...args)=>notesStore.register(...args),originalId);}
   else try{
    const given=doc,look=async(...args)=>{const {doc:shown,listed}=await notesStore.preview(...args);freed.listed=listed;return shown;};await registered(look,originalId);
    // The file that is replaced goes into its own history first, under its own name: one the library does not know yet is listed as it is.
@@ -1161,18 +1162,19 @@ async function saveDocument(doc,saveAs=false,automatic=false){
     if(expected&&!expected.nm){const nmdoc=require('../archive/nm-document.cjs');await nmdoc.backupOriginal(file);}
     bytes=await nmFiles.unprotectedBytes(doc,{readRaw:(descriptor,range)=>codec.readRawAsset(descriptor,range)});
    }else if(archive){const nmdoc=require('../archive/nm-document.cjs'),stamps=require('../archive/nm-revision.cjs');let deferred=false;
-    if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
+    if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});relist=null;revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
     else{
-     const raw=require('../archive/archive-codec.cjs'),saved=await require('../archive/nm-open-files.cjs').sessions().save(doc,file,{pack:!automatic,replaceAll:saveAs&&!!expected,readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)});
+     fresh=chosen&&!nmFiles.sessions().get(file);const raw=require('../archive/archive-codec.cjs'),saved=await require('../archive/nm-open-files.cjs').sessions().save(doc,file,{pack:!automatic,replaceAll:saveAs&&!!expected,readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)});
      if(bare)Object.assign(saved,{packed:await packBare(saved.session),revision:saved.session.revision});
      if(saved.packed?.discarded)throw Error(saved.packed.file?'The file changed outside NoteMind, so your version was saved as "'+path.basename(saved.packed.file)+'" instead.':'The file changed outside NoteMind and your unsaved changes were discarded. Reload it to continue.');
-     revision=saved.revision||(await stamps.fileRevision(file))?.sha256||doc.revision;deferred=!!automatic&&!saved.packed;   // autosave leaves the pack to the timers
+     relist=null;revision=saved.revision||(await stamps.fileRevision(file))?.sha256||doc.revision;deferred=!!automatic&&!saved.packed;   // autosave leaves the pack to the timers
      readOnly=deferred&&!!await require('../archive/nm-open-files.cjs').sessions().get(file)?.fileReadOnly();
     }
     if(saveAs)await require('../archive/nm-open-files.cjs').releaseAfterSaveAs(previousPath,file);   // the document now belongs to the new file
     if(!deferred&&revision&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}}else if(archive&&typeof codec.encodeFile==='function'){prepared=await require('../archive/prepared-archive-file.cjs').prepareArchiveFile(file,doc);revision=prepared.revision.sha256;}else if(archive)({bytes,revision}=await codec.encodeWithDigest(doc));else{bytes=isMd?require('../archive/markdown-files.cjs').modeBytes(doc):Buffer.from(doc.text);revision=digest(bytes);}
    if(!archive&&!freed&&notesStore.recordCommitIntent){const intent=await notesStore.recordCommitIntent(doc,file,revision);if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
    try{if(archive&&!freed){}else if(prepared){const receipt=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...receipt.warnings);}else if(isMd&&expected&&expected.sha256===revision&&expected.bytes===bytes.length){}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,archive&&expected?await wholeFile():expected);committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
+   relist=null;
    if(archive&&freed){
     // Its tab and the note go on with the new file: a working copy of what was there before is let go.
     try{await nmFiles.sessions().get(file)?.close({discard:true});await nmFiles.sessions().open(file);await nmFiles.releaseAfterSaveAs(previousPath,file);}catch(error){saveWarnings.push('Working copy: '+error.message);}
@@ -1199,6 +1201,8 @@ async function saveDocument(doc,saveAs=false,automatic=false){
  const seal=require('../archive/nm-seal.cjs'),had=seal.coverOf(file),next=(documentWrites.get(key)||Promise.resolve()).catch(()=>{}).then(write);documentWrites.set(key,next);
  try{return await next}
  catch(error){
+  // A picked file that could not be written is not listed, and no working copy of it is offered at the next start: the Notepad is what it was.
+  if(relist){await relist().catch(()=>{});if(fresh)await nmFiles.sessions().get(file)?.close({discard:true}).catch(()=>{});}
   // A write that failed leaves no password cover of its own on a plain file. One that was there before stays: the password was taken off elsewhere,
   // and what is typed here is kept in the encrypted working copy, not in a draft in the clear, until it is saved or the file is read again.
   if(seal.coverOf(file)!==had||await seal.sealedId(file).catch(()=>null))await seal.adopt(file).catch(()=>{});
