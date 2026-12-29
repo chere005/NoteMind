@@ -13,7 +13,7 @@ if(point==='applied')NmSessions.prototype.save=async function(doc,file,options){
 if(point==='saved')NmSessions.prototype.save=(save=>async function(...args){await save.apply(this,args);end();})(NmSessions.prototype.save);
 if(point==='removing'){const rm=fsp.rm;fsp.rm=async(at,...rest)=>{if(/notemind-save-[^/\\\\]*$/.test(at))end();return rm(at,...rest);};}
 await beside.saveBeside({...doc,text:doc.text+'\\ntyped at last\\n'},file,{sessions:{get:()=>null}});})().catch(error=>{console.error(error);process.exit(3);});`;
- const run=spawnSync(process.execPath,['-e',code],{encoding:'utf8'});assert.equal(run.signal,'SIGKILL',run.stderr);
+ const run=spawnSync(process.execPath,['-e',code],{encoding:'utf8',windowsHide:true});assert.equal(run.signal,'SIGKILL',run.stderr);
 }
 function app(t,dir,answers=[]){
  const asked=[],old=process.env.NOTEMIND_DATA;process.env.NOTEMIND_DATA=path.join(dir,'data');t.after(()=>{if(old===undefined)delete process.env.NOTEMIND_DATA;else process.env.NOTEMIND_DATA=old;});
