@@ -1,6 +1,6 @@
 // The other program of same-instant-stress.test.cjs: node same-instant-other.cjs '<json>'. It changes the files again and again, in every way, and
 // writes down each version it finished and which ones it destroyed itself.
-const {files,log,seed,until}=JSON.parse(process.argv[2]),fs=require('node:fs'),path=require('node:path');
+const {files,log,seed,stop,until}=JSON.parse(process.argv[2]),fs=require('node:fs'),path=require('node:path');
 let state=seed>>>0,id=0;const random=n=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return Math.floor(state/2**32*n);};
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),out=fs.openSync(log,'a'),say=line=>fs.writeSync(out,JSON.stringify(line)+'\n');
 const idsOf=bytes=>[...bytes.toString('latin1').matchAll(/<v(\d+)>[^<]*<\/v\1>/g)].map(match=>Number(match[1])),seen=file=>{try{return idsOf(fs.readFileSync(file));}catch{return [];}};
@@ -24,7 +24,7 @@ const ways={
 };
 (async()=>{
  const names=Object.keys(ways);
- while(Date.now()<until){
+ while(Date.now()<until&&!fs.existsSync(stop)){
   const file=files[random(files.length)],way=names[random(names.length)],n=++id;
   try{await ways[way](file,text(n));if(way!=='delete')say({file:path.basename(file),made:n,way,...into});else say({deleted:true});}catch(error){if(error.code!=='ENOENT')say({error:error.code,way});}
   if(random(3))await pause(random(25));
