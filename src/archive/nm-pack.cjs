@@ -185,7 +185,7 @@ async function packOnce(options){
   // 3. Append or compact.
   let mode='compact',plan=null;
   // A protected file is one encrypted envelope written from start to end: it is never appended to.
-  if(isV2&&!forceCompact&&!overwrite&&!seal.coverOf(target)&&!archive.scanned&&fileLength===archive.validEnd&&(profile==='project'?await startsAtZero(target):firstAtZero(archive))){
+  if(isV2&&!forceCompact&&!overwrite&&!seal.coverOf(target)&&volumes.get(volumeOf(target))!=='whole'&&!archive.scanned&&fileLength===archive.validEnd&&(profile==='project'?await startsAtZero(target):firstAtZero(archive))){
    plan=planAppend(archive,changed,current,removed,fileLength);
    if(plan.dead<=0.5*plan.length&&plan.length<=(profile==='project'?zip.PROJECT_LIMITS.file:zip.LIMITS.file))mode='append';
   }
@@ -194,8 +194,8 @@ async function packOnce(options){
   // A version 1 file is replaced by its conversion: the original goes into version history first (section 6).
   if(mode==='compact'&&exists&&!isV2)await hooks.beforeConvert?.(target);
   let stamp;
-  if(mode==='append')stamp=await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});
-  else{stamp=await doCompact({folder,target,state,folderEntries,changed,current,live,archive,removedNames,profile,hooks:{after},assertSame});archive=null;}
+  if(mode==='append'){stamp=await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});if(!stamp)mode='compact';}   // refused by the drive
+  if(!stamp){stamp=await doCompact({folder,target,state,folderEntries,changed,current,live,archive,removedNames,profile,hooks:{after},assertSame});archive=null;}
   const next={...working.readState(folder),source:stamp,packed:now().toISOString()};delete next.packing;
   await working.writeState(folder,next);
   await rememberAll(folder,folderEntries,current,changed);await cleanup(tempRoot);
@@ -211,6 +211,12 @@ async function crcOfFile(file){
  return crc;
 }
 async function cleanup(dir){await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});}
+// ---------- drives that take no appends ----------
+// How a volume is written, for as long as NoteMind runs, once an append failed there. 'place': it refuses every append (a network share seen from
+// Windows, perhaps a cloud drive); the file is written at a position, as nothing else is possible, and looked at directly before the first byte.
+// 'whole': what was read back was not what was written, so every save there replaces the file.
+const volumes=new Map(),volumeOf=file=>{const full=path.resolve(file);return nodeFs.statSync(full,{bigint:true}).dev+(process.platform==='win32'?'|'+path.parse(full).root.toLowerCase():'');};   // Windows numbers every share 0
+const NOT_THE_DRIVE=new Set(['ENOENT','ENOSPC','EDQUOT','EFBIG','EROFS','EIO','EBUSY']);
 async function truncateTo(file,length,assertSame){
  const handle=await working.briefly(()=>fsp.open(file,'r+'));
  try{const checked=at(file);await assertSame();await replacing.seams.step?.('checked',{file});if(!holds(handle,file,checked))throw goneFrom(file);nodeFs.ftruncateSync(handle.fd,length);await handle.sync();}finally{await handle.close();}
@@ -227,6 +233,15 @@ function at(file){try{return factsOf(nodeFs.statSync(file,{bigint:true}));}catch
 function holds(handle,file,{size,mtimeNs}={}){
  const held=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true})),named=at(file);
  return !!named&&held.ino===named.ino&&(process.platform==='win32'||held.dev===named.dev)&&held.size===String(size)&&named.size===held.size&&(mtimeNs===undefined||held.mtimeNs===mtimeNs&&named.mtimeNs===mtimeNs);
+}
+// The path is opened afresh: the old directory still ends where it did, and ours ends the file.
+async function wrote(file,{from,old,directory,own}){
+ let found=false;
+ try{const source=await working.briefly(()=>zip.FileSource.open(file));try{found=String(source.size)===own.size&&(await zip.candidateAt(source,from-22))?.cdHash===old&&(await zip.candidateAt(source,source.size-22))?.cdHash===directory;}finally{await source.close();}}
+ catch(error){if(error.syscall)throw vanished(error,file);}
+ if(found)return;
+ const now=at(file);if(now&&now.ino===own.ino&&now.size===own.size&&now.mtimeNs===own.mtimeNs)volumes.set(volumeOf(file),'whole');   // and nobody else was there
+ throw goneFrom(file);
 }
 // The stamp of what we wrote, when that is what is at the path. Some drives correct the time later: then the directory tells.
 async function confirmed(file,stamp,own){
@@ -255,17 +270,21 @@ function planAppend(archive,changed,current,removed,fileLength){
  const dead=length-zip.liveBytes(directory)-dir.size-22;
  return {encoded,directory,dir,dataEnd:offset,length,dead,count:directory.length};
 }
+// Resolves to null when the drive refuses to append and nothing was written.
 async function doAppend({folder,target,state,archive,plan,changed,profile='nm',hooks,now,assertSame}){
  const from=archive.validEnd,directory=hashOf(plan.dir.parts),{step}=replacing.seams;
  if(plan.count>(profile==='project'?zip.PROJECT_LIMITS.entries:zip.LIMITS.entries))throw Error('The document has too many entries.');
  // 4. Record that an append is in progress, durably, before the file is touched.
  await working.writeState(folder,{...state,packing:{from,directory}});
- let handle,cut;
+ const volume=volumeOf(target),placed=volumes.has(volume),close=async()=>{if(cut!==handle)await cut?.close();cut=null;await handle?.close();handle=null;};
+ let handle,cut,begun=false;
+ const refused=error=>Object.assign(error,{noAppend:!placed&&!begun&&!!error.code&&!NOT_THE_DRIVE.has(error.code)});
  try{
   // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them.
-  handle=await working.briefly(()=>fsp.open(target,nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));
+  try{handle=await working.briefly(()=>fsp.open(target,placed?'r+':nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));}
+  catch(error){if(placed||NOT_THE_DRIVE.has(error.code))throw error;await (await fsp.open(target,'r+')).close();throw refused(error);}   // it can be written, but not like this
   // Windows gives such a handle no right to shorten the file. Opened now, it stays the same file whatever the path leads to later.
-  cut=process.platform==='win32'?await working.briefly(()=>fsp.open(target,'r+')):handle;
+  cut=process.platform==='win32'&&!placed?await working.briefly(()=>fsp.open(target,'r+')):handle;
   const checked=at(target);
   try{await assertSame();}catch(error){await working.writeState(folder,{...state,packing:undefined});throw error;}   // nothing was appended
   await hooks.after('packing');await step?.('checked',{file:target});
@@ -276,8 +295,12 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
    for(let done=0;done<bytes.length;){
     if(!holds(handle,target,{size:end}))throw goneFrom(target);
     step?.('looked',{file:target});
-    const n=nodeFs.writeSync(handle.fd,bytes,done,Math.min(1024*1024,bytes.length-done),null);if(!n)throw Error('The archive write stopped.');
-    if(nodeFs.fstatSync(handle.fd).size!==end+n){takeBack(handle.fd,cut.fd,bytes.subarray(done,done+n));throw goneFrom(target);}
+    // Windows: a drive that takes no notice of the appending writes at the position, which is then the right one.
+    let n;try{n=nodeFs.writeSync(handle.fd,bytes,done,Math.min(1024*1024,bytes.length-done),placed||process.platform==='win32'?end:null);}catch(error){throw refused(error);}
+    if(!n)throw Error('The archive write stopped.');
+    const {size}=nodeFs.fstatSync(handle.fd);if(size===from&&end===from)throw refused(Object.assign(Error('The drive wrote nothing.'),{code:'ENOTSUP'}));
+    begun=true;
+    if(size!==end+n){takeBack(handle.fd,cut.fd,bytes.subarray(done,done+n));throw goneFrom(target);}
     done+=n;end+=n;if(done<bytes.length)await breathe();
    }
   };
@@ -292,17 +315,15 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
   // 8.
   await handle.sync();await hooks.after('directory-synced');await step?.('written',{file:target});
   // The stamp is of what was written, never of whatever is at the path now. Both directories are read back: a program that wrote into the same
-  // file meanwhile left other bytes there.
+  // file meanwhile left other bytes there, and a drive can have said more than it did.
   if(!holds(handle,target,{size:end}))throw goneFrom(target);
-  for(const [offset,size,hash] of [[archive.cdOffset,archive.cdSize,archive.cdHash],[directoryOffset,plan.dir.size,directory]]){
-   const bytes=Buffer.alloc(size);let done=0;while(done<size){const {bytesRead}=await handle.read(bytes,done,size-done,offset+done);if(!bytesRead)break;done+=bytesRead;}
-   if(hashOf([bytes])!==hash)throw goneFrom(target);
-  }
   const stat=nodeFs.fstatSync(handle.fd),own=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true}));
-  if(cut!==handle)await cut.close();cut=null;await handle.close();handle=null;
+  await close();await wrote(target,{from,old:archive.cdHash,directory,own});
   return await confirmed(target,{path:target,size:end,mtimeMs:Math.floor(stat.mtimeMs),directory,entries:working.catalogOf(plan.directory)},own);
  }catch(caught){
   const error=vanished(caught,target);
+  // Closed first: with that handle open, a share goes on giving a wrong length. Whether the file is still ours is checked again before it is replaced.
+  if(error.noAppend){await close().catch(()=>{});volumes.set(volume,'place');await working.writeState(folder,{...state,packing:undefined});return null;}
   // Not our file any more, or not ours alone. No tail there is ours to cut off: the working copy keeps the changes, and the person is asked.
   if(error.code==='TARGET_CHANGED')await working.writeState(folder,{...state,packing:undefined});
   throw error;
@@ -370,4 +391,4 @@ async function deadSpace(file){
  const archive=await zip.openArchive(file);
  try{const stat=await fsp.stat(file);return {length:stat.size,dead:stat.size-zip.liveBytes(archive.entries)-archive.cdSize-22,scanned:archive.scanned};}finally{await archive.close();}
 }
-module.exports={pack,keepKnownEntries,unpack,materialize,readFromArchive,EAGER,scanFolder,deadSpace,PackConflict,INDEX_NAME,SNAPSHOT_DIR,readIndex,writeIndex};
+module.exports={volumes,volumeOf,pack,keepKnownEntries,unpack,materialize,readFromArchive,EAGER,scanFolder,deadSpace,PackConflict,INDEX_NAME,SNAPSHOT_DIR,readIndex,writeIndex};
