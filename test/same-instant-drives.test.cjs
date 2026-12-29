@@ -250,6 +250,15 @@ test('a note and a project that are replaced while they are opened open as they 
  t.mock.method(zip,'readEntry',(...args)=>{if(left-->0)drive.replace(newer);return readEntry(...args);});
  const session=await sessions.open(n.file);assert.equal(fs.readFileSync(path.join(session.folder,'document.md'),'utf8'),'newer');await sessions.closeAll();
 });
+test('an append that never began leaves nothing behind that would make the next save cut off what another program appends',async t=>{
+ for(const at of ['the opening','the first write'])await t.test(at,async t=>{
+  const h=setup(t),n=await note(h),{open}=fsp,{writeSync}=fs;await n.type('two');t.mock.method(working,'briefly',run=>run());
+  if(at==='the opening')t.mock.method(fsp,'open',async function(file,...rest){if(file===n.file&&rest[0]!=='r')throw refusal('EPERM');return open.call(this,file,...rest);});
+  else t.mock.method(fs,'writeSync',(fd,...args)=>{if(Buffer.isBuffer(args[0])&&args[0].length>30)throw refusal('EIO','write');return writeSync(fd,...args);});
+  await assert.rejects(pack.pack(n.options),error=>['EPERM','EIO'].includes(error.code));t.mock.restoreAll();assert.equal(n.state().packing,undefined);
+  fs.appendFileSync(n.file,'their words');await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});assert.ok(fs.readFileSync(n.file).includes('their words'));
+ });
+});
 test('a file that is being deleted when it is read is a deleted one, and one that is only locked is not',async t=>{
  const h=setup(t),n=await note(h),{open}=fsp;await n.type('two');t.mock.method(working,'briefly',run=>run());let gone=false;
  for(const deleted of [false,true]){

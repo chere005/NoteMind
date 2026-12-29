@@ -337,7 +337,8 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
   // Closed first: with that handle open, a share goes on giving a wrong length. Whether the file is still ours is checked again before it is replaced.
   if(error.notThisWay){await close().catch(()=>{});volumes.set(volume,placed?'whole':'place');await working.writeState(folder,{...state,packing:undefined});return null;}
   // Not our file any more, or not ours alone. No tail there is ours to cut off: the working copy keeps the changes, and the person is asked.
-  if(error.code==='TARGET_CHANGED')await working.writeState(folder,{...state,packing:undefined});
+  // Nor is there any where nothing was written: the next save would take what another program appends for ours.
+  if(error.code==='TARGET_CHANGED'||error.syscall&&!begun&&at(target)?.size===String(from))await working.writeState(folder,{...state,packing:undefined});
   throw error;
  }finally{if(cut!==handle)await cut?.close().catch(()=>{});await handle?.close().catch(()=>{});}
 }
