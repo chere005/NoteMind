@@ -65,7 +65,7 @@ test('a recovery that cannot be written offers Save As instead of failing',async
  // The process ends here: its lock goes, the folder stays.
  working.releaseLock(session.folder,session.lock.record);session.closed=true;nmFiles.sessions().forget(session);
  const next=await app(t,dir,['Recover','Later']),open=fs.open;
- const mock=t.mock.method(fs,'open',async(name,flags,...rest)=>{if(flags==='r+'&&name===file&&next.asked.length)throw refusal('ENOSPC');return open(name,flags,...rest);});
+ const mock=t.mock.method(fs,'open',async(name,flags,...rest)=>{if(flags!=='r'&&name===file&&next.asked.length)throw refusal('ENOSPC');return open(name,flags,...rest);});
  assert.equal((await nmFiles.recoverer().beforeOpen(file))[0].action,'later');mock.mock.restore();assert.match(next.asked[1].detail,/could not be saved into it/);
  assert.equal(leftovers(dir).length,1);assert.ok((await next.open(file)).doc);await next.quit();
 });

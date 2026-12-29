@@ -24,19 +24,19 @@ async function kept(h){
  await assert.rejects(h.session.pack({interactive:false}),conflict,'the next save still says so');assert.ok((await fs.readFile(h.file)).equals(h.theirs));
 }
 for(const [how,write] of [['written into the same file',h=>fs.writeFile(h.file,h.theirs)],['put in its place',async h=>{await fs.rm(h.file);await fs.rename(h.newer,h.file);}]])test('a save never appends to a note that was replaced while it waited ('+how+')',async t=>{
- const h=await opened(t),stop=interrupted(t,'open',args=>args[0]===h.file&&args[1]==='r+',()=>write(h));
+ const h=await opened(t),stop=interrupted(t,'open',args=>args[0]===h.file&&args[1]!=='r',()=>write(h));
  await assert.rejects(h.session.pack({interactive:false}),conflict);stop();
  await kept(h);
 });
 test('closing the tab at that moment keeps the working copy for recovery',async t=>{
- const h=await opened(t),stop=interrupted(t,'open',args=>args[0]===h.file&&args[1]==='r+',()=>fs.writeFile(h.file,h.theirs));
+ const h=await opened(t),stop=interrupted(t,'open',args=>args[0]===h.file&&args[1]!=='r',()=>fs.writeFile(h.file,h.theirs));
  await assert.rejects(h.session.close({interactive:false}),conflict);stop();
  assert.ok((await fs.readFile(h.file)).equals(h.theirs));assert.match(h.typed(),/typed here/);
 });
 test('an interrupted append is not cut off a note that was replaced while it waited',async t=>{
  const h=await opened(t,{hooks:{after:step=>{if(step==='entries-written'&&!h?.crashed)throw Error('power cut');}}});
  await assert.rejects(h.session.pack({interactive:false}),/power cut/);h.crashed=true;assert.ok(working.readState(h.session.folder).packing);
- const stop=interrupted(t,'open',args=>args[0]===h.file&&args[1]==='r+',()=>fs.writeFile(h.file,h.theirs));
+ const stop=interrupted(t,'open',args=>args[0]===h.file&&args[1]!=='r',()=>fs.writeFile(h.file,h.theirs));
  await assert.rejects(h.session.pack({interactive:false}),conflict);stop();
  assert.ok((await fs.readFile(h.file)).equals(h.theirs));assert.match(h.typed(),/typed here/);
 });
@@ -45,7 +45,7 @@ test('a project replaced while a save waited keeps the other version of its note
  await nmproject.writeNew(file);await nmproject.writeNew(newer,nmproject.newProject());const theirs=await fs.readFile(newer);
  const project=await sessions.open(file);t.after(()=>project.close({discard:true}).catch(()=>{}));
  await project.importPaths([await note(path.join(root,'A.nm'))]);const before=(await nmproject.readContainer(file));await before.archive.close();assert.equal(before.catalog.notes.size,1);
- const stop=interrupted(t,'open',args=>args[0]===file&&args[1]==='r+',()=>fs.writeFile(file,theirs));
+ const stop=interrupted(t,'open',args=>args[0]===file&&args[1]!=='r',()=>fs.writeFile(file,theirs));
  await assert.rejects(project.importPaths([await note(path.join(root,'B.nm'))]),conflict);stop();
  assert.ok((await fs.readFile(file)).equals(theirs));
 });
@@ -88,7 +88,7 @@ test('a file that appears under the name of a first save is not replaced, and a 
  await sessions.closeAll();
 });
 test('a note held for a moment and not changed is still saved',async t=>{
- const h=await opened(t),stop=interrupted(t,'open',args=>args[0]===h.file&&args[1]==='r+',async()=>{});
+ const h=await opened(t),stop=interrupted(t,'open',args=>args[0]===h.file&&args[1]!=='r',async()=>{});
  assert.equal((await h.session.pack({interactive:false})).mode,'append');stop();
  assert.match((await nmdoc.read(h.file)).text,/typed here/);const archive=await zip.openArchive(h.file);assert.equal(archive.scanned,false);await archive.close();
 });

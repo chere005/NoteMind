@@ -2,14 +2,14 @@
 // The same API as nm-pack.pack(options), run on a worker thread (section 7.3: a timed pack must not block input). Options that
 // cannot cross to a worker (a snapshot function, raw entries copied from another archive) keep the in-process pack.
 const path=require('node:path'),{Worker}=require('node:worker_threads');
-const pack=require('./nm-pack.cjs'),seal=require('./nm-seal.cjs');
+const pack=require('./nm-pack.cjs'),seal=require('./nm-seal.cjs'),replacing=require('./replace-file.cjs');
 const HOOKS=['before','after','beforeConvert'];
 const inProcess=options=>typeof options.snapshot==='function'||(options.raw&&options.raw.size)||typeof options.now==='function';
 function packInWorker(options){
  if(inProcess(options)||options.useWorker===false)return pack.pack(options);
  const hooks=options.hooks||{},hookNames=HOOKS.filter(name=>typeof hooks[name]==='function');
  const {hooks:_h,dirty,removedNames,raw,snapshot,now,...plain}=options;
- const data={...plain,dirty:[...(dirty||[])],removedNames:[...(removedNames||[])],hookNames};
+ const data={...plain,dirty:[...(dirty||[])],removedNames:[...(removedNames||[])],hookNames};replacing.root();   // for the worker
  if(seal.coverOf(options.target)||seal.coverOf(options.folder))data.seal=seal.exportState();
  return new Promise((resolve,reject)=>{
   let finished=false,hookFailure=null;const worker=new Worker(path.join(__dirname,'nm-pack-worker.cjs'),{workerData:{options:data}});

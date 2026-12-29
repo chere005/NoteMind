@@ -111,6 +111,8 @@ class Session{
  // The revision of the .nm as this working copy last saw it (section 7.2 stamp), never a hash of the file.
  get revision(){const source=this.state?.source;return source&&source.size!==null?nmrevision.revisionOfStamp(source):null;}
  owns(revision){return !!revision&&this.revisions.has(revision);}
+ // Whether the file with this stamp (file-stamp.cjs) is the one the working copy last read or wrote.
+ ownsStamp({size,mtimeNs}){const source=this.state?.source;return !!source&&Number(BigInt(mtimeNs)/1000000n)===source.mtimeMs&&(!!seal.coverOf(this.file)||Number(size)===source.size);}
  enqueue(run){const next=this.tail.then(run,run);this.tail=next.then(()=>{},()=>{});return next;}
  noteRevision(){const revision=this.revision;if(revision)this.revisions.add(revision);return revision;}
  // ----- reading -----
@@ -402,7 +404,7 @@ class Session{
  // Pack the unpacked changes into the .nm. Skipped when nothing changed since the last pack (a document that was only viewed is
  // never rewritten). A target that changed behind this working copy's back is put to the user (section 7.3 step 1).
  pack({reason='save',interactive=true,overwrite=false}={}){return this.enqueue(()=>this.packNow({reason,interactive,overwrite}));}
- async packNow({reason,interactive,overwrite}){
+ async packNow({reason,interactive,overwrite,seen}){
   if(this.closed&&reason!=='close')return {mode:'none',skipped:true};
   if(this.readOnly)return {mode:'none',skipped:true};
   const state=this.state;if(!state)throw Error('The working copy is unreadable.');
@@ -410,7 +412,7 @@ class Session{
   this.clearTimers();if(reason!=='close')await this.keepRemoved();
   let result;
   try{
-   const options={folder:this.folder,target:this.file,...await this.packOptions(),overwrite,hooks:this.manager.hooks};
+   const options={folder:this.folder,target:this.file,...await this.packOptions(),overwrite,...(overwrite&&seen!==undefined?{seen}:{}),hooks:this.manager.hooks};
    this.writing=true;try{result=await this.manager.packImpl(options);}finally{this.writing=false;}
   }catch(error){
    if(seal.coverOf(this.folder)&&!fs.existsSync(this.file)){this.gone=true;await nodeFsp.writeFile(path.join(this.folder,working.GONE_NAME),this.file).catch(failed=>this.manager.report('gone',this,failed));}
@@ -418,7 +420,7 @@ class Session{
    this.blocked=true;this.lastError=error;
    if(!interactive||!this.manager.resolveConflict||['debounce','interval'].includes(reason)&&this.told===(error.reason==='missing'?'missing':'changed'))throw error;
    const choice=await (this.asking||=Promise.resolve(this.manager.resolveConflict(this,error)).finally(()=>{this.asking=null;}));
-   if(choice?.action==='overwrite'){this.blocked=false;return this.packNow({reason,interactive:false,overwrite:true});}
+   if(choice?.action==='overwrite'){this.blocked=false;return this.packNow({reason,interactive,overwrite:true,seen:error.seen});}
    if(choice?.action==='saveAs'&&choice.file){const saved=await exportWorkingCopy({folder:this.folder,state:this.state,target:choice.file,removed:[...this.removed]});await this.discardNow();return {mode:'saved-as',file:saved,discarded:true};}
    if(choice?.action==='discard'){await this.discardNow();return {mode:'discarded',discarded:true};}
    error.decidedLater=true;throw error;   // 'wait': the folder stays and nothing is written; the user already answered the dialog
@@ -561,7 +563,7 @@ class NmSessions{
  }
  // `listing`: read for the library only (notes-ipc.cjs scan). It never closes what a window has open; its own working copy, which
  // nobody edits, is read again each time.
- async openNow(file,{fresh=false,create=false,listing=false}={}){
+ async openNow(file,{fresh=false,create=false,listing=false,again=0}={}){
   file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
   if(existing&&!existing.closed){
    if(listing&&!existing.listing)throw Error('This file is open.');
@@ -571,10 +573,10 @@ class NmSessions{
   await require('./nm-seal.cjs').require(file);
   const exists=fs.existsSync(file);
   if(!exists&&!create)throw Object.assign(Error('The file does not exist.'),{code:'ENOENT'});
-  let manifest={format:'notemind',version:2,id:randomUUID(),created:this.now().toISOString()};
+  let manifest={format:'notemind',version:2,id:randomUUID(),created:this.now().toISOString()},read=null;
   if(exists){
    const archive=await zip.openArchiveCached(file,{legacy:false});   // listed from its directory: no read per entry before the text shows
-   try{const entry=archive.byName.get('manifest.json');if(!entry)throw Error('This is not a version 2 NoteMind file.');manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));if(manifest.version!==2)throw Error('This is not a version 2 NoteMind file.');}finally{await archive.close();}
+   try{const entry=archive.byName.get('manifest.json');if(!entry)throw Error('This is not a version 2 NoteMind file.');manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));if(manifest.version!==2)throw Error('This is not a version 2 NoteMind file.');read=archive.cdHash;}finally{await archive.close();}
   }
   // Section 2.3: a copy made outside NoteMind keeps its id; the copy known later gets a new one at its next pack.
   const first=this.ids.get(manifest.id);let renewed=false;
@@ -588,11 +590,12 @@ class NmSessions{
   }
   try{
    await fsp.mkdir(folder,{recursive:true});
-   if(exists){await pack.unpack(file,folder);if(renewed)await working.atomicWrite(path.join(folder,'manifest.json'),JSON.stringify(manifest));}
+   if(exists){if((await pack.unpack(file,folder)).directory!==read)throw working.movedOn();if(renewed)await working.atomicWrite(path.join(folder,'manifest.json'),JSON.stringify(manifest));}
    else{await fsp.writeFile(path.join(folder,'manifest.json'),JSON.stringify(manifest));await fsp.writeFile(path.join(folder,'document.md'),'');}
    const source=exists?await working.takeStamp(file):{path:file,size:null,mtimeMs:null,directory:null};
+   if(exists&&source.directory!==read)throw working.movedOn();
    await working.writeState(folder,{...working.newState({id:manifest.id,source,now:this.now()}),removed:[]});
-  }catch(error){working.releaseLock(folder,lock.record);await fsp.rm(folder,{recursive:true,force:true}).catch(()=>{});throw error;}
+  }catch(error){working.releaseLock(folder,lock.record);await fsp.rm(folder,{recursive:true,force:true}).catch(()=>{});if(error.code==='MOVED_ON'&&again<4)return this.openNow(file,{fresh,create,listing,again:again+1});throw error;}
   const session=new Session(this,{file,folder,lock,manifest,exists});session.listing=listing;
   if(renewed)session.renewed=true;
   session.noteRevision();this.sessions.set(key,session);this.ids.set(manifest.id,{key,file});

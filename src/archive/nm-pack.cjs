@@ -3,7 +3,7 @@
 // entries and a new central directory; a full rewrite (compaction) happens when the rules of 7.3 require it.
 const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
 const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs');
-const {PART}=require('./short-names.cjs');
+const {PART}=require('./short-names.cjs'),replacing=require('./replace-file.cjs'),nodeFs=require('node:fs');
 const INDEX_NAME='working.index.json',SNAPSHOT_DIR='.pack-tmp';
 class PackConflict extends Error{constructor(message,details={}){super(message);this.name='PackConflict';this.code='TARGET_CHANGED';Object.assign(this,details);}}
 // ---------- the working folder's own entries ----------
@@ -40,7 +40,7 @@ async function unpack(target,folder,{names=EAGER}={}){
    known[entry.name]={size:entry.size,mtimeMs:Math.floor(stat.mtimeMs),crc:entry.crc};
   }
   await writeIndex(folder,known);
-  return {entries:archive.entries.length,scanned:archive.scanned};
+  return {entries:archive.entries.length,scanned:archive.scanned,directory:archive.cdHash};
  }finally{await archive.close();}
 }
 // Unpack one more entry (a drawing's strokes database, when it is opened); a no-op when it is already in the folder.
@@ -68,8 +68,8 @@ async function keepKnownEntries({folder,target,state,removedNames=new Set(),sour
  try{
   if(!fs.existsSync(target)){if(sourceGone)return [];}
   else{
-   file=await zip.FileSource.open(target);
-   const found=await zip.candidateAt(file,stamp.size-22).catch(()=>null);
+   file=await zip.FileSource.open(target).catch(error=>{if(error.code==='SEAL_DAMAGED')return null;throw error;});
+   const found=file&&await zip.candidateAt(file,stamp.size-22).catch(()=>null);
    if(found&&found.cdHash===stamp.directory)old={source:file,...found,byName:new Map(found.entries.map(entry=>[entry.name,entry]))};
    try{current=await zip.openArchive(target,{legacy:false});}catch{current=null;}
   }
@@ -112,22 +112,25 @@ const currentOf=(profile,manifest)=>!!manifest&&(profile==='project'?manifest.ve
 // ---------- the pack ----------
 // options: {folder, target, snapshot(name)->path|null (a consistent file for an open database), dirty:Set(name), forceCompact,
 //           overwrite (the user chose to replace a changed target), hooks:{before?,after?(step)}, now}
-async function pack(options){
+const pack=options=>packOnce(options).catch(error=>{throw vanished(error,options.target);});
+async function packOnce(options){
  const {folder,target,snapshot=async()=>null,dirty=new Set(),overwrite=false,removedNames=new Set(),hooks={},now=()=>new Date(),raw=new Map()}=options,forceCompact=options.forceCompact===true||overwrite;
 
  const state=working.readState(folder);if(!state)throw Error('The working copy is unreadable.');
  let profile=options.profile||profileOf(state);
  const after=async step=>{await hooks.after?.(step);};
  let archive=null,fileLength=0;
- const exists=await fsp.stat(target).then(stat=>{fileLength=stat.size;return true;},error=>{if(error.code==='ENOENT')return false;throw error;});
+ const exists=await fsp.stat(target).then(stat=>{fileLength=stat.size;return true;},error=>{if(error.code==='ENOENT')return false;if(error.code==='SEAL_DAMAGED')return true;throw error;});
  // 1. The target must still be what this working copy last wrote or read. Asked again right before the file is changed: the program
  // it had to wait for may have been writing a new version there.
  const sealedAs=async()=>{const lock=await seal.sealedId(target);if(lock&&lock!==seal.coverOf(target))throw new seal.SealError('This file is password protected. Open it and enter its password first.','SEAL_LOCKED');};
+ // An overwrite replaces the version whoever chose it was asked about (`seen` of the conflict), else the file as it is now. One that came since is asked about.
+ const agreed=!overwrite?null:options.seen!==undefined?options.seen:replacing.look(target);
  const assertSame=async packing=>{
   await sealedAs();
-  if(overwrite)return;
-  if(state.source&&state.source.size!==null){if(!(await working.matchesStamp(target,state.source,{packing})))throw new PackConflict('The file was changed by something else.',{reason:fs.existsSync(target)?'changed':'missing'});}
-  else if(fs.existsSync(target))throw new PackConflict('A file already exists at the target.',{reason:'exists'});
+  if(overwrite){if(!replacing.same(replacing.look(target),agreed))throw new PackConflict('The file was changed by something else.',{reason:fs.existsSync(target)?'changed':'missing',seen:replacing.look(target)});return;}
+  if(state.source&&state.source.size!==null){if(!(await working.matchesStamp(target,state.source,{packing})))throw goneFrom(target);}
+  else if(fs.existsSync(target))throw new PackConflict('A file already exists at the target.',{reason:'exists',seen:replacing.look(target)});
  };
  await assertSame(state.packing);
  try{
@@ -140,7 +143,7 @@ async function pack(options){
   if(exists){try{archive=await working.briefly(()=>zip.openArchive(target));}catch(error){if(error.syscall)throw error;archive=null;}}
   // The directory this pack builds on must be the generation the working copy was stamped with: a reader that lists from the
   // directory alone and the full reader here could otherwise settle on different generations of a damaged file (section 2.7).
-  if(archive&&!overwrite&&state.source?.directory&&archive.cdHash!==state.source.directory)throw new PackConflict('The file was changed by something else.',{reason:'changed'});
+  if(archive&&!overwrite&&state.source?.directory&&archive.cdHash!==state.source.directory)throw goneFrom(target);
   if(archive&&archive.profile==='project')profile='project';
   const manifest=archive?await manifestOf(archive):null,isV2=!!archive&&archive.profile===profile&&currentOf(profile,manifest);
   if(profile==='project'&&manifest&&manifest.version>3&&archive.profile==='project')throw Object.assign(Error('This project was written by a newer NoteMind and is read only.'),{code:'PROJECT_READ_ONLY'});
@@ -190,9 +193,9 @@ async function pack(options){
   if(mode==='compact'&&exists)try{await (await working.briefly(()=>fsp.open(target,'r+'))).close();}catch(error){throw ['EPERM','EACCES','EROFS'].includes(error.code)?working.readOnlyError(target):error;}
   // A version 1 file is replaced by its conversion: the original goes into version history first (section 6).
   if(mode==='compact'&&exists&&!isV2)await hooks.beforeConvert?.(target);
-  if(mode==='append')await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});
-  else{await doCompact({folder,target,state,folderEntries,changed,current,live,archive,removedNames,profile,hooks:{after},now,exists,assertSame});archive=null;}
-  const stamp=await working.takeStamp(target);
+  let stamp;
+  if(mode==='append')stamp=await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});
+  else{stamp=await doCompact({folder,target,state,folderEntries,changed,current,live,archive,removedNames,profile,hooks:{after},assertSame});archive=null;}
   const next={...working.readState(folder),source:stamp,packed:now().toISOString()};delete next.packing;
   await working.writeState(folder,next);
   await rememberAll(folder,folderEntries,current,changed);await cleanup(tempRoot);
@@ -208,7 +211,37 @@ async function crcOfFile(file){
  return crc;
 }
 async function cleanup(dir){await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});}
-async function truncateTo(file,length,assertSame){const handle=await working.briefly(()=>fsp.open(file,'r+'));try{await assertSame();await handle.truncate(length);await handle.sync();}finally{await handle.close();}}
+async function truncateTo(file,length,assertSame){
+ const handle=await working.briefly(()=>fsp.open(file,'r+'));
+ try{const checked=at(file);await assertSame();await replacing.seams.step?.('checked',{file});if(!holds(handle,file,checked))throw goneFrom(file);nodeFs.ftruncateSync(handle.fd,length);await handle.sync();}finally{await handle.close();}
+}
+// ---------- what is at the path while it is written in place ----------
+// Another program can put its version there at any moment. Looked at synchronously, with nothing between the look and the write.
+const goneFrom=file=>new PackConflict('The file was changed by something else.',{reason:fs.existsSync(file)?'changed':'missing',seen:replacing.look(file)});
+// Deleted while it was being read or opened.
+const vanished=(error,file)=>error?.code==='ENOENT'&&error.path===file?goneFrom(file):error;
+const factsOf=stat=>({dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs)});
+function at(file){try{return factsOf(nodeFs.statSync(file,{bigint:true}));}catch(error){if(error.code==='ENOENT')return null;throw error;}}
+// The path still leads to the open file, which has the length (and, before anything is written, also the time) we know. Windows may number a drive
+// differently for a handle and for a path.
+function holds(handle,file,{size,mtimeNs}={}){
+ const held=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true})),named=at(file);
+ return !!named&&held.ino===named.ino&&(process.platform==='win32'||held.dev===named.dev)&&held.size===String(size)&&named.size===held.size&&(mtimeNs===undefined||held.mtimeNs===mtimeNs&&named.mtimeNs===mtimeNs);
+}
+// The stamp of what we wrote, when that is what is at the path. Some drives correct the time later: then the directory tells.
+async function confirmed(file,stamp,own){
+ const now=at(file);if(!now||now.size!==own.size)throw goneFrom(file);
+ if(now.mtimeNs===own.mtimeNs)return stamp;
+ const there=await working.takeStamp(file).catch(()=>null);if(there?.size!==stamp.size||there.directory!==stamp.directory)throw goneFrom(file);
+ return there;
+}
+// What was appended to another program's version is taken off again, if nothing follows it.
+function takeBack(fd,bytes){
+ const {size}=nodeFs.fstatSync(fd),end=Buffer.alloc(bytes.length);
+ if(size>=bytes.length&&nodeFs.readSync(fd,end,0,end.length,size-end.length)===end.length&&end.equals(bytes)&&nodeFs.fstatSync(fd).size===size)nodeFs.ftruncateSync(fd,size-end.length);
+}
+const hashOf=parts=>{const hash=createHash('sha256');for(const part of parts)hash.update(part);return hash.digest('hex');};
+const breathe=()=>new Promise(resolve=>setImmediate(resolve));
 // What an append would produce: the new entries after the old end, then the directory and EOCD.
 function planAppend(archive,changed,current,removed,fileLength){
  const encoded=[],directory=[];let offset=fileLength;
@@ -219,28 +252,54 @@ function planAppend(archive,changed,current,removed,fileLength){
  return {encoded,directory,dir,dataEnd:offset,length,dead,count:directory.length};
 }
 async function doAppend({folder,target,state,archive,plan,changed,profile='nm',hooks,now,assertSame}){
- const from=archive.validEnd;
+ const from=archive.validEnd,directory=hashOf(plan.dir.parts),{step}=replacing.seams;
  if(plan.count>(profile==='project'?zip.PROJECT_LIMITS.entries:zip.LIMITS.entries))throw Error('The document has too many entries.');
  // 4. Record that an append is in progress, durably, before the file is touched.
- await working.writeState(folder,{...state,packing:{from,directory:createHash('sha256').update(Buffer.concat(plan.dir.parts)).digest('hex')}});
+ await working.writeState(folder,{...state,packing:{from,directory}});
  let handle;
  try{
-  handle=await working.briefly(()=>fsp.open(target,'r+'));
+  // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them.
+  handle=await working.briefly(()=>fsp.open(target,nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));
+  const checked=at(target);
   try{await assertSame();}catch(error){await working.writeState(folder,{...state,packing:undefined});throw error;}   // nothing was appended
-  await hooks.after('packing');
+  await hooks.after('packing');await step?.('checked',{file:target});
+  if(!holds(handle,target,checked))throw goneFrom(target);
   // 5. New and changed entries, starting right after the old EOCD.
-  let at=from;
-  for(const entry of plan.encoded){const parts=entry.read?[...entry.parts,await entry.read()]:entry.parts;for(const part of parts){await writeAll(handle,part,at);at+=part.length;}}
+  let end=from;
+  const put=async bytes=>{
+   for(let done=0;done<bytes.length;){
+    if(!holds(handle,target,{size:end}))throw goneFrom(target);
+    step?.('looked',{file:target});
+    const n=nodeFs.writeSync(handle.fd,bytes,done,Math.min(1024*1024,bytes.length-done),null);if(!n)throw Error('The archive write stopped.');
+    if(nodeFs.fstatSync(handle.fd).size!==end+n){takeBack(handle.fd,bytes.subarray(done,done+n));throw goneFrom(target);}
+    done+=n;end+=n;if(done<bytes.length)await breathe();
+   }
+  };
+  for(const entry of plan.encoded){const parts=entry.read?[...entry.parts,await entry.read()]:entry.parts;if(entry.length<1024*1024)await put(Buffer.concat(parts));else for(const part of parts)await put(part);await step?.('writing',{file:target});}
   await hooks.after('entries-written');
   // 6. Entry data reaches the disk before any directory refers to it.
   await handle.sync();await hooks.after('entries-synced');
   // 7. The new central directory and a 22-byte EOCD with no comment.
-  const directoryOffset=at;
-  for(const part of plan.dir.parts){await writeAll(handle,part,at);at+=part.length;}
-  await writeAll(handle,zip.encodeEocd(plan.count,plan.dir.size,directoryOffset),at);at+=22;
+  const directoryOffset=end;
+  await put(Buffer.concat([...plan.dir.parts,zip.encodeEocd(plan.count,plan.dir.size,directoryOffset)]));
   await hooks.after('directory-written');
   // 8.
-  await handle.sync();await hooks.after('directory-synced');
+  await handle.sync();await hooks.after('directory-synced');await step?.('written',{file:target});
+  // The stamp is of what was written, never of whatever is at the path now. Both directories are read back: a program that wrote into the same
+  // file meanwhile left other bytes there.
+  if(!holds(handle,target,{size:end}))throw goneFrom(target);
+  for(const [offset,size,hash] of [[archive.cdOffset,archive.cdSize,archive.cdHash],[directoryOffset,plan.dir.size,directory]]){
+   const bytes=Buffer.alloc(size);let done=0;while(done<size){const {bytesRead}=await handle.read(bytes,done,size-done,offset+done);if(!bytesRead)break;done+=bytesRead;}
+   if(hashOf([bytes])!==hash)throw goneFrom(target);
+  }
+  const stat=nodeFs.fstatSync(handle.fd),own=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true}));
+  await handle.close();handle=null;
+  return await confirmed(target,{path:target,size:end,mtimeMs:Math.floor(stat.mtimeMs),directory,entries:working.catalogOf(plan.directory)},own);
+ }catch(caught){
+  const error=vanished(caught,target);
+  // Not our file any more, or not ours alone. No tail there is ours to cut off: the working copy keeps the changes, and the person is asked.
+  if(error.code==='TARGET_CHANGED')await working.writeState(folder,{...state,packing:undefined});
+  throw error;
  }finally{await handle?.close().catch(()=>{});}
 }
 async function writeAll(handle,buffer,position){let done=0;while(done<buffer.length){const {bytesWritten}=await handle.write(buffer,done,buffer.length-done,position+done);if(!bytesWritten)throw Error('The archive write stopped.');done+=bytesWritten;}}
@@ -279,7 +338,12 @@ const rawNames=[...changed].filter(([,value])=>value.read).map(([name])=>name);
   if(at>limits.file)throw Error('The document is too large.');
   await hooks.after('compact-written');
   await handle.sync();await handle.close();handle=null;if(archive)await archive.close().catch(()=>{});
-  await working.renameWithRetry(temp,target,{before:()=>assertSame()});await hooks.after('compact-renamed');
+  // Its stamp is made of the bytes written here, before they get their name.
+  const stamp={path:target,size:at,mtimeMs:0,directory:hashOf(dir.parts),entries:working.catalogOf(directory)};
+  let own;try{({own}=await replacing.replaceFile(temp,target,{verify:()=>assertSame()}));}catch(error){throw error.code==='FILE_CHANGED'?goneFrom(target):error;}
+  stamp.mtimeMs=Number(BigInt(own.mtimeNs)/1000000n);
+  await hooks.after('compact-renamed');
+  return await confirmed(target,stamp,own);
  }finally{await handle?.close().catch(()=>{});await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
 // Size and time are the ones scanFolder saw BEFORE the entry was read: a file changed while it was being packed then differs at the

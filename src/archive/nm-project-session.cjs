@@ -331,8 +331,8 @@ class ProjectSession extends Session{
    const other=manager.get(file);if(other&&other!==this)await other.close({interactive:false}).catch(()=>{});   // left from a file that was there before
    manager.forget(this);Object.assign(this,{file,key});for(const note of this.notes.values())Object.assign(note,{file,key});
    manager.sessions.set(key,this);manager.ids.set(this.manifest.id,{key,file});
-   const state=this.state,same=!state.packing&&await working.matchesStamp(file,state.source);
-   await working.writeState(this.folder,{...state,source:same?await working.takeStamp(file):{...state.source,path:file}});
+   const state=this.state;
+   await working.writeState(this.folder,{...state,source:{...state.source,path:file}});
    this.noteRevision();
   });
  }
@@ -349,12 +349,12 @@ class ProjectSessions extends NmSessions{
  constructor({beforeOpen=null,...options}={}){super(options);this.beforeOpen=beforeOpen;}
  // Open (or join) a project's working copy. A project that another process owns, or that was written by a newer NoteMind, is
  // read only: it is listed and its notes are shown, nothing is written.
- async openNow(file,{fresh=false}={}){
+ async openNow(file,{fresh=false,again=0}={}){
   file=path.resolve(file);const key=keyOf(file),existing=this.sessions.get(key);
   if(existing&&!existing.closed){if(!fresh)return await this.rekeyed(existing)||existing;await existing.close({discard:true});}
   await require('./nm-seal.cjs').require(file);
   if(this.beforeOpen){try{await this.beforeOpen(file);}catch(error){this.onReport?.({kind:'recovery',file,error});}}   // a project another process owns stays open read only
-  const container=await nmproject.readContainer(file);let project=container.project;const newer=container.readOnly;await container.archive.close();
+  const container=await nmproject.readContainer(file);let project=container.project;const newer=container.readOnly,read=container.archive.cdHash;await container.archive.close();
   // Section 2.3: a copy of a project made outside NoteMind keeps its id; the copy opened later gets a new one at its next pack.
   const first=this.ids.get(project.id);let renewed=false;
   if(first&&first.key!==key&&fs.existsSync(first.file)){project={...project,id:randomUUID()};renewed=true;}
@@ -370,10 +370,10 @@ class ProjectSessions extends NmSessions{
   if(!lock.acquired){const session=new ProjectSession(this,{file,folder,lock:null,project,readOnly:true});this.sessions.set(key,session);return session;}
   try{
    await fsp.mkdir(folder,{recursive:true});
-   const source=await working.takeStamp(file);
+   const source=await working.takeStamp(file);if(source.directory!==read)throw working.movedOn();
    await working.writeState(folder,{...working.newState({id:project.id,source,now:this.now()}),profile:'project',removed:[]});
    if(renewed)await working.atomicWrite(path.join(folder,'project.json'),nmproject.printProject(project));
-  }catch(error){working.releaseLock(folder,lock.record);await rmQuiet(folder);throw error;}
+  }catch(error){working.releaseLock(folder,lock.record);await rmQuiet(folder);if(error.code==='MOVED_ON'&&again<4)return this.openNow(file,{fresh,again:again+1});throw error;}
   const session=new ProjectSession(this,{file,folder,lock,project,readOnly:false});
   if(renewed){session.dirty.add('project.json');await session.markChanged();}
   this.sessions.set(key,session);this.ids.set(project.id,{key,file});

@@ -1,5 +1,6 @@
 // Another program holds a file for a moment: saving, renaming and packing try again, and check again before every try.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
+require('./helpers/plain-rename.cjs');
 const {folder,note,refuse,refusal,names}=require('./helpers/files-fixes.cjs');
 const {replaceIfUnchanged}=require('../src/main/guarded-write.cjs'),{copy}=require('../src/archive/markdown-files.cjs'),zip=require('../src/archive/nm-zip.cjs');
 const {NmSessions}=require('../src/archive/nm-session.cjs'),nmdoc=require('../src/archive/nm-document.cjs'),{pack}=require('../src/archive/nm-pack.cjs');   // packed here, not in the worker, where a refusal cannot be injected
@@ -48,7 +49,7 @@ test('Ctrl+S on a .nm that another program holds for a moment is saved, with eve
  const root=await folder(t),file=await note(path.join(root,'N.nm')),sessions=new NmSessions({workRoot:path.join(root,'open'),packImpl:pack}),before=await entries(file);
  const {doc}=await sessions.openDocument(file);
  // The other program lets NoteMind read: only opening it for writing is refused.
- const held=refuse(t,'open',args=>args[0]===file&&args[1]==='r+',['EBUSY','EBUSY']);
+ const held=refuse(t,'open',args=>args[0]===file&&args[1]!=='r',['EBUSY','EBUSY']);
  await sessions.save({...doc,text:doc.text+'\nmore\n'},file,{pack:true});held.stop();
  assert.equal(held.left.length,0);assert.match((await nmdoc.read(file)).text,/more/);assert.deepEqual(await entries(file),before);
  await sessions.closeAll();
