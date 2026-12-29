@@ -260,11 +260,18 @@ class NotesStore {
  // file or another Notepad has is not, and a copy that cannot be read stays where it is.
  async listLost() {
   if(this.lostListed)return [];this.lostListed=true;
-  const {records}=await this.readIndex(),folders=await this.copyFolders(),open=await this.openTabs(folders),lost=new Map();
+  const {records}=await this.readIndex(),folders=await this.copyFolders(),open=await this.openTabs(folders),lost=new Map(),unread=[];
   for(const folder of folders)for(const name of await fs.readdir(folder).catch(()=>[])){
    const id=/^([\w-]{1,80})\.wm$/.exec(name)?.[1];if(!id||records[id]||open.has(id))continue;
-   try{const copy=await this.unsavedCopy(folder,id);if(copy&&!await this.savedAnywhere(copy,records))lost.set(id,[...(lost.get(id)||[]),copy]);}catch{}
+   try{const copy=await this.unsavedCopy(folder,id);if(copy&&!await this.savedAnywhere(copy,records))lost.set(id,[...(lost.get(id)||[]),copy]);}
+   catch(error){
+    const file=path.join(folder,id),state=await fs.readFile(file+'.json','utf8').then(JSON.parse).catch(()=>null);
+    if(!/^(ENOENT|EBUSY|EMFILE|ENFILE)$/.test(error.code||'')&&state?.dirty!==false&&!state?.told)unread.push({file,state});   // one that is only held now is read at the next start
+   }
   }
+  // Told once for each copy, which stays where it is.
+  if(unread.length&&this.onUnreadable?.(unread.map(({file,state})=>'NoteMind kept unsaved text of '+(state?.path?'"'+path.basename(projects().parseNotePath(state.path)?.file||state.path)+'"':'a Notepad')+' that it cannot read. The copy is '+file+'.wm').join(' · ')))
+   for(const {file,state} of unread)await atomic(file+'.json',JSON.stringify({...state,told:true})).catch(()=>{});
   if(!lost.size)return [];
   return this.transaction(async index=>{const listed=[];for(const [id,copies] of lost)if(!index.records[id])try{await this.asDraft(index,{id},copies);listed.push({id,path:null});}catch{}return listed;});
  }

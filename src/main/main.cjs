@@ -95,6 +95,7 @@ projectService.onMoved((from,to,{late}={})=>notesStore.rename(from,to,{late}));
 notesStore.placed=doc=>placedNow(doc);
 notesStore.leaving=()=>projectService.leaving();
 notesStore.recoveryFolders=()=>projectService.recoveryFolders();
+notesStore.onUnreadable=message=>{if(!win||win.isDestroyed())return false;notice(message);return true;};
 documentIO.setForeground?.(run=>notesIPC.foreground(run));
 
 // Container projects (docs/NM-FORMAT-v2.md section 8.2): tree, edits, import and export, and the first-save conversion.

@@ -38,6 +38,13 @@ test('a copy that cannot be read is not written over',async t=>{
  const other=await h.store.draft({path:null,text:'Replacement words\n',assets:{},meta:{},dirty:true});h.dialog.picked=file;await h.save(other,true);assert.match((await h.store.loadDraft(id)).text,/Replacement/);
  const texts=await Promise.all((await fs.readdir(h.store.recoveryRoot)).filter(name=>name.endsWith('.wm')).map(name=>fs.readFile(path.join(h.store.recoveryRoot,name),'utf8')));assert.ok(texts.includes('damaged'));
 });
+test('the next start names a copy that cannot be read, once, and leaves it where it is',async t=>{
+ const h=await library(t),file=path.join(h.notes,'Over.md');await closed(h,file);const {id}=await h.store.at(file),copy=path.join(h.store.recoveryRoot,id+'.wm'),half=(await fs.readFile(copy)).subarray(0,900);await fs.writeFile(copy,half);h.store.written.clear();
+ const other=await h.store.draft({path:null,text:'Replacement words\n',assets:{},meta:{},dirty:true});h.dialog.picked=file;await h.save(other,true);
+ const said=[],start=async shown=>{const next=new h.store.constructor(h.store.root,h.store.recoveryRoot,()=>h.notes),before=Object.keys((await next.readIndex()).records).length;next.onUnreadable=text=>{if(shown)said.push(text);return shown;};await next.pruneStale();assert.equal(Object.keys((await next.readIndex()).records).length,before,'nothing is listed for it');};
+ await start(false);await start(true);await start(true);assert.equal(said.length,1,'once, when there was a window to say it');
+ const [,at]=/^NoteMind kept unsaved text of "Over\.md" that it cannot read\. The copy is (.+\.wm)$/.exec(said[0]);assert.ok((await fs.readFile(at)).equals(half));
+});
 test('what a project window kept of a tab it closed is in the history when the first window saves over the file, once',async t=>{
  const h=await library(t),file=path.join(h.notes,'Over.md'),window=new h.store.constructor(h.store.root,path.join(h.root,'data','workspaces','one','note-recovery'),()=>h.notes),folders=async()=>[h.store.recoveryRoot,window.recoveryRoot];h.store.recoveryFolders=window.recoveryFolders=folders;
  const main=h.store,want=await closed({...h,store:window},file),{id}=await main.at(file),other=await main.draft({path:null,text:'Replacement words\n',assets:{},meta:{},dirty:true});h.dialog.picked=file;const saved=await h.save(other,true);await isKept(h,want,'from the first window');
