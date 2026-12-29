@@ -270,9 +270,9 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   return warning;
  }
  // Until it works or the app ends: the library then does it when it lists the file again (notes-store.cjs register).
- const late=new Set();let sealing=Promise.resolve();
+ const late=new Set(),sealing=new Set();
  function sealLater(file){
-  const timer=setTimeout(()=>{late.delete(timer);sealing=again();},retryMs);timer.unref?.();late.add(timer);
+  const timer=setTimeout(()=>{late.delete(timer);const run=again().finally(()=>sealing.delete(run));sealing.add(run);},retryMs);timer.unref?.();late.add(timer);
   const again=async()=>{
    // A project's records may still be at the path it had: its move waits for the library too (projects.cjs).
    try{const at=await idle(file);if(await seal.sealedId(at)){await notesStore.seal(at);if(at!==file)await notesStore.seal(file);}}
@@ -426,7 +426,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  const start=()=>{timer||=setInterval(()=>void sweep(),SWEEP_MS);timer.unref?.();};
  // At quit: app copies of PDFs from protected files go (synchronous, the keys die with the process).
  // Resolves when nothing of it writes any more.
- const stop=()=>{stopped=true;clearInterval(timer);timer=null;for(const later of late)clearTimeout(later);late.clear();for(const hashes of copies.values())dropCopies(hashes);return sealing;};
+ const stop=()=>{stopped=true;clearInterval(timer);timer=null;for(const later of late)clearTimeout(later);late.clear();for(const hashes of copies.values())dropCopies(hashes);return Promise.all(sealing);};
 
  const wasAsked=file=>asked.has(seal.containerOf(file).toLowerCase());
  // The password window for this file is open now.

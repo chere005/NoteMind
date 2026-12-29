@@ -21,16 +21,21 @@ async function setup(t,options){
  nmFiles.configure({sessions:{workRoot:path.join(home,'open'),...timers},dialog:{showMessageBox:async(...args)=>{const box=args.at(-1);asked.push(box.message);const response=box.buttons.length===1?0:box.buttons.indexOf(typeof h.choice==='function'?h.choice(box):h.choice);assert.ok(response>=0,box.buttons.join());await h.meanwhile?.();return {response};},showSaveDialog:async()=>({canceled:false,filePath:h.saveTo})}});
  const service=require('../src/main/projects.cjs')(home,path.join(home,'workspaces'),undefined,options),store=new NotesStore(path.join(home,'notes-library'),path.join(home,'note-recovery'));
  const h={dir,folder,home,service,store,timers,answers:[],errors:[],asked,choice:'Later'};
- h.renew=()=>{h.protect=createProtect({
+ const protects=[];h.renew=()=>{protects.push(h.protect=createProtect({
   ask:async(info,submit)=>{for(;;){const values=h.answers.shift();if(!values)return null;try{const result=await submit(values);if(!result.error)return result.value;h.errors.push(result.error);}catch(error){h.errors.push(error.message);}}},
   nmFiles:{sessions:nmFiles.sessions,projectSessions:nmFiles.projectSessions,recoverer:nmFiles.recoverer,onEarlier:nmFiles.onEarlier},notesStore:store,retryMs:200,
   moved:(from,to)=>service.moved(from,to),relocate:(...args)=>service.relocate(...args),workFolders:()=>service.workFolders(),userData:()=>home,
- });};h.renew();   // also what a new start of NoteMind has
+ }));};h.renew();   // also what a new start of NoteMind has
  service.onMoved((from,to,{late}={})=>store.rename(from,to,{late}));
  store.leaving=()=>service.leaving();store.recoveryFolders=()=>service.recoveryFolders();
  store.placed=doc=>{const at=doc.path&&nmproject.parseNotePath(doc.path);return at?{...doc,path:nmproject.notePath(h.protect.where(at.file),at.id)}:doc;};
  h.answer=async(file,answer)=>{h.answers=[answer];const done=await h.protect.manage(file);assert.deepEqual(h.errors,[]);return done?.file||file;};
- t.after(async()=>{t.mock.restoreAll();await nmFiles.projectSessions().closeAll().catch(()=>{});await nmFiles.sessions().closeAll().catch(()=>{});seal.forgetAll();await fsp.rm(dir,{recursive:true,force:true});});
+ t.after(async()=>{
+  t.mock.restoreAll();
+  // A library that was held is sealed again some time later (protect.cjs sealLater), and a move that waited for it is finished (projects.cjs): what of
+  // that is under way writes the library's index last, long after what a test looks at.
+  await Promise.all(protects.map(protect=>protect.stop()));for(let last;last!==store.pending;)await (last=store.pending)?.catch(()=>{});
+  await nmFiles.projectSessions().closeAll().catch(()=>{});await nmFiles.sessions().closeAll().catch(()=>{});seal.forgetAll();await fsp.rm(dir,{recursive:true,force:true});});
  return h;
 }
 // A project called `name` with one note that shows a picture, and that note as a window has it: its picture still in the file.
