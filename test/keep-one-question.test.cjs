@@ -57,3 +57,18 @@ test('changes that could not be written are offered in plain words, whichever di
  assert.equal(await say('ENOSPC','ENOSPC: no space left on device, write'),'They could not be saved into it. The disk is full.');assert.equal(await say('ENOTDIR','ENOTDIR: not a directory, open \'/x/A.nm\''),'They could not be saved into it. The disk refused it (ENOTDIR).');
  assert.equal(await say('EACCES','EACCES: permission denied, open \'/x/A.nm\''),'The file is read only, or NoteMind may not change it.');assert.equal(await say('ENTRIES_UNAVAILABLE','The file no longer holds a.png.'),'They could not be saved into it. The file no longer holds a.png.');
 });
+test('a file NoteMind is writing itself is not called changed by another program',async t=>{
+ const h=await setup(t),{pack}=require('../src/archive/nm-pack.cjs'),said=[];let session=null,go=null;
+ h.nmFiles.configure({sessions:{workRoot:path.join(h.home,'open'),setTimer:()=>null,clearTimer(){},tempDirectory:h.root,resolveConflict:async()=>{throw Error('No question is expected.');},
+  // The pack stands still where the file is new and the working copy does not know it yet, until the question has been put.
+  packImpl:options=>pack({...options,forceCompact:true,hooks:{...options.hooks,after:async step=>{if(step!=='compact-renamed'||!session)return;said.push(session.behind());await new Promise(done=>setTimeout(done,250));}}})}});
+ const doc=await h.write('Own.nm',{text:'Start\n'});await h.saveDocument({...doc,text:'Start typed\n',dirty:true},false,true);session=h.nmFiles.sessions().get(h.at('Own.nm'));
+ await session.pack({reason:'save'});assert.equal(said.length,1);assert.equal(await said[0],null);
+ // One that another program did change is still named, also right after such a pack.
+ await h.saveDocument({...doc,text:'Start typed more\n',dirty:true},false,true);fs.appendFileSync(session.file,'x');assert.equal(await session.behind(),'changed');fs.rmSync(session.file);assert.equal(await session.behind(),'missing');
+});
+test('the notice about ink that cannot be shown comes once, whatever a closing said in between',async t=>{
+ const h=await setup(t),told=[];h.nmFiles.configure({sessions:{workRoot:path.join(h.home,'open'),setTimer:()=>null,clearTimer(){},tempDirectory:h.root}});
+ await h.write('Ink.nm',{text:'Start\n'});await h.nmFiles.read?.(h.at('Ink.nm')).catch(()=>{});const manager=h.nmFiles.sessions(),session=manager.get(h.at('Ink.nm'))||{file:h.at('Ink.nm')},read={text:'Start\n',meta:{}};manager.onUnreadInk=({problems})=>told.push(problems);
+ manager.unread(session,['a'],read);session.told='changed';manager.unread(session,['a'],read);assert.equal(told.length,1);assert.equal(session.told,'changed','a closing still knows what it named');manager.unread(session,['a','b'],read);assert.equal(told.length,2);
+});

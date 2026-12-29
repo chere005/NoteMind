@@ -410,7 +410,8 @@ class Session{
   this.clearTimers();if(reason!=='close')await this.keepRemoved();
   let result;
   try{
-   result=await this.manager.packImpl({folder:this.folder,target:this.file,...await this.packOptions(),overwrite,hooks:this.manager.hooks});
+   const options={folder:this.folder,target:this.file,...await this.packOptions(),overwrite,hooks:this.manager.hooks};
+   this.writing=true;try{result=await this.manager.packImpl(options);}finally{this.writing=false;}
   }catch(error){
    if(seal.coverOf(this.folder)&&!fs.existsSync(this.file)){this.gone=true;await nodeFsp.writeFile(path.join(this.folder,working.GONE_NAME),this.file).catch(failed=>this.manager.report('gone',this,failed));}
    if(error.code!=='TARGET_CHANGED')throw this.lastError=await this.refused(error);
@@ -431,10 +432,16 @@ class Session{
  // Why the changes here are not in the file and will not get there by themselves: 'missing', 'changed' (by another program), 'readOnly', else null.
  // `told`: which of these a closing has named; a timed pack does not ask about it again.
  async behind(){
-  const state=this.closed||this.readOnly?null:this.state;if(!state||state.source.size===null||!later(state.changed,state.packed))return null;
-  if(!fs.existsSync(this.file))return 'missing';
-  if(!await working.matchesStamp(this.file,state.source,{packing:state.packing}))return 'changed';
-  return await this.fileReadOnly()?'readOnly':null;
+  // While a pack of this session writes, the file is already the new one and the working copy does not say so yet: that is no other program.
+  // Waited for here, a moment at most, and not in the queue: a pack there may be waiting for the person's answer.
+  for(let tries=0;;tries++){
+   for(let i=0;this.writing&&i<50;i++)await new Promise(done=>setTimeout(done,100));
+   const state=this.closed||this.readOnly?null:this.state;if(!state||state.source.size===null||!later(state.changed,state.packed))return null;
+   const there=fs.existsSync(this.file);
+   if(there&&await working.matchesStamp(this.file,state.source,{packing:state.packing}))return await this.fileReadOnly()?'readOnly':null;
+   if(tries<3&&!this.closed&&(this.writing||JSON.stringify(this.state?.source)!==JSON.stringify(state.source)))continue;
+   return there?'changed':'missing';
+  }
  }
  async fileReadOnly(){return this.exists&&(this.lastError?.code==='FILE_READ_ONLY'||await working.readOnlyFile(this.file));}
  // What a pack takes out of the .nm can come back (Undo, a paste): a copy stays in the working folder until the document is closed.
@@ -543,7 +550,7 @@ class NmSessions{
  }
  isDangling(id){return this.list().some(session=>session.inkHolders().some(holder=>holder.dangling.has(id)));}
  // Ink that is in the file and cannot be shown: the person is told once each time the document is opened.
- unread(session,problems,read){const told=JSON.stringify(problems);if(session.told===told)return;session.told=told;try{this.onUnreadInk?.({file:session.file,problems,text:read.text,attachments:read.meta?.attachments||{}});}catch(error){this.report('unread',session,error);}}
+ unread(session,problems,read){const told=JSON.stringify(problems);if(session.toldUnread===told)return;session.toldUnread=told;try{this.onUnreadInk?.({file:session.file,problems,text:read.text,attachments:read.meta?.attachments||{}});}catch(error){this.report('unread',session,error);}}
  packed(session,result){this.onPacked?.(session,result);}
  forget(session){if(this.sessions.get(session.key)===session)this.sessions.delete(session.key);if(this.ids.get(session.manifest.id)?.key===session.key)this.ids.delete(session.manifest.id);}
  rename(session,id){if(this.ids.get(session.manifest.id)?.key===session.key)this.ids.delete(session.manifest.id);this.ids.set(id,{key:session.key,file:session.file});}
