@@ -50,3 +50,27 @@ for(const drive of ['swap','link'])test(`no version of another program is lost w
  // is written into it then.
  const put=new Set(made.filter(line=>line.put).map(line=>line.ino));assert.deepEqual(lost.filter(line=>drive==='swap'||!put.has(line.ino)),[]);
 });
+// A second process that only reads, but holds what it reads for some ms (Windows: no rename and no removal then), while files are moved, renamed and
+// saved. A step may be refused; the words are somewhere under a name the person sees, whole, and nothing hidden is left.
+for(const drive of ['swap','link'])test(`a file that is moved, renamed and saved while a scanner reads it is never lost (${drive})`,{timeout:(SECONDS+60)*1000},async t=>{
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'nm-stress-'))),dir=path.join(root,'Notes'),data=path.join(root,'data'),sub=path.join(dir,'Sub');fs.mkdirSync(sub,{recursive:true});fs.mkdirSync(data);
+ const env=process.env.NOTEMIND_DATA,{native,lookMs}=replacing.seams,told=[];process.env.NOTEMIND_DATA=data;replacing.useFolder(null);replacing.setOnKept(item=>told.push(item));if(drive==='link')replacing.seams.native=null;replacing.seams.lookMs=100;
+ t.after(()=>{Object.assign(replacing.seams,{native,lookMs});replacing.setOnKept(null);replacing.useFolder(null);if(env===undefined)delete process.env.NOTEMIND_DATA;else process.env.NOTEMIND_DATA=env;fs.rmSync(root,{recursive:true,force:true});});
+ const markdown=require('../src/archive/markdown-files.cjs'),{moveEntry}=require('../src/archive/move-entry.cjs'),service=require('../src/main/projects.cjs')(data,path.join(data,'workspaces')),until=Date.now()+SECONDS*1000;
+ const reader=spawn(process.execPath,[path.join(__dirname,'helpers','short-reader.cjs'),JSON.stringify({dir,until})],{stdio:['ignore','pipe','inherit'],windowsHide:true});let said='';reader.stdout.on('data',part=>said+=part);const ended=new Promise(resolve=>reader.once('exit',resolve));while(!said)await pause(5);
+ const count={steps:0,refused:0},lost=[],places={md:[path.join(dir,'A.md'),path.join(sub,'A.md')],nm:[path.join(dir,'B.nm'),path.join(sub,'B.nm')]},at={md:0,nm:0};
+ fs.writeFileSync(places.md[0],'words 0');fs.writeFileSync(places.nm[0],'archive');let words='words 0',n=0,project={id:'stress',file:path.join(dir,'P0.nmpr'),name:'P0'};fs.writeFileSync(project.file,JSON.stringify({version:2,folders:['Kept'],files:[]}));project=await service.open(project.file);
+ const whole=(files,text)=>files.some(file=>{try{return fs.readFileSync(file,'utf8')===text;}catch(error){if(['ENOENT','EBUSY'].includes(error.code))return false;throw error;}});
+ const step=async(name,run,check)=>{count.steps++;let error=null;try{await run();}catch(caught){error=caught;count.refused++;}for(let k=0;k<40&&!check();k++)await pause(5);if(!check())lost.push(name+' '+(error?.message||'')+' '+(error?.moveCleanupError||error?.renameCleanupError||''));return !error;};
+ while(Date.now()<until&&!lost.length){
+  if(await step('move .md',()=>markdown.copy(places.md[at.md],places.md[1-at.md],{move:true}),()=>whole(places.md,words)))at.md=1-at.md;else at.md=fs.existsSync(places.md[at.md])?at.md:1-at.md;
+  if(fs.existsSync(places.md[1-at.md]))for(let k=0;k<200&&fs.existsSync(places.md[1-at.md]);k++)try{fs.rmSync(places.md[1-at.md]);}catch{await pause(2);}   // both stayed
+  if(await step('move .nm',()=>moveEntry(places.nm[at.nm],places.nm[1-at.nm]),()=>whole(places.nm,'archive')))at.nm=1-at.nm;
+  const next='words '+ ++n,before=words;await step('save .md',async()=>{await replaceIfUnchanged(places.md[at.md],Buffer.from(next),Buffer.from(before));words=next;},()=>whole(places.md,words));
+  const names=[project.file,path.join(dir,'P'+n+'.nmpr')];if(await step('rename .nmpr',async()=>{project=await service.rename(project,'P'+n);},()=>names.some(name=>{try{return JSON.parse(fs.readFileSync(name,'utf8')).folders[0]==='Kept';}catch(error){if(['ENOENT','EBUSY'].includes(error.code))return false;throw error;}})))continue;
+  const there=names.filter(name=>fs.existsSync(name));if(there.length)project=await service.open(there[0]);
+ }
+ await ended;for(let k=0;k<20;k++){for(const record of [...replacing.held.values()])replacing.settle(record,{wait:false});await pause(5);}
+ const names=fs.readdirSync(dir,{recursive:true}).map(String);t.diagnostic(`${count.steps} steps, ${count.refused} refused, the reader had ${said.replace('ready\n','')} files; ${lost.length} lost`);
+ assert.deepEqual(lost,[]);assert.ok(count.steps>20);assert.deepEqual(names.filter(name=>path.basename(name).startsWith('.')),[]);assert.deepEqual(told,[]);assert.deepEqual(fs.existsSync(path.join(data,'replaced'))?fs.readdirSync(path.join(data,'replaced')):[],[]);
+});
