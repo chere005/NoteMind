@@ -214,7 +214,7 @@ async function cleanup(dir){await fsp.rm(dir,{recursive:true,force:true}).catch(
 // ---------- drives that take no appends ----------
 // How a volume is written, for as long as NoteMind runs, once an append failed there. 'place': it refuses every append (a network share seen from
 // Windows, perhaps a cloud drive); the file is written at a position, as nothing else is possible, and looked at directly before the first byte.
-// 'whole': what was read back was not what was written, so every save there replaces the file.
+// 'whole': it refuses that too, or what was read back was not what was written, so every save there replaces the file.
 const volumes=new Map(),volumeOf=file=>{const full=path.resolve(file);return nodeFs.statSync(full,{bigint:true}).dev+(process.platform==='win32'?'|'+path.parse(full).root.toLowerCase():'');};   // Windows numbers every share 0
 const NOT_THE_DRIVE=new Set(['ENOENT','ENOSPC','EDQUOT','EFBIG','EROFS','EIO','EBUSY']);
 async function truncateTo(file,length,assertSame){
@@ -270,7 +270,7 @@ function planAppend(archive,changed,current,removed,fileLength){
  const dead=length-zip.liveBytes(directory)-dir.size-22;
  return {encoded,directory,dir,dataEnd:offset,length,dead,count:directory.length};
 }
-// Resolves to null when the drive refuses to append and nothing was written.
+// Resolves to null when the drive refuses to be written like this and nothing was written.
 async function doAppend({folder,target,state,archive,plan,changed,profile='nm',hooks,now,assertSame}){
  const from=archive.validEnd,directory=hashOf(plan.dir.parts),{step}=replacing.seams;
  if(plan.count>(profile==='project'?zip.PROJECT_LIMITS.entries:zip.LIMITS.entries))throw Error('The document has too many entries.');
@@ -278,7 +278,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
  await working.writeState(folder,{...state,packing:{from,directory}});
  const volume=volumeOf(target),placed=volumes.has(volume),close=async()=>{if(cut!==handle)await cut?.close();cut=null;await handle?.close();handle=null;};
  let handle,cut,begun=false;
- const refused=error=>Object.assign(error,{noAppend:!placed&&!begun&&!!error.code&&!NOT_THE_DRIVE.has(error.code)});
+ const refused=error=>Object.assign(error,{notThisWay:!begun&&!!error.code&&!NOT_THE_DRIVE.has(error.code)});
  try{
   // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them.
   try{handle=await working.briefly(()=>fsp.open(target,placed?'r+':nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));}
@@ -323,7 +323,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
  }catch(caught){
   const error=vanished(caught,target);
   // Closed first: with that handle open, a share goes on giving a wrong length. Whether the file is still ours is checked again before it is replaced.
-  if(error.noAppend){await close().catch(()=>{});volumes.set(volume,'place');await working.writeState(folder,{...state,packing:undefined});return null;}
+  if(error.notThisWay){await close().catch(()=>{});volumes.set(volume,placed?'whole':'place');await working.writeState(folder,{...state,packing:undefined});return null;}
   // Not our file any more, or not ours alone. No tail there is ours to cut off: the working copy keeps the changes, and the person is asked.
   if(error.code==='TARGET_CHANGED')await working.writeState(folder,{...state,packing:undefined});
   throw error;

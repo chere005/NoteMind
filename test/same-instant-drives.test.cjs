@@ -49,6 +49,15 @@ test('what the drive only pretends to have written is not counted as saved',asyn
   t.mock.restoreAll();await pack.pack({...n.options,overwrite:true});assert.equal(await n.text(),'two');await n.type('three');assert.equal((await pack.pack(n.options)).mode,'compact');assert.equal(await n.text(),'three');
  });
 });
+test('a drive that refuses to append and to write at a position too has every save, always whole',async t=>{
+ for(const answer of ['refused','nothing written'])await t.test(answer,async t=>{
+  const h=setup(t),n=await note(h),{open}=seal.fsp,{writeSync}=fs,handles=new Set();let count=0;
+  t.mock.method(seal.fsp,'open',async function(file,...rest){const handle=await open.call(this,file,...rest);if(file===n.file){handles.add(handle.fd);const {close}=handle,{fd}=handle;handle.close=()=>{handles.delete(fd);return close.call(handle);};}return handle;});
+  t.mock.method(fs,'writeSync',(fd,...args)=>{if(!handles.has(fd))return writeSync(fd,...args);count++;if(answer==='refused')throw refusal('EINVAL','write');return args[2];});
+  for(let k=1;k<=5;k++){await n.type('edit '+k);assert.equal((await pack.pack(n.options)).mode,'compact');assert.equal(await n.text(),'edit '+k);const state=n.state();assert.equal(state.packing,undefined);assert.ok(!working.later(state.changed,state.packed));}
+  assert.equal(count,2,'once appending, once at a position');assert.equal(pack.volumes.get(pack.volumeOf(n.file)),'whole');h.settle();assert.deepEqual(h.told,[]);assert.deepEqual(h.names(),['Note.nm']);
+ });
+});
 test('a full disk and a file in use are not a drive that takes no appends',async t=>{
  for(const code of ['ENOSPC','EDQUOT','EIO','EBUSY'])await t.test(code,async t=>{const h=setup(t),n=await note(h);appends(t,()=>{throw refusal(code,'write');});await n.type('two');await assert.rejects(pack.pack(n.options),{code});assert.equal(pack.volumes.size,0);t.mock.restoreAll();await pack.pack(n.options);assert.equal(await n.text(),'two');});
 });
@@ -156,7 +165,7 @@ test('the notice says that NoteMind saved the file only where it did',async t=>{
   fs.writeFileSync(file,'one');fs.writeFileSync(temp,'ours');
   replacing.seams.step=name=>{if(name==='compared')put('second version');if(name==='replaced'&&third)put('third version');};
   let failed=null;try{await replacing.replaceFile(temp,file,{verify:async()=>{if(fs.readFileSync(file,'utf8')!=='one')throw Error('changed');}});}catch(error){failed=error;}
-  replacing.seams.step=null;h.settle();assert.ok(failed);if(third){assert.equal(fs.readFileSync(file,'utf8'),'third version');assert.equal(boxes.length,1);assert.doesNotMatch(boxes[0],/What NoteMind saved is in/);assert.match(boxes[0],/from another program/);}
+  replacing.seams.step=null;h.settle();assert.ok(failed);if(third){assert.equal(fs.readFileSync(file,'utf8'),'third version');assert.equal(boxes.length,1);assert.doesNotMatch(boxes[0],/What NoteMind saved is in/);assert.match(boxes[0],/^Another version of "Note\.md" is in/);assert.match(boxes[0],/from another program/);}
  }
 });
 test('a drive that answers a hard link with EINVAL (a network share seen from Windows) saves, moves and renames like one without links',async t=>{
