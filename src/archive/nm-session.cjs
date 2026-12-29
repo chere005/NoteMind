@@ -613,7 +613,7 @@ class NmSessions{
  }
  // Apply a document to the file's working copy; `pack` packs now (explicit Save), otherwise the timers do (autosave).
  async save(doc,file,{pack:packNow=false,readRaw,replaceAll=false,interactive=true}={}){
-  const session=await this.open(file,{create:true});
+  const had=!!this.get(file),session=await this.open(file,{create:true});if(!had)await require('./nm-save-beside.cjs').clearLeft(file);
   const applied=await session.applyDocument(doc,{readRaw,replaceAll});
   let packed=null;
   if(packNow)packed=await session.pack({reason:'save',interactive});

@@ -16,7 +16,15 @@ const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),pac
 // `run(file,box)` makes what was left for a file under the password it had before readable again (main/protect.cjs, which can ask for one).
 // `left(box)` offers at a start what was left for protected files that are gone.
 let earlier=null,gone=null;const onEarlier=(run,left)=>{earlier=run;gone=left;};
-const recoverer=()=>recovery||=createRecovery({workRoot:sessions().workRoot,dialog:options.dialog,getWindow:options.getWindow,log:options.log,alive:options.alive,earlier:(...args)=>earlier?.(...args),gone:box=>gone?.(box),onWaiting});
+const recoverer=()=>recovery||=withBeside(createRecovery({workRoot:sessions().workRoot,dialog:options.dialog,getWindow:options.getWindow,log:options.log,alive:options.alive,earlier:(...args)=>earlier?.(...args),gone:box=>gone?.(box),onWaiting}));
+// What a save beside the file left there is settled with the rest. Answered with Later, it is not asked about again until the person asks.
+const withBeside=made=>{
+ const later=new Set(),act=async(entry,again)=>{if(later.has(entry.folder)&&!again)return {action:'later'};const result=await made.act(entry);if(result.action==='later')later.add(entry.folder);return result;};
+ return {...made,beforeOpen:async(file,{again=false}={})=>{
+  const results=await made.beforeOpen(file,{again}),beside=await require('./nm-save-beside.cjs').clearLeft(file,{ask:entry=>act(entry,again)});
+  if(beside.some(result=>result.action==='later'))onWaiting(file,true);return [...results,...beside];
+ }};
+};
 // Unsaved changes that were answered with Later: the tab shows the file without them, and says so (renderer/waiting-changes.js).
 const onWaiting=(file,waiting)=>{const win=options.getWindow?.();if(win&&!win.isDestroyed?.())win.webContents?.send('recovery:waiting',{file,waiting});};
 // The person asks for them. What the tab has goes into the file first; it reads the file again afterwards. False: they still wait.
