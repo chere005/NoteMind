@@ -248,7 +248,7 @@ class NotesStore {
    const id=n?randomUUID():copy.id,from=copy.state.path===null?record.from||null:at||copy.state.path||null,note=from&&projects().parseNotePath(from),base=file=>path.basename(file,path.extname(file));
    const title=!from?copy.state.title||await resolveTitleOf(copy.text):'Unsaved changes to '+(note?'"'+(record.title||await resolveTitleOf(copy.text))+'" in "'+base(note.file)+'"':'"'+path.basename(from)+'"');
    if(n)for(const ext of ['.wm','.json'])await fs.rename(path.join(copy.folder,copy.id+ext),path.join(copy.folder,id+ext)).catch(error=>{if(ext==='.wm'||error.code!=='ENOENT')throw error;});
-   const {pendingCommit:_commit,unloadedAssets:_unloaded,...state}=copy.state;
+   const {pendingCommit:_commit,unloadedAssets:_unloaded,inHistory:_kept,...state}=copy.state;
    await atomic(path.join(copy.folder,id+'.json'),JSON.stringify({...state,path:null,revision:null,pendingCommit:null,unloadedAssets:null,dirty:true,...(from?{title,manualTitle:true,initialFolder:state.initialFolder||path.dirname(note?.file||from)}:{})}));
    index.records[id]={...(n?{meta:kept.meta}:kept),id,path:null,...(from?{from}:{}),title,text:copy.text,meta:kept.meta||metadata({}),created:kept.created||now,modified:(await fs.stat(path.join(copy.folder,id+'.wm'))).mtime.toISOString(),attachments:copy.assets.map(asset=>asset.name).filter(name=>!name.endsWith('.json')),recoveryRoot:copy.folder};
   }
@@ -408,19 +408,28 @@ class NotesStore {
  // The document with its path where its project is by now (main.cjs): a password change can move it while a draft waits for the library.
  placed(doc) { return doc; }
  // The copy a draft is about to replace can hold unsaved text the document does not come from: a tab was closed with it, and its file is read again or
- // replaced by Save As. It goes into the note's history first, or becomes an unsaved Notepad where there is none.
+ // replaced by Save As. It goes into the note's history first, or becomes an unsaved Notepad where there is none. So does what another window kept of a tab
+ // it closed; that copy stays there, marked.
  async keepReplaced(doc) {
   const id=doc.id;if(!validId(id)||doc.recoveryId&&this.written.get(id)===doc.recoveryId)return;
-  const copy=path.join(this.recoveryRoot,id),record=(await this.readIndex()).records[id];if(record?.deleted||record?.sealed)return;
-  try{
-   const state=await this.copyState(copy);if(!state||state.dirty===false||state.recoveryId&&(state.recoveryId===doc.recoveryId||this.inHistory.has(state.recoveryId)))return;
-   const held=await this.unsavedCopy(this.recoveryRoot,id);if(!held||!held.assets.length&&held.text.trim()===String(doc.text||'').trim())return;
-   if(record){await archiveCodec.runOutsideRawScope(async()=>this.version({...await this.loadDraft(id),path:record.path},'Unsaved changes that were replaced'));if(!state.recoveryId||this.inHistory.has(state.recoveryId))return;}
-   await this.standAlone(this.recoveryRoot,id,state,held);
-  }catch{
-   // It cannot be read or kept like that now. It steps aside under a name of its own, where the next start finds and lists it (listLost).
-   const aside=path.join(this.recoveryRoot,randomUUID());
-   for(const ext of ['.wm','.json'])await fs.rename(copy+ext,aside+ext).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  const record=(await this.readIndex()).records[id];if(record?.deleted||record?.sealed)return;
+  const folders=await this.copyFolders();let open=null;
+  for(const folder of folders){
+   const own=folder===folders[0],copy=path.join(folder,id);
+   try{
+    const state=await this.copyState(copy);if(!state||state.dirty===false||state.inHistory||state.recoveryId&&(state.recoveryId===doc.recoveryId||this.inHistory.has(state.recoveryId)))continue;
+    if(!own&&(open||=await this.openTabs(folders.slice(1))).has(id))continue;
+    const held=await this.unsavedCopy(folder,id);if(!held||!held.assets.length&&held.text.trim()===String(doc.text||'').trim())continue;
+    let kept=false;
+    if(record){await archiveCodec.runOutsideRawScope(async()=>this.version({...await this.loadDraft(id,folder),path:record.path},'Unsaved changes that were replaced'));kept=!!state.recoveryId&&this.inHistory.has(state.recoveryId);}
+    if(!kept)await this.standAlone(folder,id,state,held);
+    if(!own)await atomic(copy+'.json',JSON.stringify({...state,inHistory:true}));
+   }catch{
+    if(!own)continue;   // nothing is written over it, and its own window still has it
+    // It cannot be read or kept like that now. It steps aside under a name of its own, where the next start finds and lists it (listLost).
+    const aside=path.join(folder,randomUUID());
+    for(const ext of ['.wm','.json'])await fs.rename(copy+ext,aside+ext).catch(error=>{if(error.code!=='ENOENT')throw error;});
+   }
   }
  }
  async draft(doc) {
@@ -533,7 +542,7 @@ class NotesStore {
   const {parseNotePath}=require('../archive/nm-project.cjs'),mine=own&&record.path&&parseNotePath(record.path)&&parseNotePath(own);
   return mine&&await fs.access(mine.file).then(()=>true,()=>false)?own:record.path;
  }
- async loadDraft(id) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed&&!seal.coverOf(seal.containerOf(record.path)))throw Error('"'+record.title+'" is password protected. Open its file.');const folder=await this.recoveryFolder(id,record);let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...require('../archive/markdown-files.cjs').restored(doc),...state,id,...(record?{path:await this.draftPath(state.path,record)}:{} )},receipt=state.pendingCommit;
+ async loadDraft(id,from=null) { if(!/^[\w-]{1,80}$/.test(id))throw Error('Invalid Notepad identity.');const record=(await this.readIndex()).records[id];if(record?.deleted)throw Error(record.deleted===PERMANENT?'This draft was permanently deleted.':deletedNoteMessage('opening'));if(record?.sealed&&!seal.coverOf(seal.containerOf(record.path)))throw Error('"'+record.title+'" is password protected. Open its file.');const folder=from||await this.recoveryFolder(id,record);let parsed;if(typeof archiveCodec.inspectFile==='function')parsed=(await archiveCodec.inspectFile(path.join(folder,id+'.wm'),{files:'metadata'})).doc;else{const input=await fs.readFile(path.join(folder,id+'.wm'));parsed=await archiveCodec.decodeOwned(input.byteOffset===0&&input.byteLength===input.buffer.byteLength?input:Uint8Array.from(input),{files:'metadata'});} const {files,kind,...doc}=parsed; let state={};if(files['recovery.json']){state=JSON.parse(files['recovery.json'].toString('utf8'));if(!state||typeof state!=='object'||typeof state.recoveryId!=='string')throw Error('Invalid recovered Notepad state.');}try{const companion=JSON.parse((await require('./read-limited.cjs').readLimited(path.join(folder,id+'.json'),1024*1024,'Recovery metadata is too large.')).toString('utf8'));if(!files['recovery.json']||companion.recoveryId===state.recoveryId)state={...state,...companion};}catch{} const recovered={...require('../archive/markdown-files.cjs').restored(doc),...state,id,...(record?{path:await this.draftPath(state.path,record)}:{} )},receipt=state.pendingCommit;
   // A clean draft written before it said what it leaves out: the library still lists the note's pictures and attachments. (The copy of a Markdown file holds its pictures, under other names.)
   if(!recovered.dirty&&/\.(nm|wm)$/i.test(recovered.path||'')&&!recovered.unloadedAssets){const unloaded=(record?.attachments||[]).filter(name=>!Object.hasOwn(recovered.assets||{},name));if(unloaded.length)recovered.unloadedAssets=unloaded;}
   if(receipt?.path&&recovered.path&&keyPath(receipt.path)===keyPath(recovered.path)&&/^[a-f0-9]{64}$/.test(receipt.revision)){
@@ -563,7 +572,7 @@ class NotesStore {
   try{theirs=await read(last);}catch(error){if(error.code==='ENOENT')return null;theirs={text:'',assets:[]};}
   if(within(mine,theirs))return null;
   const next=randomUUID(),copy=(from,to)=>Promise.all(['.wm','.json'].map(ext=>fs.copyFile(path.join(own,from+ext),path.join(own,to+ext)).catch(error=>{if(ext==='.wm'||error.code!=='ENOENT')throw error;})));
-  await copy(id,next);const {pendingCommit:_commit,...state}=await this.copyState(path.join(own,next));await atomic(path.join(own,next+'.json'),JSON.stringify({...state,path:null,dirty:true}));
+  await copy(id,next);const {pendingCommit:_commit,inHistory:_kept,...state}=await this.copyState(path.join(own,next));await atomic(path.join(own,next+'.json'),JSON.stringify({...state,path:null,dirty:true}));
   await this.register({id:next,path:null,text:mine.text,meta:record.meta,assets:Object.fromEntries(mine.assets.map(asset=>[asset.name,'']))},{meta:record.meta});
   await this.removeRecovery(id);   // it is in its own draft now, so another start does not make a second one
   return next;
@@ -616,7 +625,7 @@ class NotesStore {
   const next=validId(state.recoveryId)?state.recoveryId:randomUUID(),own=this.recoveryRoot;
   if(!(await this.readIndex()).records[next]){
    await fs.mkdir(own,{recursive:true});await fs.copyFile(path.join(folder,id+'.wm'),path.join(own,next+'.wm'));
-   const {pendingCommit,unloadedAssets,...rest}=state;await atomic(path.join(own,next+'.json'),JSON.stringify({...rest,recoveryId:state.recoveryId,path:null,revision:null,pendingCommit:null,unloadedAssets:null,dirty:true}));
+   const {pendingCommit,unloadedAssets,inHistory,...rest}=state;await atomic(path.join(own,next+'.json'),JSON.stringify({...rest,recoveryId:state.recoveryId,path:null,revision:null,pendingCommit:null,unloadedAssets:null,dirty:true}));
    await this.register({id:next,path:null,text:words.text,meta:{},assets:Object.fromEntries(words.assets.map(asset=>[asset.name,'']))},{meta:{}});
   }
   return next;
