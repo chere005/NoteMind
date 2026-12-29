@@ -108,7 +108,7 @@
    if(edit===(tab.editVersion||0)){const rewritten=saved.text!==snap.text;Object.assign(tab.doc,saved);tab.dirty=false;const closing=closingDrafts.get(tab);if(closing&&closing.editVersion===edit)setClosingSaved(closing,saved);if(tab===activeTab){dirty=false;if(rewritten)redraw();else refreshEditor({contentChanged:false});}}
    else if(!closingDrafts.has(tab))try{const latest=tab.editVersion||0;adoptDraft(tab,assertDraftDurable(await draftCurrent(tab)));drafted(tab,latest);}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;}
    if(edit===(tab.editVersion||0)&&saved.recoverySaved){tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);tab.draftEdit=edit;}
-   const missing=!!saved.fileMissing,readOnly=!!saved.fileReadOnly;for(const key of ['fileMissing','fileReadOnly','missingLinks'])delete tab.doc[key];tab.saveError=saved.saveWarnings?.join('; ')||null;if(tab===activeTab)$('status').textContent=tab.saveError?'Saved · '+tab.saveError:missing?'"'+NoteMindNames.name(tab.doc)+'" is missing on disk; changes kept. Use Save As.':readOnly?'"'+NoteMindNames.name(tab.doc)+'" is read only; changes are kept but are not in the file. Use Save As.':'Autosaved';
+   const missing=!!saved.fileMissing,readOnly=!!saved.fileReadOnly,changed=!!saved.fileChanged;for(const key of ['fileMissing','fileReadOnly','fileChanged','missingLinks'])delete tab.doc[key];tab.saveError=saved.saveWarnings?.join('; ')||null;if(tab===activeTab)$('status').textContent=tab.saveError?'Saved · '+tab.saveError:missing?'"'+NoteMindNames.name(tab.doc)+'" is missing on disk; changes kept. Use Save As.':changed?'"'+NoteMindNames.name(tab.doc)+'" was changed by another program; changes are kept but are not in the file. Use Save As.':readOnly?'"'+NoteMindNames.name(tab.doc)+'" is read only; changes are kept but are not in the file. Use Save As.':'Autosaved';
    }finally{window.NoteMindDocumentSync?.releaseDocument?.(saved);}
   }catch(error){const committed=adoptCommitted(tab,error);if(!committed)fault(tab,error);retryRecovery ||=!!requireDurable&&committed;tab.saveError=committed?error.message:noDraft(tab,error);if(tab===activeTab)$('status').textContent=committed?error.message:tab.doc.sealed||undrafted?'Not saved · '+tab.saveError:'Draft recovered locally · '+error.message;}}
   else if(tab===activeTab&&tab.dirty&&!tab.doc.sealed)$('status').textContent=undrafted?'Not saved · '+undrafted.message:'Draft saved';
@@ -259,8 +259,10 @@
  function inFile(tab,saved=null){
   const since=tab.fault?.since||Date.now(),kept=saved?.saveWarnings?.map(text=>/^(?:History|Recovery): ([^]*)/.exec(text)?.[1]).find(Boolean);tab.fault=tab.heldBack=null;if(!saved)return;
   tab.draftError=kept?{reason:kept,since:tab.draftError?.since||Date.now()}:null;tab.missing=saved.missingLinks?.length?[...saved.missingLinks]:null;
-  if(saved.fileMissing||saved.fileReadOnly)tab.fault={reason:saved.fileMissing?'It is missing on disk.':'It is read only.',since,held:false,working:true};
+  const why=saved.fileMissing?'missing':saved.fileChanged?'changed':saved.fileReadOnly?'readOnly':null;if(why)stuck(tab,why,since);
  }
+ // Its working copy has the text, and the file does not get it (nm-session.cjs behind).
+ function stuck(tab,why,since=tab.fault?.since||Date.now()){tab.fault={reason:{missing:'It is missing on disk.',changed:'Another program changed it.',readOnly:'It is read only.'}[why],since,held:false,working:true};}
  // {path, why, kept: 'draft' | 'working' | null, missing} of a tab that closing would leave behind its file, else null.
  function unsaved(tab){
   if(!tab?.doc||tab.placeholder||tab.unavailable)return null;
@@ -289,12 +291,17 @@
   return title+'\n'+capped(lines,()=>'• Also '+items.slice(10).map(quoted).join(', ')+'.').join('\n')+'\nClosing without saving '+(lost?'loses what is only in this window.':holding.length?'can lose what only this window has.':'leaves '+(files.length>1?'the files':'the file')+' as '+(files.length>1?'they are':'it is')+' and keeps the changes in NoteMind.');
  }
  // What is unsaved of `among`, without the files that main asks about in this closing, with Save As… (nm-recovery.cjs): one question for each file.
- async function toName(among,{tab=false}={}){
-  const behind=among.map(unsaved).filter(item=>item?.why&&item.path),working=behind.filter(item=>item.kept==='working'&&!item.missing);let asked=[];
-  if(behind.length&&typeof window.notemind.closingOffers==='function'){
-   const answers=await window.notemind.closingOffers({files:working.map(item=>item.path),named:behind.filter(item=>!working.includes(item)).map(item=>item.path),tab}).catch(()=>[]);
-   for(const [at,item] of working.entries())if(!item.tab.dirty)if(answers[at]==='written')inFile(item.tab);else if(answers[at]==='asks')asked.push(item.tab);
-   if(working.length)showHeldBack();
+ // A .nm that seems to be saved may be behind too: its file was changed, deleted or locked after the last autosave.
+ async function toName(among,{tab:closing=false}={}){
+  const behind=among.map(unsaved).filter(item=>item?.why&&item.path),working=behind.filter(item=>item.kept==='working'&&!item.missing).map(item=>item.tab),named=behind.map(item=>item.tab).filter(tab=>!working.includes(tab));
+  const clean=closing?[]:among.filter(tab=>/[.](?:nm|wm)$/i.test(tab.doc?.path||'')&&!tab.dirty&&!tab.placeholder&&!tab.unavailable&&!behind.some(item=>item.tab===tab)),asked=[],paths=list=>list.map(tab=>tab.doc.path);
+  if((behind.length||clean.length)&&typeof window.notemind.closingOffers==='function'){
+   const answers=await window.notemind.closingOffers({files:paths(working),named:paths(named),clean:paths(clean),tab:closing}).catch(()=>[]);
+   for(const [at,tab] of [...working,...clean].entries()){
+    const {why,offer}=answers[at]||{};if(tab.dirty)continue;
+    if(offer==='written')inFile(tab);else{if(why)stuck(tab,why);if(offer==='asks')asked.push(tab);}
+   }
+   if(working.length||answers.some(answer=>answer.why)){watchFaults();showHeldBack();}
   }
   return among.map(tab=>asked.includes(tab)&&!tab.dirty?null:unsaved(tab)).filter(Boolean);
  }

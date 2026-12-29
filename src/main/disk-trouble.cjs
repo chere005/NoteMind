@@ -6,4 +6,7 @@ const diskTrouble=error=>!!codeOf(error);
 const SAID={ENOSPC:'The disk with NoteMind\'s own data is full.',EDQUOT:'The disk with NoteMind\'s own data is full.',EROFS:'The disk with NoteMind\'s own data is read only.'};
 // For what NoteMind keeps for itself: a recovery copy, a version, its working copy of a note.
 const ownDisk=error=>{const code=codeOf(error);return code?SAID[code]||'NoteMind\'s own data folder cannot be written ('+code+').':String(error?.message||error);};
-module.exports={diskTrouble,ownDisk};
+// For a write that failed on either disk, without codes in front or paths. `own`: the folder of NoteMind's own data, which the message may name.
+const SAYS={ENOSPC:'The disk is full.',EDQUOT:'The disk is full.',EROFS:'The disk is read only.'};
+const eitherDisk=(error,own=null)=>{const message=String(error?.message||error),code=codeOf(error)||/^(E[A-Z]{3,}): /.exec(message)?.[1];return !code?message:own&&message.includes(own)?ownDisk(error):SAYS[code]||'The disk refused it ('+code+').';};
+module.exports={diskTrouble,ownDisk,eitherDisk};

@@ -105,15 +105,24 @@ test('Put Back says which file could not be put back, and the bar stays',async()
 });
 
 test('a file that main asks about in this closing, with Save As…, is not asked about by the page as well; every other one is',async()=>{
- const asked=[],h=await page({count:3}),offers={A:'asks',B:null,C:null};
- h.a.doc.path='/fixture/A.nm';h.b.doc.path='/fixture/B.nm';const third=h.c.tabs[2];third.doc.path='/fixture/C.nm';h.c.window.notemind.closingOffers=async value=>{asked.push(JSON.parse(JSON.stringify(value)));return value.files.map(file=>offers[file.split('/').pop()[0]]);};
+ const asked=[],h=await page({count:3}),ASKS={why:'readOnly',offer:'asks'},WRITTEN={why:null,offer:'written'},NONE={why:'readOnly',offer:null},offers={A:ASKS,B:NONE,C:NONE};
+ h.a.doc.path='/fixture/A.nm';h.b.doc.path='/fixture/B.nm';const third=h.c.tabs[2];third.doc.path='/fixture/C.nm';h.c.window.notemind.closingOffers=async value=>{asked.push(JSON.parse(JSON.stringify(value)));return [...value.files,...value.clean].map(file=>offers[file.split('/').pop()[0]]||{why:null,offer:null});};
  h.hooks.autosave=doc=>{if(doc.id==='C')throw Error(FULL);return {...doc,revision:'r',recoverySaved:true,fileReadOnly:true};};
  for(const tab of h.c.tabs){tab.dirty=true;tab.doc.text='typed '+tab.id;tab.editVersion=(tab.editVersion||0)+1;}h.c.source.value=h.a.doc.text;h.c.dirty=true;
- const text=await h.window();assert.deepEqual(asked.at(-1),{files:['/fixture/A.nm','/fixture/B.nm'],named:['/fixture/C.nm'],tab:false});
+ const text=await h.window();assert.deepEqual(asked.at(-1),{files:['/fixture/A.nm','/fixture/B.nm'],named:['/fixture/C.nm'],clean:[],tab:false});
  assert.match(text,/^2 files do not have your latest changes\./);assert.doesNotMatch(text,/"A\.nm"/);assert.match(text,/"B\.nm"/);assert.match(text,/"C\.nm"/);
  // Written by that one more try: nothing to ask about it, and its bar goes. All of them asked about by main: the page asks nothing.
- offers.B='written';assert.match(await h.window(),/^"C\.nm" does not have your latest changes\./);h.hooks.autosave=doc=>({...doc,revision:'r',recoverySaved:true,fileReadOnly:true});offers.B=offers.C='asks';h.b.dirty=true;assert.equal(await h.window(),null);
+ offers.B=WRITTEN;assert.match(await h.window(),/^"C\.nm" does not have your latest changes\./);h.hooks.autosave=doc=>({...doc,revision:'r',recoverySaved:true,fileReadOnly:true});offers.B=offers.C=ASKS;h.b.dirty=true;assert.equal(await h.window(),null);
  // The same for a tab. Without an answer the page asks.
  assert.equal(await h.c.closeTab(h.a),true);assert.deepEqual(h.asked,[]);assert.equal(asked.at(-1).tab,true);
- h.answer=false;offers.B=null;assert.equal(await h.c.closeTab(h.b),false);assert.equal(h.asked.length,1);h.c.window.notemind.closingOffers=async()=>{throw Error('busy');};assert.match(await h.window(),/"B\.nm"/);
+ h.answer=false;offers.B=NONE;assert.equal(await h.c.closeTab(h.b),false);assert.equal(h.asked.length,1);h.c.window.notemind.closingOffers=async()=>{throw Error('busy');};assert.match(await h.window(),/"B\.nm"/);
+});
+
+test('a .nm that another program changed: autosave says so, and one that was changed after its autosave is found at closing',async()=>{
+ const h=await page({count:3});h.a.doc.path='/fixture/A.nm';h.b.doc.path='/fixture/B.nm';h.c.tabs[2].doc.path='/fixture/C.nm';for(const tab of h.c.tabs)tab.dirty=false;h.c.dirty=false;
+ h.hooks.autosave=doc=>({...doc,revision:'r',recoverySaved:true,fileChanged:true});h.edit(h.a,'typed');await h.notes.flush();assert.equal(h.a.dirty,false);assert.equal(h.a.doc.fileChanged,undefined);assert.match(h.elements.status.textContent,/"A\.nm" was changed by another program; changes are kept/);
+ await h.pass(9000);assert.equal(h.bar(),'The latest changes are not in the file. Another program changed it. The changes are kept in NoteMind.');
+ let clean=null;const none={why:null,offer:null};h.c.window.notemind.closingOffers=async value=>{clean=[...value.clean];return [...value.files,...value.clean].map(file=>/[AB]/.test(file.split('/').pop())?{why:'changed',offer:null}:none);};
+ const text=await h.window();assert.deepEqual(clean,['/fixture/B.nm','/fixture/C.nm']);assert.match(text,/^2 files do not have your latest changes\./);assert.match(text,/"A\.nm": Another program changed it\. The changes are kept in NoteMind\./);assert.match(text,/"B\.nm": Another program changed it/);assert.doesNotMatch(text,/"C\.nm"/);
+ h.c.activateTab(h.b);h.notes.tabShown();await h.pass(9000);assert.match(h.bar(),/Another program changed it/,'and its bar comes');
 });

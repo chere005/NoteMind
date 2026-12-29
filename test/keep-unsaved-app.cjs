@@ -1,18 +1,18 @@
 // One turn of NoteMind with tabs whose files are behind, or that have the last copy of a picture, up to one way of ending and past it; then the same data
-// folder is opened again. Started by keep-unsaved-app.test.cjs with a job in NOTEMIND_KEEP_JOB: {root, end: tab | window | quit | update, full, disk, phase}.
+// folder is opened again. Started by keep-unsaved-app.test.cjs with a job in NOTEMIND_KEEP_JOB: {root, end: tab | window | quit | update, full, disk, mixed, phase}.
 // Run by hand: NOTEMIND_KEEP_JOB='{…}' electron test/hidden-runner.cjs keep-unsaved-app
 const {app, dialog, shell, autoUpdater} = require('electron'), fs = require('node:fs'), path = require('node:path'), {createHash} = require('node:crypto');
 const kinds = require('./helpers/keep-kinds.cjs'), pause = require('./helpers/app-pause.cjs');
-const job = JSON.parse(process.env.NOTEMIND_KEEP_JOB), {root, end, full, disk, phase} = job, docs = path.join(root, 'docs'), at = (...names) => path.join(docs, ...names);
+const job = JSON.parse(process.env.NOTEMIND_KEEP_JOB), {root, end, full, disk, mixed, phase} = job, docs = path.join(root, 'docs'), at = (...names) => path.join(docs, ...names);
 process.env.NOTEMIND_DATA = path.join(root, 'data'); process.env.NOTEMIND_HOME = path.join(root, 'home'); process.env.NOTEMIND_TEST_NO_PAD = '1';
 fs.mkdirSync(docs, {recursive: true}); app.setPath('documents', root); app.disableHardwareAcceleration();
 const report = {phase, checks: [], asked: []}, file = path.join(root, phase + '.json'), write = () => fs.writeFileSync(file, JSON.stringify(report, null, 1));
 const check = (what, actual, wanted = true) => { report.checks.push({what, ok: JSON.stringify(actual) === JSON.stringify(wanted), actual, wanted}); write(); };
 const sha = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 let answer = 'Keep editing', saveTo = phase === 'b' ? at('Rescued.nm') : null;
-const answered = box => { const wanted = box.buttons?.includes('Close without saving') ? answer : box.buttons?.includes('Quit Anyway') ? 'Quit Anyway' : box.buttons?.includes('Save As…') && (phase === 'b' || end === 'quit') ? 'Save As…' : null, at = box.buttons?.indexOf(wanted) ?? -1; report.asked.push({message: box.message, detail: box.detail, buttons: box.buttons, answer: at < 0 ? box.buttons?.[box.cancelId ?? 0] : wanted}); write(); return at < 0 ? box.cancelId ?? 0 : at; };
+const answered = box => { const wanted = box.buttons?.includes('Close without saving') ? answer : mixed && phase === 'b' && box.buttons?.includes('Keep Both') ? 'Keep Both' : box.buttons?.includes('Quit Anyway') ? 'Quit Anyway' : box.buttons?.includes('Save As…') && (phase === 'b' || end === 'quit') ? 'Save As…' : null, at = box.buttons?.indexOf(wanted) ?? -1; report.asked.push({message: box.message, detail: box.detail, buttons: box.buttons, answer: at < 0 ? box.buttons?.[box.cancelId ?? 0] : wanted}); write(); return at < 0 ? box.cancelId ?? 0 : at; };
 dialog.showMessageBox = async (...args) => ({response: answered(args.at(-1)), checkboxChecked: false}); dialog.showMessageBoxSync = (...args) => answered(args.at(-1));
-dialog.showSaveDialog = async () => ({canceled: !saveTo, filePath: saveTo || undefined}); dialog.showErrorBox = (title, text) => { report.asked.push({message: title, detail: text}); write(); }; shell.beep = () => {};
+dialog.showSaveDialog = async (...args) => mixed ? {canceled: false, filePath: args.at(-1).defaultPath} : {canceled: !saveTo, filePath: saveTo || undefined}; dialog.showErrorBox = (title, text) => { report.asked.push({message: title, detail: text}); write(); }; shell.beep = () => {};
 shell.trashItem = async item => fs.rmSync(item, {recursive: true, force: true});
 const question = () => report.asked.findLast(box => box.buttons?.includes('Close without saving'));
 const until = async (test, ms = 30000) => { for (const stop = Date.now() + ms; Date.now() < stop; await pause(100)) if (await test().catch(() => false)) return true; return false; };
@@ -32,7 +32,7 @@ let started = false;
 app.on('browser-window-created', (_, win) => {
   if (started) return; started = true; win.webContents.setBackgroundThrottling(false);
   win.webContents.once('did-finish-load', async () => {
-    const js = source => win.webContents.executeJavaScript(source), J = JSON.stringify;
+    const js = source => win.webContents.executeJavaScript(source).catch(error => { throw Error(String(error?.message || error).split('\n')[0] + ' In: ' + source.slice(0, 200)); }), J = JSON.stringify;
     const flush = () => js('NoteMindNotes.flush().then(()=>null,error=>String(error))');
     const open = async name => { await js(`(async()=>{await addTab(await window.notemind.openPath(${J(at(name))}));switchMode(true);rich.focus();})()`); await pause(400); };
     const shown = name => js(`(activeTab?.doc.path||'').split(/[\\\\/]/).pop()===${J(name)}`);   // a tab can take a moment to come to the front
@@ -47,7 +47,7 @@ app.on('browser-window-created', (_, win) => {
     const ended = async (press, run) => { answer = press; const before = report.asked.length; run(); return until(async () => win.isDestroyed() || !win.isVisible() && report.closing || report.asked.slice(before).some(box => box.buttons?.includes('Close without saving')), 30000); };
     try {
       await until(() => js('!!window.NoteMindNotes?.ready')); await pause(400);
-      if (phase === 'a') await first(); else await second();
+      if (mixed) await (phase === 'a' ? every() : everyAgain()); else if (phase === 'a') await first(); else await second();
       report.done = true; write(); if (phase === 'b') app.exit(0);
     } catch (error) { report.error = String(error?.stack || error); write(); app.exit(1); }
 
@@ -102,6 +102,61 @@ app.on('browser-window-created', (_, win) => {
       const asked = report.asked.length; await ended('Close without saving', run); await pause(300);
       if (end === 'window' && full) check('nothing is asked when nothing is behind', report.asked.length, asked);
       if (end !== 'quit') app.quit();
+    }
+
+    // Files of every sort, behind for every reason, closed three times: each is asked about once in each closing that ends, and never in between.
+    async function every() {
+      const nmdoc = require('../src/archive/nm-document.cjs'), nmproject = require('../src/archive/nm-project.cjs'), nmFiles = require('../src/archive/nm-open-files.cjs'), {randomUUID} = require('node:crypto');
+      for (const manager of [nmFiles.sessions(), nmFiles.projectSessions()]) { manager.debounceMs = 1e9; manager.packMinutes = () => 1e4; }   // the timed packs, which ask too, come where timers() below says
+      const make = (name, text) => nmdoc.write({id: randomUUID(), text, meta: {}, assets: {}}, at(name), {workRoot: path.join(root, 'seed')});
+      const other = name => { fs.rmSync(at(name)); return make(name, 'Written by another program\n'); }, lock = name => fs.chmodSync(at(name), 0o444);
+      const faults = {'Plain.md': lock, 'RO.nm': lock, 'Gone.nm': name => fs.rmSync(at(name)), 'Changed.nm': other, 'Late.nm': null, 'Fine.nm': null, Trip: () => full ? fill() : lock('Field.nmpr')}, names = Object.keys(faults);
+      fs.writeFileSync(at('Plain.md'), 'Start\n'); for (const name of names) if (/\.nm$/.test(name)) await make(name, 'Start\n');
+      await nmproject.writeNew(at('Field.nmpr')); const project = await nmFiles.projectSessions().open(at('Field.nmpr')), made = await project.createNote({name: 'Trip', text: 'Start\n'}), trip = nmproject.notePath(project.file, typeof made === 'string' ? made : made.id); await project.pack({reason: 'save'});
+      const tabOf = name => `tabs.find(tab=>${name === 'Trip' ? `tab.doc.path===${J(trip)}` : `(tab.doc.path||'').split(/[\\\\/]/).pop()===${J(name)}`})`;
+      const front = async name => { await js(`(()=>{activateTab(${tabOf(name)});})()`); if (!await until(() => js(`activeTab===${tabOf(name)}`), 8000)) throw Error(name + ' did not come to the front'); await js('switchMode(true);rich.focus();void 0'); await pause(250); };
+      const shownAs = {}, bars = {};
+      for (const name of names) {
+        await js(`(async()=>{await addTab(await window.notemind.openPath(${J(name === 'Trip' ? trip : at(name))}));switchMode(true);rich.focus();})()`); await pause(400); shownAs[name] = await js(`NoteMindNames.name((${tabOf(name)}).doc)`);
+        await faults[name]?.(name); await type(' typed ' + name); await flush();
+      }
+      await other('Late.nm');   // after its autosave: nothing told the page
+      await pause(4500);
+      for (const name of ['Plain.md', 'RO.nm', 'Gone.nm', 'Changed.nm', 'Trip']) { await front(name); await until(async () => bars[name] = await bar(), 8000); }
+      check('the bars say why', Object.values(bars).map(text => /^The latest changes are not in the file\. [^]*(read only|missing on disk|Another program changed it|cannot be written|not allowed to change)/.exec(text || '')?.[1] || text).slice(1, full ? 4 : 5), ['read only', 'missing on disk', 'Another program changed it', ...(full ? [] : ['read only'])]);
+      if (full) check('Trip is not in its file', /^The latest changes are not in the file\./.test(bars.Trip) || bars.Trip);
+      await front('Fine.nm'); await flush();
+      const named = (boxes, name) => boxes.filter(box => [shownAs[name], name, name === 'Trip' ? 'Field' : name].some(shown => (box.message + '\n' + box.detail).includes('"' + shown + '"'))).length, count = (from, list) => Object.fromEntries(list.map(name => [name, named(report.asked.slice(from), name)]));
+      const all = (list, n) => Object.fromEntries(list.map(name => [name, n])), timers = async () => { for (const session of [...nmFiles.sessions().list(), ...nmFiles.projectSessions().list()]) void session.timedPack('debounce'); await pause(1500); };
+      const later = end === 'window' ? [] : full ? ['RO.nm'] : ['RO.nm', 'Trip'], now = names.filter(name => name !== 'Fine.nm' && !later.includes(name));   // Save As… is offered for those when NoteMind ends
+      if (end === 'tab') {
+        for (const name of names) {
+          await front(name); const from = report.asked.length; await js('asked=[];sure=true;void 0'); check(name + ' closes', await js('closeTab(activeTab)')); await pause(1500); // The tab that comes to the front instead may have a changed file too, and is asked about reading that again: not about closing.
+          const texts = [...report.asked.slice(from).map(box => box.message).filter(text => !/^This file (?:changed outside|is no longer)/.test(text)), ...await js('asked')]; report.checks.push({what: name, ok: true, actual: texts});
+          check(name + ' is asked about once', texts.length, name === 'Fine.nm' ? 0 : 1);
+        }
+        report.closing = true; report.done = true; write(); answer = 'Close without saving'; app.quit(); return;
+      }
+      const run = {window: () => win.close(), quit: () => app.quit(), update: () => { autoUpdater?.emit?.('before-quit-for-update'); win.close(); }}[end];
+      for (const time of ['first', 'second']) {
+        const from = report.asked.length; check(time + ' closing asks', await ended('Keep editing', run)); await pause(600);
+        check(time + ' closing: once', count(from, now), all(now, 1)); check(time + ' closing: left to the other question', count(from, [...later, 'Fine.nm']), all([...later, 'Fine.nm'], 0));
+        const after = report.asked.length; await timers(); check('nothing more is asked after the ' + time, report.asked.slice(after).map(box => box.message), []);
+        await front('Late.nm'); check('Late.nm has its bar', await until(async () => /Another program changed it/.test(await bar() || ''), 8000));
+      }
+      fs.writeFileSync(path.join(root, 'last.json'), JSON.stringify({from: report.asked.length, names, shownAs, now, later})); report.closing = true; report.done = true; write(); await ended('Close without saving', run); await pause(1500); if (end === 'window') app.quit();
+    }
+    async function everyAgain() {
+      if (end !== 'tab') {
+        const last = JSON.parse(fs.readFileSync(path.join(root, 'last.json'), 'utf8')), boxes = JSON.parse(fs.readFileSync(path.join(root, 'a.json'), 'utf8')).asked.slice(last.from), first = boxes[0], text = box => box.message + '\n' + box.detail;
+        const named = (list, name) => list.filter(box => [last.shownAs[name], name, name === 'Trip' ? 'Field' : name].some(shown => text(box).includes('"' + shown + '"'))).length;
+        check('the last closing: once', Object.fromEntries([...last.now, ...last.later].map(name => [name, named(end === 'window' ? [first] : boxes, name)])), Object.fromEntries([...last.now, ...last.later].map(name => [name, 1])));
+      }
+      await pause(4000); if (end === 'tab') await open('Plain.md');   // its tab was closed: opening it brings the recovered draft
+      const nmdoc = require('../src/archive/nm-document.cjs'), texts = [...(await js('(()=>{rememberCurrent();return tabs.map(tab=>tab.doc.text||"");})()'))];
+      for (const name of fs.readdirSync(docs)) if (/\.nm$/.test(name)) texts.push((await nmdoc.read(at(name), {assets: 'inline'})).text); else if (/\.nmpr$/.test(name)) { const project = await require('../src/archive/nm-project.cjs').readContainer(at(name)); try { for (const entry of project.archive.entries) if (/document\.md$/.test(entry.name)) texts.push(String(await require('../src/archive/nm-zip.cjs').readEntry(project.archive, entry))); } finally { await project.archive.close(); } }
+      check('what was typed is all there', ['Plain.md', 'RO.nm', 'Gone.nm', 'Changed.nm', 'Late.nm', 'Fine.nm', ...(full ? [] : ['Trip'])].filter(name => !texts.some(text => text.includes('typed ' + name))), []);
+      check('no box shows a code or a folder', [...JSON.parse(fs.readFileSync(path.join(root, 'a.json'), 'utf8')).asked, ...report.asked].map(box => box.message + ' ' + box.detail).filter(text => /\bE[A-Z]{4,}\b|[\\/](?:docs|data)[\\/]/.test(text)), []); check('read again', texts.length > 5);
     }
 
     async function second() {

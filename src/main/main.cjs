@@ -89,7 +89,7 @@ const documentIO=require('../document/document-io.cjs');documentIO.register(()=>
 const notepadFormat=require('../archive/notepad-format.cjs');
 // Password protection: the password window, opening, setting and the eight-hour lock (protect.cjs).
 const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,moved:(from,to)=>projectService.moved(from,to),relocate:(...args)=>projectService.relocate(...args),workFolders:()=>projectService.workFolders(),getWindow:()=>win,companion:(focused,window)=>window===win&&!!padController?.contents()&&focused.webContents===padController.contents(),settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:logLine});
-const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),place:doc=>placed(doc),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
+const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),behind:file=>nmFiles.behind(file),place:doc=>placed(doc),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
 // The library records of a project's notes follow its file (virtual paths under it).
 projectService.onMoved((from,to,{late}={})=>notesStore.rename(from,to,{late}));
 notesStore.placed=doc=>placedNow(doc);
@@ -1246,14 +1246,14 @@ ipcMain.handle('markdown-missing-links',(_,tabs)=>{
  let timer;const late=new Promise(resolve=>{timer=setTimeout(()=>resolve(null),2000);}),valid=tab=>typeof tab?.file==='string'&&path.isAbsolute(tab.file)&&/\.(md|markdown)$/i.test(tab.file)&&typeof tab.text==='string'&&Array.isArray(tab.names);
  return Promise.all(tabs.map(tab=>valid(tab)?Promise.race([require('../archive/markdown-files.cjs').missingLinks(tab).catch(()=>null),late]):null)).finally(()=>clearTimeout(timer));
 });
-// What the page asks before it names the files that are behind (notes-core.js toName): for each of `files`, in their working copies only, whether another
-// question with Save As… comes in this closing (nm-open-files.cjs closingOffer). `named`: the files it names in any case.
-ipcMain.handle('closing-offers',async(_,{files,named=[],tab=false}={})=>{
- const valid=list=>Array.isArray(list)&&list.length<=500&&list.every(file=>typeof file==='string'&&path.isAbsolute(file));if(!valid(files)||!valid(named))throw Error('Invalid files.');
- const answers=[];for(const file of files)answers.push(tab||endsWithWindow()?await nmFiles.closingOffer(file,{tab}).catch(()=>null):null);
- if(!tab&&closeFlush.pending&&endsWithWindow()){
-  const container=file=>keyPath(require('../archive/nm-project.cjs').parseNotePath(file)?.file||file),asks=new Set(files.filter((_,at)=>answers[at]==='asks').map(container));
-  closeFlush.named.clear();for(const file of [...named,...files.filter((_,at)=>!answers[at])])if(!asks.has(container(file)))closeFlush.named.add(container(file));
+// What the page asks before it names the files that are behind (notes-core.js toName): nm-open-files.cjs closingOffer for each of `files`, whose changes
+// are in their working copies only, and of `clean`, .nm files the page takes for saved. `named`: the files it names in any case.
+ipcMain.handle('closing-offers',async(_,{files,named=[],clean=[],tab=false}={})=>{
+ const valid=list=>Array.isArray(list)&&list.length<=500&&list.every(file=>typeof file==='string'&&path.isAbsolute(file));if(![files,named,clean].every(valid))throw Error('Invalid files.');
+ const ends=endsWithWindow(),all=[...files,...clean],answers=[];for(const [at,file] of all.entries())answers.push(await nmFiles.closingOffer(file,{tab,ends,clean:at>=files.length}).catch(()=>({why:null,offer:null})));
+ if(!tab&&closeFlush.pending&&ends){
+  const container=file=>keyPath(require('../archive/nm-project.cjs').parseNotePath(file)?.file||file),asks=new Set(all.filter((_,at)=>answers[at].offer==='asks').map(container));
+  closeFlush.named.clear();for(const file of [...named,...all.filter((_,at)=>!answers[at].offer&&(at<files.length||answers[at].why))])if(!asks.has(container(file)))closeFlush.named.add(container(file));
  }
  return answers;
 });

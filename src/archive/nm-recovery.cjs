@@ -8,7 +8,7 @@
 //   orphan     the .nm is gone: offer the working copy as a recovered document
 //   unreadable left where it is for manual recovery
 const {fs,fsp}=require('./nm-seal.cjs'),path=require('node:path'),{crc32}=require('node:zlib');
-const nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs'),{exportWorkingCopy,keyOf}=require('./nm-session.cjs');
+const nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),seal=require('./nm-seal.cjs'),{exportWorkingCopy,keyOf}=require('./nm-session.cjs'),{eitherDisk}=require('../main/disk-trouble.cjs');
 const nameOf=entry=>path.basename(entry.state?.source?.path||'Untitled.nm').replace(/\.(nm|wm|nmpr)$/i,'');
 function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFolder=()=>require('node:os').homedir(),alive,earlier=async()=>{},gone=async()=>[],onWaiting=()=>{}}={}){
  // A start looks at every working copy that was left, and opens the last tabs, whose files look at theirs. What was answered with Later at one is not asked
@@ -42,10 +42,11 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
    const choice=buttons[await box({type:'warning',title:'Unsaved Changes',message:'The unsaved changes to "'+nameOf(entry)+'" are not in its file.',detail:why+' Save them as a new document?'+(discard?'':' NoteMind keeps them and offers them again at the next start.'),buttons,defaultId:0,cancelId:buttons.length-1,noLink:true})];
    if(choice==='Discard'){await nmdoc.settle(entry,'discard');return {action:'discard'};}
    if(choice!=='Save As…')return {action:'later'};
-   try{const file=await saveAs(entry);if(file)return {action:'saved',file};}catch(error){log('Recovery: '+error.message);why='They could not be saved there ('+error.message+').';}
+   try{const file=await saveAs(entry);if(file)return {action:'saved',file};}catch(error){log('Recovery: '+error.message);why='They could not be saved there. '+said(error);}
   }
  }
- const reasonOf=error=>['EPERM','EACCES','EROFS','FILE_READ_ONLY'].includes(error.code)?'The file is read only, or NoteMind may not change it.':'They could not be saved into it ('+error.message+').';
+ const said=error=>eitherDisk(error,workRoot);
+ const reasonOf=error=>!(workRoot&&String(error.message).includes(workRoot))&&['EPERM','EACCES','EROFS','FILE_READ_ONLY'].includes(error.code)?'The file is read only, or NoteMind may not change it.':'They could not be saved into it. '+said(error);
  // Into the file, or elsewhere when the disk refuses it: a note is never left unable to open because its changes cannot be written.
  // Neither: the file has a password that was not entered, or no longer holds what the changes need. They stay, and the reason is told.
  async function refused(entry,error){
@@ -106,7 +107,7 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
     if(choice===0)try{
      const picked=await dialog.showSaveDialog(parent(),{title:'Save Recovered File',defaultPath:path.join(path.dirname(file),path.basename(name,ext)+' (recovered)'+ext)});if(picked.canceled||!picked.filePath)continue;
      await working.atomicWrite(picked.filePath,await fsp.readFile(copy));results.push({action:'saved',file:picked.filePath});
-    }catch(error){log('Recovery: '+error.message);why='It could not be saved there ('+error.message+').';continue;}
+    }catch(error){log('Recovery: '+error.message);why='It could not be saved there. '+said(error);continue;}
     else results.push({action:'kept'});
     await fsp.appendFile(answers,mark+'\n').catch(error=>log('Recovery: '+error.message));done=true;
    }

@@ -107,13 +107,24 @@ const reopenMoved=async(settled,source,target)=>{
 };
 // Changes that could not go into their file when a tab closed or NoteMind quit are offered as a new document there and then.
 const offerKept=kept=>recoverer().kept(kept);
-// Whether that will ask about `file`, whose changes got no further than its working copy: one more try to pack it tells. 'asks', 'written' (the file has
-// them now), or null: nothing asks. Closing a tab (`tab`) asks only for a file that is read only, and not for a note of a project (main.cjs, document-closed).
-const closingOffer=async(file,{tab=false}={})=>{
- const note=require('./nm-project.cjs').parseNotePath(file),session=note?projectSessions().get(note.file):sessions().get(file);if(!session||tab&&note)return null;
+const sessionOf=file=>{const note=require('./nm-project.cjs').parseNotePath(file);return {note,session:note?projectSessions().get(note.file):sessions().get(file)};};
+const behind=async file=>await sessionOf(file).session?.behind()||null;
+// What a closing does about `file`, whose changes got no further than its working copy: {why, offer}. `why`: Session.behind. `offer`: 'asks' (another
+// question comes, with Save As…: offerKept when NoteMind `ends`, main.cjs document-closed and the pack for a closed `tab`), 'written' (nothing is behind
+// any more), or null: the window has to name it. `clean`: the page knows of nothing behind, so a file that can be written is left to the closing itself.
+const closingOffer=async(file,{tab=false,ends=true,clean=false}={})=>{
+ const {note,session}=sessionOf(file);if(!session)return {why:null,offer:null};
+ const why=await session.behind(),asks=error=>recoverer().offers({file:session.file,folder:session.folder,code:error.code,failed:true});
+ if(why==='changed'||why==='missing'){
+  if(tab?session.manager.resolveConflict:ends&&await asks({code:'TARGET_CHANGED'}))return {why,offer:'asks'};
+  session.told=why;return {why,offer:null};
+ }
+ if(!why&&clean)return {why,offer:null};
+ if(!ends&&!tab){if(!why)session.schedule();return {why,offer:why?null:'written'};}
+ if(tab&&note)return {why,offer:null};
  try{
   await session.pack({reason:'save',interactive:false});const state=working.readState(session.folder);
-  return !session.readOnly&&state&&!working.later(state.changed,state.packed)&&fs.existsSync(session.file)?'written':null;
- }catch(error){return (!tab||error.code==='FILE_READ_ONLY')&&await recoverer().offers({file:session.file,folder:session.folder,code:error.code,failed:true})?'asks':null;}
+  return {why,offer:!session.readOnly&&state&&!working.later(state.changed,state.packed)&&fs.existsSync(session.file)?'written':null};
+ }catch(error){return {why,offer:(!tab||error.code==='FILE_READ_ONLY')&&await asks(error)?'asks':null};}
 };
-module.exports={closingOffer,askWaiting,onEarlier,offerKept,packOpenCopies,unprotectedBytes,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};
+module.exports={behind,closingOffer,askWaiting,onEarlier,offerKept,packOpenCopies,unprotectedBytes,settleOpenCopies,reopenMoved,releaseAfterSaveAs,sessions,projectSessions,recoverer,configure,setPackMinutes};

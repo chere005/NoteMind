@@ -415,19 +415,27 @@ class Session{
    if(seal.coverOf(this.folder)&&!fs.existsSync(this.file)){this.gone=true;await nodeFsp.writeFile(path.join(this.folder,working.GONE_NAME),this.file).catch(failed=>this.manager.report('gone',this,failed));}
    if(error.code!=='TARGET_CHANGED')throw this.lastError=await this.refused(error);
    this.blocked=true;this.lastError=error;
-   if(!interactive||!this.manager.resolveConflict)throw error;
+   if(!interactive||!this.manager.resolveConflict||['debounce','interval'].includes(reason)&&this.told===(error.reason==='missing'?'missing':'changed'))throw error;
    const choice=await (this.asking||=Promise.resolve(this.manager.resolveConflict(this,error)).finally(()=>{this.asking=null;}));
    if(choice?.action==='overwrite'){this.blocked=false;return this.packNow({reason,interactive:false,overwrite:true});}
    if(choice?.action==='saveAs'&&choice.file){const saved=await exportWorkingCopy({folder:this.folder,state:this.state,target:choice.file,removed:[...this.removed]});await this.discardNow();return {mode:'saved-as',file:saved,discarded:true};}
    if(choice?.action==='discard'){await this.discardNow();return {mode:'discarded',discarded:true};}
    error.decidedLater=true;throw error;   // 'wait': the folder stays and nothing is written; the user already answered the dialog
   }
-  this.blocked=false;this.lastError=null;await this.afterPacked();
+  this.blocked=false;this.lastError=this.told=null;await this.afterPacked();
   this.noteRevision();this.manager.packed(this,result);
   return result;
  }
  // A .nm that may not be changed, or whose folder takes no new file, is said to be read only. The working copy goes on taking changes.
  async refused(error){return this.exists&&['EPERM','EACCES','EROFS'].includes(error.code)&&(error.syscall==='open'||await working.readOnlyFile(this.file))?Object.assign(working.readOnlyError(this.file),{cause:error}):error;}
+ // Why the changes here are not in the file and will not get there by themselves: 'missing', 'changed' (by another program), 'readOnly', else null.
+ // `told`: which of these a closing has named; a timed pack does not ask about it again.
+ async behind(){
+  const state=this.closed||this.readOnly?null:this.state;if(!state||state.source.size===null||!later(state.changed,state.packed))return null;
+  if(!fs.existsSync(this.file))return 'missing';
+  if(!await working.matchesStamp(this.file,state.source,{packing:state.packing}))return 'changed';
+  return await this.fileReadOnly()?'readOnly':null;
+ }
  async fileReadOnly(){return this.exists&&(this.lastError?.code==='FILE_READ_ONLY'||await working.readOnlyFile(this.file));}
  // What a pack takes out of the .nm can come back (Undo, a paste): a copy stays in the working folder until the document is closed.
  async keepRemoved(){
