@@ -411,12 +411,17 @@ class NotesStore {
  // replaced by Save As. It goes into the note's history first, or becomes an unsaved Notepad where there is none.
  async keepReplaced(doc) {
   const id=doc.id;if(!validId(id)||doc.recoveryId&&this.written.get(id)===doc.recoveryId)return;
-  const copy=path.join(this.recoveryRoot,id);let state;try{state=await this.copyState(copy);}catch{return;}
-  if(!state||state.dirty===false||typeof state.recoveryId!=='string'||state.recoveryId===doc.recoveryId||this.inHistory.has(state.recoveryId))return;
-  const record=(await this.readIndex()).records[id];if(record?.deleted||record?.sealed)return;
-  const held=await this.unsavedCopy(this.recoveryRoot,id).catch(()=>null);if(!held||!held.assets.length&&held.text.trim()===String(doc.text||'').trim())return;
-  if(record)try{await this.version({...await this.loadDraft(id),path:record.path},'Unsaved changes that were replaced');return;}catch{}
-  await this.standAlone(this.recoveryRoot,id,state,held);
+  const copy=path.join(this.recoveryRoot,id),record=(await this.readIndex()).records[id];if(record?.deleted||record?.sealed)return;
+  try{
+   const state=await this.copyState(copy);if(!state||state.dirty===false||state.recoveryId&&(state.recoveryId===doc.recoveryId||this.inHistory.has(state.recoveryId)))return;
+   const held=await this.unsavedCopy(this.recoveryRoot,id);if(!held||!held.assets.length&&held.text.trim()===String(doc.text||'').trim())return;
+   if(record){await archiveCodec.runOutsideRawScope(async()=>this.version({...await this.loadDraft(id),path:record.path},'Unsaved changes that were replaced'));if(!state.recoveryId||this.inHistory.has(state.recoveryId))return;}
+   await this.standAlone(this.recoveryRoot,id,state,held);
+  }catch{
+   // It cannot be read or kept like that now. It steps aside under a name of its own, where the next start finds and lists it (listLost).
+   const aside=path.join(this.recoveryRoot,randomUUID());
+   for(const ext of ['.wm','.json'])await fs.rename(copy+ext,aside+ext).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  }
  }
  async draft(doc) {
   if(doc.id)this.offered=this.offered?.filter(tab=>tab.id!==doc.id);await this.keepReplaced(doc);
@@ -597,7 +602,14 @@ class NotesStore {
  }
  async assetBytes(held) {return Buffer.from(typeof held==='string'?held:await require('../archive/lazy-assets.cjs').readAll(held),'base64');}
  // A recovery copy with its text as the app has it (without front matter), its pictures by content.
- async copyContents(file) {const words=await this.contents(file),{doc}=await archiveCodec.inspectFile(file,{files:'metadata'}),assets=[];for(const asset of words.assets){const held=/\.json$/i.test(asset.name)&&doc.assets?.[asset.name];assets.push(held?{name:asset.name,key:await strokesKey(await this.assetBytes(held))}:asset);}return {text:doc.text,assets};}
+ // A window's save hands its pictures over as descriptors of its own (archive-codec.cjs); the copy is read by itself, not as part of that.
+ async copyContents(file) {
+  return archiveCodec.runOutsideRawScope(async()=>{
+   const words=await this.contents(file),{doc}=await archiveCodec.inspectFile(file,{files:'metadata'}),assets=[];
+   for(const asset of words.assets){const held=/\.json$/i.test(asset.name)&&doc.assets?.[asset.name];assets.push(held?{name:asset.name,key:await strokesKey(await this.assetBytes(held))}:asset);}
+   return {text:doc.text,assets};
+  });
+ }
  // Unsaved text of a protected note that only a recovery copy has (`folder`) becomes an unsaved Notepad of its own in this window: the note
  // itself is not opened from there any more. It takes the copy's own id, so that one which could not be removed does not make a second.
  async standAlone(folder,id,state,words) {
@@ -721,7 +733,7 @@ class NotesStore {
  async version(doc, label='Saved') {
   if(!doc.id||this.keptSealed(doc))return;const captured={...doc,assets:{...(doc.assets||{})},meta:structuredClone(doc.meta||{})};let canonical;
   const made=await this.queueVersion(doc.id,label,async options=>{canonical ||=await require('../archive/markdown-files.cjs').storable(captured);return archiveCodec.publishVersion(canonical,options);});
-  if(captured.recoveryId)this.inHistory.add(captured.recoveryId);return made;
+  if(captured.recoveryId){const record=made||(await this.readIndex()).records[doc.id];if(record&&!record.sealed&&record.deleted!==PERMANENT)this.inHistory.add(captured.recoveryId);}return made;
  }
  async versionFromFile(file,doc,expectedRevision,label='Before save') {
   if(!doc?.id||seal.isProtected(file))return;

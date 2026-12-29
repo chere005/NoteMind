@@ -263,7 +263,8 @@ test('a file that gets its password elsewhere while it is open keeps what is typ
  for(const kind of ['Notepad','note']){
   const h=await setup(t),{file,doc}=await unsaved(h,kind,'saved words'),session=()=>h.store.session({tabs:[{id:doc.id,path:doc.path,visual:true}],active:doc.id});await session();
   const outside=await seal.create('pw');await seal.rewrite(file,outside);seal.uncover(file);zipDropped(file);seal.forgetAll();
-  for(const text of ['typed after the sync','typed after the sync, twice']){const kept=await h.store.draft({...doc,text,dirty:true});assert.notEqual(kept.sealed,true);}
+  let {recoveryId}=await h.store.copyState(path.join(h.store.recoveryRoot,doc.id));   // a tab names the copy its text comes from; without that the copy is another's, and is kept
+  for(const text of ['typed after the sync','typed after the sync, twice']){const kept=await h.store.draft({...doc,text,dirty:true,recoveryId});assert.notEqual(kept.sealed,true);recoveryId=kept.recoveryId;}
   assert.equal((await h.store.record(doc.id)).text,'');
   // The next start: the file is locked, and what was typed is a Notepad of its own.
   const next=new NotesStore(h.store.root,h.store.recoveryRoot);next.recoveryFolders=h.store.recoveryFolders;

@@ -12,8 +12,9 @@ delete process.env.NOTEMIND_HOME;
 delete process.env.NOTEMIND_UPDATE_API;
 app.setPath('documents', path.join(root, 'Documents'));
 app.disableHardwareAcceleration();
-const report = {root, checks: [], dialogs: []}, pause = require('./helpers/app-pause.cjs');
-let answer = 'Later';
+const report = {root, checks: [], dialogs: []}, pause = require('./helpers/app-pause.cjs'), kinds = require('./helpers/keep-kinds.cjs');
+let answer = 'Later', saveTo = null;
+dialog.showSaveDialog = async () => ({canceled: !saveTo, filePath: saveTo || undefined});
 dialog.showErrorBox = (title, content) => { report.dialogs.push(title + ' ' + content); };
 dialog.showMessageBox = async (...args) => { const options = args.at(-1); report.dialogs.push(options.message); return {response: Math.max(0, options.buttons.indexOf(answer))}; };
 const finish = code => { fs.mkdirSync('test-results', {recursive: true}); fs.writeFileSync(path.resolve('test-results', 'keep-drafts-app.json'), JSON.stringify(report, null, 2)); app.exit(code); };
@@ -61,6 +62,16 @@ const finish = code => { fs.mkdirSync('test-results', {recursive: true}); fs.wri
         await js(title => { [...document.querySelectorAll('#sidebarTree *')].reverse().find(node => node.textContent.trim() === title).click(); }, title);
         await until('it opens with its text', () => js(() => currentText().includes('typed later')));
         await until('and with its picture', () => js(() => !doc.path && Object.keys(doc.assets).length === 1 && rich.querySelector('img')?.naturalWidth === 1));
+        // Another Notepad is saved over the file of a tab that was closed with what a .md cannot hold.
+        const over = path.join(notes, 'Over.md'), sample = await kinds.sample('over'); fs.writeFileSync(over, 'Start\n\nEnd\n');
+        await js(async target => { window.confirm = () => true; await addTab(await window.notemind.openPath(target)); switchMode(true); rich.focus(); }, over); await pause(400);
+        await js(note => { NoteMindNotes.insertMarkdownFor(NoteMindNotes.captureInsertion(), '\n\n' + note.text + '\n\n', {assets: note.assets, attachments: Object.entries(note.meta.attachments).map(([name, info]) => ({name, info})), graphics: [{name: 'assets/sketch.svg', pane: {version: 1}}, {name: 'assets/leaf.png', width: 240}]}); }, sample);
+        await js(() => NoteMindNotes.flush().then(() => 0, () => 0)); check(!fs.readFileSync(over, 'utf8').includes('over'), 'the file is behind its tab');
+        const {text: _text, tags: _tags, pinned: _pinned, 'folded headings': _folded, 'front matter': _front, ...want} = kinds.inventory(sample); await js(target => Promise.resolve(closeTab(tabs.find(tab => tab.doc.path === target))).then(() => 0), over); await pause(800);
+        saveTo = over; await js(async () => { await addTab({path: null, text: 'Replacement words\n', assets: {}, meta: {}}); await NoteMindNotes.saveTab(activeTab, true); }); check(fs.readFileSync(over, 'utf8').includes('Replacement'), 'the other Notepad is in the file');
+        const library = new NotesStore(path.join(data, 'notes-library'), path.join(data, 'note-recovery')), inline = async doc => ({...doc, assets: Object.fromEntries(await Promise.all(Object.entries(doc.assets).map(async ([name, held]) => [name, (await library.assetBytes(held)).toString('base64')])))}), found = [];
+        for (const record of await js(() => window.notemind.notes.list({}))) for (const version of await js(id => window.notemind.notes.versions(id), record.id)) { const doc = await library.versionDoc(record.id, version.id); const got = kinds.inventory(await inline(doc)); found.push([version.label, doc.text.includes('Body over.'), kinds.lostFrom(want, got)]); }
+        check(found.some(([, text, lost]) => text && !lost.length), 'what the closed tab had is in the history: ' + JSON.stringify(found));
         report.ok = true; finish(0);
       } catch (error) {
         report.ok = false; report.error = error.stack + '\nstatus: ' + await js(() => document.getElementById('status').textContent).catch(() => ''); finish(1);
