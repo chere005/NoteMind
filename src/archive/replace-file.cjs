@@ -92,18 +92,19 @@ function commit(temp,file,before,known){
   }
   let linked=false;
   if(record)try{fs.linkSync(file,record.hold);linked=true;}catch(error){if(error.code==='ENOENT')return no();}   // no second names on this drive: the rest is done
-  const drop=()=>{if(linked)quietly(()=>fs.unlinkSync(record.hold));};
-  if(linked&&!alike(look(record.hold),before)||!same(look(file),before)){drop();return no();}
+  // A second name that cannot be removed now keeps its record, and is removed later.
+  let stuck=false;const drop=()=>{if(linked)try{fs.unlinkSync(record.hold);}catch{stuck=true;later(record);}};
+  if(linked&&!alike(look(record.hold),before)||!same(look(file),before)){drop();return stuck?{done:false}:no();}
   step('compared');
-  try{fs.renameSync(temp,file);}catch(error){drop();throw error;}
+  try{fs.renameSync(temp,file);}catch(error){drop();if(stuck)error.stuck=true;throw error;}
   step('replaced');
   if(!linked){end(record);return {done:true,own,held:null};}
   if(!alike(quietly(()=>look(record.hold)),before)&&landed(own,quietly(()=>look(file))))try{
    fs.linkSync(file,temp);fs.renameSync(record.hold,file);
    return landed(own,quietly(()=>look(temp)))?{done:false,exposed:take({...record,before:own})}:{done:false,superseded:true,held:take(record)};   // ours was written into while it was there: that is kept
-  }catch{}   // held open there (Windows): it is kept instead
+  }catch{quietly(()=>node(look(temp),look(file))&&fs.unlinkSync(temp));}   // held open there (Windows): it is kept instead
   return {done:true,own,held:record};
- }catch(error){end(record);throw error;}
+ }catch(error){if(!error.stuck)end(record);throw error;}
 }
 // Give `from` the free name `to`: false when there is something (by now).
 function placeNew(from,to,between){
@@ -128,15 +129,16 @@ async function replaceFile(temp,file,{verify=null,fence=null,known=null,seen,att
  const {platform}=seams;let refused=0,tries=0,exposed=null;
  if(!verify&&seen===undefined)seen=look(file);
  for(;;){
-  const before=look(file);
-  if(verify)await verify(tries+refused);else if(!same(before,seen))throw changed(file);
-  await seams.step?.('checked',{temp,file});
-  if(exposed){seams.fs.copyFileSync(exposed.hold,temp,fs.constants.COPYFILE_FICLONE);exposed=null;}
-  fence?.();
   let result;
-  try{result=seams.io?await simply(temp,file,before):commit(temp,file,before,known);}
-  catch(error){
-   // Windows: antivirus and indexers hold files briefly.
+  try{
+   const before=look(file);
+   if(verify)await verify(tries+refused);else if(!same(before,seen))throw changed(file);
+   await seams.step?.('checked',{temp,file});
+   if(exposed){seams.fs.copyFileSync(exposed.hold,temp,fs.constants.COPYFILE_FICLONE);exposed=null;}
+   fence?.();
+   result=seams.io?await simply(temp,file,before):commit(temp,file,before,known);
+  }catch(error){
+   // Windows: antivirus and indexers hold files briefly, for the check as well as for the step.
    if(platform!=='win32'||!TRANSIENT.has(error.code)||refused>=attempts)throw error;
    if(quietly(()=>seams.fs.statSync(file).isDirectory()))throw Object.assign(Error('EISDIR: illegal operation on a directory, rename'),{code:'EISDIR'});
    await sleep(20*++refused);continue;
@@ -162,7 +164,7 @@ function removeOwned(file,expected){
  if(seams.io)return seams.io.unlink(file).then(()=>true);
  seams.step?.('compared',{file});
  fs.renameSync(file,aside);
- if(alike(look(aside),expected)){fs.unlinkSync(aside);return true;}
+ if(alike(look(aside),expected))try{fs.unlinkSync(aside);return true;}catch(error){if(placeNew(aside,file))throw error;}   // refused: it has its name again
  if(!placeNew(aside,file))keep({file,hold:aside});   // and a newer one is there already
  return false;
 }
@@ -238,8 +240,9 @@ function settleBeside(dir){
  for(const name of all){
   const [match,stem,size,time]=BESIDE.exec(name)||[],hold=path.join(dir,name);if(!match||mine.has(hold))continue;
   const now=quietly(()=>look(hold));if(!now||now.link||Date.now()-quietly(()=>fs.lstatSync(hold).ctimeMs)<60000)continue;
-  if(BigInt(now.size).toString(36)===size&&BigInt(now.mtimeNs).toString(36)===time)quietly(()=>fs.unlinkSync(hold));
-  else keep({file:path.join(dir,all.find(other=>shortNames.shortName(other)==='.'+stem)||stem),hold});
+  const file=path.join(dir,all.find(other=>shortNames.shortName(other)==='.'+stem)||stem),live=quietly(()=>look(file));
+  if(live&&node(live,now)||BigInt(now.size).toString(36)===size&&BigInt(now.mtimeNs).toString(36)===time)quietly(()=>fs.unlinkSync(hold));
+  else keep({file,hold});
  }
 }
 module.exports={settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};

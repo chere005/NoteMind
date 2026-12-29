@@ -33,7 +33,7 @@ test('without second names, or without a place for a record, the file is replace
  });
 });
 test('written to in the last instant, and held open there: it cannot go back, so it is kept beside the file',async t=>{
- const h=setup(t,{over:{renameSync(from,to){if(from.includes('replaced')&&to.endsWith('Note.md'))throw refusal('EBUSY');if(from.endsWith('.tmp')){const fd=fs.openSync(to,'r+');try{fs.renameSync(from,to);fs.writeSync(fd,'their words',0);}finally{fs.closeSync(fd);}return;}return fs.renameSync(from,to);}}});
+ const h=setup(t,{over:{renameSync(from,to){if(from.includes('replaced')&&to.endsWith('Note.md'))throw refusal('EBUSY');if(from.endsWith('.tmp'))fs.writeFileSync(to,'their words');return fs.renameSync(from,to);}}});
  await replacing.replaceFile(h.temp,h.file);h.settle();
  const copy=path.join(h.dir,'Note (from another program).md');assert.deepEqual(h.told,[{file:h.file,copy}]);assert.equal(fs.readFileSync(copy,'utf8'),'their words');assert.equal(fs.readFileSync(h.file,'utf8'),'ours');
 });
@@ -44,6 +44,11 @@ for(const kind of ['swap','link'])test('ours, opened by another program in the i
  replacing.seams.step=name=>{if(did)return;if(name==='compared')fs.writeFileSync(h.file,'their words');if(name==='replaced'){did=true;fd=fs.openSync(h.file,'r+');}};
  const {own}=await replacing.replaceFile(h.temp,h.file,{verify:()=>{}});replacing.seams.step=null;
  try{fs.ftruncateSync(fd,0);fs.writeSync(fd,'written into ours');}finally{fs.closeSync(fd);}
+ if(kind==='link'&&process.platform==='win32'){
+  // Open there, ours cannot make room again: it stays in place, where the next look sees what was written into it, and theirs is kept beside.
+  assert.equal(fs.readFileSync(h.file,'utf8'),'written into ours');assert.ok(!replacing.landed(own,replacing.look(h.file)));h.settle();
+  const copy=path.join(h.dir,'Note (from another program).md');assert.deepEqual(h.told,[{file:h.file,copy}]);assert.equal(fs.readFileSync(copy,'utf8'),'their words');assert.deepEqual(h.names(),['Note (from another program).md','Note.md']);assert.deepEqual(h.left(),[]);return;
+ }
  assert.ok(replacing.same(own,replacing.look(h.file)));assert.ok(!h.names().some(name=>name.endsWith('.tmp')));h.settle();
  assert.notEqual(fs.readFileSync(h.file,'utf8'),'written into ours');assert.ok(h.names().some(name=>fs.readFileSync(path.join(h.dir,name),'utf8')==='written into ours'),h.names().join());assert.deepEqual(h.left(),[]);
 });
@@ -88,8 +93,9 @@ test('a file is removed only while it is the one that was checked',async t=>{
  assert.equal(replacing.removeOwned(h.file,seen),false);assert.equal(fs.readFileSync(h.file,'utf8'),'theirs');
  replacing.seams.step=null;assert.equal(replacing.removeOwned(h.file,replacing.look(h.file)),true);assert.deepEqual(h.names(),[]);
 });
-test('a link to a file is replaced as before, and the file it leads to stays',{skip:process.platform==='win32'},async t=>{
- const h=setup(t,{platform:'darwin'}),real=path.join(h.dir,'Real.md');replacing.seams.native=undefined;fs.renameSync(h.file,real);fs.symlinkSync(real,h.file);
+test('a link to a file is replaced as before, and the file it leads to stays',async t=>{
+ const h=setup(t,{platform:process.platform}),real=path.join(h.dir,'Real.md');replacing.seams.native=undefined;fs.renameSync(h.file,real);
+ try{fs.symlinkSync(real,h.file);}catch(error){if(process.platform!=='win32'||error.code!=='EPERM')throw error;return t.skip('this user may not make links');}
  await replacing.replaceFile(h.temp,h.file);assert.equal(fs.readFileSync(h.file,'utf8'),'ours');assert.equal(fs.readFileSync(real,'utf8'),'one');h.settle();assert.deepEqual(h.left(),[]);
 });
 test('what a kill left beside the file is settled without any record of it',async t=>{
@@ -101,4 +107,27 @@ test('what a kill left beside the file is settled without any record of it',asyn
  late(61000);replacing.settleBeside(h.dir);t.mock.restoreAll();
  assert.deepEqual(old(''),[]);assert.deepEqual(h.told.map(item=>path.basename(item.file)).sort(),[long,'Other.md'].sort());
  for(const {copy} of h.told)assert.equal(fs.readFileSync(copy,'utf8'),'their late words');assert.equal(fs.readFileSync(h.file,'utf8'),'ours');
+});
+test('a file that is locked, so that not even the check can read it, is waited for like one that cannot be replaced',async t=>{
+ for(const platform of ['win32','darwin'])await t.test(platform,async t=>{
+  let checks=0,busy=3;const h=setup(t,{platform}),verify=async()=>{checks++;if(busy-->0)throw refusal('EBUSY');};
+  if(platform==='win32'){await replacing.replaceFile(h.temp,h.file,{verify});assert.equal(checks,4);assert.equal(fs.readFileSync(h.file,'utf8'),'ours');fs.writeFileSync(h.temp,'ours');}
+  checks=0;busy=Infinity;const now=fs.readFileSync(h.file);await assert.rejects(replacing.replaceFile(h.temp,h.file,{verify,attempts:3}),{code:'EBUSY'});assert.equal(checks,platform==='win32'?4:1);assert.ok(fs.readFileSync(h.file).equals(now));
+  h.settle();assert.deepEqual(h.left(),[]);assert.deepEqual(h.told,[]);
+ });
+});
+test('a second name that cannot be removed after a refusal is removed later, and is no other version',async t=>{
+ for(const near of [true,false])await t.test(near?'in our folder':'beside the file, without a record',async t=>{
+  let busy=true;const h=setup(t,{over:{renameSync(from,to){if(busy&&to.endsWith('Note.md'))throw refusal('EPERM');return fs.renameSync(from,to);},unlinkSync(file){if(busy&&/replaced.*\.md$|\.old$/.test(file))throw refusal('EBUSY');return fs.unlinkSync(file);},
+   ...(near?{}:{mkdirSync(){throw refusal('ENOSPC');},writeFileSync(){throw refusal('ENOSPC');}})}}),waiting=()=>[...h.left().filter(name=>name.endsWith('.md')),...h.names().filter(name=>name.endsWith('.old'))];
+  await assert.rejects(replacing.replaceFile(h.temp,h.file,{attempts:1}),{code:'EPERM'});assert.equal(waiting().length,2);assert.equal(replacing.held.size,2);
+  fs.writeFileSync(h.file,'written in place later');busy=false;
+  if(near)h.settle();
+  else{for(const record of [...replacing.held.values()]){clearTimeout(record.timer);replacing.held.delete(record.id);}const {lstatSync}=fs;t.mock.method(fs,'lstatSync',(...args)=>{const stat=lstatSync(...args);if(stat&&!args[1]?.bigint)stat.ctimeMs-=61000;return stat;});replacing.settleBeside(h.dir);t.mock.restoreAll();}
+  assert.deepEqual(waiting(),[]);assert.deepEqual(h.left(),[]);assert.deepEqual(h.told,[]);assert.equal(fs.readFileSync(h.file,'utf8'),'written in place later');
+ });
+});
+test('a file that cannot be removed after all has its name again',async t=>{
+ const h=setup(t,{over:{unlinkSync(file){if(file.endsWith('.tmp'))throw refusal('EBUSY');return fs.unlinkSync(file);},linkSync(){throw refusal('EPERM');}}});fs.rmSync(h.temp);
+ assert.throws(()=>replacing.removeOwned(h.file,replacing.look(h.file)),{code:'EBUSY'});assert.deepEqual(h.names(),['Note.md']);assert.equal(fs.readFileSync(h.file,'utf8'),'one');assert.deepEqual(h.told,[]);
 });
