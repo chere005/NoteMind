@@ -2,7 +2,7 @@
 // The name of a password protected project (docs/NM-FORMAT-v2.md sections 8.2 and 11): the real one is project.json "name", inside
 // the encryption, and the file has a neutral one. For the password window (protect.cjs) and Rename and Save As (projects.cjs).
 const fs=require('node:fs/promises'),path=require('node:path');
-const nmproject=require('../archive/nm-project.cjs'),working=require('../archive/nm-working.cjs');
+const nmproject=require('../archive/nm-project.cjs'),working=require('../archive/nm-working.cjs'),{look,alike,settleFile}=require('../archive/replace-file.cjs');
 const NEUTRAL=nmproject.NEUTRAL;
 const stemOf=file=>path.basename(file,path.extname(file));
 const sameName=(a,b)=>a.normalize('NFC').toLowerCase()===b.normalize('NFC').toLowerCase();
@@ -49,27 +49,23 @@ const isFree=file=>fs.lstat(file).then(()=>false,error=>{if(error.code==='ENOENT
 async function freeFile(folder,stem=NEUTRAL){
  for(let n=1;;n++){const file=candidate(folder,stem,n);if(await isFree(file))return file;}
 }
-// Move the project file to the first free of `stem`, `stem 2`, ... beside it and return where it is. An empty file created
-// exclusively takes the name, so nothing is ever replaced, and the rename over it is one step: there is one project file at any time.
+// Move the project file to the first free of `stem`, `stem 2`, ... beside it and return where it is. The rename takes
+// only a free name, so nothing is ever replaced, and is one step: there is one project file at any time.
 // `before(target)` runs before each name is taken.
-// A rename can fail after it took effect (a network share that loses the reply): only the empty file made here is ever removed.
+// A rename can fail after it took effect (a network share that loses the reply).
 async function moveFree(file,stem,before){
  // Pictures listed from the project are read at its new place, as after a rename (move-entry.cjs).
- const moved=target=>{require('../archive/lazy-assets.cjs').rememberMove(file,target);return target;};
+ const moved=target=>{require('../archive/lazy-assets.cjs').rememberMove(file,target);settleFile(file);return target;};   // no record keeps the old name
  for(let n=1;;n++){
   const target=candidate(path.dirname(file),stem,n);
   if(sameName(target,file))return file;
   if(!await isFree(target))continue;
   await before?.(target);
-  let made;
-  try{const handle=await fs.open(target,'wx');try{made=await handle.stat({bigint:true});}finally{await handle.close();}}
-  catch(error){if(error.code==='EEXIST')continue;throw error;}
-  try{await working.renameWithRetry(file,target);}
+  const made=look(file);
+  try{await working.renameWithRetry(file,target,{free:true});}
   catch(error){
-   const at=path=>fs.lstat(path,{bigint:true}).catch(failed=>{if(failed.code==='ENOENT')return null;throw failed;});
-   const source=await at(file),named=await at(target);
-   if(!source&&named?.size)return moved(target);
-   if(source&&named&&!named.size&&named.dev===made.dev&&named.ino===made.ino)await fs.rm(target,{force:true}).catch(()=>{});
+   if(!look(file)&&alike(look(target),made))return moved(target);
+   if(error.code==='EEXIST')continue;
    throw error;
   }
   return moved(target);

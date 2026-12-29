@@ -144,11 +144,11 @@ async function exportNoteBytes(archive,id){
 // Replace (or create) `target` atomically: the bytes go to a temporary file beside it, which is renamed over it. The old file stays
 // whole if anything fails before the rename.
 async function writeReplacing(target,bytes){
- const temp=require('./short-names.cjs').beside(target,'.'+randomUUID().slice(0,8)+'.tmp','.');
+ const replacing=require('./replace-file.cjs'),seen=replacing.look(target),temp=require('./short-names.cjs').beside(target,'.'+randomUUID().slice(0,8)+'.tmp','.');
  await fsp.mkdir(path.dirname(target),{recursive:true});
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
-  await require('./nm-working.cjs').renameWithRetry(temp,target);
+  await replacing.replaceFile(temp,target,{seen});   // what is there now is what the person agreed to replace
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
 async function writeNew(target,bytes){
@@ -157,9 +157,7 @@ async function writeNew(target,bytes){
  try{
   const handle=await fsp.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
   const taken=()=>Object.assign(Error('A file named '+path.basename(target)+' already exists.'),{code:'EEXIST'});
-  try{await fsp.link(temp,target);}catch(error){if(error.code==='EEXIST')throw taken();
-   if(!['EISDIR','ENOTSUP','EOPNOTSUPP','EPERM','EXDEV','ENOSYS','EBUSY','EACCES'].includes(error.code))throw error;
-   await require('./nm-working.cjs').renameWithRetry(temp,target,{before:async()=>{if(fs.existsSync(target))throw taken();}});}
+  try{await require('./nm-working.cjs').renameWithRetry(temp,target,{free:true});}catch(error){throw error.code==='EEXIST'?taken():error;}
  }finally{await fsp.rm(temp,{force:true}).catch(()=>{});}
 }
 // Files to take in, from paths (files and folders): [{path, groups:[folder names], note:boolean}] with folders walked in name order.

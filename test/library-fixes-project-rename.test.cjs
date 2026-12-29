@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
+require('./helpers/plain-rename.cjs');
 const {library}=require('./library-fixes-main.cjs'),nmproject=require('../src/archive/nm-project.cjs');
 
 test('renaming a project keeps the version history of its notes through the next clean-up',async t=>{

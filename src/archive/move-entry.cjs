@@ -105,7 +105,7 @@ const fresh={attempts:35};
 async function copyChecked(source,target){
  await free(target);
  const temp=hidden(target),before=await copyHidden(source,temp);
- try{await renameWithRetry(temp,target,{...fresh,before:()=>free(target)});}catch(error){await remove(temp).catch(cleanup=>{error.moveCleanupError=cleanup.message;later(temp);});throw error;}
+ try{await renameWithRetry(temp,target,{...fresh,before:()=>free(target),free:true});}catch(error){await remove(temp).catch(cleanup=>{error.moveCleanupError=cleanup.message;later(temp);});throw error;}
  return before;
 }
 // Take an item that has been copied out of the way in one step: Windows refuses while anything in it is open, before a file is gone.
@@ -113,7 +113,7 @@ async function copyChecked(source,target){
 async function setAside(source,before){
  // The name as the drive stores it, so that giving it back does not change its form.
  const real=await fs.realpath(source).then(x=>path.basename(x),()=>''),stored=real.normalize('NFC')===path.basename(source).normalize('NFC')?path.join(path.dirname(source),real):source;
- const aside=hidden(source),back=()=>renameWithRetry(aside,stored);
+ const aside=hidden(source),back=()=>renameWithRetry(aside,stored,{free:true});
  await byName(stored,from=>renameWithRetry(from,aside));
  const same=()=>stamps(aside).then(now=>now===before,()=>false);
  if(!await same()){await back();throw Error('The item changed while it was being moved. Try again.');}
@@ -122,11 +122,11 @@ async function setAside(source,before){
 // Pictures listed from a moved file are read at its new place (lazy-assets.cjs).
 async function moveEntry(source,target){await move(source,target);require('./lazy-assets.cjs').rememberMove(source,target);}
 async function move(source,target){
- try{await byName(source,from=>renameWithRetry(from,target,{before:()=>free(target)}));return;}catch(error){if(error.code!=='EXDEV')throw error;}
+ try{await byName(source,from=>renameWithRetry(from,target,{before:()=>free(target),free:true}));return;}catch(error){if(error.code!=='EXDEV')throw error;}
  const temp=hidden(target),before=await copyHidden(source,temp);let published=null,original=null;
  try{
   const copy=await stamps(temp);
-  await renameWithRetry(temp,target,{...fresh,before:()=>free(target)});published=copy;
+  await renameWithRetry(temp,target,{...fresh,before:()=>free(target),free:true});published=copy;
   original=await setAside(source,before);await original.drop();
  }catch(error){
   // The copy goes only while the original is in its place and nobody has changed the copy.

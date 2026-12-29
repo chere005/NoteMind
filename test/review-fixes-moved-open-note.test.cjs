@@ -1,6 +1,7 @@
 // A note or project that stays open while it, or the folder it is in, is renamed, moved or trashed: its pictures (which the window lists at
 // the old path) go on being readable, Undo still brings a deleted one back, and everything typed is in the file first. Runs the app's own code.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{randomBytes}=require('node:crypto');
+require('./helpers/plain-rename.cjs');
 const {library}=require('./library-fixes-main.cjs');
 const nmdoc=require('../src/archive/nm-document.cjs'),nmproject=require('../src/archive/nm-project.cjs'),working=require('../src/archive/nm-working.cjs');
 const P=randomBytes(5000),Q=randomBytes(6000),TEXT='# Trip\n\nwords\n\n![P](assets/p.png)\n\n![Q](assets/q.png)\n';

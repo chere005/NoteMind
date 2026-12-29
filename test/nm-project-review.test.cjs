@@ -1,6 +1,7 @@
 // Regression tests for the review of container projects (docs/NM-FORMAT-v2.md section 8.2): open files, failed imports, crash recovery of
 // open files, ids from the renderer, long entry names, atomic export, Save As of a project note, recovery before open, conversion.
 const {test} = require('node:test');
+require('./helpers/plain-rename.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');

@@ -79,7 +79,7 @@ async function writeAsset(target,data){
    // No hard links (Windows cloud drives report EISDIR): move the finished file into place unless one is already there.
    const unlinkable=['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EBUSY','EACCES'].includes(error.code),there=()=>fs.lstat(target).then(()=>true,missing=>{if(missing.code!=='ENOENT')throw missing;return false;});
    if(error.code!=='EEXIST'&&!unlinkable)throw error;
-   if(unlinkable&&!await there())await require('./nm-working.cjs').renameWithRetry(temp,target,{io:fs,before:async()=>{if(await there())throw Error('An attachment with this filename already exists.');}});
+   if(unlinkable&&!await there())await require('./nm-working.cjs').renameWithRetry(temp,target,{free:true}).catch(error=>{throw error.code==='EEXIST'?Error('An attachment with this filename already exists.'):error;});
    else await matchesAsset(target,data);
   }
   await require('../main/snapshot-store.cjs').syncHierarchy(path.dirname(target),path.dirname(target));
@@ -740,7 +740,7 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
    await checkSource();if(!await targetOwned())throw Error('The move destination changed outside NoteMind. Both files remain in place.');
    {const stat=await fs.stat(source);await fs.utimes(target,stat.atime,stat.mtime).catch(()=>{});await fs.chmod(target,stat.mode&0o777).catch(()=>{});}   // the date and the read-only mark stay
    for(const item of companions)if(!item.stays)pictures.push(await setAside(item.from,item.stamps));   // a picture in use stops the move while both are whole
-   await briefly(async()=>{await checkSource();await byName(source,file=>fs.unlink(file));});
+   await briefly(async()=>{const {look,removeOwned}=require('./replace-file.cjs'),now=look(source);await checkSource();if(!await byName(source,async file=>removeOwned(file,now)))throw Error('The file changed while it was being moved. Try again.');});
   }catch(error){try{for(const item of pictures)await item.back();for(const item of companions)await fs.lstat(item.from);if(await targetOwned()){await byName(target,file=>fs.unlink(file));await uncopy();}}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}
   for(const item of pictures)await item.drop().catch(()=>item.back()).catch(()=>{});
   // So does the copy such a way back had made of its folder, with Redo.

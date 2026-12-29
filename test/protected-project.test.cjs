@@ -2,6 +2,7 @@
 // The name of a password protected project (docs/NM-FORMAT-v2.md sections 8.2 and 11): creating one, setting, changing and
 // removing its password and renaming it, with a refused write at each step.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),fsp=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+require('./helpers/plain-rename.cjs');const replacing=require('../src/archive/replace-file.cjs');
 const seal=require('../src/archive/nm-seal.cjs'),nmproject=require('../src/archive/nm-project.cjs'),{ProjectSession}=require('../src/archive/nm-project-session.cjs'),nmFiles=require('../src/archive/nm-open-files.cjs'),working=require('../src/archive/nm-working.cjs');
 const workspaces=require('../src/main/workspaces.cjs'),{createProtect}=require('../src/main/protect.cjs'),{NotesStore}=require('../src/main/notes-store.cjs'),newProject=require('../src/main/new-project.cjs');
 const MARK='Zyzzyva-marker',NEXT='Quokka-marker';
@@ -12,6 +13,7 @@ const holds=(dir,needle)=>everyFile(dir).filter(file=>[Buffer.from(needle),Buffe
 async function setup(t,options){
  const dir=await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(),'nm-hidden-')));
  const folder=path.join(dir,'Documents'),home=path.join(dir,'data');await fsp.mkdir(folder);await fsp.mkdir(home);
+ replacing.useFolder(path.join(dir,'replaced'));t.after(()=>replacing.useFolder(null));   // searched like the rest
  nmFiles.configure({sessions:{workRoot:path.join(dir,'work'),setTimer:()=>null,clearTimer:()=>{},tempDirectory:dir}});
  const service=require('../src/main/projects.cjs')(home,path.join(home,'workspaces'),undefined,options);
  const h={dir,folder,home,service,answers:[],asked:[],errors:[],logged:[]};
@@ -160,7 +162,6 @@ test('a protected project is renamed while its notes are open',async t=>{
 const step={
  'writing the name inside':t=>once(t,ProjectSession.prototype,'pack'),
  'writing the encrypted file':t=>once(t,seal,'rewrite'),
- 'taking the new file name':t=>once(t,fsp,'open',(file,flags)=>flags==='wx'&&/\.nmpr$/.test(file)),
  'moving the file':t=>once(t,fsp,'rename',(from,to)=>/\.nmpr$/.test(from)&&/\.nmpr$/.test(to)),
 };
 for(const [label,fail] of Object.entries(step))test('set: a refused write while '+label+' leaves one file with its name',async t=>{
@@ -191,7 +192,7 @@ for(const [label,fail] of Object.entries(step))test('remove: a refused write whi
  if(label==='writing the name inside'){assert.equal(now.sealed,false);assert.equal(done.action,'remove');assert.equal(now.stem,MARK);}
  else{assert.equal(done,null);assert.equal(h.errors.length,1);assert.equal(now.sealed,true);assert.equal(now.inner,MARK);assert.equal(now.file,file);}
 });
-for(const label of ['writing the name inside','taking the new file name','moving the file'])test('rename: a refused write while '+label+' leaves one file with a whole name',async t=>{
+for(const label of ['writing the name inside','moving the file'])test('rename: a refused write while '+label+' leaves one file with a whole name',async t=>{
  const h=await setup(t),file=await legacy(h);
  await seal.unlock(file,'pw');const project=await h.service.open(file);
  step[label](t);
@@ -442,12 +443,11 @@ test('a rename is written down while it happens and not after',async t=>{
  assert.deepEqual(journals(h),[]);
 });
 
-test('a neutral name is taken only after the rename was written down, so a crash leaves no empty file',async t=>{
- const h=await setup(t),file=await plain(h),open=fsp.open;let seen=null;
- t.mock.method(fsp,'open',async(target,flags,...rest)=>{
-  const handle=await open(target,flags,...rest);
-  if(flags==='wx'&&target===hiddenProject(h))seen=await Promise.all(journals(h).map(name=>json(path.join(h.home,'workspaces',name))));
-  return handle;
+test('a neutral name is taken only after the rename was written down',async t=>{
+ const h=await setup(t),file=await plain(h),rename=fsp.rename;let seen=null;
+ t.mock.method(fsp,'rename',async(from,target)=>{
+  if(target===hiddenProject(h))seen=await Promise.all(journals(h).map(name=>json(path.join(h.home,'workspaces',name))));
+  return rename(from,target);
  });
  h.answers=[set];await h.protect.manage(file);
  assert.deepEqual(seen.map(({from,to})=>[from,to]),[[file,hiddenProject(h)]]);
@@ -525,7 +525,7 @@ for(const [label,late] of [['its name was taken',false],['the rename took effect
  const h=await setup(t),file=await plain(h),working=require('../src/archive/nm-working.cjs'),rename=working.renameWithRetry;
  t.mock.method(working,'renameWithRetry',async(from,to)=>{
   if(path.basename(to)!=='Protected Project.nmpr')return rename(from,to);
-  if(late)await fsp.rename(from,to);else{await fsp.rm(to);await fsp.writeFile(to,'the other machine');}
+  if(late)await fsp.rename(from,to);else await fsp.writeFile(to,'the other machine');
   throw Object.assign(Error('ETIMEDOUT'),{code:'ETIMEDOUT'});
  });
  h.answers=[set];const done=await h.protect.manage(file);
@@ -534,6 +534,12 @@ for(const [label,late] of [['its name was taken',false],['the rename took effect
  else{assert.match(done.warning,/keeps its name/);assert.ok(await seal.sealedId(file));assert.equal(await fsp.readFile(hiddenProject(h),'utf8'),'the other machine');}
 });
 
+test('nothing unprotected and no name waits in the folder of replaced files, whatever was saved just before',async t=>{
+ const h=await setup(t),file=await plain(h),replaced=path.join(h.dir,'replaced'),waiting=()=>fs.existsSync(replaced)?fs.readdirSync(replaced):[];
+ const temp=path.join(h.folder,'.next.tmp');await fsp.copyFile(file,temp);await replacing.replaceFile(temp,file);assert.equal(waiting().length,2,'what was replaced just before, and its record');
+ h.answers=[set];await h.protect.manage(file);await new Promise(done=>setTimeout(done,50));
+ assert.deepEqual(waiting(),[]);assert.deepEqual(holds(h.dir,MARK),[]);assert.equal((await state(h)).inner,MARK);
+});
 // What the sidebar does when the folder watcher fires while the password is being derived.
 const listMeanwhile=(t,file)=>{const create=seal.create;t.mock.method(seal,'create',async(...args)=>{await nmFiles.projectSessions().open(file);return create(...args);});};
 test('a listing made while a password is set leaves no plain working copy',async t=>{

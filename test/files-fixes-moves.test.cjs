@@ -2,6 +2,7 @@
 // Faults a second look at moving files and Markdown pictures found: links that no longer lead to their picture after a rename or a save, pictures
 // left behind, folder junctions, and what stays beside the old place while another program holds it.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{spawn}=require('node:child_process');
+require('./helpers/plain-rename.cjs');
 const {folder,refusal,names,b64,PNG}=require('./helpers/files-fixes.cjs'),files=require('../src/archive/markdown-files.cjs'),entry=require('../src/archive/move-entry.cjs'),{copy,prepareMode,modeBytes,readMode,rewriteAll}=files;
 const windows=process.platform==='win32',md=require('../src/document/document-renderer.cjs').md,rewrite=require('../src/renderer/markdown-reference-rewrite.js');
 const there=file=>fs.lstat(file).then(()=>true,()=>false);

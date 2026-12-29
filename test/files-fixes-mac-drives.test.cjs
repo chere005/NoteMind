@@ -1,6 +1,7 @@
 // What exFAT, FAT32 and HFS+ do on macOS, injected so that it runs everywhere, and once on a real exFAT disk image: ._name files,
 // decomposed names, calls that find a name only composed, no hard links, and an empty file's number that changes at the first write.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{execFileSync}=require('node:child_process');
+require('./helpers/plain-rename.cjs');
 const {folder,refusal,names}=require('./helpers/files-fixes.cjs');
 const {copy}=require('../src/archive/markdown-files.cjs'),{moveEntry,copyChecked}=require('../src/archive/move-entry.cjs'),{claimLock}=require('../src/archive/lock-owner.cjs'),{withFileLock}=require('../src/main/guarded-write.cjs');
 const composed=name=>name.normalize('NFC'),split=name=>name.normalize('NFD');

@@ -106,7 +106,7 @@ function createRecovery({workRoot,dialog,getWindow=()=>null,log=()=>{},defaultFo
     if(choice===2){results.push({action:'later'});break;}
     if(choice===0)try{
      const picked=await dialog.showSaveDialog(parent(),{title:'Save Recovered File',defaultPath:path.join(path.dirname(file),path.basename(name,ext)+' (recovered)'+ext)});if(picked.canceled||!picked.filePath)continue;
-     await working.atomicWrite(picked.filePath,await fsp.readFile(copy));results.push({action:'saved',file:picked.filePath});
+     await require('./nm-project-import.cjs').writeReplacing(picked.filePath,await fsp.readFile(copy));results.push({action:'saved',file:picked.filePath});
     }catch(error){log('Recovery: '+error.message);why='It could not be saved there. '+said(error);continue;}
     else results.push({action:'kept'});
     await fsp.appendFile(answers,mark+'\n').catch(error=>log('Recovery: '+error.message));done=true;

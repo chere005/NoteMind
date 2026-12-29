@@ -1,6 +1,7 @@
 // Duplicating a password protected note: the copy has the same password, its text is never on disk in the clear, and the password is
 // asked for first. Runs the app's own handlers, taken out of main.cjs.
 const {test}=require('node:test'),assert=require('node:assert/strict'),raw=require('node:fs'),fs=require('node:fs/promises'),path=require('node:path'),vm=require('node:vm'),{createRequire}=require('node:module');
+require('./helpers/plain-rename.cjs');
 const {folder,names}=require('./helpers/files-fixes.cjs');
 const seal=require('../src/archive/nm-seal.cjs'),{NmSessions}=require('../src/archive/nm-session.cjs'),{createRecovery}=require('../src/archive/nm-recovery.cjs'),nmdoc=require('../src/archive/nm-document.cjs'),{copy}=require('../src/archive/markdown-files.cjs');
 const SECRET='quetzal-secret-text',main=require.resolve('../src/main/main.cjs'),source=raw.readFileSync(main,'utf8');
@@ -48,8 +49,8 @@ test('without the password the copy itself refuses, whatever asked for it',async
 });
 test('a duplicate that cannot be written leaves nothing, and never touches a protected note of that name',async t=>{
  const h=await fixture(t);await h.protect.open(h.file);const target=path.join(h.root,'Note copy.nm');
- const link=t.mock.method(fs,'link',async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});});
- await assert.rejects(copy(h.file,target,{duplicate:true}),{code:'ENOSPC'});link.mock.restore();
+ const full=t.mock.method(fs,'rename',async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});});
+ await assert.rejects(copy(h.file,target,{duplicate:true}),{code:'ENOSPC'});full.mock.restore();
  assert.equal(raw.existsSync(target),false);assert.equal(seal.coverOf(target),null);
  await copy(h.file,target,{duplicate:true});const bytes=raw.readFileSync(target);
  await assert.rejects(copy(h.file,target,{duplicate:true}),{code:'EEXIST'});

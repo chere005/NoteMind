@@ -1,5 +1,6 @@
 // Moving to another drive: the system refuses the rename (EXDEV), so the item is copied, compared and only then removed.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
+require('./helpers/plain-rename.cjs');
 const {folder,note,refusal,names}=require('./helpers/files-fixes.cjs');
 const {copy}=require('../src/archive/markdown-files.cjs'),fileActions=require('../src/main/file-actions.cjs');
 // Two folders that behave like two drives. `extra(from,to)` may refuse a rename for another reason.

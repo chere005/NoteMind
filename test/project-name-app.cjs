@@ -344,7 +344,7 @@ app.once('browser-window-created', (_, win) => {
         check(!await kept(), 'and one the registry forgot is forgotten');
 
         const working = require('../src/archive/nm-working.cjs'), rename = working.renameWithRetry;
-        working.renameWithRetry = async (from, to) => { if (path.basename(to).startsWith('Protected Project')) throw Object.assign(Error('EBUSY'), {code: 'EBUSY'}); return rename(from, to); };
+        working.renameWithRetry = async (from, to, ...rest) => { if (path.basename(to).startsWith('Protected Project')) throw Object.assign(Error('EBUSY'), {code: 'EBUSY'}); return rename(from, to, ...rest); };
         command('projectPassword');
         ask = await prompt();
         await ask.fill({password: PASSWORD, confirm: PASSWORD});

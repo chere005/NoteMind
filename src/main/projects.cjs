@@ -295,7 +295,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
      const handle=await fs.open(target,'wx');try{owned=await handle.stat({bigint:true});prepared=true;const bytes=await fs.readFile(source.file);if(hash(bytes)!==source.revision.hash)throw Error('This project changed outside NoteMind. Reopen it before renaming.');await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
     }
     const named=await fs.lstat(target,{bigint:true});if(!sameOwner(named)||hash(await fs.readFile(target))!==source.revision.hash||!sameOwner(await fs.lstat(target,{bigint:true})))throw Error('The rename destination changed outside NoteMind. Try again.');
-    await require('../archive/nm-working.cjs').briefly(async()=>{await source.check();await fs.unlink(source.file);});renamed=true;
+    await require('../archive/nm-working.cjs').briefly(async()=>{const {look,removeOwned}=require('../archive/replace-file.cjs'),now=look(source.file);await source.check();if(!await removeOwned(source.file,now))throw Error('This project changed outside NoteMind. Reopen it before renaming.');});renamed=true;
    }catch(error){if(prepared)try{const named=await fs.lstat(target,{bigint:true});if(sameOwner(named))await fs.unlink(target);}catch(cleanup){if(cleanup.code!=='ENOENT')error.renameCleanupError=cleanup.message;}throw error;}
   }
   const next={...project,...source.project,name,file:target,fileRevision:{path:require('./path-key.cjs').keyPath(target),hash:source.revision.hash}},warnings=[];
@@ -315,7 +315,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
    if(!workspaces.sameFile(file,source)){
     await require('../archive/nm-open-files.cjs').projectSessions().get(source)?.pack();
     const temp=require('../archive/short-names.cjs').beside(file,'.'+require('node:crypto').randomUUID().slice(0,8)+'.tmp');
-    let placed=false;const place=async()=>{await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs});placed=true;};
+    const replacing=require('../archive/replace-file.cjs'),seen=replacing.look(file);let placed=false;const place=async()=>{await replacing.replaceFile(temp,file,{seen});placed=true;};
     // The history of its notes is copied before the copy gets its name. After that the project is saved: its notes are listed when they are opened.
     try{await fs.copyFile(source,temp);await copyRecords(source,file,place).catch(error=>{if(!placed)throw error;});if(!placed)return null;}finally{await fs.rm(temp,{force:true}).catch(()=>{});}
    }
