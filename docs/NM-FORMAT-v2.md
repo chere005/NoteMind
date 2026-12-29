@@ -448,7 +448,7 @@ Normative for editors of `.nm` files and projects. Standalone Markdown files hav
 
 | Member | Meaning |
 | --- | --- |
-| `source` | The **stamp** of the file, taken at open and after every successful pack; `size` is its length (`null` for a file not yet written) |
+| `source` | The **stamp** of the file, of the generation that was opened, and after a pack of the bytes the pack wrote (never of whatever is at the path by then); `size` is its length (`null` for a file not yet written) |
 | `changed`, `packed` | Time of the last change in the working copy; of the last successful pack |
 | `packing` | Present only during an append; `from` is the length the append started at (= `source.size`) |
 
@@ -458,17 +458,19 @@ A file **matches** the stamp when its length equals `source.size` and the CD end
 
 Triggers: 30 s after the last change (each change restarts the wait); every *N* minutes while there are unpacked changes (setting, default 5); explicit Save; closing the document; application exit. Timed packs MUST NOT block input. A pack is skipped when `changed` is not later than `packed`.
 
-1. **Check.** If the target does not match `source`, the pack MUST NOT write to it; the editor asks the user (overwrite by full rewrite, save the working copy under another name, or discard it).
+1. **Check.** If the target does not match `source`, the pack MUST NOT write to it; the editor asks the user (overwrite by full rewrite, save the working copy under another name, or discard it). An overwrite replaces only the version the user was asked about; a later one is asked about again.
 2. **Snapshot.** The change set is, against the authoritative CD: new entries, entries whose content differs (size and CRC-32), entries to remove. Text and each changed database are taken as of one moment; the preview of each drawing whose strokes changed is regenerated and joins the set. Unchanged databases are not read. An empty set writes nothing.
 3. **Choose** compaction if a condition below holds, else append.
 4. Write `packing: {from: <file length>}` to `working.json` and flush. If `packing` was already present, first truncate the target to `from` and flush.
-5. Append a local header and data for each new or changed entry, starting at the end of the file.
+5. Append a local header and data for each new or changed entry, starting at the end of the file. The file is opened for appending. Directly before each write, with nothing in between, the path MUST still lead to the open file and its length MUST be the expected one (before the first write also its time).
 6. Flush the file.
 7. Append the new CD (unchanged entries at their existing offsets, removed entries omitted, order per §2.1(5)) and EOCD (§2.7).
-8. Flush the file.
+8. Flush the file. The path MUST still lead to the open file, with the length written, and both the old and the new CD MUST read back as they are.
 9. Update `source` and `packed`, remove `packing`.
 
-**Compaction** writes a single-generation archive containing all live entries by full rewrite (§2.1(6)), flushes the directory where the platform allows, then performs step 9. A pack MUST be a compaction when: the target does not exist or is not version 2; the target violates the writer rules of §2.7; after the append, dead space (file length minus live entries' headers and data, the authoritative CD and its EOCD) would exceed 50 % of the file length; after the append, the file would exceed its limit (§2.5); or the user requests Compact or a cleanup.
+When a check in 5–8 fails, another program has changed the file: `packing` is removed, `source` and `packed` stay as before the pack, the changes stay in the working copy, and the user is asked as in step 1. Bytes appended to another program's version are taken off again if nothing follows them.
+
+**Compaction** writes a single-generation archive containing all live entries by full rewrite (§2.1(6)), replaces the file by §7.5, flushes the directory where the platform allows, then performs step 9. A pack MUST be a compaction when: the target does not exist or is not version 2; the target violates the writer rules of §2.7; after the append, dead space (file length minus live entries' headers and data, the authoritative CD and its EOCD) would exceed 50 % of the file length; after the append, the file would exceed its limit (§2.5); or the user requests Compact or a cleanup.
 
 On any failure the target keeps its previous valid end, the working folder is kept, and the pack is retried at the next trigger. A failure on close MUST be reported and MUST NOT delete the working folder.
 
@@ -483,6 +485,19 @@ After a clean close the working folder is deleted. On opening a `.nm`, a working
 | same | does not match | MUST ask; MUST be able to keep both. Neither is discarded silently |
 | same | missing | Offer the working copy as a recovered document (also at startup) |
 | `working.json` unreadable | any | Open the file; keep the folder aside |
+
+### 7.5 Replacing a file
+
+Every full rewrite of a file the user can see (`.nm`, `.nmpr`, `.md`, text, exports) goes through one routine. No file system replaces a file only if it is still the one that was checked, so a version another program puts there in between is noticed and kept:
+
+1. Take the file's identity (volume, number, length, modification time), check its content, and compare the identity again directly before the replacement, with nothing in between. A file that was absent is created only if the name is still free.
+2. **Exchange** the finished temporary file and the file in one step (macOS, Linux). Where that is not possible, give the old file a second name first and rename over it (Windows, other drives); without second names, only rename.
+3. Look at the file that was replaced. If it is not the one that was checked, it goes back to its place at once and the check starts again, which then finds the change. The new file, which was in place for an instant, is not used again but looked at as in step 4; a copy of it goes on.
+4. Look at it once more some seconds later: a program that had it open can have written into it. Unchanged, it is deleted. Changed, it becomes a file beside the replaced one, `<name> (from another program)`, byte for byte, and the user is told. A file that gets, changes or loses its password, and a project that moves to or from its neutral name (§8.2), is looked at only once, directly after step 3: its old content and a record of its name MUST NOT wait anywhere.
+
+The target is never missing. The old file waits in `<userData>/replaced/` when that is on the same volume, else under a hidden name beside the file, with a record there of what it is; the hidden name has its length and time too (`.<name>.<id>-<length>-<time>.old`, base 36), for when there is no room for a record. The next start deletes what a crash left, except a version it does not know, which is kept as in step 4.
+
+What cannot be seen: a change that leaves the length and the time as they were; a program that writes into the old file after its last look; without the exchange, a file put there in the microseconds between the last comparison and the rename.
 
 ## 8. Related formats
 
