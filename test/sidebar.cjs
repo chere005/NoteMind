@@ -23,8 +23,8 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
   const copy=fs.readdirSync(folder).find(n=>n.endsWith('.md')&&n!=='Draft.md');
   await wait(()=>js(`!!${findRow(copy)}`));
   await js("document.getElementById('rich').textContent+='Unsaved change';document.getElementById('rich').dispatchEvent(new Event('input',{bubbles:true}));window.confirm=()=>false;undefined");
-  await js(`${findRow(copy)}.querySelector('.trash').click()`);
-  check(fs.existsSync(path.join(folder,copy))&&await js(`!!${findRow(copy)}.querySelector('.trash.armed')`),'first Trash click arms the source control');
+  // Looked at in the same step as the click: the edit just made redraws the sidebar in a moment, and that takes the arming back.
+  check(await js(`(()=>{const trash=${findRow(copy)}.querySelector('.trash');trash.click();return trash.classList.contains('armed');})()`)&&fs.existsSync(path.join(folder,copy)),'first Trash click arms the source control');
   await js(`${findRow(copy)}.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true,cancelable:true}))`);await pause(100);check(fs.existsSync(path.join(folder,copy)),'cancelling keyboard deletion protects an edited file from Trash');
   await js('window.confirm=()=>true;undefined');await js(`${findRow(copy)}.querySelector('.trash').click()`);
   await js(`${findRow(copy)}.querySelector('.trash').click()`);await wait(()=>Promise.resolve(!fs.existsSync(path.join(folder,copy))));
