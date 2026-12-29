@@ -270,12 +270,14 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   return warning;
  }
  // Until it works or the app ends: the library then does it when it lists the file again (notes-store.cjs register).
+ const late=new Set();let sealing=Promise.resolve();
  function sealLater(file){
-  setTimeout(async()=>{
+  const timer=setTimeout(()=>{late.delete(timer);sealing=again();},retryMs);timer.unref?.();late.add(timer);
+  const again=async()=>{
    // A project's records may still be at the path it had: its move waits for the library too (projects.cjs).
    try{const at=await idle(file);if(await seal.sealedId(at)){await notesStore.seal(at);if(at!==file)await notesStore.seal(file);}}
-   catch(error){log('protect: '+error.message);sealLater(file);}
-  },retryMs).unref?.();
+   catch(error){log('protect: '+error.message);if(!stopped)sealLater(file);}
+  };
  }
  // The project file takes another name; the key and everything that held its path follow. Resolves to where the file is.
  function move(file,stem){
@@ -420,10 +422,11 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  function sweep(){
   return locking||=(async()=>{for(const salt of seal.expired(now()))await run(()=>lock(salt)).catch(error=>log('protect: lock failed: '+error.message));})().finally(()=>{locking=null;});
  }
- let timer=null;
+ let timer=null,stopped=false;
  const start=()=>{timer||=setInterval(()=>void sweep(),SWEEP_MS);timer.unref?.();};
  // At quit: app copies of PDFs from protected files go (synchronous, the keys die with the process).
- const stop=()=>{clearInterval(timer);timer=null;for(const hashes of copies.values())dropCopies(hashes);};
+ // Resolves when nothing of it writes any more.
+ const stop=()=>{stopped=true;clearInterval(timer);timer=null;for(const later of late)clearTimeout(later);late.clear();for(const hashes of copies.values())dropCopies(hashes);return sealing;};
 
  const wasAsked=file=>asked.has(seal.containerOf(file).toLowerCase());
  // The password window for this file is open now.

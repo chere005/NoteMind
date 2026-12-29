@@ -364,6 +364,8 @@ for(const later of ['a moment later','when the app starts again'])test('a passwo
  const library=path.join(h.home,'notes-library'),kept=()=>[...holds(library,'quetzal'),...holds(path.join(h.home,'note-recovery'),'quetzal')];
  if(again){
   assert.ok(kept().length);t.mock.restoreAll();await h.protect.stop();
+  // Nothing of it writes after that: the retry would work into the next start, and into the folder this test removes.
+  const sealed=t.mock.method(h.store,'seal');await new Promise(resolve=>setTimeout(resolve,500));assert.equal(sealed.mock.callCount(),0);t.mock.restoreAll();
   const store=new NotesStore(library,path.join(h.home,'note-recovery'));await store.register({path:file,text:'',meta:{},assets:{}});
  }else await until(async()=>!kept().length&&!(await h.store.readIndex()).records[record].versions);
  assert.deepEqual(kept(),[]);assert.deepEqual(everyFile(path.join(library,'versions')),[]);
