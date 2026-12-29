@@ -11,7 +11,7 @@ async function setup(t,kind){
   await working.writeState(folder,{...working.newState({id:'doc-1',source:{path:file,size:null,mtimeMs:null,directory:null}}),changed:new Date().toISOString()});await pack.pack({folder,target:file});fs.writeFileSync(path.join(folder,'document.md'),'# Ours\n');
  }
  const text=async()=>{if(kind==='md')return fs.readFileSync(file,'utf8');const archive=await zip.openArchive(file);try{assert.ok((await zip.readEntry(archive,archive.byName.get('img/p.png'))).equals(PNG));return (await zip.readEntry(archive,archive.byName.get('document.md'))).toString();}finally{await archive.close();}};
- const run=(step,drive)=>spawnSync(process.execPath,[child,JSON.stringify({kind,drive,step,file,folder})],{env:{...process.env,NOTEMIND_DATA:data},encoding:'utf8',windowsHide:true});
+ const run=(step,drive,more)=>spawnSync(process.execPath,[child,JSON.stringify({kind,drive,step,file,folder,...more})],{env:{...process.env,NOTEMIND_DATA:data},encoding:'utf8',windowsHide:true});
  return {root,dir,data,folder,file,told,text,run,left:()=>fs.existsSync(path.join(data,'replaced'))?fs.readdirSync(path.join(data,'replaced')):[]};
 }
 const STEPS={md:['checked','compared','replaced','done','held'],compact:['compact-written','checked','compared','replaced','done','compact-renamed','held'],append:['packing','checked','writing','entries-written','entries-synced','directory-written','directory-synced','written','held']};
@@ -33,6 +33,16 @@ test('a file left by a kill that holds a version we do not know becomes a file b
   replacing.settleLeft();
   assert.deepEqual(h.left(),[]);assert.deepEqual(h.told,[{file:h.file,copy:path.join(h.dir,'Note (from another program).nm')}]);assert.ok(fs.readFileSync(h.told[0].copy).equals(theirs));assert.equal(await h.text(),'# Ours\n');
  });
+});
+for(const step of ['compared','aside'])test('killed at the end of a move, over a version that came in the last instant ('+step+'): the next start has it, and says so',async t=>{
+ const h=await setup(t,'md'),ended=h.run(step,'swap',{kind:'move'});assert.ok(ended.signal==='SIGKILL'||process.platform==='win32'&&ended.status,ended.stderr);
+ replacing.settleLeft();
+ const copy=step==='compared'?h.file:path.join(h.dir,'Note (from another program).md');assert.equal(fs.readFileSync(copy,'utf8'),'their words');
+ assert.deepEqual(fs.readdirSync(h.dir),[path.basename(copy)]);assert.deepEqual(h.left(),[]);assert.deepEqual(h.told,step==='compared'?[]:[{file:h.file,copy,unsaved:true}]);
+});
+test('killed at the end of a move of a file nobody changed: the next start finishes it, and says nothing',async t=>{
+ const h=await setup(t,'md'),ended=h.run('aside','swap',{kind:'move',alone:true});assert.ok(ended.signal==='SIGKILL'||process.platform==='win32'&&ended.status,ended.stderr);
+ assert.equal(fs.readdirSync(h.dir).length,1);replacing.settleLeft();assert.deepEqual(fs.readdirSync(h.dir),[]);assert.deepEqual(h.left(),[]);assert.deepEqual(h.told,[]);
 });
 test('what a running NoteMind holds is not touched by another one that starts',async t=>{
  const h=await setup(t,'compact');assert.equal(h.run('held','swap').stdout,'saved');const before=h.left();

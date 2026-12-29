@@ -90,7 +90,7 @@ test('a free name is taken only while it is free',async t=>{
  });
 });
 test('a file is removed only while it is the one that was checked',async t=>{
- const h=setup(t),seen=replacing.look(h.file);replacing.seams.step=()=>{fs.writeFileSync(h.temp,'theirs');fs.renameSync(h.temp,h.file);};
+ const h=setup(t),seen=replacing.look(h.file);replacing.seams.step=name=>{if(name==='compared'){fs.writeFileSync(h.temp,'theirs');fs.renameSync(h.temp,h.file);}};
  assert.equal(replacing.removeOwned(h.file,seen),false);assert.equal(fs.readFileSync(h.file,'utf8'),'theirs');
  replacing.seams.step=null;assert.equal(replacing.removeOwned(h.file,replacing.look(h.file)),true);assert.deepEqual(h.names(),[]);
 });

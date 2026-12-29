@@ -76,7 +76,8 @@ const BESIDE=/^\.~?(.+)\.[0-9a-f]{8}-([0-9a-z]+)-([0-9a-z]+)\.tmp$/,besideName=(
 const note=record=>quietly(()=>{seams.fs.writeFileSync(record.journal,JSON.stringify(record),{flush:true});return true;});
 const recordOf=(file,before,more)=>{const id=randomUUID();return {id,file:path.resolve(file),before,known:null,pid:process.pid,host:os.hostname(),started:new Date().toISOString(),journal:path.join(root(),id+'.json'),...more};};
 // A file of which there is another one by now, and that cannot be removed at the moment: later, or at the next start.
-function surplus(file,hold,before){const record=recordOf(file,before,{temp:hold,hold,own:before});quietly(()=>seams.fs.mkdirSync(root(),{recursive:true,mode:0o700}));note(record);later(record);}
+const surplusRecord=(file,hold,before)=>{const record=recordOf(file,before,{temp:hold,hold,own:before});quietly(()=>seams.fs.mkdirSync(root(),{recursive:true,mode:0o700}));note(record);return record;};
+const surplus=(file,hold,before)=>later(surplusRecord(file,hold,before));
 // Written before the step, so that a start after a crash finds what was in the middle of it. A full disk is no reason not to save.
 function begin(temp,file,before,own,known){
  const dir=root(),record=recordOf(file,before,{temp:path.resolve(temp),own,known:known||null});
@@ -200,14 +201,17 @@ function removeOwned(file,expected){
  const {fs}=seams;if(!seams.io&&(!expected||!same(look(file),expected)))return false;
  const aside=besideName({file,id:randomUUID(),before:expected});
  if(seams.io)return seams.io.unlink(file).then(()=>true);
+ // Written down first: ended in the middle of this, NoteMind finds at the next start what was taken away, and whether it was the expected one.
+ const record=surplusRecord(file,aside,expected);
  seams.step?.('compared',{file});
- fs.renameSync(file,aside);
- if(alike(quietly(()=>look(aside)),expected)){try{fs.unlinkSync(aside);}catch{surplus(file,aside,expected);}return true;}
- try{if(placeNew(aside,file))return false;}catch{
+ try{fs.renameSync(file,aside);}catch(error){end(record);throw error;}
+ seams.step?.('aside',{file});
+ if(alike(quietly(()=>look(aside)),expected)){try{fs.unlinkSync(aside);}catch{later(record);return true;}end(record);return true;}
+ try{if(placeNew(aside,file)){end(record);return false;}}catch{
   // Held by the program that wrote it: a copy gets the name.
-  const now=quietly(()=>look(aside));try{fs.copyFileSync(aside,file,fs.constants.COPYFILE_EXCL);if(now)surplus(file,aside,now);return false;}catch{}
+  const now=quietly(()=>look(aside));try{fs.copyFileSync(aside,file,fs.constants.COPYFILE_EXCL);if(now)surplus(file,aside,now);end(record);return false;}catch{}
  }
- keep({file,hold:aside,unsaved:true});return false;   // a newer one is there already
+ if(keep({file,hold:aside,unsaved:true}))end(record);return false;   // a newer one is there already
 }
 // ---------- the second look ----------
 const held=new Map(),kept=[];let onKept=null,watching=false;

@@ -15,7 +15,7 @@ const onUnreadInk=({file,problems,attachments})=>{
 // Another program wrote to a file while it was being replaced. Both versions are there, and the person is told which is which (replace-file.cjs).
 const onKept=({file,copy,error,unsaved})=>{
  const {dialog,getWindow,log}=options,name=path.basename(file);log?.('Changed during a save: '+file+' -> '+copy+(error?' '+error.message:''));
- const box={type:'warning',title:'File Changed Outside NoteMind',message:'Another program wrote to "'+name+'" while NoteMind was saving it.',detail:(unsaved?'"'+name+'" stays as it is now. Another version of it':'What NoteMind saved is in "'+name+'". What the other program wrote')+' is '+(error?'here, because it could not be put beside it:\n'+copy:'in "'+path.basename(copy)+'" in the same folder.'),buttons:['OK'],noLink:true},win=getWindow?.();
+ const box={type:'warning',title:'File Changed Outside NoteMind',message:'Another program wrote to "'+name+'" while NoteMind was saving it.',detail:(unsaved?'Another version of "'+name+'"':'What NoteMind saved is in "'+name+'". What the other program wrote')+' is '+(error?'here, because it could not be put beside it:\n'+copy:'in "'+path.basename(copy)+'" in the same folder.'),buttons:['OK'],noLink:true},win=getWindow?.();
  void Promise.resolve(win&&!win.isDestroyed?.()?dialog.showMessageBox(win,box):dialog.showMessageBox(box)).catch(()=>{});
 };
 const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,onUnreadInk,...options.sessions});
