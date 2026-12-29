@@ -87,7 +87,7 @@ async function atomicEncoded(file,bytes){try{return await atomic(file,bytes);}fi
 async function atomicArchive(file,doc,options){
  if(typeof archiveCodec.encodeFile!=='function')return atomicEncoded(file,await archiveCodec.encode(doc,options));
  const expected=await require('./source-file-revision.cjs').sourceFileRevision(file),prepared=await require('../archive/prepared-archive-file.cjs').prepareArchiveFile(file,doc,options);let committed=false,failure;
- try{const receipt=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);committed=receipt.committed;if(receipt.warnings.length)throw Object.assign(Error(receipt.warnings.join('; ')),{notemindFileCommitted:true});}
+ try{const receipt=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected,{own:true});committed=receipt.committed;if(receipt.warnings.length)throw Object.assign(Error(receipt.warnings.join('; ')),{notemindFileCommitted:true});}
  catch(error){failure=error;throw error;}
  finally{try{await prepared.cleanup();}catch(error){if(failure)failure.archiveCleanupError=error.message;else{if(committed)error.notemindFileCommitted=true;throw error;}}}
 }

@@ -1,4 +1,5 @@
 const{test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),vm=require('node:vm'),{EventEmitter}=require('node:events'),{NotesStore,digest,resolveTitleOf}=require('../src/main/notes-store.cjs'),codec=require('../src/archive/archive-codec.cjs');
+require('./helpers/plain-rename.cjs');
 const relative=require('node:module').createRequire(require.resolve('../src/main/main.cjs'));test.after(()=>codec.dispose());const tick=()=>new Promise(setImmediate),gate=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
 const {until}=require('./helpers/until.cjs');
 async function fixture(t){

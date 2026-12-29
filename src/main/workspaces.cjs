@@ -238,7 +238,7 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  if(expectedRevision===undefined&&workspace.fileRevision?.path===keyPath(target))expectedRevision=workspace.fileRevision.hash;
  if(expectedRevision!==undefined&&before!==expectedRevision)throw conflict();
  const temp=require('../archive/short-names.cjs').beside(target,'.'+crypto.randomUUID()+'.tmp');
- try{await fs.writeFile(temp,data,{flag:'wx'});let current;try{current=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}if((current?revisionOf(current):null)!==before)throw conflict();await fs.rename(temp,target);}finally{await fs.unlink(temp).catch(()=>{});}
+ try{await fs.writeFile(temp,data,{flag:'wx'});await require('../archive/replace-file.cjs').replaceFile(temp,target,{verify:async()=>{let current;try{current=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}if((current?revisionOf(current):null)!==before)throw conflict();}});}finally{await fs.unlink(temp).catch(()=>{});}
  workspace.fileRevision={path:keyPath(target),hash:revision};
  if(workspace.file)workspace.file=file;
  return true;

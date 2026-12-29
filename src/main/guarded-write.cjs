@@ -33,23 +33,22 @@ async function fingerprintFile(file){
 }
 
 // Prepare the replacement first, then compare again immediately before its atomic commit.
+// Resolves to what was written ({dev,ino,bytes,sha256,mtimeNs}); `landed` false: another program has already put something else there.
 async function replaceIfUnchanged(file,bytes,expected,{beforeCommit,afterCommit}={}){
  // Windows refuses to replace a read-only file. Elsewhere the rights of its folder decide, so it would be replaced.
  if(process.platform!=='win32'&&await require('../archive/nm-working.cjs').readOnlyFile(file))throw Object.assign(Error('"'+path.basename(file)+'" is read only, so it was not replaced.'),{code:'EACCES',path:file});
  const temp=beside(file,'.'+randomUUID()+'.tmp');let committed=false,publication;await fs.mkdir(path.dirname(file),{recursive:true});
  try{
-  const handle=await fs.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();if(afterCommit){const owned=await handle.stat({bigint:true});publication={dev:owned.dev,ino:owned.ino,bytes:Number(owned.size),sha256:createHash('sha256').update(bytes).digest('hex')};}}finally{await handle.close();}
+  const handle=await fs.open(temp,'wx');try{await handle.writeFile(bytes);await handle.sync();const owned=await handle.stat({bigint:true});publication={dev:owned.dev,ino:owned.ino,bytes:Number(owned.size),mtimeNs:owned.mtimeNs,sha256:createHash('sha256').update(bytes).digest('hex')};}finally{await handle.close();}
   await withFileLock(file,async()=>{
    // Another program can hold the file for a moment. Every try compares it again.
-   await require('../archive/nm-working.cjs').renameWithRetry(temp,file,{io:fs,before:async()=>{
-    if(!await matchesExisting(file,expected))throw Error('The file changed while it was being saved. Your draft is safe. Reopen it or use Save As to keep both.');
-    // The final cancellation fence is synchronous; verification remains the
-    // last asynchronous operation before the atomic publication.
-    beforeCommit?.();
-   }});
+   // The final cancellation fence is synchronous; verification remains the last asynchronous operation before the atomic publication.
+   const sha256=expected&&(expected.sha256||createHash('sha256').update(Buffer.isBuffer(expected)?expected:expected instanceof ArrayBuffer?Buffer.from(expected):Buffer.from(expected.buffer,expected.byteOffset,expected.byteLength)).digest('hex'));
+   ({landed:publication.landed}=await require('../archive/replace-file.cjs').replaceFile(temp,file,{known:sha256?{sha256}:null,fence:beforeCommit,verify:async()=>{if(!await matchesExisting(file,expected))throw Error('The file changed while it was being saved. Your draft is safe. Reopen it or use Save As to keep both.');}}));
    committed=true;
    const failures=[];try{await afterCommit?.(publication);}catch(error){failures.push(error);}try{await require('./fs-durability.cjs').syncDirectory(path.dirname(file));}catch(error){failures.push(error);}if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'The file was saved, but final durability or metadata work could not finish.');
   });
+  return publication;
  }catch(error){if(committed){if(!(error instanceof Error))error=Error(String(error));error.notemindFileCommitted=true;}throw error;
  }finally{await fs.unlink(temp).catch(()=>{});}
 }

@@ -1,5 +1,6 @@
 // Notes with names up to the longest a drive takes: saving, renaming and deleting work, and the temporary files are short and covered.
 const {test}=require('node:test'),assert=require('node:assert/strict'),raw=require('node:fs'),fs=require('node:fs/promises'),path=require('node:path');
+require('./helpers/plain-rename.cjs');
 const {folder,refusal}=require('./helpers/files-fixes.cjs');
 const {replaceIfUnchanged,withFileLock}=require('../src/main/guarded-write.cjs'),{NmSessions}=require('../src/archive/nm-session.cjs'),{NotesStore}=require('../src/main/notes-store.cjs');
 const nmdoc=require('../src/archive/nm-document.cjs'),seal=require('../src/archive/nm-seal.cjs'),{beside,shortName}=require('../src/archive/short-names.cjs'),{pack}=require('../src/archive/nm-pack.cjs');

@@ -1,4 +1,5 @@
 const{test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),raw=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm'),{EventEmitter}=require('node:events');
+require('./helpers/plain-rename.cjs');
 const linking=require('./helpers/linking-project.cjs');
 const source=raw.readFileSync(require.resolve('../src/main/features.cjs'),'utf8'),main=raw.readFileSync(require.resolve('../src/main/main.cjs'),'utf8'),tick=()=>new Promise(setImmediate),gate=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
 const {until}=require('./helpers/until.cjs');

@@ -54,7 +54,7 @@ const nmFiles=require('../archive/nm-open-files.cjs');
   },
  });
  const sessions=nmFiles.sessions();
- sessions.onPacked=session=>{void require('./file-stamp.cjs').readFileStamp(session.file).then(stamp=>{const revision=session.revision;if(stamp&&revision)require('./file-revision-cache.cjs').shared.remember(session.file,revision,stamp);}).catch(()=>{});};
+ sessions.onPacked=session=>{void require('./file-stamp.cjs').readFileStamp(session.file).then(stamp=>{const revision=session.revision;if(stamp&&revision&&session.ownsStamp(stamp))require('./file-revision-cache.cjs').shared.remember(session.file,revision,stamp);}).catch(()=>{});};
  require('./file-revision-cache.cjs').shared.setResolver((file,expected)=>sessions.revisionCheck(file,expected));
 }
 let win, padController;
@@ -281,6 +281,8 @@ app.on('second-instance',(_,args,directory)=>{
 if (instance&&!closeOnly) app.whenReady().then(async () => {
   // App work and state live in userData; a copy an older version left in Documents/NoteMind moves there once.
   await require('./app-state.cjs').migrate({documentsFolder:notesFolder,userData:app.getPath('userData'),log:logLine}).catch(()=>{});
+  // So is a save that a crash cut short between two steps.
+  try{require('../archive/replace-file.cjs').settleLeft();}catch(error){logLine('replaced files: '+error.message);}
   // A project rename that a crash cut short is finished before any window reads its old path.
   await projectService.recover().catch(error=>logLine('project recovery failed: '+error.message));
   if(quitNotice)await quitNotice.start().catch(()=>console.error('Could not listen for project quit requests.'));
@@ -943,8 +945,8 @@ ipcMain.handle('quick-reference',()=>fileOperationRequests.run(async()=>{
      notesIPC.send();notice('Your earlier Quick Reference is in Recently Deleted.');
     }
     const shortcuts=require('./shortcuts.cjs'),text=require('./quick-reference.cjs').markdown(shortcuts.markdown(shortcuts.list(Menu.getApplicationMenu())));
-    const bytes=await require('../archive/archive-codec.cjs').encode({text,assets:{},title:'NoteMind Quick Reference',meta:{quickReference:version}}),temp=file+'.'+require('node:crypto').randomUUID()+'.tmp';
-    await fs.mkdir(path.dirname(file),{recursive:true});try{await fs.writeFile(temp,bytes,{flag:'wx'});await fs.rename(temp,file);}finally{await fs.unlink(temp).catch(()=>{});}
+    const bytes=await require('../archive/archive-codec.cjs').encode({text,assets:{},title:'NoteMind Quick Reference',meta:{quickReference:version}}),{writeReplacing}=require('../archive/nm-project-import.cjs');
+    await writeReplacing(file,bytes);
   }
   return file;
 }));
@@ -1164,7 +1166,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    doc=await markdownFiles.prepareMode(doc,file,{made:left.made,flat,known,placed,own,from:wasMd&&!own?path.dirname(previousPath):null});
   }catch(error){await undo();throw error;}
   if(archive)doc=await markdownFiles.canonicalAsync(doc);
-  let bytes,revision,prepared,committed=false,failure,readOnly=false;
+  let bytes,revision,prepared,published=null,committed=false,failure,readOnly=false;
   // Pictures and attachments this window never got from the note's file (NotesStore.draft): only a version 2 file keeps them by itself.
   const unloaded=(doc.unloadedAssets||[]).filter(name=>!Object.hasOwn(doc.assets||{},name));
   if(unloaded.length&&expected&&previousPath&&keyPath(previousPath)===key){if(archive&&!expected.nm)throw Error('The pictures and attachments of this Notepad are not loaded, so it cannot be saved over its file. Close it and open it again.');}
@@ -1177,7 +1179,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
     if(expected&&!expected.nm){const nmdoc=require('../archive/nm-document.cjs');await nmdoc.backupOriginal(file);}
     bytes=await nmFiles.unprotectedBytes(doc,{readRaw:(descriptor,range)=>codec.readRawAsset(descriptor,range)});
    }else if(archive){const nmdoc=require('../archive/nm-document.cjs'),stamps=require('../archive/nm-revision.cjs');let deferred=false;
-    if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot()});relist=null;revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
+    if(expected&&!expected.nm){await nmdoc.write(doc,file,{workRoot:nmdoc.defaultWorkRoot(),expected:expected.version===1?expected.sha256:null});relist=null;revision=(await stamps.fileRevision(file)).sha256;}   // a version 1 file: converted by one full rewrite
     else{
      const raw=require('../archive/archive-codec.cjs'),sessions=require('../archive/nm-open-files.cjs').sessions(),options={pack:!automatic,replaceAll:saveAs&&!!expected,readRaw:(descriptor,range)=>raw.readRawAsset(descriptor,range)};
      fresh=chosen&&!sessions.get(file);const saved=await sessions.save(doc,file,options).catch(async error=>{
@@ -1197,7 +1199,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
     if((await(host?dialog.showMessageBox(host,box):dialog.showMessageBox(box))).response!==0)throw Object.assign(Error('Not saved.'),{declined:true});
    }
    if(!archive&&!freed&&notesStore.recordCommitIntent){const intent=await receipt();if(intent?.recoveryId)doc.recoveryId=intent.recoveryId;}
-   try{if(archive&&!freed){}else if(prepared){const published=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...published.warnings);}else if(isMd&&expected&&expected.sha256===revision&&expected.bytes===bytes.length){}else await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,archive&&expected?await wholeFile():expected);committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
+   try{if(archive&&!freed){}else if(prepared){const published=await require('../archive/prepared-archive-file.cjs').publishPreparedArchive(file,prepared,expected);saveWarnings.push(...published.warnings);}else if(isMd&&expected&&expected.sha256===revision&&expected.bytes===bytes.length){}else published=await require('./guarded-write.cjs').replaceIfUnchanged(file,bytes,archive&&expected?await wholeFile():expected);committed=true;}catch(error){if(!error.notemindFileCommitted)throw error;committed=true;saveWarnings.push(error.message);}
    relist=null;
    if(archive&&freed){
     // Its tab and the note go on with the new file: a working copy of what was there before is let go.
@@ -1206,7 +1208,9 @@ async function saveDocument(doc,saveAs=false,automatic=false){
    }
    if(!archive)writtenHere.set(key,revision);
    if(freed)try{await registered((...args)=>notesStore.register(...args),doc.id);}catch(error){saveWarnings.push('Library: '+ownDisk(error));}
-   if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);if(stamp)require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
+   if(committed)try{const stamp=await require('./file-stamp.cjs').readFileStamp(file);
+   // Only what was written here has this revision. Another program's version, there already, is read at the next look.
+   if(stamp&&(published?stamp.size===String(published.bytes)&&stamp.mtimeNs===String(published.mtimeNs):archive&&(nmFiles.sessions().get(file)?.ownsStamp(stamp)??(await require('../archive/nm-revision.cjs').fileRevision(file))?.sha256===revision)))require('./file-revision-cache.cjs').shared.remember(file,revision,stamp);else require('./file-revision-cache.cjs').shared.forget(file);}catch{require('./file-revision-cache.cjs').shared.forget(file);}
   }catch(error){failure=error;if(!committed&&(freed||isMd))await undo();throw error;}finally{if(prepared){try{await prepared.cleanup();}catch(error){if(committed)saveWarnings.push('Cleanup: '+error.message);else if(failure)failure.archiveCleanupError=error.message;else throw error;}}else if(archive&&bytes)require('../archive/archive-input-ownership.cjs').discardPrivateArchiveBytes(bytes);}
   if(saveAs&&previousPath&&keyPath(previousPath)!==keyPath(file))await closeProjectNote(previousPath,file);
   doc={...doc,path:file,revision};delete doc.otherOpenPaths;

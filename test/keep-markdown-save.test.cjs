@@ -1,6 +1,7 @@
 'use strict';
 // A Notepad saved as Markdown keeps what is attached to it, or says what a .md cannot hold before anything is written.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+require('./helpers/plain-rename.cjs');
 const {sheet,stroke,setup,fullNote,pageStreams,tree,sha,b64,PNG,SVG}=require('./helpers/main-save.cjs');
 
 test('Save As .md: the PDF with its marks, the file, the drawing and the picture are there when the .md is opened again',async t=>{
