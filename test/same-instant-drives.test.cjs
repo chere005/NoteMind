@@ -271,3 +271,30 @@ test('a file that is being deleted when it is opened for appending is a deleted 
  t.mock.method(fsp,'open',async function(file,...rest){if(file===n.file&&rest[0]!=='r'){if(!gone){gone=true;fs.renameSync(n.file,n.file+'.gone');}throw refusal('EPERM');}return open.call(this,file,...rest);});
  await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});assert.equal(n.state().packing,undefined);
 });
+// ---------- a drive that does not append in one step: the file is open to nobody else while it is written in place ----------
+const windows=process.platform==='win32',crash=async(n,step)=>assert.rejects(pack.pack({...n.options,hooks:{after:async name=>{if(name===step)throw Error('crash');}}}),/crash/);
+test('Windows: while NoteMind writes in place no other program can write there, and it can again afterwards',{skip:!windows},async t=>{
+ for(const interrupted of [false,true])await t.test(interrupted?'an append after an interrupted one':'an append',async t=>{
+  const h=setup(t,{alone:true}),n=await note(h);await n.type('two');if(interrupted)await crash(n,'entries-synced');const met=[];
+  replacing.seams.step=name=>{if(['looked','writing','written'].includes(name))try{fs.appendFileSync(n.file,'theirs');met.push('done');}catch(error){met.push(error.code);}};
+  assert.equal((await pack.pack(n.options)).mode,'append');replacing.seams.step=null;assert.ok(met.length>=3);assert.deepEqual([...new Set(met)],['EBUSY']);assert.equal(await n.text(),'two');assert.equal(pack.volumes.size,0);
+  fs.appendFileSync(n.file,'theirs');await n.type('three');await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});assert.ok(fs.readFileSync(n.file).includes('theirs'));
+ });
+});
+test('Windows: a program that reads or writes the file is waited for, and one that never closes it does not keep it from being saved',{skip:!windows},async t=>{
+ const h=setup(t,{alone:true}),n=await note(h);await n.type('two');
+ let fd=fs.openSync(n.file,'r');setTimeout(()=>fs.closeSync(fd),60);assert.equal((await pack.pack(n.options)).mode,'append');assert.equal(await n.text(),'two');
+ await n.type('three');fd=fs.openSync(n.file,'r+');setTimeout(()=>{fs.writeSync(fd,'x',0);fs.closeSync(fd);},60);await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});
+ await pack.pack({...n.options,overwrite:true});await n.type('four');fd=fs.openSync(n.file,'r');try{assert.equal((await pack.pack(n.options)).mode,'append');}finally{fs.closeSync(fd);}assert.equal(await n.text(),'four');
+});
+test('changed between the check and the opening, the file is the other program\'s',async t=>{
+ for(const interrupted of [false,true])await t.test(interrupted?'an interrupted append':'an append',async t=>{
+  const h=setup(t,{alone:true}),n=await note(h);await n.type('two');if(interrupted)await crash(n,'entries-synced');let did=false;
+  replacing.seams.step=name=>{if(name==='checked'&&!did){did=true;fs.appendFileSync(n.file,'their words');}};await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});replacing.seams.step=null;assert.ok(fs.readFileSync(n.file).includes('their words'));
+ });
+});
+test('a drive that refuses to be written in place while nobody else has the file is asked once, and its file is replaced',async t=>{
+ const h=setup(t,{alone:true}),n=await note(h),{writeSync}=fs;let asked=0;t.mock.method(fs,'writeSync',(fd,...args)=>{if(Buffer.isBuffer(args[0])&&args[0].length>30&&String(fs.fstatSync(fd,{bigint:true}).ino)===String(fs.statSync(n.file,{bigint:true}).ino)){asked++;throw refusal('EINVAL','write');}return writeSync(fd,...args);});
+ for(let k=1;k<=3;k++){await n.type('edit '+k);assert.equal((await pack.pack(n.options)).mode,'compact');assert.equal(await n.text(),'edit '+k);}
+ assert.equal(asked,1);assert.equal(pack.volumes.get(pack.volumeOf(n.file)),'whole');const archive=await zip.openArchive(n.file);assert.equal((await zip.readEntry(archive,archive.byName.get('assets/a.bin'))).length,60000);await archive.close();
+});

@@ -9,7 +9,7 @@ const TRANSIENT=new Set(['EPERM','EBUSY','EACCES']),CANNOT=new Set(['EINVAL','EN
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // What tests put other things into: `step(name,{temp,file})` runs between two steps, `native` null is a drive that cannot swap, and `io` (node:fs/promises)
 // does the rename or removal alone, for tests of what the callers do when it is refused or takes long. `hold` is hold() below, null where there is none.
-const seams={fs,platform:process.platform,native:undefined,hold:undefined,step:null,io:null,lookMs:3000};
+const seams={fs,platform:process.platform,native:undefined,hold:undefined,alone:undefined,step:null,io:null,lookMs:3000};
 // ---------- the system calls Node does not have ----------
 let bound;
 const native=()=>seams.native!==undefined?seams.native:system();
@@ -51,6 +51,9 @@ function hold(file,before){
  const take=seams.hold!==undefined?seams.hold:system()?.hold;
  return take&&!(stiff.get(driveOf(file,before))>=2)?quietly(()=>take(file)):null;
 }
+// Whether nobody else may have the file open while it is written in place: on Windows, everywhere but on the computer's own drives. There an append is
+// one step; a cloud drive has been seen to write two programs' appends over each other.
+const alone=file=>seams.alone!==undefined?seams.alone:process.platform==='win32'&&quietly(()=>system()?.sure(file))===false;
 // ---------- which file it is ----------
 // Never the time of its last status change: a second name or a move changes that.
 const factsOf=stat=>({dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs),...(stat.isSymbolicLink()?{link:true}:{})});
@@ -337,4 +340,4 @@ function settleBeside(dir){
   else keep({file,hold,unsaved:true});
  }
 }
-module.exports={afresh,ended,lostTo,movedOn,stiff,settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};
+module.exports={alone,afresh,ended,lostTo,movedOn,stiff,settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};

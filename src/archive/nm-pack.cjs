@@ -201,7 +201,10 @@ async function packOnce(options,ino){
   // A version 1 file is replaced by its conversion: the original goes into version history first (section 6).
   if(mode==='compact'&&exists&&!isV2)await hooks.beforeConvert?.(target);
   let stamp;
-  if(mode==='append'){stamp=await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});if(!stamp)mode='compact';}   // refused by the drive
+  if(mode==='append'){stamp=await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});if(!stamp){
+   // Refused by the drive. The archive may have been closed for the append.
+   mode='compact';const {cdHash}=archive;await archive.close();archive=await working.briefly(()=>zip.openArchive(target));if(archive.cdHash!==cdHash)throw goneFrom(target);
+  }}
   if(!stamp){stamp=await doCompact({folder,target,state,folderEntries,changed,current,live,archive,removedNames,profile,hooks:{after},assertSame});archive=null;}
   const next={...working.readState(folder),source:stamp,packed:now().toISOString()};delete next.packing;
   await working.writeState(folder,next);
@@ -224,9 +227,17 @@ async function cleanup(dir){await fsp.rm(dir,{recursive:true,force:true}).catch(
 // 'whole': it refuses that too, or what was read back was not what was written, so every save there replaces the file.
 const volumes=new Map(),volumeOf=file=>{const full=path.resolve(file);return nodeFs.statSync(full,{bigint:true}).dev+(process.platform==='win32'?'|'+path.parse(full).root.toLowerCase():'');};   // Windows numbers every share 0
 const NOT_THE_DRIVE=new Set(['ENOENT','ENOSPC','EDQUOT','EFBIG','EROFS','EIO','EBUSY']);
+// Nobody else can open the file until this is closed (libuv's UV_FS_O_EXLOCK; share rules refuse a second handle that keeps others out beside our own
+// that writes). Who has it open now is waited for; null when that lasts, or where it cannot be done: then it is written as on any drive.
+const EXCLUSIVE=process.platform==='win32'?0x10000000:0;
+async function openAlone(file){
+ if(replacing.alone(file))for(let attempt=1;;attempt++)try{return await fsp.open(file,nodeFs.constants.O_RDWR|EXCLUSIVE);}catch(error){if(error.code!=='EBUSY'||attempt>10)return null;await new Promise(resolve=>setTimeout(resolve,20*attempt));}
+ return null;
+}
 async function truncateTo(file,length,assertSame){
- const handle=await working.briefly(()=>fsp.open(file,'r+'));
- try{const checked=at(file);await assertSame();await replacing.seams.step?.('checked',{file});if(!holds(handle,file,checked))throw goneFrom(file);nodeFs.ftruncateSync(handle.fd,length);await handle.sync();}finally{await handle.close();}
+ const open=()=>working.briefly(()=>fsp.open(file,'r+'));let handle=replacing.alone(file)?null:await open();
+ // The check can read the file, so it comes before the file is open to nobody else: what happens between is seen by the length and the time.
+ try{const checked=at(file);await assertSame();await replacing.seams.step?.('checked',{file});handle||=await openAlone(file)||await open();if(!holds(handle,file,checked))throw goneFrom(file);nodeFs.ftruncateSync(handle.fd,length);await handle.sync();}finally{await handle?.close();}
 }
 // ---------- what is at the path while it is written in place ----------
 // Another program can put its version there at any moment. Looked at synchronously, with nothing between the look and the write.
@@ -288,18 +299,22 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
  // 4. Record that an append is in progress, durably, before the file is touched.
  await working.writeState(folder,{...state,packing:{from,directory}});
  const volume=volumeOf(target),placed=volumes.has(volume),close=async()=>{if(cut!==handle)await cut?.close();cut=null;await handle?.close();handle=null;};
- let handle,cut,begun=false;const first=String(archive.source.ino);
+ let handle,cut,checked,sole=false,begun=false;const first=String(archive.source.ino);
  // Never because of another program: a drive ends the open file when another one takes the name.
  const refused=error=>at(target)?.ino!==first?goneFrom(target):Object.assign(error,{notThisWay:!begun&&!!error.code&&!NOT_THE_DRIVE.has(error.code)});
- try{
-  // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them.
-  try{handle=await working.briefly(()=>fsp.open(target,placed?'r+':nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));}
-  catch(error){if(at(target)?.ino!==first)throw goneFrom(target);if(placed||NOT_THE_DRIVE.has(error.code))throw error;await (await fsp.open(target,'r+')).close();throw refused(error);}   // it can be written, but not like this
-  // Windows gives such a handle no right to shorten the file. Opened now, it stays the same file whatever the path leads to later.
-  cut=process.platform==='win32'&&!placed?await working.briefly(()=>fsp.open(target,'r+')):handle;
-  const checked=at(target);
+ const prove=async()=>{
+  checked=at(target);
   try{await assertSame();}catch(error){await working.writeState(folder,{...state,packing:undefined});throw error;}   // nothing was appended
   await hooks.after('packing');await step?.('checked',{file:target});
+ };
+ try{
+  if(replacing.alone(target)){await prove();await archive.close();handle=cut=await openAlone(target)||undefined;sole=!!handle;}
+  // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them.
+  if(!sole)try{handle=await working.briefly(()=>fsp.open(target,placed?'r+':nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));}
+  catch(error){if(at(target)?.ino!==first)throw goneFrom(target);if(placed||NOT_THE_DRIVE.has(error.code))throw error;await (await fsp.open(target,'r+')).close();throw refused(error);}   // it can be written, but not like this
+  // Windows gives such a handle no right to shorten the file. Opened now, it stays the same file whatever the path leads to later.
+  if(!sole)cut=process.platform==='win32'&&!placed?await working.briefly(()=>fsp.open(target,'r+')):handle;
+  if(!checked)await prove();
   if(!holds(handle,target,checked))throw goneFrom(target);
   // 5. New and changed entries, starting right after the old EOCD.
   let end=from;
@@ -335,7 +350,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
  }catch(caught){
   const error=vanished(caught,target,first);
   // Closed first: with that handle open, a share goes on giving a wrong length. Whether the file is still ours is checked again before it is replaced.
-  if(error.notThisWay){await close().catch(()=>{});volumes.set(volume,placed?'whole':'place');await working.writeState(folder,{...state,packing:undefined});return null;}
+  if(error.notThisWay){await close().catch(()=>{});volumes.set(volume,placed||sole?'whole':'place');await working.writeState(folder,{...state,packing:undefined});return null;}
   // Not our file any more, or not ours alone. No tail there is ours to cut off: the working copy keeps the changes, and the person is asked.
   // Nor is there any where nothing was written: the next save would take what another program appends for ours.
   if(error.code==='TARGET_CHANGED'||error.syscall&&!begun&&at(target)?.size===String(from))await working.writeState(folder,{...state,packing:undefined});
