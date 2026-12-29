@@ -7,10 +7,11 @@ const WORKING_FORMAT='notemind-working',LOCK_NAME='working.lock',STATE_NAME='wor
 const TRANSIENT=new Set(['EPERM','EBUSY','EACCES']);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // Windows: antivirus and indexers hold files briefly, so a rename can fail with EPERM/EBUSY/EACCES. Bounded retry (as ScrollMind).
-// `before` repeats the checks a rename depends on ahead of every try (a free name, a file nobody changed).
-async function renameWithRetry(from,to,{attempts=10,io=fsp,platform=process.platform,before=null}={}){
+// `before` repeats the checks a rename depends on ahead of every try. `free`: only to a name that is free at the moment of the rename (EEXIST).
+// A person's file that is replaced goes through replace-file.cjs instead.
+async function renameWithRetry(from,to,{attempts=10,io=fsp,platform=process.platform,before=null,free=false}={}){
  for(let attempt=0;;attempt++){
-  try{await before?.();return await io.rename(from,to);}
+  try{await before?.();return free?require('./replace-file.cjs').moveNew(from,to):await io.rename(from,to);}
   catch(error){
    if(platform!=='win32'||!TRANSIENT.has(error.code)||attempt>=attempts)throw error;
    const target=await io.stat(to).catch(()=>null);
@@ -41,6 +42,7 @@ const zip=require('./nm-zip.cjs');
 // `entries` ({name:[crc,size]}) records what this generation holds, so that an overwrite after an external change can tell which
 // entries it must carry over and whether a changed file still holds them unchanged (nm-pack keepKnownEntries).
 const catalogOf=entries=>Object.fromEntries(entries.map(entry=>[entry.name,[entry.crc,entry.size]]));
+const movedOn=()=>Object.assign(Error('The file changed while it was being opened. Open it again to load the newer version.'),{code:'MOVED_ON'});
 async function takeStamp(file){
  const stat=await fsp.stat(file),archive=await briefly(()=>zip.openArchiveCached(file));
  try{return {path:file,size:stat.size,mtimeMs:Math.floor(stat.mtimeMs),directory:archive.cdHash,entries:catalogOf(archive.entries)};}finally{await archive.close();}
@@ -61,7 +63,7 @@ async function tailHasDirectory(source,from,{own=null}={}){
 // (equal path, size and time is the shortcut). With `packing` (an interrupted append) it is enough that a valid EOCD ends
 // exactly at `from` with that directory: what follows was written by this working copy and is discarded by the next pack.
 async function matchesStamp(file,stamp,{packing=null}={}){
- let stat;try{stat=await fsp.stat(file);}catch(error){if(error.code==='ENOENT')return false;throw error;}
+ let stat;try{stat=await fsp.stat(file);}catch(error){if(['ENOENT','SEAL_DAMAGED'].includes(error.code))return false;throw error;}   // not what we wrote: another program did that
  if(packing&&Number.isSafeInteger(packing.from)){
   if(stat.size<packing.from)return false;
   const source=await zip.FileSource.open(file);
@@ -195,4 +197,4 @@ async function foldOpenFiles(folder){
  }
  return folded;
 }
-module.exports={GONE_NAME,shownCopies,readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+module.exports={movedOn,GONE_NAME,shownCopies,readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};

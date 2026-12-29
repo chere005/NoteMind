@@ -2,14 +2,20 @@
 // The one NmSessions of this process (open .nm files as working copies, docs/NM-FORMAT-v2.md section 7) and the one recovery
 // helper that goes with it. main.cjs configures them with its dialogs; tests and the plain save path use the defaults.
 const seal=require('./nm-seal.cjs'),fs=seal.fs,path=require('node:path');
-const {NmSessions,keyOf}=require('./nm-session.cjs'),{ProjectSessions}=require('./nm-project-session.cjs'),{createRecovery}=require('./nm-recovery.cjs'),nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs');
+const {NmSessions,keyOf}=require('./nm-session.cjs'),{ProjectSessions}=require('./nm-project-session.cjs'),{createRecovery}=require('./nm-recovery.cjs'),nmdoc=require('./nm-document.cjs'),working=require('./nm-working.cjs'),replacing=require('./replace-file.cjs');
 let shared=null,projects=null,recovery=null,packMinutes=5,options={};
-const configure=(next={})=>{options=next;shared=null;projects=null;recovery=null;return sessions();};
+const configure=(next={})=>{options=next;replacing.setOnKept(next.dialog?.showMessageBox?onKept:null);shared=null;projects=null;recovery=null;return sessions();};
 // Ink this version cannot show stays in the file and goes along with every copy; the person is told, or a drawing would seem to be empty.
 const onUnreadInk=({file,problems,attachments})=>{
  const {dialog,getWindow}=options;if(!dialog?.showMessageBox)return;
  const lines=problems.map(({key,page,reason})=>{const name=attachments[key]?.title||String(key||'').split('/').pop();return (page?'Page '+page+' of "'+name+'"':'"'+name+'"')+': '+reason;});
  const box={type:'warning',title:'Ink Not Shown',message:'Some ink in "'+path.basename(file,path.extname(file))+'" cannot be shown.',detail:lines.slice(0,8).join('\n')+(lines.length>8?'\n…':'')+'\n\nIt stays in the file as it is, and goes along when you save the Notepad as another .nm file.',buttons:['OK'],noLink:true},win=getWindow?.();
+ void Promise.resolve(win&&!win.isDestroyed?.()?dialog.showMessageBox(win,box):dialog.showMessageBox(box)).catch(()=>{});
+};
+// Another program wrote to a file while it was being replaced. Both versions are there, and the person is told which is which (replace-file.cjs).
+const onKept=({file,copy,error})=>{
+ const {dialog,getWindow,log}=options,name=path.basename(file);log?.('Changed during a save: '+file+' -> '+copy+(error?' '+error.message:''));
+ const box={type:'warning',title:'File Changed Outside NoteMind',message:'Another program wrote to "'+name+'" while NoteMind was saving it.',detail:'What NoteMind saved is in "'+name+'". What the other program wrote is '+(error?'here, because it could not be put beside it:\n'+copy:'in "'+path.basename(copy)+'" in the same folder.'),buttons:['OK'],noLink:true},win=getWindow?.();
  void Promise.resolve(win&&!win.isDestroyed?.()?dialog.showMessageBox(win,box):dialog.showMessageBox(box)).catch(()=>{});
 };
 const sessions=()=>shared||=new NmSessions({workRoot:nmdoc.defaultWorkRoot(),packMinutes:()=>packMinutes,onUnreadInk,...options.sessions});
@@ -21,6 +27,7 @@ const recoverer=()=>recovery||=withBeside(createRecovery({workRoot:sessions().wo
 const withBeside=made=>{
  const later=new Set(),act=async(entry,again)=>{if(later.has(entry.folder)&&!again)return {action:'later'};const result=await made.act(entry);if(result.action==='later')later.add(entry.folder);return result;};
  return {...made,beforeOpen:async(file,{again=false}={})=>{
+  replacing.settleLeft();replacing.settleBeside(require('node:path').dirname(file));
   const results=await made.beforeOpen(file,{again}),beside=await require('./nm-save-beside.cjs').clearLeft(file,{ask:entry=>act(entry,again)});
   if(beside.some(result=>result.action==='later'))onWaiting(file,true);return [...results,...beside];
  }};

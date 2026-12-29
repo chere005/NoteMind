@@ -37,7 +37,7 @@ const limitFor=name=>{name=innerName(name);return name==='project.json'?PROJECT_
 // ---------- reading ----------
 class FileSource{
  constructor(handle,size){this.handle=handle;this.size=size;}
- static async open(file){const handle=await fsp.open(file,'r'),{size}=await handle.stat();return new FileSource(handle,size);}
+ static async open(file){const handle=await fsp.open(file,'r');try{const {size}=await handle.stat();return new FileSource(handle,size);}catch(error){await handle.close();throw error;}}
  async read(start,length){
   if(start<0||length<0||start+length>this.size)throw bad('The archive range is outside the file.');
   const tail=this.tail;if(tail&&start>=this.size-tail.length)return Buffer.from(tail.subarray(start-(this.size-tail.length),start-(this.size-tail.length)+length));

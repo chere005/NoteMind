@@ -2,7 +2,7 @@
 // Reading and writing a version 2 .nm as a document in NoteMind's in-memory shape ({text, meta, assets}), through a working
 // folder (docs/NM-FORMAT-v2.md sections 6 and 7). Version 1 files are read by the older codec and converted by write().
 const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
-const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),sdb=require('./strokes-db.cjs');
+const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),replacing=require('./replace-file.cjs'),sdb=require('./strokes-db.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 // 'v2' | 'v1' | null (not an archive we can read)
 async function kind(file){
@@ -130,7 +130,7 @@ async function readAssetRange(file,entryName,offset,length,{prefix=''}={}){
  }finally{await archive.close();}
 }
 // Memory -> file. Builds the working folder content, then packs (append or compaction). `workRoot` holds <manifest id>/ folders.
-async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('node:os').tmpdir(),hooks={},overwrite=false,readRaw=defaultReadRaw,backupRoot=defaultBackupRoot()}={}){
+async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('node:os').tmpdir(),hooks={},overwrite=false,readRaw=defaultReadRaw,backupRoot=defaultBackupRoot(),expected=null}={}){
  const sidecars=await readSidecars(doc,{readRaw}),origins=new Map();
  for(const id of new Set(compat.inkNames(doc)))origins.set(id,await inkSource.find(id,{like:holder=>holder.manifest.id===doc.id?1:0}));
  const plan=compat.planEncode(doc,{readSidecar:name=>sidecars.get(name)||null,directory,origin:id=>origins.get(id)||null});
@@ -154,6 +154,8 @@ async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('nod
   if(!state){state=working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}});}
   state={...state,removed:[]};delete state.packing;
   if(exists&&!overwrite){try{state={...state,source:await working.takeStamp(file)};}catch{state={...state,source:{path:file,size:null,mtimeMs:null,directory:null}};}}
+  // `expected`: the revision the caller judged. The file may have changed since.
+  if(expected&&(!state.source.directory||require('./nm-revision.cjs').revisionOfStamp(state.source)!==expected))throw new pack.PackConflict('The file changed while it was being saved. Your draft is safe. Reopen it or use Save As to keep both.',{reason:'changed'});
   await working.writeState(folder,{...state,changed:new Date().toISOString()});
   // Everything not in the document is removed from the file as well.
   let removedNames=new Set();
@@ -185,8 +187,8 @@ async function compact(file,{workRoot=defaultWorkRoot()}={}){
  const folder=await claimFolder(workRoot,id,file),lock=working.acquireLock(folder);
  if(!lock.acquired)throw Error('This document is open; close it first.');
  try{
-  await pack.unpack(file,folder);
-  await working.writeState(folder,{...working.newState({id,source:await working.takeStamp(file)}),changed:new Date().toISOString()});
+  const {directory}=await pack.unpack(file,folder),source=await working.takeStamp(file);if(source.directory!==directory)throw working.movedOn();
+  await working.writeState(folder,{...working.newState({id,source}),changed:new Date().toISOString()});
   await pack.pack({folder,target:file,forceCompact:true});
  }finally{working.releaseLock(folder,lock.record);await working.removeFolder(folder);}
  return {before,after:fs.statSync(file).size};
@@ -214,9 +216,9 @@ async function scan(workRoot=defaultWorkRoot(),{alive,only=null}={}){
   if(state?.profile==='project'&&(await working.foldOpenFiles(item.folder)).length){state={...state,changed:new Date().toISOString()};try{await working.writeState(item.folder,state);}catch{}}
   const target=state?.source?.path,exists=!!target&&fs.existsSync(target);
   let matches=false;if(state&&exists&&state.source.size!==null)matches=await working.matchesStamp(target,state.source,{packing:state.packing});else if(state&&exists)matches=false;
-  const stamp=exists?await heldFilesOnly(item.folder,state,target):null;
+  const seen=target?replacing.look(target):null,stamp=exists?await heldFilesOnly(item.folder,state,target):null;
   if(stamp){state={...state,source:stamp,removed:[]};matches=true;try{await working.writeState(item.folder,state);}catch{}}
-  found.push({folder:item.folder,state,target,status:working.classify({state,matches,exists}),held:!!stamp});
+  found.push({folder:item.folder,state,target,status:working.classify({state,matches,exists}),seen,held:!!stamp});
  }
  return found.sort((a,b)=>a.held-b.held);   // what else was not saved into that project goes first: it fits only the file as it was
 }
@@ -230,7 +232,7 @@ async function settle(entry,action,{hooks={}}={}){
  try{
   if(entry.state?.profile==='project')await working.foldOpenFiles(entry.folder);
   const stamp=entry.held?await heldFilesOnly(entry.folder,entry.state,entry.target):null;if(stamp)await working.writeState(entry.folder,{...entry.state,source:stamp,removed:[]});
-  await pack.pack({folder:entry.folder,target:entry.target,removedNames:new Set(entry.state?.removed||[]),overwrite:entry.status!=='newer',hooks});
+  await pack.pack({folder:entry.folder,target:entry.target,removedNames:new Set(entry.state?.removed||[]),overwrite:entry.status!=='newer',seen:entry.seen,hooks});
  }finally{working.releaseLock(entry.folder,lock.record);}
  await working.removeFolder(entry.folder);return {action:'pack'};
 }
@@ -240,10 +242,10 @@ function userDataFolder(name){
  try{const {app}=require('electron');if(app&&typeof app.getPath==='function')return path.join(app.getPath('userData'),name);}catch{}
  return path.join(require('node:os').tmpdir(),'notemind-'+name);
 }
-const defaultWorkRoot=()=>userDataFolder('open'),defaultBackupRoot=()=>userDataFolder('originals');
+const defaultWorkRoot=()=>userDataFolder('open'),defaultBackupRoot=()=>userDataFolder('originals'),defaultReplacedRoot=()=>userDataFolder('replaced');
 // The id inside a .nm or a project.
 async function documentId(file){
  if(/\.nmpr$/i.test(file)){const {archive,project}=await require('./nm-project.cjs').readContainer(file);await archive.close();return project.id;}
  const archive=await zip.openArchive(file,{legacy:false});try{return JSON.parse((await zip.readEntry(archive,archive.byName.get('manifest.json'))).toString('utf8')).id;}finally{await archive.close();}
 }
-module.exports={inkSource,carryInk,documentId,duplicateBytes,kind,read,documentText,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultWorkRoot,defaultBackupRoot,backupOriginal,claimFolder,isRaw,valueBytes,streamRaw,readSidecars,defaultReadRaw};
+module.exports={inkSource,carryInk,documentId,duplicateBytes,kind,read,documentText,readAsset,readAssetRange,write,compact,scan,settle,sha,defaultReplacedRoot,defaultWorkRoot,defaultBackupRoot,backupOriginal,claimFolder,isRaw,valueBytes,streamRaw,readSidecars,defaultReadRaw};
