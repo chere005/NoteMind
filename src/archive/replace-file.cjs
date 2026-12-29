@@ -17,6 +17,7 @@ function native(){
  if(bound!==undefined)return bound;
  bound=null;
  try{
+  if(process.platform==='win32')return bound=windows();
   if(!['darwin','linux'].includes(process.platform))return bound;
   const koffi=require('koffi'),mac=process.platform==='darwin',lib=koffi.load(mac?'/usr/lib/libSystem.B.dylib':'libc.so.6');
   const call=lib.func('int '+(mac?'renameatx_np':'renameat2')+'(int fromfd, const char* from, int tofd, const char* to, unsigned int flags)'),names=new Map(Object.entries(koffi.os.errno).map(([name,number])=>[number,name])),cwd=mac?-2:-100;
@@ -25,6 +26,18 @@ function native(){
   bound={swap:run(2),exclusive:run(mac?4:1)};
  }catch{}
  return bound;
+}
+// Windows renames in one step too, and a program that watches the folder sees one rename (a sync program would else take the file for a new one).
+// That the name must be free is only certain on this computer's own drives: seen on a network share, the same call replaces the file there.
+function windows(){
+ const koffi=require('koffi'),lib=koffi.load('kernel32.dll'),names={2:'ENOENT',3:'ENOENT',5:'EPERM',17:'EXDEV',32:'EBUSY',33:'EBUSY',80:'EEXIST',183:'EEXIST'};
+ const move=lib.func('int __stdcall MoveFileExW(const char16_t* from, const char16_t* to, uint32_t flags)'),error=lib.func('uint32_t __stdcall GetLastError()');
+ const rootOf=lib.func('int __stdcall GetVolumePathNameW(const char16_t* file, void* root, uint32_t length)'),type=lib.func('uint32_t __stdcall GetDriveTypeW(const void* root)');
+ const about=lib.func('int __stdcall GetVolumeInformationW(const void* root, void* name, uint32_t length, void* serial, void* longest, void* flags, void* system, uint32_t size)'),full=file=>path.toNamespacedPath(path.resolve(file));
+ return {swap:null,exclusive:(from,to)=>move(full(from),full(to),0)?null:names[error()]||'ENOTSUP',sure(file){
+  const root=Buffer.alloc(2048),system=Buffer.alloc(64);
+  return !!rootOf(full(file),root,1024)&&[2,3].includes(type(root))&&!!about(root,null,0,null,null,null,system,32)&&/^(NTFS|ReFS)\0/.test(system.toString('utf16le'));
+ }};
 }
 const failed=(code,call,from,to)=>Object.assign(Error(code+': '+call+" '"+from+"' -> '"+to+"'"),{code,syscall:call,path:from,dest:to});
 // ---------- which file it is ----------
@@ -35,6 +48,16 @@ const node=(a,b)=>a.dev===b.dev&&a.ino===b.ino,alike=(a,b)=>!!a&&!!b&&a.size===b
 const same=(a,b)=>a===null||b===null?a===b:alike(a,b)&&node(a,b);
 // Whether what is at a path is the file we put there: some drives number a file anew at its new name, others correct its time later.
 const landed=(own,now)=>!!now&&own.size===now.size&&(own.mtimeNs===now.mtimeNs||node(own,now));
+// What is in a file, to tell a corrected time from another version. All of it: a program can write into an archive and leave its directory as it was.
+// Null for a long one: then a time alone counts as another version.
+const WHOLE=64*1024*1024;
+async function contentOf(file){
+ const handle=await fs.promises.open(file,'r'),hash=createHash('sha256'),piece=Buffer.allocUnsafe(1024*1024);
+ try{if((await handle.stat()).size>WHOLE)return null;for(;;){const {bytesRead}=await handle.read(piece,0,piece.length,null);if(!bytesRead)return {sha256:hash.digest('hex')};hash.update(piece.subarray(0,bytesRead));}}finally{await handle.close();}
+}
+const holdsKnown=(file,known)=>!!known?.sha256&&!!quietly(()=>createHash('sha256').update(fs.readFileSync(file)).digest('hex')===known.sha256);
+// `place` has the file that was checked: by its facts or, where only its time is another one, by its content.
+function unchanged(place,before,known,now=look(place)){return alike(now,before)||!!now&&!!before&&now.size===before.size&&holdsKnown(place,known)&&alike(look(place),now);}
 // ---------- the files taken out ----------
 // A worker thread (a pack, an export) replaces files too, and ends directly afterwards: the main thread tells it the folder and takes over the rest.
 let folder=null,channel=null;const NAME='notemind-replaced';
@@ -46,15 +69,20 @@ function root(){
 }
 const useFolder=value=>{folder=value||null;if(isMainThread)setEnvironmentData(NAME,folder??undefined);};
 const quietly=run=>{try{return run();}catch{return undefined;}};
-// The name beside the file tells what it is without a record too (no room for one on NoteMind's own disk).
-const BESIDE=/^\.(.+)\.[0-9a-f]{8}-([0-9a-z]+)-([0-9a-z]+)\.old$/,besideName=({file,id,before})=>shortNames.beside(file,'.'+id.slice(0,8)+'-'+BigInt(before.size).toString(36)+'-'+BigInt(before.mtimeNs).toString(36)+'.old','.');
+// The name tells what it is without a record too (no room for one on NoteMind's own disk, a power cut). Several sync programs leave out names that
+// start with .~ or end in .tmp.
+const BESIDE=/^\.~?(.+)\.[0-9a-f]{8}-([0-9a-z]+)-([0-9a-z]+)\.tmp$/,besideName=({file,id,before})=>shortNames.beside(file,'.'+id.slice(0,8)+'-'+BigInt(before.size).toString(36)+'-'+BigInt(before.mtimeNs).toString(36)+'.tmp','.~');
+// Flushed (2 to 5 ms): after a power cut an empty record would tell nothing.
+const note=record=>quietly(()=>{seams.fs.writeFileSync(record.journal,JSON.stringify(record),{flush:true});return true;});
+const recordOf=(file,before,more)=>{const id=randomUUID();return {id,file:path.resolve(file),before,known:null,pid:process.pid,host:os.hostname(),started:new Date().toISOString(),journal:path.join(root(),id+'.json'),...more};};
+// A file of which there is another one by now, and that cannot be removed at the moment: later, or at the next start.
+function surplus(file,hold,before){const record=recordOf(file,before,{temp:hold,hold,own:before});quietly(()=>seams.fs.mkdirSync(root(),{recursive:true,mode:0o700}));note(record);later(record);}
 // Written before the step, so that a start after a crash finds what was in the middle of it. A full disk is no reason not to save.
 function begin(temp,file,before,own,known){
- const id=randomUUID(),dir=root(),record={id,file:path.resolve(file),temp:path.resolve(temp),before,own,known:known||null,pid:process.pid,host:os.hostname(),started:new Date().toISOString()};
+ const dir=root(),record=recordOf(file,before,{temp:path.resolve(temp),own,known:known||null});
  const near=quietly(()=>{seams.fs.mkdirSync(dir,{recursive:true,mode:0o700});return String(seams.fs.statSync(dir,{bigint:true}).dev)===own.dev;});
- // In our own folder where that is on the same drive, else hidden beside the file.
- record.hold=near?path.join(dir,id+path.extname(file)):besideName(record);
- record.journal=path.join(dir,id+'.json');quietly(()=>seams.fs.writeFileSync(record.journal,JSON.stringify(record)));
+ // In our own folder where that is on the same drive and the record is there, else hidden beside the file.
+ const beside=besideName(record);record.hold=near?path.join(dir,path.basename(beside)):beside;if(!note(record))record.hold=beside;
  return record;
 }
 const end=record=>{if(record)quietly(()=>seams.fs.unlinkSync(record.journal));};
@@ -63,29 +91,30 @@ function take(record){
  if(moved(record.hold))return record;
  // Never left under the temporary name: whoever made that removes it.
  const near=besideName(record);record.hold=moved(near)?near:record.temp;
- quietly(()=>fs.writeFileSync(record.journal,JSON.stringify(record)));return record;
+ note(record);return record;
 }
 // ---------- one try ----------
 // Everything here is synchronous: from the last comparison to the step there is no other work. {done, own, held}, or {done:false} when the file is
 // not `before` (any more): the caller checks again. `superseded`: ours was in place and another version already took that. `exposed`: ours was in
-// place for an instant, where another program may have opened it.
+// place for an instant, where another program may have opened it. In both, what NoteMind has is not in the file (`unsaved`).
 function commit(temp,file,before,known){
  const {fs}=seams,step=name=>seams.step?.(name,{temp,file}),own=look(temp);if(!own)throw failed('ENOENT','rename',temp,file);
  if(!before){const placed=placeNew(temp,file,()=>step('compared'));if(placed)step('replaced');return {done:placed,own,held:null};}
  const record=before.link?null:begin(temp,file,before,own,known),no=more=>{end(record);return {done:false,...more};};
+ const here=()=>{const now=look(file);return same(now,before)||!!now&&node(now,before)&&unchanged(file,before,known,now);};
  try{
   const swap=record&&native()?.swap;
   if(swap){
-   if(!same(look(file),before))return no();
+   if(!here())return no();
    step('compared');
    const code=swap(temp,file);
    if(code===null){
     step('replaced');
     // The temporary name now has their file: from here on nothing may fail and leave it to be cleaned up.
-    const at=place=>quietly(()=>look(place));if(same(at(temp)??null,before))return {done:true,own,held:take(record)};
-    if(landed(own,at(file))&&swap(temp,file)===null){if(landed(own,at(temp)))return {done:false,exposed:take({...record,before:own})};}   // theirs is back in its place
+    const at=place=>quietly(()=>look(place));const now=at(temp);if(now&&node(now,before)&&quietly(()=>unchanged(temp,before,known,now)))return {done:true,own,held:take(record)};
+    if(landed(own,at(file))&&swap(temp,file)===null){if(landed(own,at(temp)))return {done:false,exposed:take({...record,before:own,known:null,unsaved:true})};}   // theirs is back in its place
     // A third version took the place of ours meanwhile. The one it did not see is kept.
-    return {done:false,superseded:true,held:take(record)};
+    return {done:false,superseded:true,held:take({...record,unsaved:true})};
    }
    if(code==='ENOENT')return no();
    if(!CANNOT.has(code))throw failed(code,'rename',temp,file);
@@ -94,14 +123,14 @@ function commit(temp,file,before,known){
   if(record)try{fs.linkSync(file,record.hold);linked=true;}catch(error){if(error.code==='ENOENT')return no();}   // no second names on this drive: the rest is done
   // A second name that cannot be removed now keeps its record, and is removed later.
   let stuck=false;const drop=()=>{if(linked)try{fs.unlinkSync(record.hold);}catch{stuck=true;later(record);}};
-  if(linked&&!alike(look(record.hold),before)||!same(look(file),before)){drop();return stuck?{done:false}:no();}
+  if(linked&&!unchanged(record.hold,before,known)||!here()){drop();return stuck?{done:false}:no();}
   step('compared');
   try{fs.renameSync(temp,file);}catch(error){drop();if(stuck)error.stuck=true;throw error;}
   step('replaced');
   if(!linked){end(record);return {done:true,own,held:null};}
-  if(!alike(quietly(()=>look(record.hold)),before)&&landed(own,quietly(()=>look(file))))try{
+  if(!quietly(()=>unchanged(record.hold,before,known))&&landed(own,quietly(()=>look(file))))try{
    fs.linkSync(file,temp);fs.renameSync(record.hold,file);
-   return landed(own,quietly(()=>look(temp)))?{done:false,exposed:take({...record,before:own})}:{done:false,superseded:true,held:take(record)};   // ours was written into while it was there: that is kept
+   return landed(own,quietly(()=>look(temp)))?{done:false,exposed:take({...record,before:own,known:null,unsaved:true})}:{done:false,superseded:true,held:take({...record,unsaved:true})};   // ours was written into while it was there: that is kept
   }catch{quietly(()=>node(look(temp),look(file))&&fs.unlinkSync(temp));}   // held open there (Windows): it is kept instead
   return {done:true,own,held:record};
  }catch(error){if(!error.stuck)end(record);throw error;}
@@ -111,13 +140,19 @@ function placeNew(from,to,between){
  const {fs}=seams,taken=()=>{const there=look(to);if(!there)return false;const own=look(from);return !own||!node(own,there);};
  if(taken())return false;
  between?.();
- const exclusive=native()?.exclusive;
- if(exclusive){const code=exclusive(from,to);if(code===null)return true;if(code==='EEXIST'){if(taken())return false;}else if(!CANNOT.has(code)||code==='EXDEV')throw failed(code,'rename',from,to);}
+ const {exclusive,sure=()=>true}=native()||{},certain=!!exclusive&&!!quietly(()=>sure(to));
+ if(certain){const code=exclusive(from,to);if(code===null)return true;if(code==='EEXIST'){if(taken())return false;}else if(!CANNOT.has(code)||code==='EXDEV')throw failed(code,'rename',from,to);}
  if(!look(to)&&quietly(()=>fs.lstatSync(from).isFile())){
   let linked=false;try{fs.linkSync(from,to);linked=true;}catch(error){if(error.code==='EEXIST')return false;}   // no second names on this drive
-  if(linked){try{fs.unlinkSync(from);}catch(error){quietly(()=>fs.unlinkSync(to));throw error;}return true;}
+  if(linked){
+   // The new name goes again only while the file is at its old one too.
+   try{fs.unlinkSync(from);}catch(error){const there=quietly(()=>look(from));if(!there||!node(there,quietly(()=>look(to))||{}))return true;quietly(()=>fs.unlinkSync(to));throw error;}
+   return true;
+  }
  }
  if(taken())return false;
+ // Not certain, but never worse than a rename that replaces.
+ if(exclusive&&!certain){const code=exclusive(from,to);if(code===null)return true;if(code==='EEXIST'&&taken())return false;if(!CANNOT.has(code)&&code!=='EEXIST'||code==='EXDEV')throw failed(code,'rename',from,to);}
  fs.renameSync(from,to);return true;
 }
 // ---------- the whole thing ----------
@@ -126,13 +161,15 @@ const changed=file=>Object.assign(Error('"'+path.basename(file)+'" was changed b
 // `fence` is the last thing before the step, and synchronous. `known` ({sha256}) tells the replaced content from another one.
 // Resolves to {own, landed}: what the new file is, and whether it is (still) what the path leads to.
 async function replaceFile(temp,file,{verify=null,fence=null,known=null,seen,attempts=10}={}){
- const {platform}=seams;let refused=0,tries=0,exposed=null;
+ const {platform}=seams,given=known;let refused=0,tries=0,exposed=null,read=null,checked=null;
  if(!verify&&seen===undefined)seen=look(file);
  for(;;){
   let result;
   try{
    const before=look(file);
-   if(verify)await verify(tries+refused);else if(!same(before,seen))throw changed(file);
+   // Read before the check, so that it is the content that was checked.
+   if(!given&&before&&!before.link&&!same(read,before)){known=await contentOf(file).catch(()=>null);read=same(look(file),before)?before:null;if(!read)known=null;}
+   if(verify)await verify(tries+refused);else if(same(before,seen))checked=known;else if(!before||!seen||!node(before,seen)||!unchanged(file,seen,checked,before))throw changed(file);
    await seams.step?.('checked',{temp,file});
    if(exposed){seams.fs.copyFileSync(exposed.hold,temp,fs.constants.COPYFILE_FICLONE);exposed=null;}
    fence?.();
@@ -158,15 +195,19 @@ function moveNew(from,to){
  if(!placeNew(from,to))throw taken();
 }
 // Remove a file only if it is `expected` (look): it is taken away first and looked at then. False when it is another one, which is back in its place.
+// Once it has been taken away the file is gone for the caller, who has a copy: a removal that is refused (a scanner looks at the new name) comes later.
 function removeOwned(file,expected){
- const {fs}=seams,aside=path.join(path.dirname(file),'.'+randomUUID()+'.tmp');
- if(!same(look(file),expected))return false;
+ const {fs}=seams;if(!expected||!same(look(file),expected))return false;
+ const aside=besideName({file,id:randomUUID(),before:expected});
  if(seams.io)return seams.io.unlink(file).then(()=>true);
  seams.step?.('compared',{file});
  fs.renameSync(file,aside);
- if(alike(look(aside),expected))try{fs.unlinkSync(aside);return true;}catch(error){if(placeNew(aside,file))throw error;}   // refused: it has its name again
- if(!placeNew(aside,file))keep({file,hold:aside});   // and a newer one is there already
- return false;
+ if(alike(quietly(()=>look(aside)),expected)){try{fs.unlinkSync(aside);}catch{surplus(file,aside,expected);}return true;}
+ try{if(placeNew(aside,file))return false;}catch{
+  // Held by the program that wrote it: a copy gets the name.
+  const now=quietly(()=>look(aside));try{fs.copyFileSync(aside,file,fs.constants.COPYFILE_EXCL);if(now)surplus(file,aside,now);return false;}catch{}
+ }
+ keep({file,hold:aside,unsaved:true});return false;   // a newer one is there already
 }
 // ---------- the second look ----------
 const held=new Map(),kept=[];let onKept=null,watching=false;
@@ -187,8 +228,6 @@ function settleFile(file){
  for(const record of [...held.values()])if(record.file===file)settle(record);
 }
 function arm(record){record.timer=setTimeout(()=>settle(record),seams.lookMs);record.timer.unref?.();}
-// Only its time was corrected late (Windows does that when a file is closed): it is the content that was checked.
-const known=(file,{known:value,before},now)=>now.size===before.size&&!!value?.sha256&&!!quietly(()=>createHash('sha256').update(fs.readFileSync(file)).digest('hex')===value.sha256);
 function settle(record,{wait=true}={}){
  clearTimeout(record.timer);
  const finish=()=>{held.delete(record.id);end(record);},now=quietly(()=>look(record.hold));
@@ -196,53 +235,67 @@ function settle(record,{wait=true}={}){
  const live=quietly(()=>look(record.file)),again=()=>wait&&record.looks++<LOOKS;
  // A scanner can hold it (Windows). What cannot be removed now is found by its record at the next start.
  const drop=()=>{try{seams.fs.unlinkSync(record.hold);}catch{if(again())return arm(record);held.delete(record.id);return;}finish();};
- if(alike(now,record.before)||live&&node(live,now)||known(record.hold,record,now))return drop();
+ // Only its time was corrected late (Windows does that when a file is closed): it is the content that was checked.
+ if(live&&node(live,now)||quietly(()=>unchanged(record.hold,record.before,record.known,now)))return drop();
  if(!alike(now,record.last)&&again()){record.last=now;return arm(record);}   // still being written
  held.delete(record.id);if(keep(record))end(record);
 }
 // The process ends: what is unchanged goes now, the rest is found at the next start, when the person can be told.
 function settleAll(){for(const record of [...held.values()]){clearTimeout(record.timer);const now=quietly(()=>look(record.hold));if(!now||alike(now,record.before)&&quietly(()=>{fs.unlinkSync(record.hold);return true;}))end(record);}held.clear();}
 // Another program's version gets a name of its own beside the file, byte for byte. Where that cannot be made it stays, and the person is told where.
-function keep({file,hold}){
+function keep({file,hold,unsaved=false}){
+ const item=more=>({file,...more,...(unsaved&&{unsaved})});
  const ext=path.extname(file),{fs}=seams;let stem=path.basename(file,ext);while(Buffer.byteLength(stem+ext)>220)stem=[...stem].slice(0,-1).join('');   // room for the rest of the name
  try{
   for(let n=1;;n++){
    const copy=path.join(path.dirname(file),stem+' (from another program'+(n>1?' '+n:'')+')'+ext);
-   try{if(placeNew(hold,copy)){told({file,copy});return true;}continue;}catch(error){if(!['EXDEV','EPERM','EACCES','EBUSY'].includes(error.code))throw error;}
-   try{fs.copyFileSync(hold,copy,fs.constants.COPYFILE_EXCL);}catch(error){if(error.code==='EEXIST')continue;throw error;}
-   quietly(()=>fs.unlinkSync(hold));told({file,copy});return true;
+   try{if(placeNew(hold,copy)){told(item({copy}));return true;}continue;}catch(error){if(!['EXDEV','EPERM','EACCES','EBUSY'].includes(error.code))throw error;}
+   const now=quietly(()=>look(hold));try{fs.copyFileSync(hold,copy,fs.constants.COPYFILE_EXCL);}catch(error){if(error.code==='EEXIST')continue;throw error;}
+   told(item({copy}));try{fs.unlinkSync(hold);}catch{if(now)surplus(file,hold,now);}return true;
   }
- }catch(error){if(!quietly(()=>look(hold)))return true;told({file,copy:hold,error});return false;}
+ }catch(error){if(!quietly(()=>look(hold)))return true;told(item({copy:hold,error}));return false;}
 }
 // What a NoteMind that was ended left in the middle of a step: a file of ours that never got its name goes, an old file is judged like above.
 function settleLeft({running=require('./lock-owner.cjs').ownerRunning}={}){
- const dir=root();let names;try{names=fs.readdirSync(dir).filter(name=>/^[0-9a-f-]{36}\.json$/.test(name));}catch{return 0;}
- let done=0;
+ const dir=root();let all;try{all=fs.readdirSync(dir);}catch{return 0;}
+ const names=all.filter(name=>/^[0-9a-f-]{36}\.json$/.test(name)),recorded=new Set([...held.values()].map(record=>record.hold));let done=0;
  for(const name of names){
   const journal=path.join(dir,name),record=quietly(()=>JSON.parse(fs.readFileSync(journal,'utf8')));
   if(!record?.id||record.id+'.json'!==name||typeof record.file!=='string'||!record.own||!record.before){if(record===undefined&&Date.now()-(quietly(()=>fs.statSync(journal).mtimeMs)??Date.now())>60000)quietly(()=>fs.unlinkSync(journal));continue;}
+  recorded.add(record.hold);
   if(held.has(record.id)||record.pid===process.pid&&record.host===os.hostname()&&Date.parse(record.started)>Date.now()-process.uptime()*1000||running(record,Date.parse(record.started)))continue;
   let left=false;
   for(const at of new Set([record.hold,record.temp])){
    const now=quietly(()=>look(at));if(!now)continue;
    const live=quietly(()=>look(record.file));
-   if(at===record.temp&&same(now,record.own)||alike(now,record.before)||live&&node(live,now)||known(at,record,now)){if(!quietly(()=>{fs.unlinkSync(at);return true;}))left=true;continue;}
-   if(!keep({file:record.file,hold:at}))left=true;
+   if(at===record.temp&&same(now,record.own)||live&&node(live,now)||quietly(()=>unchanged(at,record.before,record.known,now))){if(!quietly(()=>{fs.unlinkSync(at);return true;}))left=true;continue;}
+   if(!keep({file:record.file,hold:at,unsaved:!landed(record.own,live)}))left=true;
   }
   if(!left)quietly(()=>fs.unlinkSync(journal));done++;
  }
+ // Without a record nobody knows which folder it came from: the old file goes, another version stays and the person is told where, once in a run.
+ for(const name of all){
+  const hold=path.join(dir,name),waiting=recorded.has(hold)?null:forgotten(dir,name);if(!waiting)continue;
+  if(waiting.old)quietly(()=>fs.unlinkSync(hold));
+  else if(!reported.has(hold)){reported.add(hold);told({file:path.join(dir,waiting.stem),copy:hold,unsaved:true,error:Error('There is no record of its folder.')});}
+ }
  return done;
 }
-// The same for what waits beside the files of a folder. A minute after it got that name nobody looks at it any more.
+const reported=new Set();
+// What a name says of a file that waits: {stem, old, now}. A minute after it got that name nobody looks at it any more.
+function forgotten(dir,name){
+ const [match,stem,size,time]=BESIDE.exec(name)||[],hold=path.join(dir,name),now=match&&quietly(()=>look(hold));if(!now||now.link||!(Date.now()-quietly(()=>fs.lstatSync(hold).ctimeMs)>=60000))return null;
+ return {stem,now,old:BigInt(now.size).toString(36)===size&&BigInt(now.mtimeNs).toString(36)===time};
+}
+// The same for what waits beside the files of a folder.
 function settleBeside(dir){
  let all;try{all=fs.readdirSync(dir);}catch{return;}
  const mine=new Set([...held.values()].map(record=>record.hold));
  for(const name of all){
-  const [match,stem,size,time]=BESIDE.exec(name)||[],hold=path.join(dir,name);if(!match||mine.has(hold))continue;
-  const now=quietly(()=>look(hold));if(!now||now.link||Date.now()-quietly(()=>fs.lstatSync(hold).ctimeMs)<60000)continue;
-  const file=path.join(dir,all.find(other=>shortNames.shortName(other)==='.'+stem)||stem),live=quietly(()=>look(file));
-  if(live&&node(live,now)||BigInt(now.size).toString(36)===size&&BigInt(now.mtimeNs).toString(36)===time)quietly(()=>fs.unlinkSync(hold));
-  else keep({file,hold});
+  const hold=path.join(dir,name),waiting=mine.has(hold)?null:forgotten(dir,name);if(!waiting)continue;
+  const file=path.join(dir,all.find(other=>shortNames.shortName(other)==='.'+waiting.stem)||waiting.stem),live=quietly(()=>look(file));
+  if(waiting.old||live&&node(live,waiting.now))quietly(()=>fs.unlinkSync(hold));
+  else keep({file,hold,unsaved:true});
  }
 }
 module.exports={settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};

@@ -672,7 +672,7 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
   if(move)await require('./move-entry.cjs').moveEntry(source,target);else await fs.cp(source,target,{recursive:true,force:false,errorOnExist:true});return;
  }
  return withFileLock(source,async()=>{
-  const {briefly}=require('./nm-working.cjs'),{copyChecked,setAside,remove,byName}=require('./move-entry.cjs'),sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await briefly(()=>fs.readFile(source));
+  const {briefly}=require('./nm-working.cjs'),{copyChecked,setAside,stamps,remove,byName}=require('./move-entry.cjs'),sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await briefly(()=>fs.readFile(source));
   const sameSource=stat=>stat.dev===sourceIdentity.dev&&stat.ino===sourceIdentity.ino&&stat.size===sourceIdentity.size&&stat.mtimeNs===sourceIdentity.mtimeNs&&stat.ctimeNs===sourceIdentity.ctimeNs;
   const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await fs.readFile(source))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
   // Markdown mode: the bytes move as they are. A <name>.assets folder beside the file follows it, and only the links into it are repointed.
@@ -741,7 +741,15 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
    {const stat=await fs.stat(source);await fs.utimes(target,stat.atime,stat.mtime).catch(()=>{});await fs.chmod(target,stat.mode&0o777).catch(()=>{});}   // the date and the read-only mark stay
    for(const item of companions)if(!item.stays)pictures.push(await setAside(item.from,item.stamps));   // a picture in use stops the move while both are whole
    await briefly(async()=>{const {look,removeOwned}=require('./replace-file.cjs'),now=look(source);await checkSource();if(!await byName(source,async file=>removeOwned(file,now)))throw Error('The file changed while it was being moved. Try again.');});
-  }catch(error){try{for(const item of pictures)await item.back();for(const item of companions)await fs.lstat(item.from);if(await targetOwned()){await byName(target,file=>fs.unlink(file));await uncopy();}}catch(cleanup){error.moveCleanupError=cleanup.message;}throw error;}
+  }catch(error){
+   // The copy goes only while the original, and every folder that went along, is whole at its own name.
+   try{
+    for(const item of pictures)await item.back();for(const item of companions)if(await stamps(item.from)!==item.stamps)throw Error('The pictures are not as they were, so the copy stays.');
+    if(!bytes.equals(await briefly(()=>fs.readFile(source))))throw Error('The original is not as it was, so the copy stays.');
+    if(await targetOwned()){await byName(target,file=>fs.unlink(file));await uncopy();}
+   }catch(cleanup){error.moveCleanupError=cleanup.message;}
+   throw error;
+  }
   for(const item of pictures)await item.drop().catch(()=>item.back()).catch(()=>{});
   // So does the copy such a way back had made of its folder, with Redo.
   if(spare)try{if(!inUse(await shownIn(path.dirname(source),{folder:path.basename(spare.from)}),spare.from)&&!await awaited(spare.from,deleted)&&await spare.within())await remove(spare.from);}catch{}

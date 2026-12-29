@@ -117,7 +117,7 @@ async function setAside(source,before){
  await byName(stored,from=>renameWithRetry(from,aside));
  const same=()=>stamps(aside).then(now=>now===before,()=>false);
  if(!await same()){await back();throw Error('The item changed while it was being moved. Try again.');}
- return {back,drop:async()=>{try{await remove(aside);}catch(error){if(await same())throw error;later(aside);}}};   // once a part is gone, the copy is the item
+ return {aside,back,drop:async()=>{try{await remove(aside);}catch(error){if(await same())throw error;later(aside);}}};   // once a part is gone, the copy is the item
 }
 // Pictures listed from a moved file are read at its new place (lazy-assets.cjs).
 async function moveEntry(source,target){await move(source,target);require('./lazy-assets.cjs').rememberMove(source,target);}
@@ -127,12 +127,14 @@ async function move(source,target){
  try{
   const copy=await stamps(temp);
   await renameWithRetry(temp,target,{...fresh,before:()=>free(target),free:true});published=copy;
-  original=await setAside(source,before);await original.drop();
+  original=await setAside(source,before);
+  // Whole, but it cannot be deleted: it gets its name back. Where that fails too, the copy is the item, and the rest goes later.
+  try{await original.drop();}catch(error){const {aside,back}=original;original=null;try{await back();}catch{later(aside);return;}throw error;}
  }catch(error){
   // The copy goes only while the original is in its place and nobody has changed the copy.
-  try{await original?.back();if(!published)await remove(temp).catch(cleanup=>{later(temp);throw cleanup;});else{await fs.lstat(source);if(await stamps(target)===published)await remove(target);}}
+  try{await original?.back();if(!published)await remove(temp).catch(cleanup=>{later(temp);throw cleanup;});else if(await stamps(source)!==before)throw Error('The original is not as it was, so its copy stays.');else if(await stamps(target)===published)await remove(target);}
   catch(cleanup){error.moveCleanupError=cleanup.message;}
   throw error;
  }
 }
-module.exports={contents,moveEntry,copyChecked,setAside,remove,byName,later};
+module.exports={stamps,contents,moveEntry,copyChecked,setAside,remove,byName,later};

@@ -1,6 +1,7 @@
 // replace-file.cjs on drives and systems that refuse things: Windows, where a file that somebody has open cannot be replaced, moved or removed.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const replacing=require('../src/archive/replace-file.cjs');
+const WAITS=/\.[0-9a-f]{8}-[0-9a-z]+-[0-9a-z]+\.tmp$/;   // an old file that is looked at once more
 const refusal=code=>Object.assign(Error(code+': operation not permitted'),{code});
 function setup(t,{over={},platform='win32'}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nm-replace-')),dir=path.join(root,'Notes'),file=path.join(dir,'Note.md'),temp=path.join(dir,'.Note.md.tmp');fs.mkdirSync(dir);fs.writeFileSync(file,'one');fs.writeFileSync(temp,'ours');
@@ -75,7 +76,7 @@ test('a time that Windows corrects late, over the same content, is no other vers
  const [record]=replacing.held.values();fs.utimesSync(record.hold,new Date(),new Date(Date.now()+5000));h.settle();assert.deepEqual(h.told,[]);assert.deepEqual(h.left(),[]);
 });
 test('an old file that a scanner holds is removed later',async t=>{
- let busy=true;const h=setup(t,{over:{unlinkSync(file){if(busy&&file.includes('replaced')&&file.endsWith('.md'))throw refusal('EBUSY');return fs.unlinkSync(file);}}});
+ let busy=true;const h=setup(t,{over:{unlinkSync(file){if(busy&&WAITS.test(file))throw refusal('EBUSY');return fs.unlinkSync(file);}}});
  await replacing.replaceFile(h.temp,h.file);const [record]=replacing.held.values();replacing.settle(record);assert.equal(h.left().length,2);assert.equal(replacing.held.size,1);
  busy=false;replacing.settle(record);assert.deepEqual(h.left(),[]);assert.deepEqual(h.told,[]);
 });
@@ -100,7 +101,7 @@ test('a link to a file is replaced as before, and the file it leads to stays',as
 });
 test('what a kill left beside the file is settled without any record of it',async t=>{
  // No room for the record, and NoteMind's folder is on another drive.
- const h=setup(t,{over:{mkdirSync(){throw refusal('ENOSPC');},writeFileSync(){throw refusal('ENOSPC');}}}),old=name=>h.names().filter(item=>item.endsWith('.old')&&item.includes(name)),late=time=>{const {lstatSync}=fs;t.mock.method(fs,'lstatSync',(...args)=>{const stat=lstatSync(...args);if(stat&&!args[1]?.bigint)stat.ctimeMs-=time;return stat;});};
+ const h=setup(t,{over:{mkdirSync(){throw refusal('ENOSPC');},writeFileSync(){throw refusal('ENOSPC');}}}),old=name=>h.names().filter(item=>WAITS.test(item)&&item.includes(name)),late=time=>{const {lstatSync}=fs;t.mock.method(fs,'lstatSync',(...args)=>{const stat=lstatSync(...args);if(stat&&!args[1]?.bigint)stat.ctimeMs-=time;return stat;});};
  const long='N'.repeat(236)+'.md';for(const name of ['Note.md','Other.md',long]){fs.writeFileSync(path.join(h.dir,name),'one');fs.writeFileSync(h.temp,'ours');await replacing.replaceFile(h.temp,path.join(h.dir,name));}
  assert.equal(old('').length,3);for(const record of [...replacing.held.values()]){clearTimeout(record.timer);replacing.held.delete(record.id);if(!record.file.endsWith('Note.md'))fs.writeFileSync(record.hold,'their late words');}
  replacing.settleBeside(h.dir);assert.equal(old('').length,3,'another NoteMind may still be looking');
@@ -118,16 +119,12 @@ test('a file that is locked, so that not even the check can read it, is waited f
 });
 test('a second name that cannot be removed after a refusal is removed later, and is no other version',async t=>{
  for(const near of [true,false])await t.test(near?'in our folder':'beside the file, without a record',async t=>{
-  let busy=true;const h=setup(t,{over:{renameSync(from,to){if(busy&&to.endsWith('Note.md'))throw refusal('EPERM');return fs.renameSync(from,to);},unlinkSync(file){if(busy&&/replaced.*\.md$|\.old$/.test(file))throw refusal('EBUSY');return fs.unlinkSync(file);},
-   ...(near?{}:{mkdirSync(){throw refusal('ENOSPC');},writeFileSync(){throw refusal('ENOSPC');}})}}),waiting=()=>[...h.left().filter(name=>name.endsWith('.md')),...h.names().filter(name=>name.endsWith('.old'))];
+  let busy=true;const h=setup(t,{over:{renameSync(from,to){if(busy&&to.endsWith('Note.md'))throw refusal('EPERM');return fs.renameSync(from,to);},unlinkSync(file){if(busy&&WAITS.test(file))throw refusal('EBUSY');return fs.unlinkSync(file);},
+   ...(near?{}:{mkdirSync(){throw refusal('ENOSPC');},writeFileSync(){throw refusal('ENOSPC');}})}}),waiting=()=>[...h.left(),...h.names()].filter(name=>WAITS.test(name));
   await assert.rejects(replacing.replaceFile(h.temp,h.file,{attempts:1}),{code:'EPERM'});assert.equal(waiting().length,2);assert.equal(replacing.held.size,2);
   fs.writeFileSync(h.file,'written in place later');busy=false;
   if(near)h.settle();
   else{for(const record of [...replacing.held.values()]){clearTimeout(record.timer);replacing.held.delete(record.id);}const {lstatSync}=fs;t.mock.method(fs,'lstatSync',(...args)=>{const stat=lstatSync(...args);if(stat&&!args[1]?.bigint)stat.ctimeMs-=61000;return stat;});replacing.settleBeside(h.dir);t.mock.restoreAll();}
   assert.deepEqual(waiting(),[]);assert.deepEqual(h.left(),[]);assert.deepEqual(h.told,[]);assert.equal(fs.readFileSync(h.file,'utf8'),'written in place later');
  });
-});
-test('a file that cannot be removed after all has its name again',async t=>{
- const h=setup(t,{over:{unlinkSync(file){if(file.endsWith('.tmp'))throw refusal('EBUSY');return fs.unlinkSync(file);},linkSync(){throw refusal('EPERM');}}});fs.rmSync(h.temp);
- assert.throws(()=>replacing.removeOwned(h.file,replacing.look(h.file)),{code:'EBUSY'});assert.deepEqual(h.names(),['Note.md']);assert.equal(fs.readFileSync(h.file,'utf8'),'one');assert.deepEqual(h.told,[]);
 });

@@ -296,7 +296,11 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
     }
     const named=await fs.lstat(target,{bigint:true});if(!sameOwner(named)||hash(await fs.readFile(target))!==source.revision.hash||!sameOwner(await fs.lstat(target,{bigint:true})))throw Error('The rename destination changed outside NoteMind. Try again.');
     await require('../archive/nm-working.cjs').briefly(async()=>{const {look,removeOwned}=require('../archive/replace-file.cjs'),now=look(source.file);await source.check();if(!await removeOwned(source.file,now))throw Error('This project changed outside NoteMind. Reopen it before renaming.');});renamed=true;
-   }catch(error){if(prepared)try{const named=await fs.lstat(target,{bigint:true});if(sameOwner(named))await fs.unlink(target);}catch(cleanup){if(cleanup.code!=='ENOENT')error.renameCleanupError=cleanup.message;}throw error;}
+   }catch(error){
+    // The new name goes only while there is a whole project at the old one: this one, or what another program made of it.
+    if(prepared)try{if(!sameOwner(await fs.lstat(source.file,{bigint:true})))JSON.parse(await fs.readFile(source.file,'utf8'));const named=await fs.lstat(target,{bigint:true});if(sameOwner(named))await fs.unlink(target);}catch(cleanup){if(cleanup.code!=='ENOENT')error.renameCleanupError=cleanup.message;}
+    throw error;
+   }
   }
   const next={...project,...source.project,name,file:target,fileRevision:{path:require('./path-key.cjs').keyPath(target),hash:source.revision.hash}},warnings=[];
   try{await registry.put(next,false,{owner});}catch(error){if(!renamed)throw error;warnings.push('Project registry: '+error.message);}
