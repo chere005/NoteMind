@@ -184,12 +184,20 @@ app.once('browser-window-created', (_, win) => {
         ProjectSession.prototype.pack = async function (...args) { if (this.project.name === NEXT) { writing = true; await held; } return pack.apply(this, args); };
         command('projectRename');
         await until('the rename to reach the file', () => writing);
+        // A second rename that is refused does not end that wait, and choosing Project Password again, then or while its window is open, opens no second one.
+        await js("window.notemindPrompt=async()=>'bad/name';true");
+        command('projectRename');
+        await until('the second name to be refused', async () => /special characters/.test(await status()));
+        command('projectPassword');
         command('projectPassword');
         await pause(1500);
         check(!passwordWindows().some(w => !prompts.has(w)), 'the password window waits for a rename that is being written');
         write(); ProjectSession.prototype.pack = pack;
         ask = await prompt();
         check(await ask.title() === 'Password for “' + NEXT + '”', 'managing the password names it');
+        command('projectPassword');
+        await pause(1500);
+        check(passwordWindows().filter(w => !prompts.has(w)).length === 1, 'and there is one password window');
         await shot(ask.window, 'manage');
         ask.press('cancel');
         await until('the new name', async () => await label() === NEXT && await js(`document.title.includes(${JSON.stringify(NEXT)})`));

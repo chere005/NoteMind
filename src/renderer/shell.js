@@ -282,11 +282,17 @@
   function trackProject(label,change){const before=projectSnapshot();change();const after=projectSnapshot();if(JSON.stringify(before)!==JSON.stringify(after))window.notemind.projectHistory?.(label,before,after).catch(()=>{});}
   function adoptProject(snapshot){const w=currentProject();w.folders=[...snapshot.folders];roots=w.folders;w.files=[...snapshot.files];w.excluded=[...snapshot.excluded];expanded.clear();roots.forEach(p=>expanded.add(p));contents.clear();saveWorkspaces();render();void refresh();}
   async function projectSaveAs(){const saved=await window.notemind.workspaceSave(currentProject());if(saved)await window.notemind.workspaceWindow(saved);}
-  let renaming=null;
-  async function projectRename(){const current=currentProject();if(workspaceId==='default'||!current.file||current.readOnly)return;const shown=shownName(current),name=await askText('Project name',shown,NoteMindNames.projectName(current.file)?current.file:'');if(!name||name===shown)return;const job=renameProject(current,name);renaming=job.catch(()=>{});await job;}
+  // Every rename that is still being written: a later one can be refused while an earlier one is not in the file yet.
+  const renames=new Set();let managing=false;
+  async function projectRename(){const current=currentProject();if(workspaceId==='default'||!current.file||current.readOnly)return;const shown=shownName(current),name=await askText('Project name',shown,NoteMindNames.projectName(current.file)?current.file:'');if(!name||name===shown)return;const job=renameProject(current,name).finally(()=>renames.delete(job));renames.add(job);await job;}
   async function renameProject(current,name){const file=current.file,next=await window.notemind.workspaceRename(current,name);if(next.file!==file)projectMoved(file,next.file);current.name=next.name;current.file=next.file;current.fileRevision=next.fileRevision;NoteMindNames.setProject(next.file,next.sealed?name.trim():null);projectTitled();render();if(next.renameWarnings?.length)byId('status').textContent=next.renameWarnings.join(' ');}
-  // The password window reads the project's name and path from its file, so it waits for a rename that is still being written.
-  async function projectPassword(){await renaming;return window.NoteMindProtect.project(currentProject());}
+  // The password window reads the project's name and path from its file, so it waits for renames that are still being written.
+  // Chosen again meanwhile, or while its window is open, it does not open a second window.
+  async function projectPassword(){
+    if(managing)return;managing=true;
+    try{while(renames.size)await Promise.allSettled(renames);await window.NoteMindProtect.project(currentProject());}
+    finally{managing=false;}
+  }
   async function projectReload(){
     const current=currentProject(),edit=projectEdits.get(current.id),file=current.file;
     if(!confirm('Reload the saved project and discard unsaved project changes? Use Save Project As to keep your edits.'))return;
