@@ -323,7 +323,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
     if(!holds(handle,target,{size:end}))throw goneFrom(target);
     step?.('looked',{file:target});
     // Windows: a drive that takes no notice of the appending writes at the position, which is then the right one.
-    let n;try{n=nodeFs.writeSync(handle.fd,bytes,done,Math.min(1024*1024,bytes.length-done),placed||process.platform==='win32'?end:null);}catch(error){throw refused(error);}
+    let n;try{n=nodeFs.writeSync(handle.fd,bytes,done,Math.min(1024*1024,bytes.length-done),placed||sole||process.platform==='win32'?end:null);}catch(error){throw refused(error);}
     if(!n)throw Error('The archive write stopped.');
     const {size}=nodeFs.fstatSync(handle.fd);if(size===from&&end===from)throw refused(Object.assign(Error('The drive wrote nothing.'),{code:'ENOTSUP'}));
     begun=true;
