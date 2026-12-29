@@ -120,6 +120,11 @@ for(const lost of ['empty','missing'])test('an old file whose record is '+lost+'
   else{assert.equal(h.told.length,1);assert.equal(path.basename(h.told[0].file),'Note.md');assert.equal(fs.readFileSync(h.told[0].copy,'utf8'),'their late words');}
  });
 });
+test('a save leaves alone what waits in NoteMind\'s own folder from before',async t=>{
+ const h=setup(t),hold=path.join(h.replaced,'.~Note.md.0a1b2c3d-9-dnx6ifxk4d70.tmp');fs.mkdirSync(h.replaced);fs.writeFileSync(hold,'their late words');aged(t,hold);
+ const file=path.join(h.dir,'Other.md'),temp=path.join(h.dir,'.o.tmp');fs.writeFileSync(file,'one');fs.writeFileSync(temp,'ours');await replacing.replaceFile(temp,file);h.settle();
+ assert.deepEqual(h.told,[]);assert.deepEqual(h.left(),[path.basename(hold)]);assert.deepEqual(h.names(),['Other.md']);
+});
 test('an old file that no record can be written for waits beside its own',async t=>{
  const h=setup(t);replacing.seams.fs=Object.assign(Object.create(fs),{writeFileSync(file,...rest){if(String(file).endsWith('.json'))throw refusal('ENOSPC','write');return fs.writeFileSync(file,...rest);}});
  const {file,record}=await taken(h);assert.equal(path.dirname(record.hold),h.dir);assert.deepEqual(h.left(),[]);fs.writeFileSync(record.hold,'their late words');aged(t,record.hold);replacing.settleBeside(h.dir);

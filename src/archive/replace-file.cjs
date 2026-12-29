@@ -197,7 +197,7 @@ function moveNew(from,to){
 // Remove a file only if it is `expected` (look): it is taken away first and looked at then. False when it is another one, which is back in its place.
 // Once it has been taken away the file is gone for the caller, who has a copy: a removal that is refused (a scanner looks at the new name) comes later.
 function removeOwned(file,expected){
- const {fs}=seams;if(!expected||!same(look(file),expected))return false;
+ const {fs}=seams;if(!seams.io&&(!expected||!same(look(file),expected)))return false;
  const aside=besideName({file,id:randomUUID(),before:expected});
  if(seams.io)return seams.io.unlink(file).then(()=>true);
  seams.step?.('compared',{file});
@@ -218,7 +218,7 @@ function later(record){
  if(!isMainThread){channel||=new BroadcastChannel(NAME);channel.unref();channel.postMessage(record);return;}
  held.set(record.id,record);if(!watching){watching=true;process.on('exit',settleAll);}
  record.looks=0;record.last=record.before;if(atOnce.has(record.file))return settle(record);arm(record);
- const dir=path.dirname(record.hold);if(BESIDE.test(path.basename(record.hold))&&!searched.has(dir)){searched.add(dir);settleBeside(dir);}
+ const dir=path.dirname(record.hold);if(dir!==root()&&BESIDE.test(path.basename(record.hold))&&!searched.has(dir)){searched.add(dir);settleBeside(dir);}
 }
 const searched=new Set(),atOnce=new Set();
 // A file that gets a password, or a project whose name is hidden: neither its old content nor a record with its name may wait here. Looked at now,

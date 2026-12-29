@@ -749,7 +749,10 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
    // The copy goes only while the original, and every folder that went along, is whole at its own name.
    try{
     for(const item of pictures)await item.back();for(const item of companions)if(await stamps(item.from)!==item.stamps)throw Error('The pictures are not as they were, so the copy stays.');
-    if(!bytes.equals(await briefly(()=>fs.readFile(source))))throw Error('The original is not as it was, so the copy stays.');
+    {
+     // Or what another program made of it: a file that is there and that nobody is writing at the moment.
+     const {look,same}=require('./replace-file.cjs'),seen=look(source),there=await briefly(()=>fs.readFile(source));if(!bytes.equals(there)&&!(there.length&&same(look(source),seen)))throw Error('The original is not as it was, so the copy stays.');
+    }
     if(await targetOwned()){await byName(target,file=>fs.unlink(file));await uncopy();}
    }catch(cleanup){error.moveCleanupError=cleanup.message;}
    throw error;
