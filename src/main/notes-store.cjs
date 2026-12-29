@@ -176,6 +176,8 @@ class NotesStore {
   else if(lost.length){await undo();throw Error('The version history of '+lost.slice(0,3).map(({title})=>'"'+title+'"').join(', ')+(lost.length>3?' and '+(lost.length-3)+' more':'')+' could not be copied, so the project was not copied.');}
   try{await place();}catch(error){await undo();throw error;}
   const own=new Set([...taken,...made.map(r=>keyPath(r.path))]),notes=await this.knownProjects?.notes(to).catch(()=>null);
+  // The project that was there before is gone, and with it the place of what closed tabs of its notes had not saved.
+  if(notes)await this.dropRecords(live.filter(r=>keyPath(seal.containerOf(r.path))===keyPath(to)&&!notes.has(projects().parseNotePath(r.path).id)).map(({id,path:at})=>({id,path:at})),{spareOpen:true,unsavedOnly:true}).catch(()=>{});
   for(const id of notes?.keys()||[]){
    const target=projects().notePath(to,id);
    if(!records[id]&&!own.has(keyPath(target)))made.push({id:randomUUID(),path:target,title:'',text:'',meta:metadata({}),created:'',modified:'',attachments:[]});
@@ -241,16 +243,17 @@ class NotesStore {
  }
  // The unsaved text of a note whose file is gone becomes an unsaved Notepad: its record goes on without a path and keeps its history. A second copy, from
  // another window and with something of its own, becomes one more. Its name says which file it came from (`from`).
- async asDraft(index,record,copies) {
+ // `apart`: the record itself goes on elsewhere.
+ async asDraft(index,record,copies,{apart=false}={}) {
   const {path:at,sealed:_sealed,stub:_stub,savedOver:_over,replaced:_replaced,fileMtime:_mtime,...kept}=record,now=new Date().toISOString();
   for(const [n,copy] of copies.entries()){
    if(n&&within(copy,copies[0]))continue;
-   const id=n?randomUUID():copy.id,from=copy.state.path===null?record.from||null:at||copy.state.path||null,note=from&&projects().parseNotePath(from),base=file=>path.basename(file,path.extname(file));
+   const fresh=n||apart,id=fresh?randomUUID():copy.id,from=copy.state.path===null?record.from||null:at||copy.state.path||null,note=from&&projects().parseNotePath(from),base=file=>path.basename(file,path.extname(file));
    const title=!from?copy.state.title||await resolveTitleOf(copy.text):'Unsaved changes to '+(note?'"'+(record.title||await resolveTitleOf(copy.text))+'" in "'+base(note.file)+'"':'"'+path.basename(from)+'"');
-   if(n)for(const ext of ['.wm','.json'])await fs.rename(path.join(copy.folder,copy.id+ext),path.join(copy.folder,id+ext)).catch(error=>{if(ext==='.wm'||error.code!=='ENOENT')throw error;});
+   if(fresh)for(const ext of ['.wm','.json'])await fs.rename(path.join(copy.folder,copy.id+ext),path.join(copy.folder,id+ext)).catch(error=>{if(ext==='.wm'||error.code!=='ENOENT')throw error;});
    const {pendingCommit:_commit,unloadedAssets:_unloaded,inHistory:_kept,...state}=copy.state;
    await atomic(path.join(copy.folder,id+'.json'),JSON.stringify({...state,path:null,revision:null,pendingCommit:null,unloadedAssets:null,dirty:true,...(from?{title,manualTitle:true,initialFolder:state.initialFolder||path.dirname(note?.file||from)}:{})}));
-   index.records[id]={...(n?{meta:kept.meta}:kept),id,path:null,...(from?{from}:{}),title,text:copy.text,meta:kept.meta||metadata({}),created:kept.created||now,modified:(await fs.stat(path.join(copy.folder,id+'.wm'))).mtime.toISOString(),attachments:copy.assets.map(asset=>asset.name).filter(name=>!name.endsWith('.json')),recoveryRoot:copy.folder};
+   index.records[id]={...(fresh?{meta:kept.meta}:kept),id,path:null,...(from?{from}:{}),title,text:copy.text,meta:kept.meta||metadata({}),created:kept.created||now,modified:(await fs.stat(path.join(copy.folder,id+'.wm'))).mtime.toISOString(),attachments:copy.assets.map(asset=>asset.name).filter(name=>!name.endsWith('.json')),recoveryRoot:copy.folder};
   }
  }
  // Earlier versions dropped the record of such a note and left its recovery copy where nothing listed it. Once in a run those are listed again. What its
@@ -280,7 +283,8 @@ class NotesStore {
  }
  // Remove library records ({id,path}) with their version files. Returns the ones removed. Text that was never saved into the file is not dropped with it:
  // that record becomes an unsaved Notepad (asDraft). `spareOpen`: not one that a tab has, which goes on with it. `discard`: the person deleted the note, so all of it goes.
- async dropRecords(gone,{spareOpen=false,discard=false}={}) {
+ // `unsavedOnly`: nothing is dropped, only what was never saved is taken out.
+ async dropRecords(gone,{spareOpen=false,discard=false,unsavedOnly=false}={}) {
   if(!gone.length)return [];
   const removed=[],kept=await this.heldElsewhere(gone),dropped=new Set(),folders=await this.copyFolders(),open=spareOpen?await this.openTabs(folders):new Set();
   // What the library still kept of a protected note (seal) goes with its pictures.
@@ -291,11 +295,15 @@ class NotesStore {
     const record=current.records[item.id];
     if(!record||record.deleted||!record.path||keyPath(record.path)!==keyPath(item.path))continue;
     const other=kept.get(item.id);
-    if(other&&!Object.values(current.records).some(r=>r.path&&!r.replaced&&keyPath(r.path)===keyPath(other))){record.path=other;continue;}
+    const copies=[],moves=other&&!Object.values(current.records).some(r=>r.path&&!r.replaced&&keyPath(r.path)===keyPath(other));
     if(!discard)try{
-     const copies=[];for(const folder of validId(item.id)?record.recoveryRoot?await this.copyFolders(record.recoveryRoot):folders:[]){const copy=await this.unsavedCopy(folder,item.id);if(copy)copies.push(copy);}
+     for(const folder of validId(item.id)?record.recoveryRoot?await this.copyFolders(record.recoveryRoot):folders:[]){const copy=await this.unsavedCopy(folder,item.id);if(copy&&!(moves&&copy.state.path&&keyPath(copy.state.path)===keyPath(other)))copies.push(copy);}
+     if(moves&&copies.length&&!open.has(item.id))await this.asDraft(current,record,copies,{apart:true});   // its history goes on with the note in the other project
+     if(moves){record.path=other;continue;}
      if(copies.length){if(!open.has(item.id)){await this.asDraft(current,record,copies);removed.push(item);}continue;}
     }catch{continue;}   // whether something is only there cannot be told now: it stays listed
+    if(moves){record.path=other;continue;}
+    if(unsavedOnly)continue;
     found.push({id:item.id,...notePurge(record)});removed.push(item);delete current.records[item.id];
    }
    return found;

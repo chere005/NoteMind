@@ -66,3 +66,8 @@ for(const way of ['rename','duplicate','restore','deleted and made again','expor
  if(doc.dirty){const got=kinds.lostFrom(want,kinds.inventory(await inline(h.store,doc)));assert.deepEqual(got,[],way+': the tab has it');return;}
  await h.store.draft({...doc,dirty:false});await h.store.pruneStale();await isKept(h,want,way);
 });
+test('Save Project As over a project keeps what closed tabs of its notes had not saved',async t=>{
+ const h=await library(t),from=await h.project('Source',['one']),over=await h.project('Over',['two']),{id:_id,path:_path,...held}=await kinds.sample('held');delete held.meta.frontMatter;
+ const draft=await h.store.draft({...over.doc,...held,dirty:true}),want=kinds.inventory(await inline(h.store,await h.store.loadDraft(draft.id)));await h.store.session({tabs:[],active:null});
+ await h.projectService.saveAs(from.project,over.project.file);await h.store.pruneStale();await isKept(h,want,'Save Project As');
+});
