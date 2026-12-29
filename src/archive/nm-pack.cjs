@@ -230,8 +230,10 @@ const factsOf=stat=>({dev:String(stat.dev),ino:String(stat.ino),size:String(stat
 function at(file){try{return factsOf(nodeFs.statSync(file,{bigint:true}));}catch(error){if(error.code==='ENOENT'||process.platform==='win32'&&working.TRANSIENT.has(error.code))return null;throw error;}}   // Windows: deleted, but still open somewhere
 // The path still leads to the open file, which has the length (and, before anything is written, also the time) we know. Windows may number a drive
 // differently for a handle and for a path.
-function holds(handle,file,{size,mtimeNs}={}){
- const held=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true})),named=at(file);
+function holds(handle,file,{size,mtimeNs,ino}={}){
+ let held;const named=at(file);
+ // A cloud drive can end the open file when another one takes its place.
+ try{held=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true}));}catch(error){if(!named||named.size!==String(size)||mtimeNs!==undefined&&named.mtimeNs!==mtimeNs||ino!==undefined&&named.ino!==ino)return false;throw error;}
  return !!named&&held.ino===named.ino&&(process.platform==='win32'||held.dev===named.dev)&&held.size===String(size)&&named.size===held.size&&(mtimeNs===undefined||held.mtimeNs===mtimeNs&&named.mtimeNs===mtimeNs);
 }
 // The path is opened afresh: the old directory still ends where it did, and ours ends the file.

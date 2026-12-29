@@ -180,3 +180,14 @@ test('a drive that answers a hard link with EINVAL (a network share seen from Wi
  const service=require('../src/main/projects.cjs')(h.data,path.join(h.data,'workspaces')),older=path.join(h.dir,'Older.nmpr');await service.create(path.join(h.dir,'New'));assert.ok(fs.existsSync(path.join(h.dir,'New.nmpr')));
  fs.writeFileSync(older,JSON.stringify({version:2,folders:['Kept'],files:[]}));const moved=await service.rename(await service.open(older),'Renamed');assert.equal(JSON.parse(fs.readFileSync(moved.file)).folders[0],'Kept');assert.equal(fs.existsSync(older),false);
 });
+// Seen on a cloud drive: the open file is no file any more once another one has its name.
+for(const interrupted of [false,true])test('a drive that ends the open file when another one takes its place: that is the change of another program, not an error of the drive'+(interrupted?' (after an interrupted append)':''),async t=>{
+ const h=setup(t),n=await note(h);await n.type('two');
+ if(interrupted)await assert.rejects(pack.pack({...n.options,hooks:{after:async step=>{if(step==='entries-synced')throw Error('crash');}}}),/crash/);
+ const {fstatSync}=fs,theirs=Buffer.from('theirs '.repeat(9000));let gone=null;
+ t.mock.method(fs,'fstatSync',(fd,...rest)=>{const stat=fstatSync(fd,...rest);if(gone&&String(stat.ino)===gone)throw refusal('EINVAL','fstat');return stat;});
+ // Written in place here: Windows lets nobody rename over a file that is open.
+ replacing.seams.step=name=>{if(name==='checked'&&!gone){gone=String(fs.statSync(n.file,{bigint:true}).ino);fs.writeFileSync(n.file,theirs);}};
+ await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});replacing.seams.step=null;
+ assert.ok(fs.readFileSync(n.file).equals(theirs));assert.equal(pack.volumes.size,0,'and the drive takes appends as before');
+});
