@@ -292,8 +292,8 @@
   if(typeof target.start!=='number')return false;
   if(text!==was){
    const limit=Math.min(text.length,was.length);let head=0,tail=0;while(head<limit&&text[head]===was[head])head++;while(tail<limit-head&&text[text.length-1-tail]===was[was.length-1-tail])tail++;
-   const by=text.length-was.length,first=target.start>=was.length-tail&&target.start>head;
-   if(first){target.start+=by;target.end+=by;}else if(target.end>head)return target.start=target.end=target.range=null,false;
+   const added=text.length-was.length,first=target.start>=was.length-tail&&target.start>head;
+   if(first){target.start+=added;target.end+=added;}else if(target.end>head)return target.start=target.end=target.range=null,false;
    target.text=text;
   }
   return true;

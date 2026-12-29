@@ -198,8 +198,8 @@ function adoptInk({meta,links},{unplaced,entryNames,inkIds,getDatabase,readEntry
   try{const drawing=source.handle.readDrawing();if(drawing?.kind==='pdf'&&!drawing.unreadable&&drawing.pages.some(page=>page.strokes.length))left.set(drawing.sourceHash,[...left.get(drawing.sourceHash)||[],id]);}finally{source.close();}
  }
  if(!left.size)return;
- const owners=new Map();for(const name of free){const bytes=readEntry(name);if(!bytes)continue;const hash=ink.sha256(bytes);owners.set(hash,[...owners.get(hash)||[],name]);}
- for(const [hash,ids] of left){const pdfs=owners.get(hash);if(ids.length===1&&pdfs?.length===1)((meta.attachments||={})[pdfs[0]]||={}).inkId=ids[0];}
+ const byHash=new Map();for(const name of free){const bytes=readEntry(name);if(!bytes)continue;const hash=ink.sha256(bytes);byHash.set(hash,[...byHash.get(hash)||[],name]);}
+ for(const [hash,ids] of left){const pdfs=byHash.get(hash);if(ids.length===1&&pdfs?.length===1)((meta.attachments||={})[pdfs[0]]||={}).inkId=ids[0];}
 }
 // text: document.md; entries: archive asset entry names (img/, assets/); databases: Map(ink id -> bytes) lazily via getDatabase(id).
 // Returns {text, meta, id, names (archive->memory), sidecars: Map(memory name -> Buffer), consumedEntries: Set(archive names), problems,

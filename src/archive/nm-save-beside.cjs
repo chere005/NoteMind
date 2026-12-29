@@ -53,13 +53,13 @@ async function clearLeft(file,{ask=null}={}){
  for(const name of (await fsp.readdir(dir).catch(()=>[])).filter(name=>LEFT.test(name)))try{
   const root=path.join(dir,name),open=path.join(root,'open'),stat=await fsp.lstat(root);
   if(!stat.isDirectory()||(await fsp.readdir(root)).some(item=>item!=='open'&&item!==OWNER&&!TEMP.test(item)))continue;
-  const owner=await fsp.readFile(path.join(root,OWNER),'utf8').then(JSON.parse,error=>{if(error.code==='ENOENT')return null;throw error;});
-  if(owner&&(!mine(owner.path)||!ended(owner,(await fsp.stat(path.join(root,OWNER))).mtimeMs)))continue;
+  const made=await fsp.readFile(path.join(root,OWNER),'utf8').then(JSON.parse,error=>{if(error.code==='ENOENT')return null;throw error;});
+  if(made&&(!mine(made.path)||!ended(made,(await fsp.stat(path.join(root,OWNER))).mtimeMs)))continue;
   const folders=working.listWorking(open);
   // An earlier NoteMind left no record. Its working copies say whose they are.
-  if(!owner&&(!folders.length||!folders.every(({folder,state})=>mine(state?.source.path)&&ended(working.readLock(folder),stat.mtimeMs))))continue;
+  if(!made&&(!folders.length||!folders.every(({folder,state})=>mine(state?.source.path)&&ended(working.readLock(folder),stat.mtimeMs))))continue;
   let keep=false;
-  if(!owner?.done)for(const {folder} of folders){
+  if(!made?.done)for(const {folder} of folders){
    const at=path.join(folder,working.STATE_NAME);if(!fs.existsSync(at))continue;   // the file was still being unpacked
    const lock=working.readLock(folder);if(lock&&!ended(lock,stat.mtimeMs)){keep=true;continue;}
    const salt=seal.coverOf(file),sealed=!!salt&&await seal.sealedId(at)===salt;if(sealed)seal.cover(folder,salt);
@@ -71,7 +71,7 @@ async function clearLeft(file,{ask=null}={}){
     if(fs.existsSync(folder))keep=true;
    }finally{if(sealed)seal.uncover(folder);}
   }
-  if(!keep)await remove(root,owner||{path:file,started:new Date(stat.mtimeMs).toISOString(),...ownerRecord()});
+  if(!keep)await remove(root,made||{path:file,started:new Date(stat.mtimeMs).toISOString(),...ownerRecord()});
  }catch{}   // it stays, and is looked at again the next time
  return results;
 }
