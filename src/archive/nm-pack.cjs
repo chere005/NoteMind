@@ -186,6 +186,8 @@ async function pack(options){
    plan=planAppend(archive,changed,current,removed,fileLength);
    if(plan.dead<=0.5*plan.length&&plan.length<=(profile==='project'?zip.PROJECT_LIMITS.file:zip.LIMITS.file))mode='append';
   }
+  // An append is refused by a file that is read only. Replacing the file asks only its folder, and the mark would be gone: it is asked here.
+  if(mode==='compact'&&exists)try{await (await working.briefly(()=>fsp.open(target,'r+'))).close();}catch(error){throw ['EPERM','EACCES','EROFS'].includes(error.code)?working.readOnlyError(target):error;}
   // A version 1 file is replaced by its conversion: the original goes into version history first (section 6).
   if(mode==='compact'&&exists&&!isV2)await hooks.beforeConvert?.(target);
   if(mode==='append')await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});

@@ -270,6 +270,8 @@ async function unlock(file,password,{now=Date.now()}={}){
 // The original is replaced only after the new file is complete and on disk, and only if nobody changed it meanwhile. Resolves to nothing.
 async function rewrite(file,salt){
  const facts=async()=>{const {size,mtimeNs}=await nodeFsp.stat(file,{bigint:true});return size+':'+mtimeNs;},before=await facts();
+ // The new file takes the place of the old one, and would not be read only any more.
+ if(await require('./nm-working.cjs').readOnlyFile(file))throw Object.assign(Error('"'+path.basename(file)+'" is read only, so its password was not changed.'),{code:'FILE_READ_ONLY'});
  const temp=beside(file,'.'+crypto.randomBytes(4).toString('hex')+'.tmp');
  let source,target;
  // A protected file whose key is gone would be copied as it is stored: encrypted twice, or "removed" while still protected.
