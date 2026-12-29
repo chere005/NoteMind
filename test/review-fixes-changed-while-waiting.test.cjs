@@ -52,7 +52,10 @@ test('a project replaced while a save waited keeps the other version of its note
 for(const windows of [false,true])test('a note that is written whole does not replace a version that came '+(windows?'while the rename waited':'while it was being written'),{skip:windows&&process.platform!=='win32'&&'only Windows refuses a file another program has open'},async t=>{
  let h;const other=()=>fs.writeFile(h.file,h.theirs);
  h=await opened(t,{packImpl:options=>pack({...options,forceCompact:true}),hooks:windows?{}:{after:step=>step==='compact-written'?other():null}});
- const stop=windows?interrupted(t,'rename',args=>args[1]===h.file,other):()=>{};
+ // The routine that replaces a file makes the rename itself (replace-file.cjs): the first try finds the file held, and the other program finishes then.
+ const {seams}=require('../src/archive/replace-file.cjs'),real=seams.fs;let turns=0;
+ if(windows)seams.fs=Object.assign(Object.create(real),{renameSync(from,to){if(to===h.file&&!turns++){real.writeFileSync(h.file,h.theirs);throw refusal('EBUSY');}return real.renameSync(from,to);}});
+ const stop=()=>{seams.fs=real;if(windows)assert.equal(turns,1,'the other program had its turn, and nothing was replaced after it');};t.after(()=>{seams.fs=real;});
  await assert.rejects(h.session.pack({interactive:false}),conflict);stop();
  await kept(h);assert.deepEqual((await fs.readdir(h.root)).filter(name=>/\.tmp$/.test(name)),[],'nothing is left beside it');
 });
