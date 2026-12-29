@@ -11,7 +11,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // A person's file that is replaced goes through replace-file.cjs instead.
 async function renameWithRetry(from,to,{attempts=10,io=fsp,platform=process.platform,before=null,free=false}={}){
  for(let attempt=0;;attempt++){
-  try{await before?.();return free?require('./replace-file.cjs').moveNew(from,to):await io.rename(from,to);}
+  try{await before?.();return await (free?require('./replace-file.cjs').moveNew(from,to):io.rename(from,to));}
   catch(error){
    if(platform!=='win32'||!TRANSIENT.has(error.code)||attempt>=attempts)throw error;
    const target=await io.stat(to).catch(()=>null);

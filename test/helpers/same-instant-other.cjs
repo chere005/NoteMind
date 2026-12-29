@@ -11,7 +11,8 @@ let into=null;const node=fd=>{into={ino:String(fs.fstatSync(fd,{bigint:true}).in
 // What this program itself destroys is read directly before, from the very file: those versions are its own to lose.
 const destroys=(file,fd)=>{const {size}=fs.fstatSync(fd),bytes=Buffer.alloc(size);fs.readSync(fd,bytes,0,size,0);say({file:path.basename(file),saw:idsOf(bytes)});};
 const open=(file,flags)=>{const fresh=!fs.existsSync(file),fd=fs.openSync(file,flags);node(fd);into.put=fresh;return fd;};
-const replaced=(file,act)=>{let fd=null;try{fd=fs.openSync(file,'r');}catch{}try{act();if(fd!==null&&fs.fstatSync(fd).nlink===0)destroys(file,fd);}finally{if(fd!==null)fs.closeSync(fd);}};
+// Also while NoteMind has a second name for it: it is this program that takes it from its place.
+const replaced=(file,act)=>{let fd=null;try{fd=fs.openSync(file,'r');}catch{}try{const there=fd!==null&&fs.statSync(file,{bigint:true,throwIfNoEntry:false})?.ino===fs.fstatSync(fd,{bigint:true}).ino;act();if(fd!==null&&(there||fs.fstatSync(fd).nlink===0))destroys(file,fd);}finally{if(fd!==null)fs.closeSync(fd);}};
 const {O_RDWR,O_CREAT}=fs.constants;
 const ways={
  rename:async(file,bytes)=>{const other=file+'.other';fs.writeFileSync(other,bytes);into={ino:String(fs.statSync(other,{bigint:true}).ino),put:true};replaced(file,()=>fs.renameSync(other,file));},
