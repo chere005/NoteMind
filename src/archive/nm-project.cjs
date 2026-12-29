@@ -9,7 +9,8 @@ const isUuid=value=>typeof value==='string'&&zip.UUID_V4.test(value);
 const isRecord=value=>typeof value==='object'&&value!==null&&!Array.isArray(value);
 // ---------- sniffing (section 8.2, first paragraph) ----------
 // 'container' (first bytes PK 03 04), 'json' (first non-whitespace byte after an optional BOM is `{`), null (not a project).
-async function sniff(file){
+const sniff=file=>require('./replace-file.cjs').afresh(()=>sniffNow(file));
+async function sniffNow(file){
  let handle;try{handle=await fsp.open(file,'r');}catch{return null;}
  try{
   const buffer=Buffer.alloc(256),{bytesRead}=await handle.read(buffer,0,256,0),head=buffer.subarray(0,bytesRead);

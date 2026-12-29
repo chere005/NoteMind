@@ -191,3 +191,74 @@ for(const interrupted of [false,true])test('a drive that ends the open file when
  await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});replacing.seams.step=null;
  assert.ok(fs.readFileSync(n.file).equals(theirs));assert.equal(pack.volumes.size,0,'and the drive takes appends as before');
 });
+// `file` is on such a drive from now on: what has it open gets the errors seen there once the name leads to another file. Returns `replace(bytes)`, the
+// other program (Windows lets nobody rename over an open file here: the old one is moved away first), and what is open.
+function ending(t,file){
+ const inside=new Set(),real={open:fsp.open,readFile:fsp.readFile,fstatSync:fs.fstatSync,writeSync:fs.writeSync,readSync:fs.readSync},over=fd=>inside.has(fd)&&String(real.fstatSync(fd,{bigint:true}).ino)!==String(fs.statSync(file,{bigint:true,throwIfNoEntry:false})?.ino);
+ t.mock.method(fsp,'open',async function(at,...rest){
+  const handle=await real.open.call(this,at,...rest);if(at!==file)return handle;
+  const {fd}=handle;inside.add(fd);for(const [name,code,call] of [['read','ENOENT','read'],['stat','EINVAL','fstat'],['truncate','ENOENT','ftruncate']]){const run=handle[name];handle[name]=async(...args)=>{if(over(fd))throw refusal(code,call);return run.apply(handle,args);};}
+  const {close}=handle;handle.close=()=>{inside.delete(fd);return close.call(handle);};return handle;
+ });
+ for(const [name,code,call] of [['fstatSync','EINVAL','fstat'],['writeSync','UNKNOWN','write'],['readSync','ENOENT','read']])t.mock.method(fs,name,(fd,...args)=>{if(over(fd))throw refusal(code,call);return real[name](fd,...args);});
+ let n=0;return {inside,replace(bytes){const away=path.join(os.tmpdir(),'nm-away-'+randomUUID());fs.renameSync(file,away);fs.writeFileSync(file,bytes);t.after(()=>fs.rmSync(away,{force:true}));n++;}};
+}
+for(const [mode,step] of [['append','packing'],['append','checked'],['append','looked'],['append','entries-written'],['append','written'],['compact','before'],['compact','compact-written'],['compact','checked']])test('the file is replaced while it is open there ('+mode+', '+step+'): the person is asked, and the drive is taken for what it was',async t=>{
+ const h=setup(t),n=await note(h),drive=ending(t,n.file),theirs=Buffer.from('theirs '.repeat(9000));await n.type('two');let did=false;const act=name=>{if(name===step&&!did){did=true;drive.replace(theirs);}};
+ replacing.seams.step=act;await assert.rejects(pack.pack({...n.options,forceCompact:mode==='compact',hooks:{before:async()=>act('before'),after:async name=>act(name)}}),{code:'TARGET_CHANGED'});replacing.seams.step=null;
+ assert.ok(did);assert.ok(fs.readFileSync(n.file).equals(theirs));assert.equal(pack.volumes.size,0);assert.equal(drive.inside.size,0,'left open');const state=n.state();assert.ok(working.later(state.changed,state.packed));assert.equal(state.packing,undefined);
+});
+test('an entry that is copied from a file that is replaced meanwhile is no damaged one',async t=>{
+ const h=setup(t),n=await note(h);await pack.pack(n.options);const drive=ending(t,n.file),archive=await zip.openArchive(n.file),entry=archive.byName.get('assets/a.bin');
+ drive.replace(Buffer.from('theirs'));await assert.rejects(zip.readEntry(archive,entry),error=>error.code==='MOVED_ON'&&error.path===n.file&&/changed while it was being opened/.test(error.message));await archive.close();
+});
+test('an error like that in a file nobody replaced stays an error',async t=>{
+ const h=setup(t),n=await note(h);await n.type('two');const {read}=zip.FileSource.prototype;for(const code of ['EINVAL','EBADF','ENOENT']){
+  let handles=0;const {open}=fsp;const mock=t.mock.method(fsp,'open',async function(at,...rest){const handle=await open.call(this,at,...rest);if(at===n.file){handles++;handle.read=async()=>{throw refusal(code,'read');};}return handle;});
+  await assert.rejects(zip.openArchive(n.file),{code,syscall:'read'});assert.ok(handles<=4);await assert.rejects(pack.pack({...n.options,forceCompact:true}),error=>error.code===code||error.code==='TARGET_CHANGED');mock.mock.restore();
+ }
+ assert.equal(read,zip.FileSource.prototype.read);assert.equal(pack.volumes.size,0);
+});
+test('a file that another program is deleting is not called read only',async t=>{
+ // Windows refuses to open it (EPERM) until the last program has closed it.
+ const h=setup(t),n=await note(h);await n.type('two');const {open}=fsp;let gone=false;t.mock.method(working,'briefly',run=>run());
+ t.mock.method(fsp,'open',async function(at,flags,...rest){if(at===n.file&&flags==='r+'){if(!gone){gone=true;fs.renameSync(n.file,n.file+'.gone');}throw refusal('EPERM');}return open.call(this,at,flags,...rest);});
+ await assert.rejects(pack.pack({...n.options,forceCompact:true}),{code:'TARGET_CHANGED'});
+});
+// The first try reads a file that is replaced meanwhile; what counts is the one that is there then.
+test('what is read while it is replaced is read again: text, a project, whether there is a password, and what a save compares with',async t=>{
+ const guard=require('../src/main/guarded-write.cjs'),{readLimited}=require('../src/main/read-limited.cjs'),{sourceFileRevision}=require('../src/main/source-file-revision.cjs'),nmproject=require('../src/archive/nm-project.cjs'),h=setup(t),file=path.join(h.dir,'A.md');
+ const newer='newer words',sha=require('node:crypto').createHash('sha256').update(newer).digest('hex'),{open,readFile}=fsp;let once=false;const replace=()=>{once=false;fs.rmSync(file);fs.writeFileSync(file,newer);};
+ t.mock.method(fsp,'readFile',async function(at,...rest){if(at===file&&once){replace();throw refusal('ENOENT','read');}return readFile.call(this,at,...rest);});
+ t.mock.method(fsp,'open',async function(at,...rest){const handle=await open.call(this,at,...rest);if(at===file&&once){const {close}=handle;handle.read=async()=>{throw refusal('ENOENT','read');};handle.close=async()=>{await close.call(handle);if(once)replace();};}return handle;});
+ for(const [name,run,wanted] of [['readExisting',()=>guard.readExisting(file).then(String),newer],['fingerprintFile',()=>guard.fingerprintFile(file).then(value=>value.sha256),sha],['readLimited',()=>readLimited(file,1000,'').then(String),newer],['sourceFileRevision',()=>sourceFileRevision(file).then(value=>value.sha256),sha],['the archive modules',()=>seal.fsp.readFile(file,'utf8'),newer],['sniff',()=>nmproject.sniff(file),null]]){fs.writeFileSync(file,name==='sniff'?'{"version":2}':'old');once=true;assert.equal(await run(),wanted,name);assert.equal(once,false,name);}
+ // A password was set by the other program: never "no password" because of the error.
+ const key=await seal.create('test password',{kdf:{logN:10,r:8,p:1}}),plain=path.join(h.dir,'S.nm');seal.cover(plain,key);await seal.fsp.writeFile(plain,'words');seal.forget(key);const sealed=fs.readFileSync(plain);
+ fs.writeFileSync(file,'old');once=true;const before=fs.writeFileSync;t.mock.method(fs,'writeFileSync',(at,data,...rest)=>before(at,at===file?sealed:data,...rest));assert.ok(await seal.sealedId(file));t.mock.restoreAll();
+ // Saved over: the usual question, not the drive's error, and the newer words stay.
+ fs.writeFileSync(file,'old');let did=false;t.mock.method(fsp,'readFile',async function(at,...rest){if(at===file&&!did){did=true;fs.rmSync(file);fs.writeFileSync(file,newer);throw refusal('ENOENT','read');}return readFile.call(this,at,...rest);});
+ await assert.rejects(guard.replaceIfUnchanged(file,Buffer.from('ours'),Buffer.from('old')),/The file changed while it was being saved/);assert.equal(fs.readFileSync(file,'utf8'),newer);
+});
+test('a check that dies with the file is a change, not an error (replace-file.cjs)',async t=>{
+ const h=setup(t),file=path.join(h.dir,'A.md'),temp=path.join(h.dir,'.A.tmp');fs.writeFileSync(file,'old');fs.writeFileSync(temp,'ours');let checks=0;
+ await assert.rejects(replacing.replaceFile(temp,file,{verify:async()=>{checks++;fs.rmSync(file);fs.writeFileSync(file,'newer '+checks);throw refusal('EINVAL','fstat');}}),{code:'FILE_CHANGED'});assert.equal(checks,5);assert.equal(fs.readFileSync(file,'utf8'),'newer 5');
+ await assert.rejects(replacing.replaceFile(temp,file,{verify:async()=>{throw refusal('EINVAL','fstat');}}),{code:'EINVAL'});
+});
+test('a note and a project that are replaced while they are opened open as they are then',async t=>{
+ const {NmSessions}=require('../src/archive/nm-session.cjs'),h=setup(t),n=await note(h);await n.type('newer');const old=fs.readFileSync(n.file);await pack.pack(n.options);const newer=fs.readFileSync(n.file);fs.writeFileSync(n.file,old);
+ const {readEntry}=zip;let left=1;const drive=ending(t,n.file),sessions=new NmSessions({workRoot:path.join(h.data,'other'),setTimer:()=>null,clearTimer:()=>{},tempDirectory:h.root});
+ t.mock.method(zip,'readEntry',(...args)=>{if(left-->0)drive.replace(newer);return readEntry(...args);});
+ const session=await sessions.open(n.file);assert.equal(fs.readFileSync(path.join(session.folder,'document.md'),'utf8'),'newer');await sessions.closeAll();
+});
+test('a file that is being deleted when it is read is a deleted one, and one that is only locked is not',async t=>{
+ const h=setup(t),n=await note(h),{open}=fsp;await n.type('two');t.mock.method(working,'briefly',run=>run());let gone=false;
+ for(const deleted of [false,true]){
+  const mock=t.mock.method(fsp,'open',async function(file,...rest){if(file===n.file){if(deleted&&!gone){gone=true;fs.renameSync(n.file,n.file+'.gone');}throw Object.assign(refusal('EPERM'),{path:n.file});}return open.call(this,file,...rest);});
+  await assert.rejects(pack.pack(n.options),{code:deleted?'TARGET_CHANGED':'EPERM'});mock.mock.restore();
+ }
+});
+test('a file that is being deleted when it is opened for appending is a deleted one',async t=>{
+ const h=setup(t),n=await note(h),{open}=fsp;await n.type('two');t.mock.method(working,'briefly',run=>run());let gone=false;
+ t.mock.method(fsp,'open',async function(file,...rest){if(file===n.file&&rest[0]!=='r'){if(!gone){gone=true;fs.renameSync(n.file,n.file+'.gone');}throw refusal('EPERM');}return open.call(this,file,...rest);});
+ await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});assert.equal(n.state().packing,undefined);
+});

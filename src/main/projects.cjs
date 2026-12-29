@@ -42,7 +42,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
    const was=listed.find(item=>item.id===project.id)?.file;
    if(was&&hidden.isNeutral(hidden.stemOf(was))&&!workspaces.sameFile(was,project.file))await followWindows(project.id,was,project.file);
   }
-  else{const converted=await workspaces.convertLegacy(file,await fs.readFile(file));project=await registry.open(converted.file,converted);}
+  else{const converted=await workspaces.convertLegacy(file,await require('../archive/replace-file.cjs').afresh(()=>fs.readFile(file)));project=await registry.open(converted.file,converted);}
   await remember(project.file);
   return project;
  }

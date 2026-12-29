@@ -1,7 +1,8 @@
 const fs=require('node:fs/promises'),{constants}=require('node:fs'),{createHash}=require('node:crypto');
 const {fileStamp}=require('./file-stamp.cjs');
 const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
-async function sourceFileRevision(file,{maxBytes=384*1024*1024,onChunk,includeStat=false}={}){
+const sourceFileRevision=(file,options)=>require('../archive/replace-file.cjs').afresh(()=>revisionNow(file,options));   // replaced while it was read: from the start
+async function revisionNow(file,{maxBytes=384*1024*1024,onChunk,includeStat=false}={}){
  let handle;try{handle=await fs.open(file,constants.O_RDONLY|(constants.O_NONBLOCK||0));}catch(error){if(error.code==='ENOENT')return null;throw error;}
  try{
   const before=await handle.stat({bigint:true});if(!before.isFile())throw Error('The save target is not a regular file.');if(before.size>BigInt(maxBytes))throw Error('The existing Notepad is too large to save safely.');

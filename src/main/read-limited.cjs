@@ -9,7 +9,8 @@ async function resize(data,size,total,signal){
 }
 // The opened file fills one private allocation directly; growth and shrink
 // replace it only when needed, without retaining superseded backing stores.
-async function readLimited(file,maxBytes,message,{signal}={}){
+const readLimited=(file,...rest)=>require('../archive/replace-file.cjs').afresh(()=>readNow(file,...rest));   // replaced while it was read: from the start
+async function readNow(file,maxBytes,message,{signal}={}){
  signal?.throwIfAborted();
  if(!Number.isSafeInteger(maxBytes)||maxBytes<0)throw RangeError('Invalid file size limit.');
  let handle,data,probe,failed=false;

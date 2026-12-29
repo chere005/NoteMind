@@ -1,4 +1,4 @@
-const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),{beside}=require('../archive/short-names.cjs');
+const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),{beside}=require('../archive/short-names.cjs'),{afresh,ended}=require('../archive/replace-file.cjs');
 
 async function withFileLock(file,run){
  return require('../archive/native-file-lock.cjs').runWithNativeLock(file,()=>withPortableFileLock(file,run));
@@ -11,7 +11,8 @@ async function withPortableFileLock(file,run){
  try{return await run();}finally{await release();}
 }
 
-async function readExisting(file){try{return await fs.readFile(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}}
+// A file that is replaced while it is read (a drive can answer ENOENT then) is not a missing one: the new one is read.
+async function readExisting(file){try{return await afresh(()=>fs.readFile(file));}catch(error){if(error.code==='ENOENT'&&!ended(error))return null;throw error;}}
 const sameBytes=(a,b)=>a===null?b===null:b!==null&&(Buffer.isBuffer(a)?a:Buffer.from(a)).equals(b);
 async function matchesExisting(file,expected){
  if(expected===null){try{await fs.lstat(file);return false;}catch(error){if(error.code==='ENOENT')return true;throw error;}}
@@ -20,7 +21,8 @@ async function matchesExisting(file,expected){
  if(!Number.isSafeInteger(expected.bytes)||expected.bytes<0||typeof expected.sha256!=='string'||!/^[a-f0-9]{64}$/.test(expected.sha256))throw Error('Invalid expected file revision.');
  const current=await fingerprintFile(file);return current!==null&&current.bytes===expected.bytes&&current.sha256===expected.sha256;
 }
-async function fingerprintFile(file){
+const fingerprintFile=file=>afresh(()=>fingerprintNow(file));
+async function fingerprintNow(file){
  let handle;try{handle=await fs.open(file,'r');}catch(error){if(error.code==='ENOENT')return null;throw error;}
  try{
   const before=await handle.stat();if(!before.isFile())throw Error('This file is not a regular document.');

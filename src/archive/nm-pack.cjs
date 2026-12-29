@@ -112,8 +112,11 @@ const currentOf=(profile,manifest)=>!!manifest&&(profile==='project'?manifest.ve
 // ---------- the pack ----------
 // options: {folder, target, snapshot(name)->path|null (a consistent file for an open database), dirty:Set(name), forceCompact,
 //           overwrite (the user chose to replace a changed target), hooks:{before?,after?(step)}, now}
-const pack=options=>packOnce(options).catch(error=>{throw vanished(error,options.target);});
-async function packOnce(options){
+async function pack(options){
+ let ino;try{ino=replacing.look(options.target)?.ino;}catch{}   // then the pack says what is wrong
+ try{return await packOnce(options,ino);}catch(error){throw vanished(error,options.target,ino);}
+}
+async function packOnce(options,ino){
  const {folder,target,snapshot=async()=>null,dirty=new Set(),overwrite=false,removedNames=new Set(),hooks={},now=()=>new Date(),raw=new Map()}=options,forceCompact=options.forceCompact===true||overwrite;
 
  const state=working.readState(folder);if(!state)throw Error('The working copy is unreadable.');
@@ -190,7 +193,11 @@ async function packOnce(options){
    if(plan.dead<=0.5*plan.length&&plan.length<=(profile==='project'?zip.PROJECT_LIMITS.file:zip.LIMITS.file))mode='append';
   }
   // An append is refused by a file that is read only. Replacing the file asks only its folder, and the mark would be gone: it is asked here.
-  if(mode==='compact'&&exists)try{await (await working.briefly(()=>fsp.open(target,'r+'))).close();}catch(error){throw ['EPERM','EACCES','EROFS'].includes(error.code)?working.readOnlyError(target):error;}
+  if(mode==='compact'&&exists)try{await (await working.briefly(()=>fsp.open(target,'r+'))).close();}catch(error){
+   // Windows says the same of a file that another program is deleting.
+   if(ino!==undefined&&at(target)?.ino!==ino)throw goneFrom(target);
+   throw ['EPERM','EACCES','EROFS'].includes(error.code)?working.readOnlyError(target):error;
+  }
   // A version 1 file is replaced by its conversion: the original goes into version history first (section 6).
   if(mode==='compact'&&exists&&!isV2)await hooks.beforeConvert?.(target);
   let stamp;
@@ -224,8 +231,10 @@ async function truncateTo(file,length,assertSame){
 // ---------- what is at the path while it is written in place ----------
 // Another program can put its version there at any moment. Looked at synchronously, with nothing between the look and the write.
 const goneFrom=file=>{let seen=null;try{seen=replacing.look(file);}catch{}return new PackConflict('The file was changed by something else.',{reason:fs.existsSync(file)?'changed':'missing',seen});};
-// Deleted while it was being read or opened.
-const vanished=(error,file)=>error?.code==='ENOENT'&&error.path===file?goneFrom(file):error;
+// Deleted while it was being read or opened (Windows refuses to open it until the last program has closed it), or another file has the name now and the
+// drive ended the one that was open. `ino`: the number of the file the pack began with.
+const deleting=(error,file,ino)=>ino!==undefined&&working.TRANSIENT.has(error?.code)&&error.path===file&&at(file)?.ino!==ino;
+const vanished=(error,file,ino)=>['ENOENT','MOVED_ON'].includes(error?.code)&&error.path===file||replacing.lostTo(error,file,ino)||deleting(error,file,ino)?goneFrom(file):error;
 const factsOf=stat=>({dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs)});
 function at(file){try{return factsOf(nodeFs.statSync(file,{bigint:true}));}catch(error){if(error.code==='ENOENT'||process.platform==='win32'&&working.TRANSIENT.has(error.code))return null;throw error;}}   // Windows: deleted, but still open somewhere
 // The path still leads to the open file, which has the length (and, before anything is written, also the time) we know. Windows may number a drive
@@ -240,7 +249,7 @@ function holds(handle,file,{size,mtimeNs,ino}={}){
 async function wrote(file,{from,old,directory,own}){
  let found=false;
  try{const source=await working.briefly(()=>zip.FileSource.open(file));try{found=String(source.size)===own.size&&(await zip.candidateAt(source,from-22))?.cdHash===old&&(await zip.candidateAt(source,source.size-22))?.cdHash===directory;}finally{await source.close();}}
- catch(error){if(error.syscall)throw vanished(error,file);}
+ catch(error){if(error.syscall)throw vanished(error,file,own.ino);}
  if(found)return;
  const now=at(file);if(now&&now.ino===own.ino&&now.size===own.size&&now.mtimeNs===own.mtimeNs)volumes.set(volumeOf(file),'whole');   // and nobody else was there
  throw goneFrom(file);
@@ -279,12 +288,13 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
  // 4. Record that an append is in progress, durably, before the file is touched.
  await working.writeState(folder,{...state,packing:{from,directory}});
  const volume=volumeOf(target),placed=volumes.has(volume),close=async()=>{if(cut!==handle)await cut?.close();cut=null;await handle?.close();handle=null;};
- let handle,cut,begun=false;
- const refused=error=>Object.assign(error,{notThisWay:!begun&&!!error.code&&!NOT_THE_DRIVE.has(error.code)});
+ let handle,cut,begun=false;const first=String(archive.source.ino);
+ // Never because of another program: a drive ends the open file when another one takes the name.
+ const refused=error=>at(target)?.ino!==first?goneFrom(target):Object.assign(error,{notThisWay:!begun&&!!error.code&&!NOT_THE_DRIVE.has(error.code)});
  try{
   // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them.
   try{handle=await working.briefly(()=>fsp.open(target,placed?'r+':nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));}
-  catch(error){if(placed||NOT_THE_DRIVE.has(error.code))throw error;await (await fsp.open(target,'r+')).close();throw refused(error);}   // it can be written, but not like this
+  catch(error){if(at(target)?.ino!==first)throw goneFrom(target);if(placed||NOT_THE_DRIVE.has(error.code))throw error;await (await fsp.open(target,'r+')).close();throw refused(error);}   // it can be written, but not like this
   // Windows gives such a handle no right to shorten the file. Opened now, it stays the same file whatever the path leads to later.
   cut=process.platform==='win32'&&!placed?await working.briefly(()=>fsp.open(target,'r+')):handle;
   const checked=at(target);
@@ -323,7 +333,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
   await close();await wrote(target,{from,old:archive.cdHash,directory,own});
   return await confirmed(target,{path:target,size:end,mtimeMs:Math.floor(stat.mtimeMs),directory,entries:working.catalogOf(plan.directory)},own);
  }catch(caught){
-  const error=vanished(caught,target);
+  const error=vanished(caught,target,first);
   // Closed first: with that handle open, a share goes on giving a wrong length. Whether the file is still ours is checked again before it is replaced.
   if(error.notThisWay){await close().catch(()=>{});volumes.set(volume,placed?'whole':'place');await working.writeState(folder,{...state,packing:undefined});return null;}
   // Not our file any more, or not ours alone. No tail there is ours to cut off: the working copy keeps the changes, and the person is asked.

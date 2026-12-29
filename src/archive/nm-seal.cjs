@@ -7,7 +7,7 @@
 const nodeFs=require('node:fs'),nodeFsp=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto'),{promisify}=require('node:util'),{beside,shortName}=require('./short-names.cjs');
 const MAGIC=Buffer.from([0x4e,0x4d,0x53,0x45,0x41,0x4c,0,1]);   // "NMSEAL" 0 1
 const HEADER=48,BLOCK=64*1024,TAG=16,KDF=Object.freeze({logN:17,r:8,p:1}),TTL_MS=8*60*60*1000;
-const scrypt=promisify(crypto.scrypt);
+const scrypt=promisify(crypto.scrypt),{afresh,ended}=require('./replace-file.cjs');
 class SealError extends Error{constructor(message,code){super(message);this.name='SealError';this.code=code;}}
 const locked=()=>new SealError('This file is password protected. Open it and enter its password first.','SEAL_LOCKED');
 const damaged=()=>new SealError('The protected file is damaged.','SEAL_DAMAGED');
@@ -181,7 +181,8 @@ async function openSealed(file,flags,mode){
  catch(error){await handle.close();throw error;}
 }
 const encodingOf=options=>typeof options==='string'?options:options?.encoding;
-async function readFileSealed(file,options){
+const readFileSealed=(file,options)=>typeof file==='string'?afresh(()=>readWhole(file,options)):readWhole(file,options);
+async function readWhole(file,options){
  if(!coverOf(file))return nodeFsp.readFile(file,options);
  const handle=await openSealed(file,'r');
  try{const bytes=await handle.readFile(),encoding=encodingOf(options);return encoding?bytes.toString(encoding):bytes;}finally{await handle.close();}
@@ -191,7 +192,8 @@ async function writeFileSealed(file,data,options){
  const handle=await openSealed(file,options?.flag==='wx'?'wx':'w');
  try{await handle.writeFile(data);}finally{await handle.close();}
 }
-async function statSealed(file,options){
+const statSealed=(file,options)=>afresh(()=>statNow(file,options));
+async function statNow(file,options){
  const stat=await nodeFsp.stat(file,options);
  if(!coverOf(file)||!stat.isFile())return stat;
  const handle=await openSealed(file,'r');
@@ -240,10 +242,11 @@ const fs=Object.assign(Object.create(nodeFs),{openSync,readSync,closeSync,readFi
 // The salt (hex) of a protected file, or null for any other or missing file. One that cannot be read now, because another program holds it,
 // is what it was when it was last read: its password is not forgotten, and nothing is written beside or over it in the clear.
 async function sealedId(file){
- let handle,head;
- try{handle=await nodeFsp.open(file,'r');head=await readFully(handle,0,HEADER);}
- catch(error){await handle?.close().catch(()=>{});return ['ENOENT','ENOTDIR'].includes(error.code)?null:coverOf(file);}
- try{return head.subarray(0,8).equals(MAGIC)?parseHeader(head)?.id??null:null;}finally{await handle.close();}
+ let head;
+ // Replaced while it was read: the answer is about the file that is there now.
+ try{head=await afresh(async()=>{const handle=await nodeFsp.open(file,'r');try{return await readFully(handle,0,HEADER);}finally{await handle.close().catch(()=>{});}});}
+ catch(error){return ['ENOENT','ENOTDIR'].includes(error.code)&&!ended(error)?null:coverOf(file);}
+ return head.subarray(0,8).equals(MAGIC)?parseHeader(head)?.id??null:null;
 }
 // What tells a file from another one at the same path: the salt of its password (each save writes a protected file anew), else the
 // file itself. Null when it is not there.

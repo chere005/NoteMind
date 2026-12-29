@@ -59,6 +59,15 @@ const node=(a,b)=>a.dev===b.dev&&a.ino===b.ino,alike=(a,b)=>!!a&&!!b&&a.size===b
 const same=(a,b)=>a===null||b===null?a===b:alike(a,b)&&node(a,b);
 // Whether what is at a path is the file we put there: some drives number a file anew at its new name, others correct its time later.
 const landed=(own,now)=>!!now&&own.size===now.size&&(own.mtimeNs===now.mtimeNs||node(own,now));
+// ---------- an open file whose name another one has taken ----------
+// Some drives end it (seen on a cloud drive: ENOENT or UNKNOWN when it is read or written, EINVAL when it is asked about; ESTALE on network drives).
+const ENDED=new Set(['ENOENT','EINVAL','EBADF','EPERM','UNKNOWN','ESTALE']),ON_OPEN=new Set(['read','fstat','write','close','fsync','fdatasync','ftruncate']);
+const ended=error=>ENDED.has(error?.code)&&ON_OPEN.has(error.syscall);
+// Whether that is why: the path leads to another file than number `ino`, or to none. Windows may number the drive differently for an open file.
+function lostTo(error,file,ino){if(ino===undefined||!ended(error))return false;const now=quietly(()=>look(file));return now===null||!!now&&now.ino!==String(ino);}
+const movedOn=more=>Object.assign(Error('The file changed while it was being opened. Open it again to load the newer version.'),{code:'MOVED_ON',...more});
+// Reading that starts again from the path, with the file that is there now.
+async function afresh(run,{attempts=4}={}){for(let n=1;;n++)try{return await run();}catch(error){if(n>=attempts||error?.code!=='MOVED_ON'&&!ended(error))throw error;}}
 // What is in a file, to tell a corrected time from another version. All of it: a program can write into an archive and leave its directory as it was.
 // Null for a long one: then a time alone counts as another version.
 const WHOLE=64*1024*1024;
@@ -198,6 +207,7 @@ async function replaceFile(temp,file,{verify=null,fence=null,known=null,seen,att
    fence?.();
    result=seams.io?await simply(temp,file,before):commit(temp,file,before,known,held);
   }catch(error){
+   if(before&&(lostTo(error,file,before.ino)||error.code==='MOVED_ON')){if(++tries>=TRIES)throw changed(file);continue;}
    // Another program is writing. After the time a locked file gets, it is done as where nothing can be held.
    if(error.writing){if(waited<attempts)await sleep(20*++waited);else held=false;continue;}
    if(error.held)held=false;
@@ -327,4 +337,4 @@ function settleBeside(dir){
   else keep({file,hold,unsaved:true});
  }
 }
-module.exports={stiff,settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};
+module.exports={afresh,ended,lostTo,movedOn,stiff,settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};

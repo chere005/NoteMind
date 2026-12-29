@@ -1131,7 +1131,7 @@ async function saveDocument(doc,saveAs=false,automatic=false){
   // A .nm is judged by the section 7.2 stamp (size, time, central-directory hash), never by a hash of the whole file; a file this
   // process holds open is judged by its working copy, which packs only if the file is still what it last saw.
   if(archive){held=saveAs?null:require('../archive/nm-open-files.cjs').sessions().get(file);expected=await require('../archive/nm-revision.cjs').fileRevision(file);if(held&&expected&&!expected.nm)held=null;}
-  else{try{previous=await fs.readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}expected=previous?{sha256:digest(previous),bytes:previous.length}:null;
+  else{previous=await require('./guarded-write.cjs').readExisting(file);expected=previous?{sha256:digest(previous),bytes:previous.length}:null;
    if(previous&&(!saveAs||previousPath&&keyPath(previousPath)===key)&&!require('./read-limited.cjs').decodeUtf8(previous).exact)throw Error(require('./read-limited.cjs').notUtf8Message(file));}
   // A version 1 note is judged by its stamp too (nm-revision.cjs); a revision kept from before (the digest of every byte, in a
   // recovered draft) is compared with that digest. The before-save copy of a version 1 file is checked against that digest.

@@ -1,6 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {md}=require('../document/document-renderer.cjs');
-const {replaceIfUnchanged,withFileLock,readExisting}=require('../main/guarded-write.cjs');
+const {replaceIfUnchanged,withFileLock,readExisting}=require('../main/guarded-write.cjs'),{afresh}=require('./replace-file.cjs');
 function references(text){const env={},tokens=md.parse(text,env),urls=new Set();for(const t of tokens)for(const c of t.children||[])if(c.type==='image'||c.type==='link_open')urls.add(c.attrGet(c.type==='image'?'src':'href'));return [...urls];}
 const rewriteReferences=require('../renderer/markdown-reference-rewrite.js');
 const rewriteAll=(text,mapping)=>rewriteReferences(md,text,mapping);
@@ -672,9 +672,9 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
   if(move)await require('./move-entry.cjs').moveEntry(source,target);else await fs.cp(source,target,{recursive:true,force:false,errorOnExist:true});return;
  }
  return withFileLock(source,async()=>{
-  const {briefly}=require('./nm-working.cjs'),{copyChecked,setAside,stamps,remove,byName}=require('./move-entry.cjs'),sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await briefly(()=>fs.readFile(source));
+  const {briefly}=require('./nm-working.cjs'),{copyChecked,setAside,stamps,remove,byName}=require('./move-entry.cjs'),sourceIdentity=await fs.lstat(source,{bigint:true}),bytes=await briefly(()=>afresh(()=>fs.readFile(source)));
   const sameSource=stat=>stat.dev===sourceIdentity.dev&&stat.ino===sourceIdentity.ino&&stat.size===sourceIdentity.size&&stat.mtimeNs===sourceIdentity.mtimeNs&&stat.ctimeNs===sourceIdentity.ctimeNs;
-  const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await fs.readFile(source))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
+  const checkSource=async()=>{if(!sameSource(await fs.lstat(source,{bigint:true}))||!bytes.equals(await afresh(()=>fs.readFile(source)))||!sameSource(await fs.lstat(source,{bigint:true})))throw Error('The file changed while it was being moved. Try again.');};
   // Markdown mode: the bytes move as they are. A <name>.assets folder beside the file follows it, and only the links into it are repointed.
   await absent(target);let publication,out=bytes,copies=new Map(),others=[],shown=[],now=null,foreign=null,spare=null,leads=[];const companions=[],files=[],made=[],home=path.resolve(path.dirname(target)),{keyPath}=require('../main/path-key.cjs'),hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex'),taken=place=>fs.stat(place).then(()=>true,()=>false);
   {const own=modeFolder(source),from=path.join(path.dirname(source),own),to=path.join(path.dirname(target),modeFolder(target)),codec=textCodec(bytes),text=codec.text;
@@ -751,7 +751,7 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
     for(const item of pictures)await item.back();for(const item of companions)if(await stamps(item.from)!==item.stamps)throw Error('The pictures are not as they were, so the copy stays.');
     {
      // Or what another program made of it: a file that is there and that nobody is writing at the moment.
-     const {look,same}=require('./replace-file.cjs'),seen=look(source),there=await briefly(()=>fs.readFile(source));if(!bytes.equals(there)&&!(there.length&&same(look(source),seen)))throw Error('The original is not as it was, so the copy stays.');
+     const {look,same}=require('./replace-file.cjs'),seen=look(source),there=await briefly(()=>afresh(()=>fs.readFile(source)));if(!bytes.equals(there)&&!(there.length&&same(look(source),seen)))throw Error('The original is not as it was, so the copy stays.');
     }
     if(await targetOwned()){await byName(target,file=>fs.unlink(file));await uncopy();}
    }catch(cleanup){error.moveCleanupError=cleanup.message;}

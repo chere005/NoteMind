@@ -505,6 +505,8 @@ A **removal** (the last step of a move that had to copy) writes a record like th
 
 What cannot be seen: a change that leaves the length and the time as they were; a program that writes into the old file after its last look; without the exchange, a file put there by a rename between the last comparison and the rename: microseconds on a computer's own drive, some milliseconds on a network share or cloud drive. Where the file could not be held there, the same goes for what is written into it in that time. While a file is appended to (§7.3) it cannot be held: Windows refuses the hold beside a handle that writes, NoteMind's own too. On a drive that does not append in one step (seen on a cloud drive) two programs that append within the same milliseconds can write over each other; the change is noticed, but not those bytes.
 
+**A drive that ends an open file** when another one takes its name (seen on a cloud drive: `ENOENT`, `EINVAL` or `UNKNOWN` for a read, a write or a question about the open file) has not failed: if the path leads to another file than the one that was opened, that is the change of another program (§7.3 step 1), never an error shown to the user and never a reason to treat the volume differently. What was only being read is read again from the path. With the same file at the path it stays an error.
+
 ## 8. Related formats
 
 ### 8.1 Markdown mode (standalone `.md` and `.markdown`)

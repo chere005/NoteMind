@@ -42,7 +42,7 @@ const zip=require('./nm-zip.cjs');
 // `entries` ({name:[crc,size]}) records what this generation holds, so that an overwrite after an external change can tell which
 // entries it must carry over and whether a changed file still holds them unchanged (nm-pack keepKnownEntries).
 const catalogOf=entries=>Object.fromEntries(entries.map(entry=>[entry.name,[entry.crc,entry.size]]));
-const movedOn=()=>Object.assign(Error('The file changed while it was being opened. Open it again to load the newer version.'),{code:'MOVED_ON'});
+const {movedOn}=require('./replace-file.cjs');
 async function takeStamp(file){
  const stat=await fsp.stat(file),archive=await briefly(()=>zip.openArchiveCached(file));
  try{return {path:file,size:stat.size,mtimeMs:Math.floor(stat.mtimeMs),directory:archive.cdHash,entries:catalogOf(archive.entries)};}finally{await archive.close();}

@@ -574,10 +574,10 @@ class NmSessions{
   const exists=fs.existsSync(file);
   if(!exists&&!create)throw Object.assign(Error('The file does not exist.'),{code:'ENOENT'});
   let manifest={format:'notemind',version:2,id:randomUUID(),created:this.now().toISOString()},read=null;
-  if(exists){
+  if(exists)await require('./replace-file.cjs').afresh(async()=>{
    const archive=await zip.openArchiveCached(file,{legacy:false});   // listed from its directory: no read per entry before the text shows
    try{const entry=archive.byName.get('manifest.json');if(!entry)throw Error('This is not a version 2 NoteMind file.');manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));if(manifest.version!==2)throw Error('This is not a version 2 NoteMind file.');read=archive.cdHash;}finally{await archive.close();}
-  }
+  });
   // Section 2.3: a copy made outside NoteMind keeps its id; the copy known later gets a new one at its next pack.
   const first=this.ids.get(manifest.id);let renewed=false;
   if(first&&first.key!==key&&fs.existsSync(first.file)){manifest={...manifest,id:randomUUID()};renewed=true;}

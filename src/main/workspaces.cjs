@@ -230,7 +230,7 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  if(extension!=='.nmpr'&&extension!=='.wmpr'&&extension!=='.wm'&&extension!=='.nm')throw Error('Choose a .nmpr project file.');
  const writing={...workspace,file:workspace.file===null?null:file,folders:workspace.folders.map(physicalReference),files:(workspace.files||[]).map(physicalReference),excluded:(workspace.excluded||[]).map(physicalReference)};
  const data=extension==='.nmpr'||extension==='.wmpr'?projects.write(writing):encode(workspace);
- let previous;try{previous=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}
+ const {readExisting}=require('./guarded-write.cjs'),previous=await readExisting(target);
  const before=previous?revisionOf(previous):null;
  if(previous&&previous.length>1&&previous[0]===0x50&&previous[1]===0x4b&&(extension==='.nmpr'||extension==='.wmpr'))throw Error('This project is a container file; it is not written as a link list.');
  const revision=revisionOf(data);
@@ -238,7 +238,7 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  if(expectedRevision===undefined&&workspace.fileRevision?.path===keyPath(target))expectedRevision=workspace.fileRevision.hash;
  if(expectedRevision!==undefined&&before!==expectedRevision)throw conflict();
  const temp=require('../archive/short-names.cjs').beside(target,'.'+crypto.randomUUID()+'.tmp');
- try{await fs.writeFile(temp,data,{flag:'wx'});await require('../archive/replace-file.cjs').replaceFile(temp,target,{verify:async()=>{let current;try{current=await fs.readFile(target);}catch(error){if(error.code!=='ENOENT')throw error;}if((current?revisionOf(current):null)!==before)throw conflict();}});}finally{await fs.unlink(temp).catch(()=>{});}
+ try{await fs.writeFile(temp,data,{flag:'wx'});await require('../archive/replace-file.cjs').replaceFile(temp,target,{verify:async()=>{const current=await readExisting(target);if((current?revisionOf(current):null)!==before)throw conflict();}});}finally{await fs.unlink(temp).catch(()=>{});}
  workspace.fileRevision={path:keyPath(target),hash:revision};
  if(workspace.file)workspace.file=file;
  return true;
@@ -269,7 +269,7 @@ async function readProject(file,known){
  file=await physicalPath(file);
  if(/\.nmpr$/i.test(file)&&await seal.sealedId(file))return readSealedProject(file,known);
  if(await nmproject.sniff(file)==='container')return readContainerProject(file,known);
- const bytes=await fs.readFile(file),project=projects.read(bytes.toString('utf8'),path.resolve(file),known?.id||idFor(file));
+ const bytes=await require('../archive/replace-file.cjs').afresh(()=>fs.readFile(file)),project=projects.read(bytes.toString('utf8'),path.resolve(file),known?.id||idFor(file));
  project.fileRevision={path:keyPath(file),hash:revisionOf(bytes)};freshProjects.add(project);
  if(known?.order)project.order=known.order;if(known?.topOrder)project.topOrder=known.topOrder;
  return project;

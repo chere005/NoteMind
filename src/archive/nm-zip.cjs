@@ -2,7 +2,7 @@
 // ZIP primitives for NoteMind version 2 archives (docs/NM-FORMAT-v2.md sections 2.1 to 2.7): locating the authoritative
 // central directory (also after an interrupted append), reading verified entries, and writing local headers, central
 // directories and EOCD records for both full rewrites and appends.
-const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,zlib=require('node:zlib'),{createHash}=require('node:crypto');
+const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,zlib=require('node:zlib'),{createHash}=require('node:crypto'),{afresh,lostTo,movedOn}=require('./replace-file.cjs');
 const SIG_LOCAL=0x04034b50,SIG_CENTRAL=0x02014b50,SIG_EOCD=0x06054b50;
 const LIMITS={entries:9999,document:50*1024*1024,asset:50*1024*1024,strokes:150*1024*1024,contents:199*1024*1024,file:400*1024*1024,manifest:64*1024};
 const PROJECT_LIMITS={entries:65535,project:4*1024*1024,asset:50*1024*1024,contents:1536*1024*1024,file:3*1024*1024*1024};
@@ -36,13 +36,15 @@ const noteOf=name=>{const match=NOTE_PREFIX.exec(name);return match?match[1]:nul
 const limitFor=name=>{name=innerName(name);return name==='project.json'?PROJECT_LIMITS.project:name==='document.md'?LIMITS.document:name==='manifest.json'?LIMITS.manifest:name.startsWith('strokes/')||/^assets\/.*\.json$/i.test(name)?LIMITS.strokes:LIMITS.asset;};   // a drawing in a version 1 archive or a recovery copy is assets/<name>.json (archive-limits.cjs)
 // ---------- reading ----------
 class FileSource{
- constructor(handle,size){this.handle=handle;this.size=size;}
- static async open(file){const handle=await fsp.open(file,'r');try{const {size}=await handle.stat();return new FileSource(handle,size);}catch(error){await handle.close();throw error;}}
+ constructor(handle,size,file,ino){Object.assign(this,{handle,size,file,ino});}
+ static open(file){return afresh(async()=>{const handle=await fsp.open(file,'r');try{const {size,ino}=await handle.stat({bigint:true});return new FileSource(handle,Number(size),file,ino);}catch(error){await handle.close();throw error;}});}
+ // Another file has the name now, and the drive ended this one: never the error of a file that is missing or damaged.
+ async part(buffer,at,length,position){try{return await this.handle.read(buffer,at,length,position);}catch(error){throw this.file&&lostTo(error,this.file,this.ino)?movedOn({path:this.file,syscall:error.syscall}):error;}}
  async read(start,length){
   if(start<0||length<0||start+length>this.size)throw bad('The archive range is outside the file.');
   const tail=this.tail;if(tail&&start>=this.size-tail.length)return Buffer.from(tail.subarray(start-(this.size-tail.length),start-(this.size-tail.length)+length));
   const buffer=Buffer.allocUnsafe(length);let at=0;
-  while(at<length){const part=await this.handle.read(buffer,at,length-at,start+at);if(!part.bytesRead)throw bad('The archive is shorter than it says.');at+=part.bytesRead;}
+  while(at<length){const part=await this.part(buffer,at,length-at,start+at);if(!part.bytesRead)throw bad('The archive is shorter than it says.');at+=part.bytesRead;}
   return buffer;
  }
  // The last `length` bytes in one read (the end record and, for a note, its whole central directory), kept for the reads that follow.
@@ -131,7 +133,8 @@ function enforceLimits(entries,profile='nm'){
 }
 // Open an archive source (file path or Buffer): its authoritative directory, with limits enforced. `profile` is 'nm', 'project'
 // or 'auto' (a project when the directory lists project.json).
-async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tail=null}={}){
+const openArchive=(input,options)=>typeof input==='string'?afresh(()=>openNow(input,options)):openNow(input,options);
+async function openNow(input,{legacy=true,profile='auto',lazyLocal=false,tail=null}={}){
  const source=Buffer.isBuffer(input)?new BufferSource(input):await FileSource.open(input);
  try{
   if(source.size<22||source.size>PROJECT_LIMITS.file)throw bad('The file is not a readable NoteMind archive.');
@@ -150,8 +153,8 @@ async function openArchive(input,{legacy=true,profile='auto',lazyLocal=false,tai
 // the file changes its identity and the directory is read again. Only the last few files are kept.
 const DIRECTORY_CACHE=8,directories=new Map(),tails=new Map();
 const identityOf=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
-async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
- if(typeof file!=='string')return openArchive(file,{legacy,profile});
+const openArchiveCached=(file,options)=>typeof file==='string'?afresh(()=>openCached(file,options)):openArchive(file,options);
+async function openCached(file,{legacy=true,profile='auto'}={}){
  const key=file+'\0'+legacy+'\0'+profile,handle=await fsp.open(file,'r');let identity;
  try{
   const stat=await handle.stat({bigint:true});identity=identityOf(stat);let known=directories.get(key);
@@ -162,7 +165,7 @@ async function openArchiveCached(file,{legacy=true,profile='auto'}={}){
   if(!(known&&known.identity===identity)){const other=directories.get(file+'\0'+!legacy+'\0'+profile);if(other&&other.identity===identity&&(legacy?other.directory.scanned===false:other.directory.entries.every(entry=>nameAllowed(entry.name,{legacy:false,project:other.directory.profile==='project'}))))known=other;}
   if(known&&known.identity===identity){
    directories.delete(key);directories.set(key,known);
-   const source=new FileSource(handle,Number(stat.size));
+   const source=new FileSource(handle,Number(stat.size),file,stat.ino);
    return {...known.directory,source,byName:known.byName,close:()=>source.close()};
   }
  }catch(error){await handle.close();throw error;}
