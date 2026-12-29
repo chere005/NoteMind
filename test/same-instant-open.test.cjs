@@ -16,7 +16,7 @@ test('a Notepad that changes while it is opened is opened as it is then',async t
 test('a project that changes while it is opened is opened as it is then',async t=>{
  const root=await folder(t),file=path.join(root,'Work.nmpr'),other=path.join(root,'Newer.nmpr');await nmproject.writeNew(file);await nmproject.writeNew(other);
  const id=async at=>{const {archive,project}=await nmproject.readContainer(at);await archive.close();return project.id;},newer=await id(other),read=nmproject.readContainer;let first=true;
- t.mock.method(nmproject,'readContainer',async(...args)=>{const result=await read(...args);if(first){first=false;swapIn(other,file);}return result;});
+ t.mock.method(nmproject,'readContainer',async(...args)=>{const result=await read(...args);if(first){first=false;const {archive}=result,close=archive.close.bind(archive);archive.close=async()=>{await close();swapIn(other,file);};}return result;});   // Windows: not while it is open
  const sessions=new ProjectSessions({workRoot:path.join(root,'open'),packImpl:pack.pack}),session=await sessions.open(file);assert.equal(session.project.id,newer);await sessions.closeAll();
 });
 test('a file that changed since it was judged is not converted over',async t=>{

@@ -468,7 +468,7 @@ Triggers: 30 s after the last change (each change restarts the wait); every *N* 
 8. Flush the file. The path MUST still lead to the open file, with the length written, and both the old and the new CD MUST read back as they are.
 9. Update `source` and `packed`, remove `packing`.
 
-When a check in 5–8 fails, another program has changed the file: `packing` is removed, `source` and `packed` stay as before the pack, the changes stay in the working copy, and the user is asked as in step 1. Bytes appended to another program's version are taken off again if nothing follows them.
+When a check in 5–8 fails, another program has changed the file: `packing` is removed, `source` and `packed` stay as before the pack, the changes stay in the working copy, and the user is asked as in step 1. Bytes appended to another program's version are taken off again if nothing follows them; where that is refused they stay, and the conflict is the same. (Windows: a file opened for appending cannot be shortened, so it is opened a second time for that before the first write.)
 
 **Compaction** writes a single-generation archive containing all live entries by full rewrite (§2.1(6)), replaces the file by §7.5, flushes the directory where the platform allows, then performs step 9. A pack MUST be a compaction when: the target does not exist or is not version 2; the target violates the writer rules of §2.7; after the append, dead space (file length minus live entries' headers and data, the authoritative CD and its EOCD) would exceed 50 % of the file length; after the append, the file would exceed its limit (§2.5); or the user requests Compact or a cleanup.
 

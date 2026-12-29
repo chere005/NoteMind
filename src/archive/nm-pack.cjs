@@ -217,11 +217,11 @@ async function truncateTo(file,length,assertSame){
 }
 // ---------- what is at the path while it is written in place ----------
 // Another program can put its version there at any moment. Looked at synchronously, with nothing between the look and the write.
-const goneFrom=file=>new PackConflict('The file was changed by something else.',{reason:fs.existsSync(file)?'changed':'missing',seen:replacing.look(file)});
+const goneFrom=file=>{let seen=null;try{seen=replacing.look(file);}catch{}return new PackConflict('The file was changed by something else.',{reason:fs.existsSync(file)?'changed':'missing',seen});};
 // Deleted while it was being read or opened.
 const vanished=(error,file)=>error?.code==='ENOENT'&&error.path===file?goneFrom(file):error;
 const factsOf=stat=>({dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs)});
-function at(file){try{return factsOf(nodeFs.statSync(file,{bigint:true}));}catch(error){if(error.code==='ENOENT')return null;throw error;}}
+function at(file){try{return factsOf(nodeFs.statSync(file,{bigint:true}));}catch(error){if(error.code==='ENOENT'||process.platform==='win32'&&working.TRANSIENT.has(error.code))return null;throw error;}}   // Windows: deleted, but still open somewhere
 // The path still leads to the open file, which has the length (and, before anything is written, also the time) we know. Windows may number a drive
 // differently for a handle and for a path.
 function holds(handle,file,{size,mtimeNs}={}){
@@ -235,10 +235,14 @@ async function confirmed(file,stamp,own){
  const there=await working.takeStamp(file).catch(()=>null);if(there?.size!==stamp.size||there.directory!==stamp.directory)throw goneFrom(file);
  return there;
 }
-// What was appended to another program's version is taken off again, if nothing follows it.
-function takeBack(fd,bytes){
- const {size}=nodeFs.fstatSync(fd),end=Buffer.alloc(bytes.length);
- if(size>=bytes.length&&nodeFs.readSync(fd,end,0,end.length,size-end.length)===end.length&&end.equals(bytes)&&nodeFs.fstatSync(fd).size===size)nodeFs.ftruncateSync(fd,size-end.length);
+// What was appended to another program's version is taken off again, if nothing follows it. `cut` is the same file, opened with the right to shorten
+// it. Where that fails our bytes stay at the end; the conflict is what counts.
+function takeBack(fd,cut,bytes){
+ try{
+  const node=number=>nodeFs.fstatSync(number,{bigint:true}),one=node(fd),two=node(cut);if(one.ino!==two.ino||one.dev!==two.dev)return;
+  const {size}=nodeFs.fstatSync(fd),end=Buffer.alloc(bytes.length);
+  if(size>=bytes.length&&nodeFs.readSync(fd,end,0,end.length,size-end.length)===end.length&&end.equals(bytes)&&nodeFs.fstatSync(fd).size===size)nodeFs.ftruncateSync(cut,size-end.length);
+ }catch{}
 }
 const hashOf=parts=>{const hash=createHash('sha256');for(const part of parts)hash.update(part);return hash.digest('hex');};
 const breathe=()=>new Promise(resolve=>setImmediate(resolve));
@@ -256,10 +260,12 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
  if(plan.count>(profile==='project'?zip.PROJECT_LIMITS.entries:zip.LIMITS.entries))throw Error('The document has too many entries.');
  // 4. Record that an append is in progress, durably, before the file is touched.
  await working.writeState(folder,{...state,packing:{from,directory}});
- let handle;
+ let handle,cut;
  try{
   // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them.
   handle=await working.briefly(()=>fsp.open(target,nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));
+  // Windows gives such a handle no right to shorten the file. Opened now, it stays the same file whatever the path leads to later.
+  cut=process.platform==='win32'?await working.briefly(()=>fsp.open(target,'r+')):handle;
   const checked=at(target);
   try{await assertSame();}catch(error){await working.writeState(folder,{...state,packing:undefined});throw error;}   // nothing was appended
   await hooks.after('packing');await step?.('checked',{file:target});
@@ -271,7 +277,7 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
     if(!holds(handle,target,{size:end}))throw goneFrom(target);
     step?.('looked',{file:target});
     const n=nodeFs.writeSync(handle.fd,bytes,done,Math.min(1024*1024,bytes.length-done),null);if(!n)throw Error('The archive write stopped.');
-    if(nodeFs.fstatSync(handle.fd).size!==end+n){takeBack(handle.fd,bytes.subarray(done,done+n));throw goneFrom(target);}
+    if(nodeFs.fstatSync(handle.fd).size!==end+n){takeBack(handle.fd,cut.fd,bytes.subarray(done,done+n));throw goneFrom(target);}
     done+=n;end+=n;if(done<bytes.length)await breathe();
    }
   };
@@ -293,14 +299,14 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
    if(hashOf([bytes])!==hash)throw goneFrom(target);
   }
   const stat=nodeFs.fstatSync(handle.fd),own=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true}));
-  await handle.close();handle=null;
+  if(cut!==handle)await cut.close();cut=null;await handle.close();handle=null;
   return await confirmed(target,{path:target,size:end,mtimeMs:Math.floor(stat.mtimeMs),directory,entries:working.catalogOf(plan.directory)},own);
  }catch(caught){
   const error=vanished(caught,target);
   // Not our file any more, or not ours alone. No tail there is ours to cut off: the working copy keeps the changes, and the person is asked.
   if(error.code==='TARGET_CHANGED')await working.writeState(folder,{...state,packing:undefined});
   throw error;
- }finally{await handle?.close().catch(()=>{});}
+ }finally{if(cut!==handle)await cut?.close().catch(()=>{});await handle?.close().catch(()=>{});}
 }
 async function writeAll(handle,buffer,position){let done=0;while(done<buffer.length){const {bytesWritten}=await handle.write(buffer,done,buffer.length-done,position+done);if(!bytesWritten)throw Error('The archive write stopped.');done+=bytesWritten;}}
 // A complete single-generation archive in a temporary file beside the target, flushed, then renamed over it.
