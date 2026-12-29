@@ -341,6 +341,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   const asked=file,target={file:await nodeFsp.realpath(file)};target.started=target.file;
   const project=/\.nmpr$/i.test(target.file),sessions=project?nmFiles.projectSessions():nmFiles.sessions(),old=await seal.sealedId(target.file);
   const started=target.file;
+  if(await working.readOnlyFile(started))throw Error('The password of "'+await shownName(started)+'" was not '+(old?'changed':'set')+' because the file is read only.');
   // A Notepad held open here when the change begins may save over what the change wrote, but not over a version it never saw. The
   // file's revision is told only when its working copy read or wrote that version, or it has the content (size and directory) such
   // a version had just before it was rewritten. Also after a change that failed: the unsaved text went into the file first.

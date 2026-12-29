@@ -25,3 +25,7 @@ for(const password of [false,true])test('its password is not '+(password?'taken 
  const h=await setup(t,{password});await assert.rejects(seal.rewrite(h.file,password?null:await seal.create('pw')),/is read only, so its password was not changed/);h.untouched();
  assert.equal(!!await seal.sealedId(h.file),password);
 });
+for(const password of [false,true])test('the password window is not opened for it: '+(password?'change':'set'),root,async t=>{
+ const h=await setup(t,{password}),protect=require('../src/main/protect.cjs').createProtect({ask:async()=>assert.fail('asked'),nmFiles,userData:()=>path.join(h.dir,'data')});
+ await assert.rejects(protect.manage(h.file),{message:'The password of "Locked" was not '+(password?'changed':'set')+' because the file is read only.'});h.untouched();
+});
