@@ -3,7 +3,7 @@
 // cannot say that: after a crash or a restart the system gives the number to another program, and the lock would count as held until
 // that program ends. So a lock also names when its process started (`born`, as the system reports it).
 const {readFileSync}=require('node:fs'),path=require('node:path'),os=require('node:os'),{randomUUID}=require('node:crypto');
-const BUSY=new Set(['EBUSY','EPERM','EACCES']),NO_LINKS=new Set(['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV']);
+const BUSY=new Set(['EBUSY','EPERM','EACCES']),NO_LINKS=new Set(['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EINVAL']);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let koffi,query,size=512*1024,own;
 // From the system's own process list, which also covers processes this user may not open: creation time (100 ns since 1601) and name.

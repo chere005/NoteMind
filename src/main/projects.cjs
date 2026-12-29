@@ -291,7 +291,7 @@ module.exports=function projects(home,root,migrationDir,{retryMs=RETRY_MS}={}){
    try{
     try{await fs.link(source.file,target);prepared=true;}
     catch(error){
-     if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV'].includes(error.code))throw error;
+     if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EINVAL'].includes(error.code))throw error;
      const handle=await fs.open(target,'wx');try{owned=await handle.stat({bigint:true});prepared=true;const bytes=await fs.readFile(source.file);if(hash(bytes)!==source.revision.hash)throw Error('This project changed outside NoteMind. Reopen it before renaming.');await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
     }
     const named=await fs.lstat(target,{bigint:true});if(!sameOwner(named)||hash(await fs.readFile(target))!==source.revision.hash||!sameOwner(await fs.lstat(target,{bigint:true})))throw Error('The rename destination changed outside NoteMind. Try again.');

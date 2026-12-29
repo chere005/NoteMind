@@ -77,7 +77,7 @@ async function writeAsset(target,data){
   await handle.sync();await handle.close();handle=null;
   try{await fs.link(temp,target);}catch(error){
    // No hard links (Windows cloud drives report EISDIR): move the finished file into place unless one is already there.
-   const unlinkable=['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EBUSY','EACCES'].includes(error.code),there=()=>fs.lstat(target).then(()=>true,missing=>{if(missing.code!=='ENOENT')throw missing;return false;});
+   const unlinkable=['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EBUSY','EACCES','EINVAL'].includes(error.code),there=()=>fs.lstat(target).then(()=>true,missing=>{if(missing.code!=='ENOENT')throw missing;return false;});
    if(error.code!=='EEXIST'&&!unlinkable)throw error;
    if(unlinkable&&!await there())await require('./nm-working.cjs').renameWithRetry(temp,target,{free:true}).catch(error=>{throw error.code==='EEXIST'?Error('An attachment with this filename already exists.'):error;});
    else await matchesAsset(target,data);
@@ -732,7 +732,11 @@ async function copyInScope(source,target,{duplicate=false,move=false,took=null,d
     await fs.mkdir(path.dirname(to),{recursive:true});await copyChecked(await fs.realpath(from).catch(()=>from),to);files.push(to);
    }
   }catch(error){await uncopy().catch(cleanup=>{error.moveCleanupError=cleanup.message;});throw error;}
-  try{await replaceIfUnchanged(target,out,null,{afterCommit:async receipt=>{publication=receipt;if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');}});}
+  try{await replaceIfUnchanged(target,out,null,{afterCommit:async receipt=>{
+    publication=receipt;
+    // A network share gives a file another number with its name: from here on it is the one it has there.
+    if(receipt.landed){const {dev,ino,mtimeNs}=await fs.lstat(target,{bigint:true});if(mtimeNs===receipt.mtimeNs)publication={...receipt,dev,ino};}
+    if(!await targetOwned())throw Error('The destination changed outside NoteMind. Both files remain in place.');}});}
   catch(error){if(!error.notemindFileCommitted)await uncopy().catch(cleanup=>{error.moveCleanupError=cleanup.message;});throw error;}
   if(!move)return;
   const pictures=[];

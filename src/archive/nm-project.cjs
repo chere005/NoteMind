@@ -243,7 +243,7 @@ async function place(temp,file,bytes,io){
  try{await io.link(temp,file);}
  catch(error){
   if(error.code==='EEXIST')throw exists(file);
-  if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EBUSY','EACCES'].includes(error.code))throw error;
+  if(!['EISDIR','ENOTSUP','EOPNOTSUPP','ENOSYS','EPERM','EXDEV','EBUSY','EACCES','EINVAL'].includes(error.code))throw error;
   let handle;try{handle=await require('./nm-working.cjs').briefly(()=>io.open(file,'wx'));}catch(open){throw open.code==='EEXIST'?exists(file):open;}
   try{await handle.writeFile(bytes);await handle.sync();}catch(write){await handle.close().catch(()=>{});handle=null;await fsp.rm(file,{force:true}).catch(()=>{});throw write;}finally{await handle?.close().catch(()=>{});}
  }
