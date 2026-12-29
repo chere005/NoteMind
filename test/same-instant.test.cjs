@@ -30,10 +30,11 @@ async function setup(t,drive){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nm-instant-')),dir=path.join(root,'Notes'),data=path.join(root,'data');fs.mkdirSync(dir);fs.mkdirSync(data);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  setting(t,'NOTEMIND_DATA',data);const told=[];
  if(replacing){
-  replacing.useFolder(null);replacing.setOnKept(item=>told.push(item));const {native,step,fs:real}=replacing.seams;
+  replacing.useFolder(null);replacing.setOnKept(item=>told.push(item));const {native,step,hold,fs:real}=replacing.seams;
   if(drive!=='swap')replacing.seams.native=null;
+  if(drive==='plain')replacing.seams.hold=null;   // nor anything that keeps others from writing: test/replace-file.test.cjs has that
   if(drive==='plain')replacing.seams.fs=Object.assign(Object.create(fs),{linkSync(){throw Object.assign(Error('ENOTSUP'),{code:'ENOTSUP'});}});
-  t.after(()=>{for(const record of [...replacing.held.values()])replacing.settle(record,{wait:false});Object.assign(replacing.seams,{native,step,fs:real});replacing.setOnKept(null);replacing.useFolder(null);});
+  t.after(()=>{for(const record of [...replacing.held.values()])replacing.settle(record,{wait:false});Object.assign(replacing.seams,{native,step,hold,fs:real});replacing.setOnKept(null);replacing.useFolder(null);});
  }
  return {root,dir,data,told,settled(){for(const record of [...replacing?.held.values()||[]])replacing.settle(record,{wait:false});}};
 }

@@ -8,12 +8,12 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{ran
 const TRANSIENT=new Set(['EPERM','EBUSY','EACCES']),CANNOT=new Set(['EINVAL','ENOTSUP','EOPNOTSUPP','ENOSYS','EXDEV','EPERM','ENOTTY']),TRIES=5,LOOKS=10;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // What tests put other things into: `step(name,{temp,file})` runs between two steps, `native` null is a drive that cannot swap, and `io` (node:fs/promises)
-// does the rename or removal alone, for tests of what the callers do when it is refused or takes long.
-const seams={fs,platform:process.platform,native:undefined,step:null,io:null,lookMs:3000};
+// does the rename or removal alone, for tests of what the callers do when it is refused or takes long. `hold` is hold() below, null where there is none.
+const seams={fs,platform:process.platform,native:undefined,hold:undefined,step:null,io:null,lookMs:3000};
 // ---------- the system calls Node does not have ----------
 let bound;
-function native(){
- if(seams.native!==undefined)return seams.native;
+const native=()=>seams.native!==undefined?seams.native:system();
+function system(){
  if(bound!==undefined)return bound;
  bound=null;
  try{
@@ -34,12 +34,23 @@ function windows(){
  const move=lib.func('int __stdcall MoveFileExW(const char16_t* from, const char16_t* to, uint32_t flags)'),error=lib.func('uint32_t __stdcall GetLastError()');
  const rootOf=lib.func('int __stdcall GetVolumePathNameW(const char16_t* file, void* root, uint32_t length)'),type=lib.func('uint32_t __stdcall GetDriveTypeW(const void* root)');
  const about=lib.func('int __stdcall GetVolumeInformationW(const void* root, void* name, uint32_t length, void* serial, void* longest, void* flags, void* system, uint32_t size)'),full=file=>path.toNamespacedPath(path.resolve(file));
- return {swap:null,exclusive:(from,to)=>move(full(from),full(to),0)?null:names[error()]||'ENOTSUP',sure(file){
+ const open=lib.func('intptr_t __stdcall CreateFileW(const char16_t* file, uint32_t access, uint32_t share, void* security, uint32_t how, uint32_t flags, intptr_t model)'),close=lib.func('int __stdcall CloseHandle(intptr_t handle)');
+ return {swap:null,
+  // Open to read, and as long as it is, nobody can open the file to write into it (GENERIC_READ; FILE_SHARE_READ and FILE_SHARE_DELETE only). Returns
+  // what closes it, 'EBUSY' while somebody has the file open to write, null when it cannot be held.
+  hold(file){const handle=open(full(file),0x80000000,5,null,3,0,0);if(Number(handle)===-1)return error()===32?'EBUSY':null;return ()=>{close(handle);};},
+  exclusive:(from,to)=>move(full(from),full(to),0)?null:names[error()]||'ENOTSUP',sure(file){
   const root=Buffer.alloc(2048),system=Buffer.alloc(64);
   return !!rootOf(full(file),root,1024)&&[2,3].includes(type(root))&&!!about(root,null,0,null,null,null,system,32)&&/^(NTFS|ReFS)\0/.test(system.toString('utf16le'));
  }};
 }
 const failed=(code,call,from,to)=>Object.assign(Error(code+': '+call+" '"+from+"' -> '"+to+"'"),{code,syscall:call,path:from,dest:to});
+// A drive that refuses our own rename while the file is held (NTFS, a network share), twice in a row: not held there again while NoteMind runs.
+const stiff=new Map(),driveOf=(file,before)=>before.dev+'|'+path.parse(path.resolve(file)).root.toLowerCase();
+function hold(file,before){
+ const take=seams.hold!==undefined?seams.hold:system()?.hold;
+ return take&&!(stiff.get(driveOf(file,before))>=2)?quietly(()=>take(file)):null;
+}
 // ---------- which file it is ----------
 // Never the time of its last status change: a second name or a move changes that.
 const factsOf=stat=>({dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs),...(stat.isSymbolicLink()?{link:true}:{})});
@@ -98,7 +109,8 @@ function take(record){
 // Everything here is synchronous: from the last comparison to the step there is no other work. {done, own, held}, or {done:false} when the file is
 // not `before` (any more): the caller checks again. `superseded`: ours was in place and another version already took that. `exposed`: ours was in
 // place for an instant, where another program may have opened it. In both, what NoteMind has is not in the file (`unsaved`).
-function commit(temp,file,before,known){
+// `held`: hold the file (hold above) from the last comparison to the rename, where there will be nothing to look at afterwards.
+function commit(temp,file,before,known,held=false){
  const {fs}=seams,step=name=>seams.step?.(name,{temp,file}),own=look(temp);if(!own)throw failed('ENOENT','rename',temp,file);
  if(!before){const placed=placeNew(temp,file,()=>step('compared'));if(placed)step('replaced');return {done:placed,own,held:null};}
  const record=before.link?null:begin(temp,file,before,own,known),no=more=>{end(record);return {done:false,...more};};
@@ -120,13 +132,23 @@ function commit(temp,file,before,known){
    if(code==='ENOENT')return no();
    if(!CANNOT.has(code))throw failed(code,'rename',temp,file);
   }
-  let linked=false;
+  let linked=false,release=null;
   if(record)try{fs.linkSync(file,record.hold);linked=true;}catch(error){if(error.code==='ENOENT')return no();}   // no second names on this drive: the rest is done
   // A second name that cannot be removed now keeps its record, and is removed later.
   let stuck=false;const drop=()=>{if(linked)try{fs.unlinkSync(record.hold);}catch{stuck=true;later(record);}};
-  if(linked&&!unchanged(record.hold,before,known)||!here()){drop();return stuck?{done:false}:no();}
-  step('compared');
-  try{fs.renameSync(temp,file);}catch(error){drop();if(stuck)error.stuck=true;throw error;}
+  if(record&&!linked&&held){release=hold(file,before);if(release==='EBUSY')throw Object.assign(failed('EBUSY','open',file,file),{writing:true});}
+  try{
+   if(linked&&!unchanged(record.hold,before,known)||!here()){drop();return stuck?{done:false}:no();}
+   step('compared');
+   try{fs.renameSync(temp,file);if(release)stiff.delete(driveOf(file,before));}
+   catch(error){
+    if(!release||!TRANSIENT.has(error.code)){drop();if(stuck)error.stuck=true;throw error;}
+    // Perhaps because it is held: without that, compared again.
+    stiff.set(driveOf(file,before),(stiff.get(driveOf(file,before))||0)+1);release();release=null;
+    if(!here())return no();
+    try{fs.renameSync(temp,file);}catch(again){throw Object.assign(again,{held:true});}
+   }
+  }finally{release?.();}
   step('replaced');
   if(!linked){end(record);return {done:true,own,held:null};}
   if(!quietly(()=>unchanged(record.hold,before,known))&&landed(own,quietly(()=>look(file))))try{
@@ -162,20 +184,23 @@ const changed=file=>Object.assign(Error('"'+path.basename(file)+'" was changed b
 // `fence` is the last thing before the step, and synchronous. `known` ({sha256}) tells the replaced content from another one.
 // Resolves to {own, landed}: what the new file is, and whether it is (still) what the path leads to.
 async function replaceFile(temp,file,{verify=null,fence=null,known=null,seen,attempts=10}={}){
- const {platform}=seams,given=known;let refused=0,tries=0,exposed=null,read=null,checked=null;
+ const {platform}=seams,given=known;let refused=0,waited=0,held=true,tries=0,exposed=null,read=null,checked=null;
  if(!verify&&seen===undefined)seen=look(file);
  for(;;){
-  let result;
+  let result,before;
   try{
-   const before=look(file);
+   before=look(file);
    // Read before the check, so that it is the content that was checked.
    if(!given&&before&&!before.link&&!same(read,before)){known=await contentOf(file).catch(()=>null);read=same(look(file),before)?before:null;if(!read)known=null;}
-   if(verify)await verify(tries+refused);else if(same(before,seen))checked=known;else if(!before||!seen||!node(before,seen)||!unchanged(file,seen,checked,before))throw changed(file);
+   if(verify)await verify(tries+refused+waited);else if(same(before,seen))checked=known;else if(!before||!seen||!node(before,seen)||!unchanged(file,seen,checked,before))throw changed(file);
    await seams.step?.('checked',{temp,file});
    if(exposed){seams.fs.copyFileSync(exposed.hold,temp,fs.constants.COPYFILE_FICLONE);exposed=null;}
    fence?.();
-   result=seams.io?await simply(temp,file,before):commit(temp,file,before,known);
+   result=seams.io?await simply(temp,file,before):commit(temp,file,before,known,held);
   }catch(error){
+   // Another program is writing. After the time a locked file gets, it is done as where nothing can be held.
+   if(error.writing){if(waited<attempts)await sleep(20*++waited);else held=false;continue;}
+   if(error.held)held=false;
    // Windows: antivirus and indexers hold files briefly, for the check as well as for the step.
    if(platform!=='win32'||!TRANSIENT.has(error.code)||refused>=attempts)throw error;
    if(quietly(()=>seams.fs.statSync(file).isDirectory()))throw Object.assign(Error('EISDIR: illegal operation on a directory, rename'),{code:'EISDIR'});
@@ -184,7 +209,7 @@ async function replaceFile(temp,file,{verify=null,fence=null,known=null,seen,att
   if(result.held)later(result.held);
   if(result.exposed)later(exposed=result.exposed);
   if(result.done){const now=look(file);seams.step?.('done',{temp,file});return {own:result.own,landed:landed(result.own,now)};}
-  if(result.superseded||++tries>=TRIES){await verify?.(tries+refused);throw changed(file);}
+  if(result.superseded||++tries>=TRIES){await verify?.(tries+refused+waited);throw changed(file);}
  }
 }
 async function simply(temp,file,before){const own=look(temp);if(!before&&look(file))return {done:false};await seams.io.rename(temp,file);return {done:true,own,held:null};}
@@ -302,4 +327,4 @@ function settleBeside(dir){
   else keep({file,hold,unsaved:true});
  }
 }
-module.exports={settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};
+module.exports={stiff,settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};

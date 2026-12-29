@@ -128,3 +128,70 @@ test('a second name that cannot be removed after a refusal is removed later, and
   assert.deepEqual(waiting(),[]);assert.deepEqual(h.left(),[]);assert.deepEqual(h.told,[]);assert.equal(fs.readFileSync(h.file,'utf8'),'written in place later');
  });
 });
+// ---------- a drive without second names: held while it is compared and replaced ----------
+// `hold` stands in for the system's; what it opened must be closed again, whatever happens.
+function heldSetup(t,{over={},take=()=>true}={}){
+ const events=[];let open=0;const h=setup(t,{over:{linkSync(){throw refusal('ENOTSUP');},renameSync(from,to){if(to.endsWith('Note.md'))events.push('rename');return fs.renameSync(from,to);},...over}});replacing.stiff.clear();
+ replacing.seams.hold=file=>{assert.equal(file,h.file);assert.equal(open,0,'held twice');const how=take(h);if(how!==true)return how;open++;events.push('hold');return ()=>{assert.equal(open,1,'closed twice');open--;events.push('close');};};
+ replacing.seams.step=name=>{events.push(name);};
+ t.after(()=>{replacing.stiff.clear();assert.equal(open,0,'left open');});
+ return Object.assign(h,{events,open:()=>open,read:()=>fs.readFileSync(h.file,'utf8')});
+}
+const theirWords=h=>{fs.writeFileSync(h.file+'.other','their words');fs.renameSync(h.file+'.other',h.file);};
+test('without second names the file is held from the last comparison to the rename',async t=>{
+ const h=heldSetup(t);await replacing.replaceFile(h.temp,h.file,{verify:()=>{h.events.push('verify');}});
+ assert.deepEqual(h.events,['verify','checked','hold','compared','rename','close','replaced','done']);assert.equal(h.read(),'ours');assert.deepEqual(h.names(),['Note.md']);assert.deepEqual(h.left(),[]);
+});
+test('what was written before the file could be held is seen by the comparison under the hold',async t=>{
+ for(const way of ['written into','replaced'])await t.test(way,async t=>{
+  let first=true;const h=heldSetup(t,{take(h){if(first){first=false;if(way==='replaced')theirWords(h);else fs.writeFileSync(h.file,'their words');}return true;}});
+  await assert.rejects(replacing.replaceFile(h.temp,h.file),{code:'FILE_CHANGED'});assert.ok(!h.events.includes('rename'));assert.equal(h.read(),'their words');assert.equal(h.open(),0);assert.deepEqual(h.left(),[]);
+ });
+});
+test('the hold is closed whatever goes wrong under it',async t=>{
+ let failing=false;const fail=code=>{if(failing){failing=false;throw refusal(code);}};
+ for(const [name,over,step] of [['the comparison',{lstatSync(...args){fail('EIO');return fs.lstatSync(...args);}},null],['the rename',{renameSync(from,to){if(to.endsWith('Note.md'))fail('ENOSPC');return fs.renameSync(from,to);}},null],['anything between',{},()=>{fail('EIO');}]])await t.test(name,async t=>{
+  const h=heldSetup(t,{over,take(){failing=true;return true;}});if(step)replacing.seams.step=at=>{if(at==='compared')step();};
+  await assert.rejects(replacing.replaceFile(h.temp,h.file),{code:name==='the rename'?'ENOSPC':'EIO'});assert.equal(h.open(),0);assert.equal(h.read(),'one');assert.deepEqual(h.left(),[]);
+ });
+});
+test('while another program has the file open to write it is waited for, and compared again every time',async t=>{
+ let refused=0,checks=0;const h=heldSetup(t,{take:()=>refused++<3?'EBUSY':true});
+ await replacing.replaceFile(h.temp,h.file,{verify:()=>{checks++;}});assert.equal(checks,4);assert.equal(h.events.filter(name=>name==='rename').length,1);assert.ok(h.events.includes('hold'));assert.equal(h.read(),'ours');
+});
+test('what that program writes meanwhile is not replaced',async t=>{
+ let refused=0;const h=heldSetup(t,{take(h){if(refused++===2)fs.writeFileSync(h.file,'their words');return refused<4?'EBUSY':true;}});
+ await assert.rejects(replacing.replaceFile(h.temp,h.file),{code:'FILE_CHANGED'});assert.equal(h.read(),'their words');assert.ok(!h.events.includes('rename'));
+});
+test('one that never closes it does not keep the file from being saved, as before',async t=>{
+ let tries=0,checks=0;const h=heldSetup(t,{take:()=>{tries++;return 'EBUSY';}});
+ await replacing.replaceFile(h.temp,h.file,{attempts:3,verify:()=>{checks++;}});assert.equal(tries,4);assert.equal(checks,5);assert.equal(h.read(),'ours');assert.deepEqual(h.left(),[]);
+});
+test('a drive that refuses the rename because of the hold gets it without, compared again, and is not held any more after the second time',async t=>{
+ const h=heldSetup(t,{over:{renameSync(from,to){if(to.endsWith('Note.md')&&h.open())throw refusal('EPERM');return fs.renameSync(from,to);}}});
+ for(let n=1;n<=4;n++){
+  h.events.length=0;fs.writeFileSync(h.temp,'ours '+n);await replacing.replaceFile(h.temp,h.file);assert.equal(h.read(),'ours '+n);assert.equal(h.events.filter(name=>name==='hold').length,n<=2?1:0);
+ }
+ replacing.stiff.clear();fs.writeFileSync(h.temp,'ours');let did=false;const {hold}=replacing.seams;replacing.seams.hold=file=>{const close=hold(file);return ()=>{close();if(!did){did=true;theirWords(h);}};};
+ await assert.rejects(replacing.replaceFile(h.temp,h.file),{code:'FILE_CHANGED'});assert.equal(h.read(),'their words');
+});
+test('refused without the hold too, it is tried again without it, for as long as before',async t=>{
+ let refused=0;const h=heldSetup(t,{over:{renameSync(from,to){if(to.endsWith('Note.md')&&refused++<4)throw refusal('EBUSY');return fs.renameSync(from,to);}}});
+ await replacing.replaceFile(h.temp,h.file);assert.equal(h.read(),'ours');assert.equal(h.events.filter(name=>name==='hold').length,1);assert.deepEqual(h.left(),[]);
+});
+test('where nothing can be held the file is replaced as before',async t=>{
+ for(const [name,take] of [['no such call',null],['another error',()=>null],['the call itself fails',()=>{throw Error('koffi');}]])await t.test(name,async t=>{
+  const h=heldSetup(t,take?{take}:{});if(!take)replacing.seams.hold=null;await replacing.replaceFile(h.temp,h.file);assert.equal(h.read(),'ours');assert.deepEqual(h.left(),[]);
+ });
+});
+test('a file that has a second name is not held',async t=>{
+ const h=heldSetup(t,{over:{linkSync:fs.linkSync}});await replacing.replaceFile(h.temp,h.file);assert.ok(!h.events.includes('hold'));h.settle();assert.equal(h.read(),'ours');
+});
+test('Windows: held, the file can be read and not written; a program that is writing is waited for',{skip:process.platform!=='win32'},async t=>{
+ const h=setup(t,{over:{linkSync(){throw refusal('ENOTSUP');}}});replacing.stiff.clear();t.after(()=>replacing.stiff.clear());let met=null;
+ // NTFS refuses our own rename under the hold: it is done directly after.
+ replacing.seams.step=name=>{if(name==='compared'){assert.equal(fs.readFileSync(h.file,'utf8'),'one');met=[];for(const act of [()=>fs.appendFileSync(h.file,'x'),()=>fs.closeSync(fs.openSync(h.file,'r+'))])try{act();met.push('done');}catch(error){met.push(error.code);}}};
+ await replacing.replaceFile(h.temp,h.file);assert.deepEqual(met,['EBUSY','EBUSY']);assert.equal(fs.readFileSync(h.file,'utf8'),'ours');fs.appendFileSync(h.file,'!');assert.equal(fs.readFileSync(h.file,'utf8'),'ours!');
+ fs.writeFileSync(h.temp,'ours again');replacing.stiff.clear();replacing.seams.step=null;const fd=fs.openSync(h.file,'r+');setTimeout(()=>{fs.writeSync(fd,'their words',0);fs.closeSync(fd);},60);
+ await assert.rejects(replacing.replaceFile(h.temp,h.file),{code:'FILE_CHANGED'});assert.equal(fs.readFileSync(h.file,'utf8'),'their words');assert.deepEqual(h.left(),[]);
+});
