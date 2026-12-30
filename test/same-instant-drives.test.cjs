@@ -359,6 +359,25 @@ test('a file that cannot be read now is neither another file nor none',async t=>
  for(const [name,ask] of asks)await t.test(name,async t=>{const held=holding(t,n.file,Infinity,'EIO');await assert.rejects(ask(),{code:'EIO'});held.end();});
  assert.deepEqual(h.names(),['Note.nm']);fs.rmSync(n.file);assert.equal(await sniff(n.file),null);assert.equal(await kind(n.file),null);assert.equal(await working.matchesStamp(n.file,stamp),false);
 });
+test('a draft never leaves out a picture without a word because its file cannot be read just now',async t=>{
+ const h=setup(t),n=await note(h),name='assets/a.bin',asset=await picture(n),store=new NotesStore(path.join(h.data,'library'),path.join(h.data,'recovery')),read=file=>JSON.parse(fs.readFileSync(path.join(h.data,'recovery',file+'.json'),'utf8'));
+ const draft=(id,text,more)=>store.draft({id,path:null,text:text+'\n\n[a]('+name+')',meta:{},assets:{[name]:asset},dirty:true,...more}),kept=async id=>{const doc=await store.loadDraft(id);return [doc.text.split('\n')[0],Object.keys(doc.assets).length,doc.unloadedAssets||null];};
+ for(const code of ['EBUSY','EACCES','EIO'])await t.test(code,async t=>{
+  const had=randomUUID(),fresh=randomUUID();const first=await draft(had,'one'),{recoveryId}=await draft(fresh,'first',{assets:{}});let held=holding(t,n.file,Infinity,code);
+  // The copy written before has it.
+  await draft(had,'two',{recoveryId:first.recoveryId});assert.deepEqual(await kept(had),['two',1,null]);
+  // Nothing has it: the words are kept, and it is no success. The window goes on with the draft it knows, and the next one has everything.
+  await assert.rejects(draft(fresh,'words',{recoveryId}),error=>error.code===code&&/could not be read or written/.test(error.message)&&error.id===fresh);
+  assert.deepEqual(await kept(fresh),['words',0,[name]]);assert.equal(read(fresh).recoveryId,recoveryId);held.end();
+  const whole=await draft(fresh,'words',{recoveryId});assert.deepEqual(await kept(fresh),['words',1,null]);
+  // The copy written before cannot be read just now: it is not written over.
+  held=holding(t,n.file,Infinity,code);const copy=holding(t,path.join(h.data,'recovery',fresh+'.wm'),Infinity,'EIO');await assert.rejects(draft(fresh,'later',{recoveryId:whole.recoveryId}),{code:'EIO'});copy.end();held.end();assert.deepEqual(await kept(fresh),['words',1,null]);
+ });
+ await t.test('deleted',async()=>{fs.rmSync(n.file);const id=randomUUID();await draft(id,'words');assert.deepEqual(await kept(id),['words',0,[name]]);});
+ await t.test('its folder, or the drive, is away',async()=>{fs.rmSync(h.dir,{recursive:true});const id=randomUUID();await assert.rejects(draft(id,'words'),{code:'ENOENT'});assert.deepEqual(await kept(id),['words',0,[name]]);
+  // The window that has no name for that copy yet goes on writing: its own words before are no other draft.
+  await assert.rejects(draft(id,'more words'),{code:'ENOENT'});assert.deepEqual(await kept(id),['more words',0,[name]]);assert.equal((await store.readIndex()).records[id].versions?.length||0,0);});
+});
 test('Windows: a worker that is ended while it writes a file or holds it leaves it open to nobody',{skip:!windows},async t=>{
  const h=setup(t),file=path.join(h.dir,'Note.nm'),{Worker}=require('node:worker_threads'),warned=[];fs.writeFileSync(file,'words');const warn=warning=>warned.push(warning.message);process.on('warning',warn);t.after(()=>process.off('warning',warn));
  const run=`const {workerData:{file,ends},parentPort}=require('node:worker_threads'),fs=require('node:fs'),replacing=require(${JSON.stringify(path.join(__dirname,'../src/archive/replace-file.cjs'))});replacing.seams.alone=true;
