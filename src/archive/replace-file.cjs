@@ -4,12 +4,13 @@
 // looked at: macOS and Linux swap the two files in one step; elsewhere, and on a drive that cannot, the old file gets a second name first.
 // Another program's version goes back to its place, and the caller checks again. Written to later, by a program that still had it open, it
 // becomes a file beside, and the person is told. The target is never missing.
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{randomUUID,createHash}=require('node:crypto'),{isMainThread,BroadcastChannel,setEnvironmentData,getEnvironmentData}=require('node:worker_threads'),shortNames=require('./short-names.cjs');
-const TRANSIENT=new Set(['EPERM','EBUSY','EACCES']),CANNOT=new Set(['EINVAL','ENOTSUP','EOPNOTSUPP','ENOSYS','EXDEV','EPERM','ENOTTY']),TRIES=5,LOOKS=10;
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{randomUUID,createHash}=require('node:crypto'),{isMainThread,threadId,BroadcastChannel,setEnvironmentData,getEnvironmentData}=require('node:worker_threads'),shortNames=require('./short-names.cjs');
+const TRANSIENT=new Set(['EPERM','EBUSY','EACCES']),CANNOT=new Set(['EINVAL','ENOTSUP','EOPNOTSUPP','ENOSYS','EXDEV','EPERM','ENOTTY']),TRIES=5,LOOKS=10,PATIENCE=200;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // What tests put other things into: `step(name,{temp,file})` runs between two steps, `native` null is a drive that cannot swap, and `io` (node:fs/promises)
-// does the rename or removal alone, for tests of what the callers do when it is refused or takes long. `hold` is hold() below, null where there is none.
-const seams={fs,platform:process.platform,native:undefined,hold:undefined,alone:undefined,step:null,io:null,lookMs:3000};
+// does the rename or removal alone, for tests of what the callers do when it is refused or takes long. `hold` and `write` are those of windows(), null
+// where there is none.
+const seams={fs,platform:process.platform,native:undefined,hold:undefined,write:undefined,alone:undefined,step:null,io:null,lookMs:3000};
 // ---------- the system calls Node does not have ----------
 let bound;
 const native=()=>seams.native!==undefined?seams.native:system();
@@ -27,6 +28,20 @@ function system(){
  }catch{}
  return bound;
 }
+// What a thread has open past Node's own list (windows()). Node closes the rest when it ends a worker in the middle of its work; these stand in a
+// table all threads share, and the main thread closes them: rows of thread + 1, kind, number.
+const DESCRIPTOR=1,HANDLE=2,ROWS=64,TABLE='notemind-open';
+let table=null;
+if(process.platform==='win32'){
+ table=isMainThread?new Int32Array(new SharedArrayBuffer(ROWS*12)):getEnvironmentData(TABLE)||null;
+ if(isMainThread){setEnvironmentData(TABLE,table);process.on('worker',worker=>{const {threadId}=worker;worker.once('exit',()=>abandoned(threadId));});}
+}
+function remember(kind,number){
+ for(let row=0;table&&row<table.length;row+=3)if(Atomics.compareExchange(table,row,0,-1)===0){table[row+1]=kind;table[row+2]=number;Atomics.store(table,row,threadId+1);return row;}
+ return -1;
+}
+const forget=row=>{if(row>=0)Atomics.store(table,row,0);};
+function abandoned(thread){for(let row=0;row<table.length;row+=3)if(Atomics.load(table,row)===thread+1){const kind=table[row+1],number=table[row+2];forget(row);quietly(()=>system().shut[kind](number));}}
 // Windows renames in one step too, and a program that watches the folder sees one rename (a sync program would else take the file for a new one).
 // That the name must be free is only certain on this computer's own drives: seen on a network share, the same call replaces the file there.
 function windows(){
@@ -35,10 +50,24 @@ function windows(){
  const rootOf=lib.func('int __stdcall GetVolumePathNameW(const char16_t* file, void* root, uint32_t length)'),type=lib.func('uint32_t __stdcall GetDriveTypeW(const void* root)');
  const about=lib.func('int __stdcall GetVolumeInformationW(const void* root, void* name, uint32_t length, void* serial, void* longest, void* flags, void* system, uint32_t size)'),full=file=>path.toNamespacedPath(path.resolve(file));
  const open=lib.func('intptr_t __stdcall CreateFileW(const char16_t* file, uint32_t access, uint32_t share, void* security, uint32_t how, uint32_t flags, intptr_t model)'),close=lib.func('int __stdcall CloseHandle(intptr_t handle)');
- return {swap:null,
-  // Open to read, and as long as it is, nobody can open the file to write into it (GENERIC_READ; FILE_SHARE_READ and FILE_SHARE_DELETE only). Returns
-  // what closes it, 'EBUSY' while somebody has the file open to write, null when it cannot be held.
-  hold(file){const handle=open(full(file),0x80000000,5,null,3,0,0);if(Number(handle)===-1)return error()===32?'EBUSY':null;return ()=>{close(handle);};},
+ // libuv is in Node and Electron themselves. Node keeps a list of what a worker opened, and warns of a close of anything else: closed past it.
+ const uv=quietly(()=>{const self=koffi.load(null);return {open:self.func('int uv_open_osfhandle(intptr_t handle)'),close:self.func('int uv_fs_close(void* loop, void* request, int fd, void* done)'),clean:self.func('void uv_fs_req_cleanup(void* request)'),room:self.func('size_t uv_req_size(int type)')};});
+ const shut={[DESCRIPTOR](fd){const request=Buffer.alloc(Number(uv.room(6)));uv.close(null,request,fd,null);uv.clean(request);},[HANDLE](handle){close(handle);}};
+ // Returns what closes it, once.
+ const owned=(kind,number)=>{const row=remember(kind,number);let done=false;return ()=>{if(done)return;done=true;forget(row);shut[kind](number);};};
+ return {swap:null,shut,
+  // Open, and as long as it is, nobody can open the file to write into it (FILE_SHARE_READ and FILE_SHARE_DELETE only), nor another NoteMind hold it to
+  // replace it at the same moment: for that it is open to write too, where it may be. Returns what closes it, 'EBUSY' while somebody has the file open
+  // to write, null when it cannot be held.
+  hold(file){let handle=open(full(file),0xC0000000,5,null,3,0,0);if(Number(handle)===-1&&error()===5)handle=open(full(file),0x80000000,5,null,3,0,0);if(Number(handle)===-1)return error()===32?'EBUSY':null;return owned(HANDLE,Number(handle));},
+  // Open to read and write, and as long as it is, others read the file, before and after, but nobody else can open it to write or delete it
+  // (FILE_SHARE_READ only). {fd, sync, close}; 'EBUSY' while somebody has it open to write, null when it cannot be opened like this.
+  write(file){
+   if(!uv)return null;
+   const handle=open(full(file),0xC0000000,1,null,3,0,0);if(Number(handle)===-1)return error()===32?'EBUSY':null;
+   const fd=uv.open(handle);if(fd<0){close(handle);return null;}
+   const end=owned(DESCRIPTOR,fd);return {fd,sync:()=>new Promise((resolve,reject)=>fs.fsync(fd,error=>error?reject(error):resolve())),close:async()=>end()};
+  },
   exclusive:(from,to)=>move(full(from),full(to),0)?null:names[error()]||'ENOTSUP',sure(file){
   const root=Buffer.alloc(2048),system=Buffer.alloc(64);
   return !!rootOf(full(file),root,1024)&&[2,3].includes(type(root))&&!!about(root,null,0,null,null,null,system,32)&&/^(NTFS|ReFS)\0/.test(system.toString('utf16le'));
@@ -49,11 +78,25 @@ const failed=(code,call,from,to)=>Object.assign(Error(code+': '+call+" '"+from+"
 const stiff=new Map(),driveOf=(file,before)=>before.dev+'|'+path.parse(path.resolve(file)).root.toLowerCase();
 function hold(file,before){
  const take=seams.hold!==undefined?seams.hold:system()?.hold;
- return take&&!(stiff.get(driveOf(file,before))>=2)?quietly(()=>take(file)):null;
+ const got=take&&!(stiff.get(driveOf(file,before))>=2)?quietly(()=>take(file)):null;if(got&&got!=='EBUSY')nobody(file);return got;
 }
-// Whether nobody else may have the file open while it is written in place: on Windows, everywhere but on the computer's own drives. There an append is
-// one step; a cloud drive has been seen to write two programs' appends over each other.
+// Whether nobody else may write the file while it is written in place: on Windows, everywhere but on the computer's own drives. There an append is one
+// step; a cloud drive has been seen to write two programs' appends over each other, and a network share refuses them.
 const alone=file=>seams.alone!==undefined?seams.alone:process.platform==='win32'&&quietly(()=>system()?.sure(file))===false;
+// Who has the file open to write is waited for, 200 ms at most and once for as long as that lasts (`staying`, which the workers that pack are told).
+const staying=new Map(),keyOf=file=>path.resolve(file).toLowerCase(),nobody=file=>{if(staying.has(keyOf(file)))staying.set(keyOf(file),false);};
+async function patiently(file,run){
+ for(const since=Date.now();;){
+  const got=await run();if(got!=='EBUSY'){nobody(file);return got;}
+  if(Date.now()-since>=PATIENCE||staying.get(keyOf(file))){staying.set(keyOf(file),true);return got;}
+  await sleep(20);
+ }
+}
+// The file open to write in place while others can only read it (windows().write); null where that cannot be.
+async function beside(file){
+ const open=seams.write!==undefined?seams.write:system()?.write;if(!open||!alone(file))return null;
+ const got=await patiently(file,()=>quietly(()=>open(file)));return got==='EBUSY'?null:got||null;
+}
 // ---------- which file it is ----------
 // Never the time of its last status change: a second name or a move changes that.
 const factsOf=stat=>({dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs),...(stat.isSymbolicLink()?{link:true}:{})});
@@ -66,11 +109,30 @@ const landed=(own,now)=>!!now&&own.size===now.size&&(own.mtimeNs===now.mtimeNs||
 // Some drives end it (seen on a cloud drive: ENOENT or UNKNOWN when it is read or written, EINVAL when it is asked about; ESTALE on network drives).
 const ENDED=new Set(['ENOENT','EINVAL','EBADF','EPERM','UNKNOWN','ESTALE']),ON_OPEN=new Set(['read','fstat','write','close','fsync','fdatasync','ftruncate']);
 const ended=error=>ENDED.has(error?.code)&&ON_OPEN.has(error.syscall);
-// Whether that is why: the path leads to another file than number `ino`, or to none. Windows may number the drive differently for an open file.
-function lostTo(error,file,ino){if(ino===undefined||!ended(error))return false;const now=quietly(()=>look(file));return now===null||!!now&&now.ino!==String(ino);}
+// Whether that is why: the path leads to another file than number `ino`, or to none in a folder that is there. Windows may number the drive
+// differently for an open file.
+function lostTo(error,file,ino){if(ino===undefined||!ended(error))return false;const now=quietly(()=>look(file));return now===null?!away(file):!!now&&now.ino!==String(ino);}
+// A file is only gone while its folder is there. Without that the drive is: returns its error, else null.
+function away(file){try{seams.fs.statSync(path.dirname(path.resolve(file)));return null;}catch(error){return error;}}
+// The same for the place the whole drive is at: a folder that somebody deleted is no drive that went away.
+const MOUNTED=/^\/(?:Volumes|mnt|media|run\/media\/[^/]+)\/[^/]+/;
+function unplugged(file){
+ const full=path.resolve(file),at=process.platform==='win32'?path.parse(full).root:MOUNTED.exec(full)?.[0];
+ if(at)try{seams.fs.statSync(at);}catch(error){return error;}
+ return null;
+}
+// Whether `error` says that `file` is not there: nothing else that keeps it from being read does.
+const absent=(error,file)=>['ENOENT','ENOTDIR'].includes(error?.code)&&!away(file);
 const movedOn=more=>Object.assign(Error('The file changed while it was being opened. Open it again to load the newer version.'),{code:'MOVED_ON',...more});
-// Reading that starts again from the path, with the file that is there now.
-async function afresh(run,{attempts=4}={}){for(let n=1;;n++)try{return await run();}catch(error){if(n>=attempts||error?.code!=='MOVED_ON'&&!ended(error))throw error;}}
+// Reading that starts again from the path, with the file that is there now. Windows: one that somebody holds just then is waited for, `patience` ms.
+const heldNow=error=>seams.platform==='win32'&&error?.syscall==='open'&&TRANSIENT.has(error.code);
+async function afresh(run,{attempts=4,patience=PATIENCE}={}){
+ for(let n=1,since=Date.now();;)try{return await run();}catch(error){
+  if(heldNow(error)&&Date.now()-since<patience){await sleep(20);continue;}
+  if(n++>=attempts||error?.code!=='MOVED_ON'&&!ended(error))throw error;
+ }
+}
+function afreshSync(run){for(const since=Date.now();;)try{return run();}catch(error){if(!heldNow(error)||Date.now()-since>=PATIENCE)throw error;Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);}}
 // What is in a file, to tell a corrected time from another version. All of it: a program can write into an archive and leave its directory as it was.
 // Null for a long one: then a time alone counts as another version.
 const WHOLE=64*1024*1024;
@@ -211,8 +273,8 @@ async function replaceFile(temp,file,{verify=null,fence=null,known=null,seen,att
    result=seams.io?await simply(temp,file,before):commit(temp,file,before,known,held);
   }catch(error){
    if(before&&(lostTo(error,file,before.ino)||error.code==='MOVED_ON')){if(++tries>=TRIES)throw changed(file);continue;}
-   // Another program is writing. After the time a locked file gets, it is done as where nothing can be held.
-   if(error.writing){if(waited<attempts)await sleep(20*++waited);else held=false;continue;}
+   // Another program is writing. After that time it is done as where nothing can be held.
+   if(error.writing){if(++waited>3||await patiently(file,()=>{const got=hold(file,before);if(typeof got==='function')got();return got;})==='EBUSY')held=false;continue;}
    if(error.held)held=false;
    // Windows: antivirus and indexers hold files briefly, for the check as well as for the step.
    if(platform!=='win32'||!TRANSIENT.has(error.code)||refused>=attempts)throw error;
@@ -340,4 +402,4 @@ function settleBeside(dir){
   else keep({file,hold,unsaved:true});
  }
 }
-module.exports={alone,afresh,ended,lostTo,movedOn,stiff,settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};
+module.exports={windowsHold:file=>system()?.hold(file),alone,beside,staying,away,unplugged,absent,afresh,afreshSync,ended,lostTo,movedOn,stiff,settleFile,settleBeside,replaceFile,moveNew,removeOwned,look,same,alike,node,landed,changed,settle,settleAll,settleLeft,setOnKept,useFolder,root,seams,held};

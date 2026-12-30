@@ -69,9 +69,9 @@ async function keepKnownEntries({folder,target,state,removedNames=new Set(),sour
   if(!fs.existsSync(target)){if(sourceGone)return [];}
   else{
    file=await zip.FileSource.open(target).catch(error=>{if(error.code==='SEAL_DAMAGED')return null;throw error;});
-   const found=file&&await zip.candidateAt(file,stamp.size-22).catch(()=>null);
+   const unread=error=>{if(error.syscall&&!replacing.absent(error,target))throw error;return null;},found=file&&await zip.candidateAt(file,stamp.size-22).catch(unread);
    if(found&&found.cdHash===stamp.directory)old={source:file,...found,byName:new Map(found.entries.map(entry=>[entry.name,entry]))};
-   try{current=await zip.openArchive(target,{legacy:false});}catch{current=null;}
+   current=await zip.openArchive(target,{legacy:false}).catch(unread);
   }
   const catalog=stamp.entries||(old?working.catalogOf(old.entries):null),missing=[],kept=[];
   if(!catalog)throw Object.assign(Error('The file changed outside NoteMind and this working copy cannot tell which pictures, attachments and drawings belong to it, so nothing was written. Your changes are kept.'),{code:'ENTRIES_UNAVAILABLE',missing:[]});
@@ -83,7 +83,7 @@ async function keepKnownEntries({folder,target,state,removedNames=new Set(),sour
    if(changed.has(noteOf(name)))continue;
    if(skip(name)){const now=current?.byName.get(name);if(newest&&current&&present.has(name)&&!edited.has(noteOf(name))&&/^notes\//.test(name)&&!(now&&now.crc===crc&&now.size===size))changed.add(noteOf(name));continue;}
    let data=null;
-   for(const archive of [old,current]){const entry=archive?.byName.get(name);if(!entry||entry.crc!==crc||entry.size!==size)continue;try{data=await zip.readEntry(archive,entry);break;}catch{}}
+   for(const archive of [old,current]){const entry=archive?.byName.get(name);if(!entry||entry.crc!==crc||entry.size!==size)continue;try{data=await zip.readEntry(archive,entry);break;}catch(error){if(error.syscall)throw error;}}
    if(data)await put(name,data);
    else if(newest&&current&&!edited.has(noteOf(name)))changed.add(noteOf(name));
    else if(newest&&current?.byName.has(name))await put(name,await zip.readEntry(current,current.byName.get(name)));
@@ -131,8 +131,8 @@ async function packOnce(options,ino){
  const agreed=!overwrite?null:options.seen!==undefined?options.seen:replacing.look(target);
  const assertSame=async packing=>{
   await sealedAs();
-  if(overwrite){if(!replacing.same(replacing.look(target),agreed))throw new PackConflict('The file was changed by something else.',{reason:fs.existsSync(target)?'changed':'missing',seen:replacing.look(target)});return;}
-  if(state.source&&state.source.size!==null){if(!(await working.matchesStamp(target,state.source,{packing})))throw goneFrom(target);}
+  if(overwrite){if(!replacing.same(replacing.look(target),agreed))throw goneFrom(target,null,replacing.unplugged(target));return;}
+  if(state.source&&state.source.size!==null){if(!(await working.matchesStamp(target,state.source,{packing})))throw goneFrom(target,null,replacing.unplugged(target));}
   else if(fs.existsSync(target))throw new PackConflict('A file already exists at the target.',{reason:'exists',seen:replacing.look(target)});
  };
  await assertSame(state.packing);
@@ -143,7 +143,7 @@ async function packOnce(options,ino){
   // has already refused a tail that ends in a directory of its own (a later writer's generation): that is an external change.
   if(exists&&state.packing&&!overwrite&&Number.isSafeInteger(state.packing.from)&&fileLength>state.packing.from){await truncateTo(target,state.packing.from,()=>assertSame(state.packing));fileLength=state.packing.from;}
   // A file that cannot be read now is not an empty one: replacing it would drop every picture that was never unpacked.
-  if(exists){try{archive=await working.briefly(()=>zip.openArchive(target));}catch(error){if(error.syscall)throw error;archive=null;}}
+  if(exists){try{archive=await zip.openArchive(target,{patience:working.WAIT});}catch(error){if(error.syscall)throw error;archive=null;}}
   // The directory this pack builds on must be the generation the working copy was stamped with: a reader that lists from the
   // directory alone and the full reader here could otherwise settle on different generations of a damaged file (section 2.7).
   if(archive&&!overwrite&&state.source?.directory&&archive.cdHash!==state.source.directory)throw goneFrom(target);
@@ -186,9 +186,9 @@ async function packOnce(options,ino){
    return {mode:'none',changed:[],removed:[]};
   }
   // 3. Append or compact.
-  let mode='compact',plan=null;
+  let mode='compact',plan=null,volume=null;
   // A protected file is one encrypted envelope written from start to end: it is never appended to.
-  if(isV2&&!forceCompact&&!overwrite&&!seal.coverOf(target)&&volumes.get(volumeOf(target))!=='whole'&&!archive.scanned&&fileLength===archive.validEnd&&(profile==='project'?await startsAtZero(target):firstAtZero(archive))){
+  if(isV2&&!forceCompact&&!overwrite&&!seal.coverOf(target)&&volumes.get(volume=volumeOf(target))!=='whole'&&!archive.scanned&&fileLength===archive.validEnd&&(profile==='project'?await startsAtZero(target):firstAtZero(archive))){
    plan=planAppend(archive,changed,current,removed,fileLength);
    if(plan.dead<=0.5*plan.length&&plan.length<=(profile==='project'?zip.PROJECT_LIMITS.file:zip.LIMITS.file))mode='append';
   }
@@ -201,9 +201,9 @@ async function packOnce(options,ino){
   // A version 1 file is replaced by its conversion: the original goes into version history first (section 6).
   if(mode==='compact'&&exists&&!isV2)await hooks.beforeConvert?.(target);
   let stamp;
-  if(mode==='append'){stamp=await doAppend({folder,target,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});if(!stamp){
+  if(mode==='append'){stamp=await doAppend({folder,target,volume,state,archive,plan,changed,current,removed,profile,hooks:{after},now,assertSame});if(!stamp){
    // Refused by the drive. The archive may have been closed for the append.
-   mode='compact';const {cdHash}=archive;await archive.close();archive=await working.briefly(()=>zip.openArchive(target));if(archive.cdHash!==cdHash)throw goneFrom(target);
+   mode='compact';const {cdHash}=archive;await archive.close();archive=await zip.openArchive(target,{patience:working.WAIT});if(archive.cdHash!==cdHash)throw goneFrom(target);
   }}
   if(!stamp){stamp=await doCompact({folder,target,state,folderEntries,changed,current,live,archive,removedNames,profile,hooks:{after},assertSame});archive=null;}
   const next={...working.readState(folder),source:stamp,packed:now().toISOString()};delete next.packing;
@@ -227,39 +227,36 @@ async function cleanup(dir){await fsp.rm(dir,{recursive:true,force:true}).catch(
 // 'whole': it refuses that too, or what was read back was not what was written, so every save there replaces the file.
 const volumes=new Map(),volumeOf=file=>{const full=path.resolve(file);return nodeFs.statSync(full,{bigint:true}).dev+(process.platform==='win32'?'|'+path.parse(full).root.toLowerCase():'');};   // Windows numbers every share 0
 const NOT_THE_DRIVE=new Set(['ENOENT','ENOSPC','EDQUOT','EFBIG','EROFS','EIO','EBUSY']);
-// Nobody else can open the file until this is closed (libuv's UV_FS_O_EXLOCK; share rules refuse a second handle that keeps others out beside our own
-// that writes). Who has it open now is waited for; null when that lasts, or where it cannot be done: then it is written as on any drive.
-const EXCLUSIVE=process.platform==='win32'?0x10000000:0;
-async function openAlone(file){
- if(replacing.alone(file))for(let attempt=1;;attempt++)try{return await fsp.open(file,nodeFs.constants.O_RDWR|EXCLUSIVE);}catch(error){if(error.code!=='EBUSY'||attempt>10)return null;await new Promise(resolve=>setTimeout(resolve,20*attempt));}
- return null;
-}
 async function truncateTo(file,length,assertSame){
- const open=()=>working.briefly(()=>fsp.open(file,'r+'));let handle=replacing.alone(file)?null:await open();
- // The check can read the file, so it comes before the file is open to nobody else: what happens between is seen by the length and the time.
- try{const checked=at(file);await assertSame();await replacing.seams.step?.('checked',{file});handle||=await openAlone(file)||await open();if(!holds(handle,file,checked))throw goneFrom(file);nodeFs.ftruncateSync(handle.fd,length);await handle.sync();}finally{await handle?.close();}
+ const checked=at(file),handle=await replacing.beside(file)||await working.briefly(()=>fsp.open(file,'r+'));
+ try{await assertSame();await replacing.seams.step?.('checked',{file});if(!holds(handle,file,checked))throw goneFrom(file);nodeFs.ftruncateSync(handle.fd,length);await handle.sync();}finally{await handle.close();}
 }
 // ---------- what is at the path while it is written in place ----------
 // Another program can put its version there at any moment. Looked at synchronously, with nothing between the look and the write.
-const goneFrom=file=>{let seen=null;try{seen=replacing.look(file);}catch{}return new PackConflict('The file was changed by something else.',{reason:fs.existsSync(file)?'changed':'missing',seen});};
+// With its folder it is the drive that is gone, and no other program has done anything: then that is the error (`error`, or that of the folder).
+const goneFrom=(file,error,away=replacing.away(file))=>{
+ if(away)return error?.syscall&&error.code!=='MOVED_ON'?error:away;
+ let seen=null;try{seen=replacing.look(file);}catch{}return new PackConflict('The file was changed by something else.',{reason:fs.existsSync(file)?'changed':'missing',seen});
+};
 // Deleted while it was being read or opened (Windows refuses to open it until the last program has closed it), or another file has the name now and the
 // drive ended the one that was open. `ino`: the number of the file the pack began with.
-const deleting=(error,file,ino)=>ino!==undefined&&working.TRANSIENT.has(error?.code)&&error.path===file&&at(file)?.ino!==ino;
-const vanished=(error,file,ino)=>['ENOENT','MOVED_ON'].includes(error?.code)&&error.path===file||replacing.lostTo(error,file,ino)||deleting(error,file,ino)?goneFrom(file):error;
+const deleting=(error,file,ino)=>ino!==undefined&&working.TRANSIENT.has(error?.code)&&error.path===file&&at(file)?.ino!==ino&&!replacing.away(file);
+const vanished=(error,file,ino)=>['ENOENT','MOVED_ON'].includes(error?.code)&&error.path===file||replacing.lostTo(error,file,ino)||deleting(error,file,ino)?goneFrom(file,error):error;
 const factsOf=stat=>({dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),mtimeNs:String(stat.mtimeNs)});
 function at(file){try{return factsOf(nodeFs.statSync(file,{bigint:true}));}catch(error){if(error.code==='ENOENT'||process.platform==='win32'&&working.TRANSIENT.has(error.code))return null;throw error;}}   // Windows: deleted, but still open somewhere
-// The path still leads to the open file, which has the length (and, before anything is written, also the time) we know. Windows may number a drive
+const quietAt=file=>{try{return at(file);}catch{return null;}};
+// The facts of the open file, when the path still leads to it, and it has the length (and, before anything is written, also the time) we know. Windows may number a drive
 // differently for a handle and for a path.
 function holds(handle,file,{size,mtimeNs,ino}={}){
  let held;const named=at(file);
  // A cloud drive can end the open file when another one takes its place.
  try{held=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true}));}catch(error){if(!named||named.size!==String(size)||mtimeNs!==undefined&&named.mtimeNs!==mtimeNs||ino!==undefined&&named.ino!==ino)return false;throw error;}
- return !!named&&held.ino===named.ino&&(process.platform==='win32'||held.dev===named.dev)&&held.size===String(size)&&named.size===held.size&&(mtimeNs===undefined||held.mtimeNs===mtimeNs&&named.mtimeNs===mtimeNs);
+ return !!named&&held.ino===named.ino&&(process.platform==='win32'||held.dev===named.dev)&&held.size===String(size)&&named.size===held.size&&(mtimeNs===undefined||held.mtimeNs===mtimeNs&&named.mtimeNs===mtimeNs)&&held;
 }
 // The path is opened afresh: the old directory still ends where it did, and ours ends the file.
 async function wrote(file,{from,old,directory,own}){
  let found=false;
- try{const source=await working.briefly(()=>zip.FileSource.open(file));try{found=String(source.size)===own.size&&(await zip.candidateAt(source,from-22))?.cdHash===old&&(await zip.candidateAt(source,source.size-22))?.cdHash===directory;}finally{await source.close();}}
+ try{const source=await zip.FileSource.open(file,{patience:working.WAIT});try{found=String(source.size)===own.size&&(await zip.candidateAt(source,from-22))?.cdHash===old&&(await zip.candidateAt(source,source.size-22))?.cdHash===directory;}finally{await source.close();}}
  catch(error){if(error.syscall)throw vanished(error,file,own.ino);}
  if(found)return;
  const now=at(file);if(now&&now.ino===own.ino&&now.size===own.size&&now.mtimeNs===own.mtimeNs)volumes.set(volumeOf(file),'whole');   // and nobody else was there
@@ -269,7 +266,7 @@ async function wrote(file,{from,old,directory,own}){
 async function confirmed(file,stamp,own){
  const now=at(file);if(!now||now.size!==own.size)throw goneFrom(file);
  if(now.mtimeNs===own.mtimeNs)return stamp;
- const there=await working.takeStamp(file).catch(()=>null);if(there?.size!==stamp.size||there.directory!==stamp.directory)throw goneFrom(file);
+ const there=await working.takeStamp(file).catch(error=>{if(error.syscall&&!replacing.absent(error,file))throw error;return null;});if(there?.size!==stamp.size||there.directory!==stamp.directory)throw goneFrom(file);
  return there;
 }
 // What was appended to another program's version is taken off again, if nothing follows it. `cut` is the same file, opened with the right to shorten
@@ -293,39 +290,38 @@ function planAppend(archive,changed,current,removed,fileLength){
  return {encoded,directory,dir,dataEnd:offset,length,dead,count:directory.length};
 }
 // Resolves to null when the drive refuses to be written like this and nothing was written.
-async function doAppend({folder,target,state,archive,plan,changed,profile='nm',hooks,now,assertSame}){
+async function doAppend({folder,target,volume,state,archive,plan,changed,profile='nm',hooks,now,assertSame}){
  const from=archive.validEnd,directory=hashOf(plan.dir.parts),{step}=replacing.seams;
  if(plan.count>(profile==='project'?zip.PROJECT_LIMITS.entries:zip.LIMITS.entries))throw Error('The document has too many entries.');
  // 4. Record that an append is in progress, durably, before the file is touched.
  await working.writeState(folder,{...state,packing:{from,directory}});
- const volume=volumeOf(target),placed=volumes.has(volume),close=async()=>{if(cut!==handle)await cut?.close();cut=null;await handle?.close();handle=null;};
+ const placed=replacing.alone(target)||volumes.has(volume),close=async()=>{if(cut!==handle)await cut?.close();cut=null;await handle?.close();handle=null;};
  let handle,cut,checked,sole=false,begun=false;const first=String(archive.source.ino);
  // Never because of another program: a drive ends the open file when another one takes the name.
- const refused=error=>at(target)?.ino!==first?goneFrom(target):Object.assign(error,{notThisWay:!begun&&!!error.code&&!NOT_THE_DRIVE.has(error.code)});
- const prove=async()=>{
-  checked=at(target);
-  try{await assertSame();}catch(error){await working.writeState(folder,{...state,packing:undefined});throw error;}   // nothing was appended
-  await hooks.after('packing');await step?.('checked',{file:target});
- };
+ const refused=error=>at(target)?.ino!==first?goneFrom(target,error):Object.assign(error,{notThisWay:!begun&&!!error.code&&!NOT_THE_DRIVE.has(error.code)});
  try{
-  if(replacing.alone(target)){await prove();await archive.close();handle=cut=await openAlone(target)||undefined;sole=!!handle;}
-  // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them.
-  if(!sole)try{handle=await working.briefly(()=>fsp.open(target,placed?'r+':nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));}
+  checked=at(target);handle=cut=await replacing.beside(target);sole=!!handle;
+  // Opened for appending: whatever another program does in the last instant, our bytes go behind its bytes and never over them. Not where nobody else
+  // may write: such a drive takes no appends, or takes no notice of them.
+  if(!handle)try{handle=await working.briefly(()=>fsp.open(target,placed?'r+':nodeFs.constants.O_RDWR|nodeFs.constants.O_APPEND));}
   catch(error){if(at(target)?.ino!==first)throw goneFrom(target);if(placed||NOT_THE_DRIVE.has(error.code))throw error;await (await fsp.open(target,'r+')).close();throw refused(error);}   // it can be written, but not like this
   // Windows gives such a handle no right to shorten the file. Opened now, it stays the same file whatever the path leads to later.
-  if(!sole)cut=process.platform==='win32'&&!placed?await working.briefly(()=>fsp.open(target,'r+')):handle;
-  if(!checked)await prove();
+  cut||=process.platform==='win32'&&!placed?await working.briefly(()=>fsp.open(target,'r+')):handle;
+  if(!placed)checked=at(target);   // else before the waiting: what was done meanwhile is seen too
+  try{await assertSame();}catch(error){await working.writeState(folder,{...state,packing:undefined});throw error;}   // nothing was appended
+  await hooks.after('packing');await step?.('checked',{file:target});
   if(!holds(handle,target,checked))throw goneFrom(target);
   // 5. New and changed entries, starting right after the old EOCD.
   let end=from;
   const put=async bytes=>{
    for(let done=0;done<bytes.length;){
-    if(!holds(handle,target,{size:end}))throw goneFrom(target);
+    // Nobody else can write into a file that is open like this, and a drive that lets another one take its name ends it: looked at once more at the end.
+    if(!sole&&!holds(handle,target,{size:end}))throw goneFrom(target);
     step?.('looked',{file:target});
     // Windows: a drive that takes no notice of the appending writes at the position, which is then the right one.
-    let n;try{n=nodeFs.writeSync(handle.fd,bytes,done,Math.min(1024*1024,bytes.length-done),placed||sole||process.platform==='win32'?end:null);}catch(error){throw refused(error);}
+    let n;try{n=nodeFs.writeSync(handle.fd,bytes,done,Math.min(1024*1024,bytes.length-done),placed||process.platform==='win32'?end:null);}catch(error){throw refused(error);}
     if(!n)throw Error('The archive write stopped.');
-    const {size}=nodeFs.fstatSync(handle.fd);if(size===from&&end===from)throw refused(Object.assign(Error('The drive wrote nothing.'),{code:'ENOTSUP'}));
+    const size=sole&&begun?end+n:nodeFs.fstatSync(handle.fd).size;if(size===from&&end===from)throw refused(Object.assign(Error('The drive wrote nothing.'),{code:'ENOTSUP'}));
     begun=true;
     if(size!==end+n){takeBack(handle.fd,cut.fd,bytes.subarray(done,done+n));throw goneFrom(target);}
     done+=n;end+=n;if(done<bytes.length)await breathe();
@@ -343,17 +339,21 @@ async function doAppend({folder,target,state,archive,plan,changed,profile='nm',h
   await handle.sync();await hooks.after('directory-synced');await step?.('written',{file:target});
   // The stamp is of what was written, never of whatever is at the path now. Both directories are read back: a program that wrote into the same
   // file meanwhile left other bytes there, and a drive can have said more than it did.
-  if(!holds(handle,target,{size:end}))throw goneFrom(target);
-  const stat=nodeFs.fstatSync(handle.fd),own=factsOf(nodeFs.fstatSync(handle.fd,{bigint:true}));
+  const own=holds(handle,target,{size:end});if(!own)throw goneFrom(target);
   await close();await wrote(target,{from,old:archive.cdHash,directory,own});
-  return await confirmed(target,{path:target,size:end,mtimeMs:Math.floor(stat.mtimeMs),directory,entries:working.catalogOf(plan.directory)},own);
+  return await confirmed(target,{path:target,size:end,mtimeMs:Number(BigInt(own.mtimeNs)/1000000n),directory,entries:working.catalogOf(plan.directory)},own);
  }catch(caught){
   const error=vanished(caught,target,first);
   // Closed first: with that handle open, a share goes on giving a wrong length. Whether the file is still ours is checked again before it is replaced.
-  if(error.notThisWay){await close().catch(()=>{});volumes.set(volume,placed||sole?'whole':'place');await working.writeState(folder,{...state,packing:undefined});return null;}
+  if(error.notThisWay){await close().catch(()=>{});volumes.set(volume,placed?'whole':'place');await working.writeState(folder,{...state,packing:undefined});return null;}
+  // Nor is a change believed that is not there any more once it is closed: the file is replaced then, checked again like every other.
+  if(error.code==='TARGET_CHANGED'&&!begun){
+   await close().catch(()=>{});const now=quietAt(target);
+   if(now?.ino===first&&now.size===String(from)&&now.mtimeNs===checked?.mtimeNs&&await assertSame().then(()=>true,()=>false)){await working.writeState(folder,{...state,packing:undefined});return null;}
+  }
   // Not our file any more, or not ours alone. No tail there is ours to cut off: the working copy keeps the changes, and the person is asked.
   // Nor is there any where nothing was written: the next save would take what another program appends for ours.
-  if(error.code==='TARGET_CHANGED'||error.syscall&&!begun&&at(target)?.size===String(from))await working.writeState(folder,{...state,packing:undefined});
+  if(error.code==='TARGET_CHANGED'||error.syscall&&!begun&&quietAt(target)?.size===String(from))await working.writeState(folder,{...state,packing:undefined});
   throw error;
  }finally{if(cut!==handle)await cut?.close().catch(()=>{});await handle?.close().catch(()=>{});}
 }

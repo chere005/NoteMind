@@ -20,7 +20,8 @@ async function renameWithRetry(from,to,{attempts=10,io=fsp,platform=process.plat
   }
  }
 }
-// The same for any other single step.
+// The same for any other single step, and what it takes together where a file is opened to be read (replace-file.cjs afresh).
+const WAIT=1100;
 async function briefly(run,{attempts=10,platform=process.platform}={}){
  for(let attempt=0;;attempt++)try{return await run();}catch(error){if(platform!=='win32'||!TRANSIENT.has(error.code)||attempt>=attempts)throw error;await sleep(20*(attempt+1));}
 }
@@ -42,9 +43,9 @@ const zip=require('./nm-zip.cjs');
 // `entries` ({name:[crc,size]}) records what this generation holds, so that an overwrite after an external change can tell which
 // entries it must carry over and whether a changed file still holds them unchanged (nm-pack keepKnownEntries).
 const catalogOf=entries=>Object.fromEntries(entries.map(entry=>[entry.name,[entry.crc,entry.size]]));
-const {movedOn}=require('./replace-file.cjs');
+const {movedOn,absent}=require('./replace-file.cjs');
 async function takeStamp(file){
- const stat=await fsp.stat(file),archive=await briefly(()=>zip.openArchiveCached(file));
+ const stat=await fsp.stat(file),archive=await zip.openArchiveCached(file,{patience:WAIT});
  try{return {path:file,size:stat.size,mtimeMs:Math.floor(stat.mtimeMs),directory:archive.cdHash,entries:catalogOf(archive.entries)};}finally{await archive.close();}
 }
 // Whether bytes after `from` end in a complete central directory of their own: then a writer appended a whole generation after an
@@ -67,11 +68,11 @@ async function matchesStamp(file,stamp,{packing=null}={}){
  if(packing&&Number.isSafeInteger(packing.from)){
   if(stat.size<packing.from)return false;
   const source=await zip.FileSource.open(file);
-  try{const found=await zip.candidateAt(source,packing.from-22);if(!found||found.cdHash!==stamp.directory)return false;return !(source.size>packing.from&&await tailHasDirectory(source,packing.from,{own:packing.directory||null}));}catch{return false;}finally{await source.close();}
+  try{const found=await zip.candidateAt(source,packing.from-22);if(!found||found.cdHash!==stamp.directory)return false;return !(source.size>packing.from&&await tailHasDirectory(source,packing.from,{own:packing.directory||null}));}catch(error){if(error.syscall)throw error;return false;}finally{await source.close();}
  }
  if(stat.size!==stamp.size)return false;
  if(Math.floor(stat.mtimeMs)===stamp.mtimeMs&&path.resolve(file).toLowerCase()===path.resolve(stamp.path).toLowerCase())return true;
- try{const archive=await briefly(()=>zip.openArchiveCached(file));try{return archive.cdHash===stamp.directory;}finally{await archive.close();}}catch{return false;}
+ try{const archive=await zip.openArchiveCached(file,{patience:WAIT});try{return archive.cdHash===stamp.directory;}finally{await archive.close();}}catch(error){if(error.syscall&&!absent(error,file))throw error;return false;}   // one that cannot be read now is not another one
 }
 // ---------- lock file ----------
 const processAlive=(pid,lock)=>ownerRunning(lock);
@@ -197,4 +198,4 @@ async function foldOpenFiles(folder){
  }
  return folded;
 }
-module.exports={movedOn,GONE_NAME,shownCopies,readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};
+module.exports={WAIT,movedOn,GONE_NAME,shownCopies,readOpenFiles,writeOpenFiles,openElsewhere,foldOpenFiles,setAside,removeFolder,tailHasDirectory,catalogOf,WORKING_FORMAT,LOCK_NAME,STATE_NAME,TRANSIENT,renameWithRetry,briefly,readOnlyFile,inUse,readOnlyError,syncFile,atomicWrite,takeStamp,matchesStamp,acquireLock,releaseLock,lockOwner,readLock,readState,writeState,newState,later,allocateFolder,listWorking,classify,validState};

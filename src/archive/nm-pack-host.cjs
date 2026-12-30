@@ -9,13 +9,13 @@ function packInWorker(options){
  if(inProcess(options)||options.useWorker===false)return pack.pack(options);
  const hooks=options.hooks||{},hookNames=HOOKS.filter(name=>typeof hooks[name]==='function');
  const {hooks:_h,dirty,removedNames,raw,snapshot,now,...plain}=options;
- const data={...plain,dirty:[...(dirty||[])],removedNames:[...(removedNames||[])],hookNames,volumes:[...pack.volumes]};replacing.root();   // for the worker
+ const data={...plain,dirty:[...(dirty||[])],removedNames:[...(removedNames||[])],hookNames,volumes:[...pack.volumes],staying:[...replacing.staying]};replacing.root();   // for the worker
  if(seal.coverOf(options.target)||seal.coverOf(options.folder))data.seal=seal.exportState();
  return new Promise((resolve,reject)=>{
   let finished=false,hookFailure=null;const worker=new Worker(path.join(__dirname,'nm-pack-worker.cjs'),{workerData:{options:data}});
   const end=(fn,value)=>{if(finished)return;finished=true;worker.terminate().catch(()=>{});fn(value);};
   worker.on('message',async message=>{
-   for(const [volume,how] of message.volumes||[])pack.volumes.set(volume,how);
+   for(const [volume,how] of message.volumes||[])pack.volumes.set(volume,how);for(const [file,open] of message.staying||[])replacing.staying.set(file,open);
    if(message.type==='hook'){
     try{const argument=message.name==='before'?new Set(message.argument):message.argument;await hooks[message.name](argument);worker.postMessage({type:'hook-result',id:message.id});}
     catch(error){hookFailure=error;worker.postMessage({type:'hook-result',id:message.id,error:{message:error?.message||String(error),code:error?.code}});}

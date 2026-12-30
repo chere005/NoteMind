@@ -281,15 +281,15 @@ test('Windows: while NoteMind writes in place no other program can write there, 
   fs.appendFileSync(n.file,'theirs');await n.type('three');await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});assert.ok(fs.readFileSync(n.file).includes('theirs'));
  });
 });
-test('Windows: a program that reads or writes the file is waited for, and one that never closes it does not keep it from being saved',{skip:!windows},async t=>{
- const h=setup(t,{alone:true}),n=await note(h);await n.type('two');
- let fd=fs.openSync(n.file,'r');setTimeout(()=>fs.closeSync(fd),60);assert.equal((await pack.pack(n.options)).mode,'append');assert.equal(await n.text(),'two');
+test('Windows: a program that writes the file is waited for, and one that never closes it does not keep it from being saved',{skip:!windows},async t=>{
+ const h=setup(t,{alone:true}),n=await note(h);let fd;
  await n.type('three');fd=fs.openSync(n.file,'r+');setTimeout(()=>{fs.writeSync(fd,'x',0);fs.closeSync(fd);},60);await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});
- await pack.pack({...n.options,overwrite:true});await n.type('four');fd=fs.openSync(n.file,'r');try{assert.equal((await pack.pack(n.options)).mode,'append');}finally{fs.closeSync(fd);}assert.equal(await n.text(),'four');
+ await pack.pack({...n.options,overwrite:true});const {beside}=replacing;let waited;t.mock.method(replacing,'beside',async file=>{const at=Date.now();try{return await beside(file);}finally{waited=Date.now()-at;}});
+ fd=fs.openSync(n.file,'r+');try{for(const [text,least,most] of [['four',150,500],['five',0,60],['six',0,60]]){await n.type(text);assert.equal((await pack.pack(n.options)).mode,'append');assert.equal(await n.text(),text);assert.ok(waited>=least&&waited<=most,text+': '+waited+' ms');}}finally{fs.closeSync(fd);}
 });
-test('changed between the check and the opening, the file is the other program\'s',async t=>{
+test('changed after the check where others cannot be kept out, the file is the other program\'s',async t=>{
  for(const interrupted of [false,true])await t.test(interrupted?'an interrupted append':'an append',async t=>{
-  const h=setup(t,{alone:true}),n=await note(h);await n.type('two');if(interrupted)await crash(n,'entries-synced');let did=false;
+  const h=setup(t,{alone:true,write:null}),n=await note(h);await n.type('two');if(interrupted)await crash(n,'entries-synced');let did=false;
   replacing.seams.step=name=>{if(name==='checked'&&!did){did=true;fs.appendFileSync(n.file,'their words');}};await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED'});replacing.seams.step=null;assert.ok(fs.readFileSync(n.file).includes('their words'));
  });
 });
@@ -297,4 +297,55 @@ test('a drive that refuses to be written in place while nobody else has the file
  const h=setup(t,{alone:true}),n=await note(h),{writeSync}=fs;let asked=0;t.mock.method(fs,'writeSync',(fd,...args)=>{if(Buffer.isBuffer(args[0])&&args[0].length>30&&String(fs.fstatSync(fd,{bigint:true}).ino)===String(fs.statSync(n.file,{bigint:true}).ino)){asked++;throw refusal('EINVAL','write');}return writeSync(fd,...args);});
  for(let k=1;k<=3;k++){await n.type('edit '+k);assert.equal((await pack.pack(n.options)).mode,'compact');assert.equal(await n.text(),'edit '+k);}
  assert.equal(asked,1);assert.equal(pack.volumes.get(pack.volumeOf(n.file)),'whole');const archive=await zip.openArchive(n.file);assert.equal((await zip.readEntry(archive,archive.byName.get('assets/a.bin'))).length,60000);await archive.close();
+});
+// ---------- while the file is written it can be read, and what cannot be read now is not taken for gone ----------
+const lazyAssets=require('../src/archive/lazy-assets.cjs'),{NotesStore}=require('../src/main/notes-store.cjs');
+const picture=async n=>{const archive=await zip.openArchive(n.file);try{return await lazyAssets.describe({file:n.file,archive,name:'assets/a.bin',entryName:'assets/a.bin'});}finally{await archive.close();}};
+const busy=file=>Object.assign(refusal('EBUSY'),{path:file});
+// Opening `file` to read is refused `times` times.
+function holding(t,file,times,code='EBUSY'){let asked=0;const {open}=fsp;fsp.open=async function(at,flags,...rest){if(at===file&&(flags??'r')==='r'&&asked++<times)throw Object.assign(refusal(code),{path:file});return open.call(this,at,flags,...rest);};let ended=false;const end=()=>{if(!ended){ended=true;fsp.open=open;}};t.after(end);return {asked:()=>asked,end};}
+test('Windows: while NoteMind writes in place, it and others read the file, opened before and after',{skip:!windows},async t=>{
+ const h=setup(t,{alone:true}),n=await note(h),asset=await picture(n),before=fs.openSync(n.file,'r');await n.type('two');let reads=0;
+ try{
+  replacing.seams.step=async name=>{if(!['checked','writing','written'].includes(name))return;fs.closeSync(fs.openSync(n.file,'r'));fs.readSync(before,Buffer.alloc(4),0,4,0);assert.equal((await lazyAssets.readAll(asset)).length,60000);reads++;};
+  const at=Date.now();assert.equal((await pack.pack(n.options)).mode,'append');assert.ok(Date.now()-at<900,'waited for a reader');
+ }finally{fs.closeSync(before);}
+ assert.ok(reads>=3);assert.equal(await n.text(),'two');
+});
+test('a reader keeps no file on such a drive from being saved, and nothing is judged by what a refused append leaves behind',async t=>{
+ const h=setup(t,{alone:true}),n=await note(h),{statSync,fstatSync}=fs;let wrong=false;
+ // Seen on a network share: with an append that was refused, the length is wrong for as long as that handle is open.
+ const drive=appends(t,()=>{wrong=true;throw refusal('EBADF','write');}),off=stat=>{if(wrong&&drive.handles.size)stat.size+=typeof stat.size==='bigint'?53n:53;return stat;};
+ t.mock.method(fs,'statSync',(...args)=>{const stat=statSync(...args);return args[0]===n.file?off(stat):stat;});t.mock.method(fs,'fstatSync',(...args)=>off(fstatSync(...args)));
+ const reader=fs.openSync(n.file,'r');try{for(const text of ['two','three']){await n.type(text);await pack.pack(n.options);assert.equal(await n.text(),text);assert.equal(n.state().packing,undefined);}}finally{fs.closeSync(reader);}
+ assert.equal(drive.count(),0,'opened for appending');
+});
+test('a length that is only wrong while the file is open is not another program\'s change',async t=>{
+ const h=setup(t),n=await note(h),{open}=fsp,{fstatSync}=fs,mine=new Set();await n.type('two');
+ t.mock.method(fsp,'open',async function(file,flags,...rest){const handle=await open.call(this,file,flags,...rest);if(file===n.file&&flags!=='r'){const {fd,close}=handle;mine.add(fd);handle.close=()=>{mine.delete(fd);return close.call(handle);};}return handle;});
+ t.mock.method(fs,'fstatSync',(fd,...rest)=>{const stat=fstatSync(fd,...rest);if(mine.has(fd)&&rest[0]?.bigint)stat.size+=53n;return stat;});
+ assert.equal((await pack.pack(n.options)).mode,'compact');assert.equal(await n.text(),'two');assert.equal(n.state().packing,undefined);
+});
+test('a drive that goes away in the middle of an append has not changed the file, and what is in it of ours is known afterwards',async t=>{
+ const h=setup(t),n=await note(h),root=path.parse(h.dir).root;let gone=false;const lost=file=>gone&&typeof file==='string'&&(file===root||file===h.dir||file.startsWith(h.dir+path.sep)),missing=(file,syscall)=>Object.assign(refusal('ENOENT',syscall),{path:file});
+ for(const name of ['statSync','lstatSync']){const real=fs[name];t.mock.method(fs,name,(file,...rest)=>{if(lost(file)){if(rest[0]?.throwIfNoEntry===false)return undefined;throw missing(file,name==='statSync'?'stat':'lstat');}return real(file,...rest);});}
+ for(const name of ['stat','open']){const real=fsp[name];t.mock.method(fsp,name,async function(file,...rest){if(lost(file))throw missing(file,name);return real.call(this,file,...rest);});}
+ {const {existsSync}=fs;t.mock.method(fs,'existsSync',file=>!lost(file)&&existsSync(file));}
+ await n.type('two');await assert.rejects(pack.pack({...n.options,hooks:{after:async step=>{if(step==='entries-written')gone=true;}}}),error=>error.code==='ENOENT'&&!!error.syscall);
+ assert.ok(n.state().packing,'forgotten what is ours');if(windows)await assert.rejects(pack.pack(n.options),{code:'ENOENT'});
+ gone=false;await pack.pack(n.options);assert.equal(await n.text(),'two');assert.equal(n.state().packing,undefined);
+});
+test('a file or a folder that somebody deleted is a missing one, as before',async t=>{
+ for(const what of ['file','folder'])await t.test(what,async t=>{const h=setup(t),n=await note(h);await n.type('two');fs.rmSync(what==='file'?n.file:h.dir,{recursive:true});await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED',reason:'missing'});});
+});
+test('Windows: a worker that is ended while it writes a file or holds it leaves it open to nobody',{skip:!windows},async t=>{
+ const h=setup(t),file=path.join(h.dir,'Note.nm'),{Worker}=require('node:worker_threads'),warned=[];fs.writeFileSync(file,'words');const warn=warning=>warned.push(warning.message);process.on('warning',warn);t.after(()=>process.off('warning',warn));
+ const run=`const {workerData:{file,ends},parentPort}=require('node:worker_threads'),fs=require('node:fs'),replacing=require(${JSON.stringify(path.join(__dirname,'../src/archive/replace-file.cjs'))});replacing.seams.alone=true;
+  (async()=>{const handle=await replacing.beside(file);fs.writeSync(handle.fd,'x',0);await handle.sync();if(ends)await handle.close();parentPort.postMessage('open');if(!ends)setInterval(()=>{},1000);})();`;
+ for(const ends of [true,false,false]){
+  const worker=new Worker(run,{eval:true,workerData:{file,ends}});await new Promise(resolve=>worker.once('message',resolve));
+  if(!ends)assert.throws(()=>fs.closeSync(fs.openSync(file,'r+')),{code:'EBUSY'});
+  await worker.terminate();fs.closeSync(fs.openSync(file,'r+'));
+ }
+ assert.deepEqual(warned,[]);assert.equal(fs.readFileSync(file,'utf8'),'xords');
 });
