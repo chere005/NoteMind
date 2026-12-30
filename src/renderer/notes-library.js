@@ -41,7 +41,7 @@
     N.changed(tab,{scheduleSave:false});
     await N.flushTarget({tab},{requireDurable:true});
     if(tab.saveError&&tab!==activeTab)$('status').textContent=tab.saveError;
-   }else saved=note.path?await api.autosave({...note,meta}):await api.draft({...note,meta});
+   }else {saved=note.path?await api.autosave({...note,meta}):await api.draft({...note,meta});N.wholeDraft(saved);}
    await refresh();
   }finally{if(saved)sync?.releaseDocument(saved);if(loaded)sync?.releaseDocument(loaded);}
  }

@@ -15,7 +15,7 @@
  async function reloadFromDisk(tab,file,{}={}){
   if(!tab||!tabs.includes(tab)||!tab.doc.path||notePathKey(tab.doc.path)!==notePathKey(file))return false;
   const document=tab.doc,edit=tab.editVersion||0;
-  await serial(async()=>{if(tabs.includes(tab)&&tab.doc===document)await persistDraft(tab,{requireDurable:true});});
+  await serial(async()=>{if(tabs.includes(tab)&&tab.doc===document)await persistDraft(tab,{requireDurable:true,whole:true});});
   if(!tabs.includes(tab)||tab.doc!==document||(tab.editVersion||0)!==edit)return false;
   if(tab.dirty)await api.snapshot(snapshot(tab),'Before reloading newer file');
   let next,clean;
@@ -99,41 +99,43 @@
   let retryRecovery=false,undrafted=null;const edit=tab.editVersion||0;return withDurable(tab,captureDurable(tab),async snap=>{
   const stamp=JSON.stringify([edit,snap.path,snap.revision,snap.visual]);let kept=snap;
   // Without a recovery copy (NoteMind's own disk is full) the file is written all the same: it may be on another disk.
-  if(tab.draftStamp!==stamp)try{kept=assertDraftDurable(await api.draft(snap));tab.draftStamp=stamp;drafted(tab,edit);}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;undrafted=error;}
+  if(tab.draftStamp!==stamp)try{kept=assertDraftDurable(await api.draft(snap));drafted(tab,edit,kept);tab.draftStamp=tab.unread?null:stamp;}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;undrafted=error;}
   adoptDraft(tab,kept,{release:kept!==snap});if(!tabs.includes(tab))return;
   if(edit===(tab.editVersion||0))tab.doc.title=kept.title;
   if(saveFile&&(tab.dirty||tab.fault?.working)&&snap.path){try{
    const saved=await api.autosave({...snap,id:kept.id,recoveryId:undrafted?undefined:kept.recoveryId,otherOpenPaths:tabs.filter(t=>t!==tab&&t.doc.path).map(t=>t.doc.path)});try{retryRecovery=!!requireDurable&&(saved.recoverySaved===false||saved.saveWarnings?.some(warning=>/^Recovery:/.test(warning)));
    inFile(tab,saved);for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(saved,key))tab.doc[key]=saved[key];
    if(edit===(tab.editVersion||0)){const rewritten=saved.text!==snap.text;Object.assign(tab.doc,saved);tab.dirty=false;const closing=closingDrafts.get(tab);if(closing&&closing.editVersion===edit)setClosingSaved(closing,saved);if(tab===activeTab){dirty=false;if(rewritten)redraw();else refreshEditor({contentChanged:false});}}
-   else if(!closingDrafts.has(tab))try{const latest=tab.editVersion||0;adoptDraft(tab,assertDraftDurable(await draftCurrent(tab)));drafted(tab,latest);}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;}
+   else if(!closingDrafts.has(tab))try{const latest=tab.editVersion||0;const next=assertDraftDurable(await draftCurrent(tab));adoptDraft(tab,next);drafted(tab,latest,next);}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;}
    if(edit===(tab.editVersion||0)&&saved.recoverySaved){tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);tab.draftEdit=edit;}
    const missing=!!saved.fileMissing,readOnly=!!saved.fileReadOnly,changed=!!saved.fileChanged;for(const key of ['fileMissing','fileReadOnly','fileChanged','missingLinks'])delete tab.doc[key];tab.saveError=saved.saveWarnings?.join('; ')||null;if(tab===activeTab)$('status').textContent=tab.saveError?'Saved · '+tab.saveError:missing?'"'+NoteMindNames.name(tab.doc)+'" is missing on disk; changes kept. Use Save As.':changed?'"'+NoteMindNames.name(tab.doc)+'" was changed by another program; changes are kept but are not in the file. Use Save As.':readOnly?'"'+NoteMindNames.name(tab.doc)+'" is read only; changes are kept but are not in the file. Use Save As.':'Autosaved';
    }finally{window.NoteMindDocumentSync?.releaseDocument?.(saved);}
   }catch(error){const committed=adoptCommitted(tab,error);if(!committed)fault(tab,error);retryRecovery ||=!!requireDurable&&committed;tab.saveError=committed?error.message:noDraft(tab,error);if(tab===activeTab)$('status').textContent=committed?error.message:tab.doc.sealed||undrafted?'Not saved · '+tab.saveError:'Draft recovered locally · '+error.message;}}
-  else if(tab===activeTab&&tab.dirty&&!tab.doc.sealed)$('status').textContent=undrafted?'Not saved · '+undrafted.message:'Draft saved';
-  if(retryRecovery&&tabs.includes(tab)){const latestEdit=tab.editVersion||0;await withDurable(tab,captureDurable(tab),async latest=>{let saved;try{saved=assertDraftDurable(await api.draft(latest));}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;undrafted=error;return;}adoptDraft(tab,saved);drafted(tab,latestEdit);tab.draftStamp=latestEdit===(tab.editVersion||0)?JSON.stringify([latestEdit,latest.path,latest.revision,latest.visual]):null;});}
+  else if(tab===activeTab&&tab.dirty&&!tab.doc.sealed)$('status').textContent=undrafted?'Not saved · '+undrafted.message:unreadOf(tab)?'The words are in the draft':'Draft saved';
+  if(retryRecovery&&tabs.includes(tab)){const latestEdit=tab.editVersion||0;await withDurable(tab,captureDurable(tab),async latest=>{let saved;try{saved=assertDraftDurable(await api.draft(latest));}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;undrafted=error;return;}adoptDraft(tab,saved);drafted(tab,latestEdit,saved);tab.draftStamp=!tab.unread&&latestEdit===(tab.editVersion||0)?JSON.stringify([latestEdit,latest.path,latest.revision,latest.visual]):null;});}
   return undrafted;}).finally(()=>{watchFaults();if(tab===activeTab)showHeldBack();});
  }
  // Resolves to the error when only the recovery copy could not be written; it matters unless the file has everything, or an earlier copy does.
  const undraftedOf=(tab,error)=>error&&(tab.doc.path?tab.dirty:!blank(tab))&&!hasDraft(tab)?error:null;
- async function persistDraft(tab,options){const error=undraftedOf(tab,await persist(tab,false,options));if(error)throw error;}
+ // `whole`: what is in the tab goes away after this, so a picture that could not be read is an error too.
+ async function persistDraft(tab,{whole=false,...options}={}){const error=undraftedOf(tab,await persist(tab,false,options));if(error)throw error;const unread=whole&&unreadOf(tab);if(unread)throw Error(notKept(unread));}
  // The list of open tabs on a full disk: the notes themselves are in their files or drafts, so it stops nothing.
  async function rememberTabs(){try{await session();}catch(error){if(!diskError(error))throw error;$('status').textContent='The list of open Notepads could not be kept: '+error.message;}}
  function reopenClosing(next){for(const job of closingDrafts.values()){const tab=job.tab;if(next.id&&next.id===tab.doc.id||next.path&&tab.doc.path&&notePathKey(next.path)===notePathKey(tab.doc.path)){job.reopened=true;return tab;}}return null;}
  const closeStamp=tab=>JSON.stringify([tab.editVersion||0,tab.visual,tab.doc.id,tab.doc.path,tab.doc.revision,tab.doc.recoveryId]);
- function closeDraft(tab,captured,onFailure,{agreed=false}={}){
+ function closeDraft(tab,captured,onFailure,{agreed=false,told=false}={}){
   cancelImageIndex(tab);cancelTitle(tab);
   closedDrafts.delete(tab);
   if(tab.placeholder||tab.unavailable)return Promise.resolve(null);captureDurable(tab,captured);const kept=pinDurable({...captured,assets:window.NoteMindDocumentSync?.copyAssets(captured.assets)||{...captured.assets},meta:structuredClone(captured.meta||{})}),existing=closingDrafts.get(tab);window.NoteMindPDFReferences?.copyCapture(captured,kept);
-  if(existing){const previous=existing.captured,previousSaved=existing.saved;Object.assign(existing,{captured:kept,editVersion:tab.editVersion||0,onFailure,agreed,reopened:false,saved:null,persisted:false,generation:existing.generation+1});window.NoteMindDocumentSync?.releaseDocument?.(previous);window.NoteMindDocumentSync?.releaseDocument?.(previousSaved);return existing.promise;}
-  const job={tab,captured:kept,editVersion:tab.editVersion||0,onFailure,agreed,generation:0,persisted:false,promise:null};closingDrafts.set(tab,job);
+  if(existing){const previous=existing.captured,previousSaved=existing.saved;Object.assign(existing,{captured:kept,editVersion:tab.editVersion||0,onFailure,agreed,told,reopened:false,saved:null,persisted:false,generation:existing.generation+1});window.NoteMindDocumentSync?.releaseDocument?.(previous);window.NoteMindDocumentSync?.releaseDocument?.(previousSaved);return existing.promise;}
+  const job={tab,captured:kept,editVersion:tab.editVersion||0,onFailure,agreed,told,generation:0,persisted:false,promise:null};closingDrafts.set(tab,job);
   job.promise=serial(async()=>{try{
    if(startupRun&&!ready)await startupRun;
    for(;;){const generation=job.generation,reopened=job.reopened&&tabs.includes(tab),latest=reopened?captureDurable(tab):{...(job.saved||job.captured),dirty:tab.dirty};if(!reopened)window.NoteMindPDFReferences?.copyCapture(job.saved||job.captured,latest);for(const key of ['id','path','revision','created','recoveryId'])if(Object.hasOwn(tab.doc,key))latest[key]=tab.doc[key];
     const held=pinDurable(latest);try{const preparedEdit=tab.editVersion||0,prepared=await prepareDurable(tab,held);if(generation!==job.generation)continue;if(!reopened||preparedEdit===(tab.editVersion||0)){tab.doc={...prepared};if(reopened&&tab===activeTab)doc=tab.doc;}let saved=null;
     // No recovery copy can be written: the tab closes when nothing depends on one, or when the person was told what is lost.
-    try{saved=assertDraftDurable(await api.draft(prepared));adoptDraft(tab,saved);drafted(tab,preparedEdit);}catch(error){if(!diskError(error)||!job.agreed&&undraftedOf(tab,error))throw error;}
+    try{saved=assertDraftDurable(await api.draft(prepared));adoptDraft(tab,saved);drafted(tab,preparedEdit,saved);}catch(error){if(!diskError(error)||!job.agreed&&undraftedOf(tab,error))throw error;}
+    if(!job.told&&!job.agreed&&unreadOf(tab))throw Error(notKept(tab.unread));   // the tab comes back, and closing it again asks
     if(generation!==job.generation)continue;job.persisted=true;
     await rememberTabs();if(generation===job.generation){if(!tabs.includes(tab)){closedDrafts.set(tab,{document:tab.doc,stamp:closeStamp(tab)});if(tab.doc.path&&/[.](nm|wm)$/i.test(tab.doc.path))void Promise.resolve(window.notemind.documentClosed?.(tab.doc.path)).catch(error=>{$('status').textContent='Could not finish saving '+NoteMindNames.name(tab.doc)+': '+error.message;});}return saved;}job.persisted=false;}finally{window.NoteMindDocumentSync?.releaseDocument?.(held);}
    }
@@ -193,7 +195,7 @@
   delete tab.doc.missingLinks;if(tab.unavailable&&!saved.unloadedAssets){tab.unavailable=null;delete tab.doc.unloadedAssets;showUnavailable();}
   if(!snap.path)window.NoteMindLibrary?.forgetDraft?.(snap.id);
   if(saveAs)for(const other of resolveReplacedTabs(tab,saved.path))await persistDraft(other).catch(error=>{other.saveError=error.message;});   // a Notepad of its own from now on, and the library has it at once
-  tab.placeholder=false;if(edit!==(tab.editVersion||0)||!saved.recoverySaved)try{const latest=tab.editVersion||0;adoptDraft(tab,await draftCurrent(tab));drafted(tab,latest);}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;}else{tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);tab.draftEdit=edit;}
+  tab.placeholder=false;if(edit!==(tab.editVersion||0)||!saved.recoverySaved)try{const latest=tab.editVersion||0,next=await draftCurrent(tab);adoptDraft(tab,next);drafted(tab,latest,next);}catch(error){notDrafted(tab,error);if(!diskError(error))throw error;}else{tab.draftStamp=JSON.stringify([edit,saved.path,saved.revision,snap.visual]);tab.draftEdit=edit;}
   await rememberTabs();watchFaults();
   if(tab.unavailable)await reopenUnavailable(tab);   // saved over its own file, where its pictures still are: they are shown again
   if(tab===activeTab)showHeldBack();updateTitle();window.dispatchEvent(new CustomEvent('notemind-keep-file',{detail:saved.path}));tab.saveError=saved.saveWarnings?.join('; ')||null;$('status').textContent=tab.saveError?'Saved · '+tab.saveError:'Saved';return true;
@@ -245,31 +247,36 @@
  // The one place that decides and words it: the bar over the page, closing a tab, the window, Quit and the restart for an update all ask `unsaved`.
  // tab.fault {reason, since, held, working}: the file could not be written. `held`: it cannot hold what is in the tab (keep-check.cjs); `working`: a .nm
  // whose text got as far as NoteMind's working copy. tab.draftError {reason, since}: no recovery copy or history could be written; tab.draftEdit: the edit
- // that has a recovery copy. tab.missing: what the text links to, the tab holds, and another program deleted.
+ // that has a recovery copy. tab.unread {names, why, since}: that copy has the words, and not these pictures, whose files cannot be read just now (`names`
+ // is empty when they are in the note's own file); it is written again until it has them. tab.missing: what the text links to, the tab holds, and another program deleted.
  const heldBack=error=>/Not saved: "[^]* cannot keep everything\.[^]*/.exec(error?.message||'')?.[0]||null;
  const diskError=error=>/disk is (?:full|read only)|no space left|not enough free disk space|not allowed to change|in use by another app|could not be read or written|\b(?:ENOSPC|EDQUOT|EROFS|EACCES|EPERM|EBUSY|EIO|ENXIO|ENODEV)\b/i.test(error?.message||'');
  const plainReason=text=>String(text).replace(/^Not saved: (?!"[^]* cannot keep everything)/,'').replace(/ (?:Your draft is safe|Your changes are kept in NoteMind but are not in the file)\./g,'').replace(' Use Save As to save them as another file.','');
  const blank=tab=>!tab.doc.text?.trim()&&!Object.keys(tab.doc.assets||{}).length;
  const hasDraft=tab=>!tab.doc.sealed&&tab.draftEdit===(tab.editVersion||0);
  // A recovery copy that failed half way may already have a number of its own: the save is then sent without one, or main would take the copy for a newer one.
- function drafted(tab,edit){tab.draftEdit=edit;tab.draftError=null;}
+ function drafted(tab,edit,saved=null){tab.draftEdit=edit;tab.draftError=null;tab.unread=saved?.notRead?{...saved.notRead,since:tab.unread?.since||Date.now()}:null;}
+ const unreadOf=tab=>tab.unread?.names.length&&!tab.draftError&&!tab.placeholder&&!tab.unavailable&&(tab.doc.path?tab.dirty:!blank(tab))?tab.unread:null;
+ const notKept=({names,why})=>linkNames(names)+' could not be read just now and '+(names.length>1?'are':'is')+' not in the recovered draft. '+why;
+ // For a Notepad that is in no tab.
+ const wholeDraft=saved=>{if(saved?.notRead?.names.length)throw Error(notKept(saved.notRead));return saved;};
  function notDrafted(tab,error){tab.draftError={reason:error.message.replace(/^The disk is (full|read only)\.$/,"The disk with NoteMind's own data is $1."),since:tab.draftError?.since||Date.now()};}
  function fault(tab,error){const held=heldBack(error);tab.heldBack=held;tab.fault={reason:held||plainReason(noDraft(tab,error)),since:tab.fault?.since||Date.now(),held:!!held,working:!!tab.fault?.working&&!tab.dirty};}
  // The file has the text of the tab, or for a .nm that cannot be written its working copy has.
  function inFile(tab,saved=null){
-  const since=tab.fault?.since||Date.now(),kept=saved?.saveWarnings?.map(text=>/^(?:History|Recovery): ([^]*)/.exec(text)?.[1]).find(Boolean);tab.fault=tab.heldBack=null;if(!saved)return;
+  const since=tab.fault?.since||Date.now(),kept=saved?.saveWarnings?.map(text=>/^(?:History|Recovery): ([^]*)/.exec(text)?.[1]).find(Boolean);tab.fault=tab.heldBack=tab.unread=null;if(!saved)return;
   tab.draftError=kept?{reason:kept,since:tab.draftError?.since||Date.now()}:null;tab.missing=saved.missingLinks?.length?[...saved.missingLinks]:null;
   const why=saved.fileMissing?'missing':saved.fileChanged?'changed':saved.fileReadOnly?'readOnly':null;if(why)stuck(tab,why,since);
  }
  // Its working copy has the text, and the file does not get it (nm-session.cjs behind).
  function stuck(tab,why,since=tab.fault?.since||Date.now()){tab.fault={reason:{missing:'It is missing on disk.',changed:'Another program changed it.',readOnly:'It is read only.'}[why],since,held:false,working:true};}
- // {path, why, kept: 'draft' | 'working' | null, missing} of a tab that closing would leave behind its file, else null.
+ // {path, why, kept: 'draft' | 'working' | null, missing, unread} of a tab that closing would leave behind its file, else null.
  function unsaved(tab){
   if(!tab?.doc||tab.placeholder||tab.unavailable)return null;
-  const missing=tab.missing?.length?tab.missing:null;let why=null,kept=null;
+  const missing=tab.missing?.length?tab.missing:null,unread=unreadOf(tab);let why=null,kept=null;
   if(tab.doc.path&&tab.fault&&(tab.dirty||tab.fault.working)){why=tab.fault.reason;kept=!tab.dirty?'working':hasDraft(tab)||!tab.doc.sealed&&!tab.draftError?'draft':null;}
   else if(!tab.doc.path&&tab.draftError&&!hasDraft(tab)&&!blank(tab))why=tab.draftError.reason;
-  return why||missing?{tab,path:tab.doc.path,why,kept,missing}:null;
+  return why||missing||unread?{tab,path:tab.doc.path,why,kept,missing,unread}:null;
  }
  const capped=(lines,more)=>lines.length>10?[...lines.slice(0,10),more(lines.length-10)]:lines;
  const andMore=n=>'and '+n+' more';
@@ -283,12 +290,13 @@
  // What closing the window, quitting and restarting for an update ask: the first line is the title of the box (main.cjs sheetSaveFailed).
  function unsavedQuestion(items){
   if(!items.length)return null;
-  const quoted=item=>'"'+NoteMindNames.name(item.tab.doc)+'"',behind=items.filter(item=>item.why),files=behind.filter(item=>item.path),holding=items.filter(item=>item.missing),lost=behind.some(item=>!item.kept);
+  const quoted=item=>'"'+NoteMindNames.name(item.tab.doc)+'"',behind=items.filter(item=>item.why),files=behind.filter(item=>item.path),holding=items.filter(item=>item.missing),short=items.filter(item=>item.unread),lost=behind.some(item=>!item.kept);
   const title=files.length&&files.length===behind.length?files.length>1?files.length+' files do not have your latest changes.':quoted(files[0])+' does not have your latest changes.'
    :behind.length?behind.length>1?behind.length+' Notepads are not saved.':quoted(behind[0])+' is not saved anywhere.'
+   :!holding.length?short.length>1?'Pictures or files in '+short.length+' Notepads could not be read.':'Something in '+quoted(short[0])+' could not be read.'
    :holding.length>1?'Files that '+holding.length+' Markdown files link to are no longer on disk.':(holding[0].missing.length>1?'Files':'A file')+' that '+quoted(holding[0])+' links to '+(holding[0].missing.length>1?'are':'is')+' no longer on disk.';
-  const lines=items.map(item=>'• '+quoted(item)+': '+[item.why&&item.why+' '+(item.path?whereKept(item):'It is only in this window.'),item.missing&&gone(item.missing)+', and this tab may have the last copy.'].filter(Boolean).join(' '));
-  return title+'\n'+capped(lines,()=>'• Also '+items.slice(10).map(quoted).join(', ')+'.').join('\n')+'\nClosing without saving '+(lost?'loses what is only in this window.':holding.length?'can lose what only this window has.':'leaves '+(files.length>1?'the files':'the file')+' as '+(files.length>1?'they are':'it is')+' and keeps the changes in NoteMind.');
+  const lines=items.map(item=>'• '+quoted(item)+': '+[item.why&&item.why+' '+(item.path?whereKept(item):'It is only in this window.'),item.unread&&(item.why?'':'The words are kept. ')+notKept(item.unread),item.missing&&gone(item.missing)+', and this tab may have the last copy.'].filter(Boolean).join(' '));
+  return title+'\n'+capped(lines,()=>'• Also '+items.slice(10).map(quoted).join(', ')+'.').join('\n')+'\nClosing without saving '+(lost?'loses what is only in this window.':holding.length?'can lose what only this window has.':short.length?'keeps the words in NoteMind, but not what could not be read.':'leaves '+(files.length>1?'the files':'the file')+' as '+(files.length>1?'they are':'it is')+' and keeps the changes in NoteMind.');
  }
  // What is unsaved of `among`, without the files that main asks about in this closing, with Save As… (nm-recovery.cjs): one question for each file.
  // A .nm that seems to be saved may be behind too: its file was changed, deleted or locked after the last autosave.
@@ -305,25 +313,27 @@
   }
   return among.map(tab=>asked.includes(tab)&&!tab.dirty?null:unsaved(tab)).filter(Boolean);
  }
- // What closing a tab asks: null when nothing is, else {text, agreed}. `agreed`: the person was told that what is typed is kept nowhere.
+ // What closing a tab asks: null when nothing is, else {text, agreed, told}. `agreed`: the person was told that what is typed is kept nowhere; `told`: that
+ // the draft is without what could not be read.
  function closeQuestion(tab){
   const item=unsaved(tab);if(!item)return tab.dirty?{text:'Close this Notepad? Its changes remain in recovered drafts.',agreed:false}:null;
   const parts=[item.why?item.path?'Its file does not have your latest changes. '+item.why:'It is not saved anywhere. '+item.why:tab.dirty?'Its changes remain in recovered drafts.':'',
    item.why&&(item.kept==='draft'?'They remain in recovered drafts.':item.kept==='working'?'They are kept in NoteMind.':(item.path?'They are':'It is')+' only in this window and will be lost.'),
+   item.unread&&notKept(item.unread),
    item.missing&&gone(item.missing)+', and this tab may have the last copy. Put Back, above the page, writes '+(item.missing.length>1?'them to their':'it to its')+' place.'].filter(Boolean);
-  return {text:'Close this Notepad? '+parts.join('\n\n'),agreed:!!item.why&&!item.kept};
+  return {text:'Close this Notepad? '+parts.join('\n\n'),agreed:!!item.why&&!item.kept,told:!!item.unread};
  }
  // What failed for a moment is tried again by itself; the bar comes when the first tries did not help.
  const FAULT_GRACE=4000;
  function watchFaults(){
-  if(!tabs.some(tab=>tab.fault&&!tab.fault.held&&(tab.dirty||tab.fault.working)||tab.draftError&&!hasDraft(tab)&&!tab.placeholder&&!tab.unavailable&&(tab.doc.path||!blank(tab)))){clearTimeout(faultTimer);faultTimer=null;faultWait=1500;return;}
+  if(!tabs.some(tab=>tab.fault&&!tab.fault.held&&(tab.dirty||tab.fault.working)||!tab.placeholder&&!tab.unavailable&&(tab.draftError&&!hasDraft(tab)&&(tab.doc.path||!blank(tab))||tab.unread&&(tab.doc.path?tab.dirty:!blank(tab))))){clearTimeout(faultTimer);faultTimer=null;faultWait=1500;return;}
   faultTimer||=setTimeout(()=>{faultTimer=null;faultWait=Math.min(60000,faultWait*2);void flush().catch(()=>watchFaults());},faultWait);   // each tab says what is wrong with it
  }
  function barText(tab){
-  const item=unsaved(tab),since=tab?.fault?.since||tab?.draftError?.since||0;if(!item&&(!tab?.draftError||tab.placeholder||tab.unavailable||!tab.doc.path))return null;
-  if((item?.why||!item)&&!tab.fault?.held){const left=since+FAULT_GRACE-Date.now();if(left>0&&!item?.missing){clearTimeout(barTimer);barTimer=setTimeout(showHeldBack,left+50);return null;}}
+  const item=unsaved(tab),since=tab?.fault?.since||tab?.draftError?.since||tab?.unread?.since||0;if(!item&&(!tab?.draftError||tab.placeholder||tab.unavailable||!tab.doc.path))return null;
+  if((item?.why||item?.unread||!item)&&!tab.fault?.held){const left=since+FAULT_GRACE-Date.now();if(left>0&&!item?.missing){clearTimeout(barTimer);barTimer=setTimeout(showHeldBack,left+50);return null;}}
   if(!item)return 'NoteMind cannot keep '+(tab.dirty&&!hasDraft(tab)?'a recovery copy':'a recovery copy or history')+' of this Notepad. '+tab.draftError.reason+(tab.doc.path&&!tab.dirty?' The file has everything.':'');
-  return [item.why&&(item.path?'The latest changes are not in the file. '+item.why+' '+whereKept(item):'This Notepad is only in this window. '+item.why),item.missing&&gone(item.missing)+'. This tab still has '+(item.missing.length>1?'them.':'it.')].filter(Boolean).join(' ');
+  return [item.why&&(item.path?'The latest changes are not in the file. '+item.why+' '+whereKept(item):'This Notepad is only in this window. '+item.why),item.unread&&(item.why?'':'The words are kept. ')+notKept(item.unread),item.missing&&gone(item.missing)+'. This tab still has '+(item.missing.length>1?'them.':'it.')].filter(Boolean).join(' ');
  }
  let heldBackNotice=null;
  function showHeldBack(){
@@ -425,13 +435,18 @@
   tab.doc={...tab.doc,id:crypto.randomUUID(),path:null,revision:null};delete tab.doc.recoveryId;
   tab.ignoredExternalRevision=null;tab.saveError=null;tab.missing=null;inFile(tab);tab.dirty=true;tab.editVersion=(tab.editVersion||0)+1;
   if(tab===activeTab){doc=tab.doc;dirty=true;}
-  await persistDraft(tab);await rememberTabs();updateTitle();return true;
+  let failed=null;try{await persistDraft(tab);}catch(error){failed=error;tab.saveError=error.message;}
+  await rememberTabs();updateTitle();showHeldBack();if(failed)throw failed;return true;
  }
  async function reconcileTrashed(){
   const gone=await api.deletedPaths();if(!gone?.length)return false;
   const affected=tabs.filter(t=>t.doc.path&&gone.some(file=>belongsTo(t.doc.path,file)));
   if(!affected.length)return false;
-  return serial(async()=>{for(const tab of affected)if(!tab.doc.sealed||!tab.dirty&&!tab.ignoredExternalRevision)await detachDeletedTab(tab,{close:!tab.dirty});return true;});
+  return serial(async()=>{
+   let failed=null;   // one tab that cannot be kept does not hold up the others
+   for(const tab of affected)if(!tab.doc.sealed||!tab.dirty&&!tab.ignoredExternalRevision)try{await detachDeletedTab(tab,{close:!tab.dirty});}catch(error){failed||=error;}
+   if(failed)throw failed;return true;
+  });
  }
  api.onChanged?.(()=>{reconcileTrashed().catch(()=>{});});
  const pendingTrash=new Set();
@@ -447,7 +462,7 @@
    if(lost.length&&!confirm('The last changes to '+lost.map(tab=>'“'+NoteMindNames.name(tab.doc)+'”').join(', ')+' could not be saved and will be lost. Delete anyway?'+(lost[0].saveError?'\n\n'+lost[0].saveError:'')))return false;
    return await serial(async()=>{
    const affected=tabs.filter(affects);
-   for(const tab of affected)await persistDraft(tab);
+   for(const tab of affected)await persistDraft(tab,{whole:true});
    let already=false;if(target.path)already=(await window.notemind.trashEntry(target.path))?.missing===true;else{await api.deleteDraft(target.id);window.NoteMindLibrary?.forgetDraft?.(target.id);}
    removeTrashedTabs(affected);await session();
    window.dispatchEvent(new Event('notes-files-changed'));await window.NoteMindLibrary?.refresh();
@@ -491,12 +506,12 @@
    await session();return true;
   });}finally{schedule();}
  }
- async function renameDraft(record){await flush();const tab=tabs.find(t=>t.doc.id===record.id&&!t.unavailable),draft=tab?snapshot(tab):await api.openDraft(record.id);try{const name=await window.notemindPrompt('Notepad name',draft.title||'Untitled');if(!name?.trim())return;draft.title=name.trim();draft.manualTitle=true;if(tab){Object.assign(tab.doc,draft);changed(tab);updateTitle();await flush();}else{const saved=await api.draft(draft);window.NoteMindDocumentSync?.releaseDocument?.(saved);}await window.NoteMindLibrary.refresh();}finally{window.NoteMindDocumentSync?.releaseDocument?.(draft);}}
+ async function renameDraft(record){await flush();const tab=tabs.find(t=>t.doc.id===record.id&&!t.unavailable),draft=tab?snapshot(tab):await api.openDraft(record.id);try{const name=await window.notemindPrompt('Notepad name',draft.title||'Untitled');if(!name?.trim())return;draft.title=name.trim();draft.manualTitle=true;if(tab){Object.assign(tab.doc,draft);changed(tab);updateTitle();await flush();}else{const saved=await api.draft(draft);window.NoteMindDocumentSync?.releaseDocument?.(saved);wholeDraft(saved);}await window.NoteMindLibrary.refresh();}finally{window.NoteMindDocumentSync?.releaseDocument?.(draft);}}
  async function duplicateDraft(record){await flush();const tab=tabs.find(t=>t.doc.id===record.id&&!t.unavailable),draft=tab?snapshot(tab):await api.openDraft(record.id);try{addTab({...draft,id:crypto.randomUUID(),path:null,revision:undefined,created:undefined,title:(draft.title||'Untitled')+' copy',manualTitle:true,dirty:true});await flush();}finally{window.NoteMindDocumentSync?.releaseDocument?.(draft);}}
  async function saveDraft(record,folder=null){await openRecord(record);if(!folder)return saveActive(true);const tab=activeTab;return await saveTab(tab,true,folder)?tab.doc.path:null;}
  async function indexCurrent(){ensureActiveTab();const tab=activeTab;cancelImageIndex(tab);const controller=new AbortController(),state={controller,inputs:null,id:tab.doc.id,running:true};manualIndexes.set(tab,state);const cancelled=()=>({count:0,errors:[],cancelled:true});try{await flush();if(!tabs.includes(tab)||controller.signal.aborted)return cancelled();state.id=tab.doc.id;state.inputs=indexInputs(tab);if(tab===activeTab)$('status').textContent='Reading images for search…';const result=await api.indexImages(tab.doc,{signal:controller.signal});if(controller.signal.aborted||manualIndexes.get(tab)!==state)return cancelled();indexStates.set(tab,{...state,running:false,success:!result.errors.length});if(tab===activeTab)$('status').textContent=result.errors.length?'Indexed '+result.count+' images · '+result.errors.join('; '):'Image and handwriting search is up to date';return result;}catch(error){if(controller.signal.aborted&&error.name==='AbortError')return cancelled();throw error;}finally{if(manualIndexes.get(tab)===state)manualIndexes.delete(tab);}}
  window.addEventListener('camera-flush',e=>e.detail.promises.push(flushAll({requireDurable:e.detail.requireDurable===true}).catch(error=>{throw error?.asks?error:Error('Your notes could not be saved.\n'+(error?.message||error));})));   // the first line is the title of the box when the window closes (main.cjs)
  window.addEventListener('notemind-command',e=>{if(e.detail==='quickNote'){$('new').click();rich.focus();}if(e.detail==='indexImages')action(indexCurrent);if(e.detail==='deleteNote'){const focused=window.NoteMindSidebar?.focusedDelete();if(focused)action(focused,{asked:true});else if(!activeTab.placeholder)action(()=>NoteMindNames.isProjectNote(doc.path)?deleteProjectNote(activeTab):trash({path:doc.path,id:doc.id,title:doc.title}),{asked:true});}});
  api.onIndexProgress(value=>{const tab=activeTab;if(!tab||value.id!==tab.doc.id)return;const pending=[manualIndexes.get(tab),indexStates.get(tab)].filter(state=>state?.running&&state.inputs&&!state.controller.signal.aborted&&state.id===tab.doc.id);if(pending.length){const inputs=indexInputs(tab);if(pending.some(state=>sameIndexInputs(state.inputs,inputs)))$('status').textContent='Indexing image text…';}});
- window.NoteMindNotes={tabShown,unsaved,toName,closeQuestion,linksFiles,lookForMissing,serializeProjectConversion:serial,detachDeletedTab,closeProjectItems,reconcileTrashed,session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,saveSealed,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,addFilesFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
+ window.NoteMindNotes={tabShown,unsaved,wholeDraft,toName,closeQuestion,linksFiles,lookForMissing,serializeProjectConversion:serial,detachDeletedTab,closeProjectItems,reconcileTrashed,session,api,closeDraft,reopenClosing,changed,changedView,schedule,flush,flushTarget,saveSealed,flushRevision,saveActive,saveTab,startup,dialog,command,openRecord,trash,permanentlyDeleteDraft,renameDraft,duplicateDraft,saveDraft,indexCurrent,snapshot,reloadFromDisk,captureInsertion,createImportTarget,insertionState,createPageImport,captureDurable,prepareDurable,insertTextFor,insertMarkdownFor,addFilesFor,insertAssetFor,automaticTitle,get ready(){return ready;}};
 })();
