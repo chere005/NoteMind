@@ -302,8 +302,9 @@ test('a drive that refuses to be written in place while nobody else has the file
 const lazyAssets=require('../src/archive/lazy-assets.cjs'),{NotesStore}=require('../src/main/notes-store.cjs');
 const picture=async n=>{const archive=await zip.openArchive(n.file);try{return await lazyAssets.describe({file:n.file,archive,name:'assets/a.bin',entryName:'assets/a.bin'});}finally{await archive.close();}};
 const busy=file=>Object.assign(refusal('EBUSY'),{path:file});
-// Opening `file` to read is refused `times` times.
-function holding(t,file,times,code='EBUSY'){let asked=0;const {open}=fsp;fsp.open=async function(at,flags,...rest){if(at===file&&(flags??'r')==='r'&&asked++<times)throw Object.assign(refusal(code),{path:file});return open.call(this,at,flags,...rest);};let ended=false;const end=()=>{if(!ended){ended=true;fsp.open=open;}};t.after(end);return {asked:()=>asked,end};}
+// Opening `file` to read is refused `times` times, by whatever name of its folder: once something was moved, a picture is also looked for at the real path.
+const real=file=>{try{return path.join(fs.realpathSync.native(path.dirname(file)),path.basename(file));}catch{return file;}};
+function holding(t,file,times,code='EBUSY'){let asked=0;const {open}=fsp,held=real(file);fsp.open=async function(at,flags,...rest){if((at===file||real(at)===held)&&(flags??'r')==='r'&&asked++<times)throw Object.assign(refusal(code),{path:file});return open.call(this,at,flags,...rest);};let ended=false;const end=()=>{if(!ended){ended=true;fsp.open=open;}};t.after(end);return {asked:()=>asked,end};}
 test('Windows: while NoteMind writes in place, it and others read the file, opened before and after',{skip:!windows},async t=>{
  const h=setup(t,{alone:true}),n=await note(h),asset=await picture(n),before=fs.openSync(n.file,'r');await n.type('two');let reads=0;
  try{
@@ -339,11 +340,25 @@ test('a file or a folder that somebody deleted is a missing one, as before',asyn
  for(const what of ['file','folder'])await t.test(what,async t=>{const h=setup(t),n=await note(h);await n.type('two');fs.rmSync(what==='file'?n.file:h.dir,{recursive:true});await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED',reason:'missing'});});
 });
 test('a file somebody holds for a moment is read all the same, and one that stays held says so soon',async t=>{
- const h=setup(t,{platform:'win32'}),n=await note(h),asset=await picture(n);
- for(const [name,read] of [['the archive',async()=>(await zip.openArchive(n.file)).close()],['its directory',async()=>(await zip.openArchiveCached(n.file)).close()],['a picture',()=>lazyAssets.readAll(asset)]])for(const code of ['EBUSY','EPERM'])await t.test(name+', '+code,async t=>{
+ const h=setup(t,{platform:'win32'}),n=await note(h),asset=await picture(n),link=path.join(h.root,'Link');fs.symlinkSync(h.dir,link,'junction');
+ const linked=await picture({file:path.join(link,'Note.nm')});lazyAssets.rememberMove(path.join(h.dir,'Before.nm'),path.join(h.dir,'After.nm'));
+ for(const [name,read] of [['the archive',async()=>(await zip.openArchive(n.file)).close()],['its directory',async()=>(await zip.openArchiveCached(n.file)).close()],['a picture',()=>lazyAssets.readAll(asset)],['a picture in a folder with two names',()=>lazyAssets.readAll(linked)]])for(const code of ['EBUSY','EPERM'])await t.test(name+', '+code,async t=>{
   let held=holding(t,n.file,3,code);await read();assert.ok(held.asked()>3);held.end();
   held=holding(t,n.file,Infinity,code);const at=Date.now();await assert.rejects(read(),{code});const took=Date.now()-at;held.end();assert.ok(took>=180&&took<700,took+' ms');
  });
+});
+test('no reader keeps the file open: not one that read it, nor one that was refused or found it changed',async t=>{
+ const h=setup(t),n=await note(h),asset=await picture(n),kept=await picture(n),store=new NotesStore(path.join(h.data,'library'),path.join(h.data,'recovery')),handles=new Map(),{open}=fsp;
+ fsp.open=async function(at,...rest){const handle=await open.call(this,at,...rest);if(real(String(at))===real(n.file)){const {close}=handle;handles.set(handle,rest[0]);handle.close=()=>{handles.delete(handle);return close.call(handle);};}return handle;};t.after(()=>{fsp.open=open;});
+ const free=what=>{assert.equal(handles.size,0,what);if(windows)fs.closeSync(fs.openSync(n.file,fs.constants.O_RDWR|0x10000000));};   // UV_FS_O_EXLOCK: refused while anybody has it open
+ for(const options of [{},{legacy:false},{profile:'nm'}]){await Promise.all([1,2,3].map(async()=>(await zip.openArchiveCached(n.file,options)).close()));free('its directory');}
+ await lazyAssets.readAll(asset);free('a picture');for await(const piece of lazyAssets.stream(asset)){assert.ok(piece.length);break;}free('a picture that is no longer wanted');
+ await store.draft({id:randomUUID(),path:null,text:'[a](assets/a.bin)',meta:{},assets:{'assets/a.bin':asset},dirty:true});free('a draft');
+ for(const text of ['two','three']){await n.type(text);await Promise.all([pack.pack(n.options),lazyAssets.readAll(asset)]);free('a save');}
+ const failing=async(code,run)=>{const now=fsp.open;fsp.open=async function(...args){const handle=await now.apply(this,args);handle.read=async()=>{throw refusal(code,'read');};return handle;};try{await assert.rejects(run());}finally{fsp.open=now;}};
+ for(const code of ['EIO','EBUSY'])for(const run of [()=>lazyAssets.readAll(kept),()=>zip.openArchive(n.file)]){await failing(code,run);free('a read that failed, '+code);}
+ fs.writeFileSync(n.file,'theirs');await assert.rejects(lazyAssets.readAll(kept));await assert.rejects(zip.openArchiveCached(n.file));free('another file');
+ fs.renameSync(n.file,n.file+'.moved');fs.rmSync(n.file+'.moved');assert.deepEqual(h.names(),[]);
 });
 test('a file that grows between two looks of a reader is read whole, not with the end it had',async t=>{
  const h=setup(t),n=await note(h),{open}=fsp;fs.writeFileSync(path.join(n.folder,'assets','b.bin'),require('node:crypto').randomBytes(200000));await n.type('more');await pack.pack(n.options);
