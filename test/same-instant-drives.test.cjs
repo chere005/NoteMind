@@ -345,6 +345,12 @@ test('a file somebody holds for a moment is read all the same, and one that stay
   held=holding(t,n.file,Infinity,code);const at=Date.now();await assert.rejects(read(),{code});const took=Date.now()-at;held.end();assert.ok(took>=180&&took<700,took+' ms');
  });
 });
+test('a file that grows between two looks of a reader is read whole, not with the end it had',async t=>{
+ const h=setup(t),n=await note(h),{open}=fsp;fs.writeFileSync(path.join(n.folder,'assets','b.bin'),require('node:crypto').randomBytes(200000));await n.type('more');await pack.pack(n.options);
+ const names=async options=>{const archive=await zip.openArchiveCached(n.file,options);try{return archive.entries.length;}finally{await archive.close();}},all=await names();
+ let opened=0;fsp.open=async function(at,...rest){if(at===n.file&&++opened===2)fs.appendFileSync(n.file,'the first bytes of the next save');return open.call(this,at,...rest);};t.after(()=>{fsp.open=open;});
+ assert.equal(await names({profile:'nm'}),all);assert.equal(opened,2);
+});
 test('a file that cannot be read now is neither another file nor none',async t=>{
  const h=setup(t),n=await note(h),stamp={...n.state().source,mtimeMs:1};
  const {sniff}=require('../src/archive/nm-project.cjs'),{kind}=require('../src/archive/nm-document.cjs'),{exportWorkingCopy}=require('../src/archive/nm-session.cjs');

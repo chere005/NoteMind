@@ -37,7 +37,7 @@ const limitFor=name=>{name=innerName(name);return name==='project.json'?PROJECT_
 // ---------- reading ----------
 class FileSource{
  constructor(handle,size,file,ino){Object.assign(this,{handle,size,file,ino});}
- static open(file,options){return afresh(async()=>{const handle=await fsp.open(file,'r');try{const {size,ino}=await handle.stat({bigint:true});return new FileSource(handle,Number(size),file,ino);}catch(error){await handle.close();throw error;}},options);}
+ static open(file,options){return afresh(async()=>{const handle=await fsp.open(file,'r');try{const stat=await handle.stat({bigint:true}),source=new FileSource(handle,Number(stat.size),file,stat.ino);source.identity=identityOf(stat);return source;}catch(error){await handle.close();throw error;}},options);}
  // Another file has the name now, and the drive ended this one: never the error of a file that is missing or damaged.
  async part(buffer,at,length,position){try{return await this.handle.read(buffer,at,length,position);}catch(error){throw this.file&&lostTo(error,this.file,this.ino)?movedOn({path:this.file,syscall:error.syscall}):error;}}
  async read(start,length){
@@ -138,7 +138,7 @@ async function openNow(input,{legacy=true,profile='auto',lazyLocal=false,tail=nu
  const source=Buffer.isBuffer(input)?new BufferSource(input):await FileSource.open(input,{attempts:1,patience:0});
  try{
   if(source.size<22||source.size>PROJECT_LIMITS.file)throw bad('The file is not a readable NoteMind archive.');
-  if(lazyLocal&&source.readTail){if(tail&&tail.length===Math.min(TAIL_BYTES,source.size))source.tail=tail;else await source.readTail();}
+  if(lazyLocal&&source.readTail){if(tail&&tail.identity===source.identity)source.tail=tail.tail;else await source.readTail();}
   const directory=await locateDirectory(source,{legacy,profile,lazyLocal});
   if(source.tail){directory.tail=source.tail;source.tail=null;}
   if(source.size>(directory.profile==='project'?PROJECT_LIMITS.file:LIMITS.file))throw bad('The file is not a readable NoteMind archive.');
@@ -170,8 +170,8 @@ async function openCached(file,{legacy=true,profile='auto'}={}){
   }
  }catch(error){await handle.close();throw error;}
  await handle.close();
- // The end of the file, read for another reading of it (other options), is used again: it is read once.
- const known=tails.get(file),archive=await openArchive(file,{legacy,profile,patience:0,lazyLocal:true,tail:known?.identity===identity?known.tail:null});
+ // The end of the file, read for another reading of it (other options), is used again: it is read once. Not when it has grown since `stat`.
+ const known=tails.get(file),archive=await openArchive(file,{legacy,profile,patience:0,lazyLocal:true,tail:known});
  try{
   // Kept only if the file is still what it was before its directory was read: a save that appended in between must not leave
   // the old directory cached under the new identity.
