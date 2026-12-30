@@ -112,17 +112,17 @@ const ended=error=>ENDED.has(error?.code)&&ON_OPEN.has(error.syscall);
 // Whether that is why: the path leads to another file than number `ino`, or to none in a folder that is there. Windows may number the drive
 // differently for an open file.
 function lostTo(error,file,ino){if(ino===undefined||!ended(error))return false;const now=quietly(()=>look(file));return now===null?!away(file):!!now&&now.ino!==String(ino);}
-// A file is only gone while its folder is there. Without that the drive is: returns its error, else null.
+// While a file is written: it is only taken for deleted while its folder is there. Without that the folder's error, else null.
 function away(file){try{seams.fs.statSync(path.dirname(path.resolve(file)));return null;}catch(error){return error;}}
-// The same for the place the whole drive is at: a folder that somebody deleted is no drive that went away.
+// Whether the drive itself is away: the error of the place it is at, else null. A folder that somebody deleted or renamed is no drive that went away.
 const MOUNTED=/^\/(?:Volumes|mnt|media|run\/media\/[^/]+)\/[^/]+/;
 function unplugged(file){
  const full=path.resolve(file),at=process.platform==='win32'?path.parse(full).root:MOUNTED.exec(full)?.[0];
  if(at)try{seams.fs.statSync(at);}catch(error){return error;}
  return null;
 }
-// Whether `error` says that `file` is not there: nothing else that keeps it from being read does.
-const absent=(error,file)=>['ENOENT','ENOTDIR'].includes(error?.code)&&!away(file);
+// Whether `error` says that `file` is not there, alone or with its folder: nothing else that keeps it from being read does.
+const absent=(error,file)=>['ENOENT','ENOTDIR'].includes(error?.code)&&!unplugged(file);
 const movedOn=more=>Object.assign(Error('The file changed while it was being opened. Open it again to load the newer version.'),{code:'MOVED_ON',...more});
 // Reading that starts again from the path, with the file that is there now. Windows: one that somebody holds just then is waited for, `patience` ms.
 const heldNow=error=>seams.platform==='win32'&&error?.syscall==='open'&&TRANSIENT.has(error.code);

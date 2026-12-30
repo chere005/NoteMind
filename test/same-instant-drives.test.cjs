@@ -395,9 +395,24 @@ test('a draft never leaves out a picture without a word because its file cannot 
   held=holding(t,n.file,Infinity,code);const copy=holding(t,path.join(h.data,'recovery',fresh+'.wm'),Infinity,'EIO');await assert.rejects(draft(fresh,'later',{recoveryId:whole.recoveryId}),{code:'EIO'});copy.end();held.end();assert.deepEqual(await kept(fresh),['words',1,null]);
  });
  await t.test('deleted',async()=>{fs.rmSync(n.file);const id=randomUUID();await draft(id,'words');assert.deepEqual(await kept(id),['words',0,[name]]);});
- await t.test('its folder, or the drive, is away',async()=>{fs.rmSync(h.dir,{recursive:true});const id=randomUUID();await assert.rejects(draft(id,'words'),{code:'ENOENT'});assert.deepEqual(await kept(id),['words',0,[name]]);
+ await t.test('its drive is away',async()=>{const id=randomUUID(),far={...asset,file:pulledOut()},drafted=text=>store.draft({id,path:null,text:text+'\n\n[a]('+name+')',meta:{},assets:{[name]:far},dirty:true});
+  // What its window is told: the words are kept, and which picture is not, and why.
+  await assert.rejects(drafted('words'),error=>error.code==='ENOENT'&&error.kept.id===id&&!!error.kept.recoveryId&&assert.deepEqual(error.notRead,{names:['a.bin'],why:'"Note.nm" is on a drive that is not connected.'})===undefined);assert.deepEqual(await kept(id),['words',0,[name]]);
   // The window that has no name for that copy yet goes on writing: its own words before are no other draft.
-  await assert.rejects(draft(id,'more words'),{code:'ENOENT'});assert.deepEqual(await kept(id),['more words',0,[name]]);assert.equal((await store.readIndex()).records[id].versions?.length||0,0);});
+  await assert.rejects(drafted('more words'),{code:'ENOENT'});assert.deepEqual(await kept(id),['more words',0,[name]]);assert.equal((await store.readIndex()).records[id].versions?.length||0,0);});
+});
+// A note on a drive that is not there: a letter that no drive has, or a volume that is not mounted.
+function pulledOut(){
+ if(process.platform!=='win32')return path.join(process.platform==='darwin'?'/Volumes':'/mnt','nm-'+randomUUID(),'Notes','Note.nm');
+ const letter=[...'QRWYZ'].find(letter=>{try{fs.statSync(letter+':\\');return false;}catch{return true;}});assert.ok(letter);return letter+':\\Notes\\Note.nm';
+}
+// Not so a folder that was deleted or renamed: what was in it is gone from its place, as a deleted file is, and no draft fails for it, now or ever.
+for(const [what,act] of [['deleted',h=>fs.rmSync(h.dir,{recursive:true})],['renamed',h=>fs.renameSync(h.dir,path.join(h.root,'Other'))]])test('a file whose folder was '+what+' is a missing one for everything that reads it',async t=>{
+ const h=setup(t),n=await note(h),name='assets/a.bin',asset=await picture(n),store=new NotesStore(path.join(h.data,'library'),path.join(h.data,'recovery')),stamp=n.state().source,id=randomUUID();
+ const {sniff}=require('../src/archive/nm-project.cjs'),{kind}=require('../src/archive/nm-document.cjs');act(h);
+ assert.equal(await sniff(n.file),null);assert.equal(await kind(n.file),null);assert.equal(await working.matchesStamp(n.file,stamp),false);assert.equal(replacing.absent(refusal('ENOENT'),n.file),true);
+ let recoveryId;for(const text of ['one','two','three']){({recoveryId}=await store.draft({id,path:null,text:text+'\n\n[a]('+name+')',meta:{},assets:{[name]:asset},dirty:true,recoveryId}));const doc=await store.loadDraft(id);assert.match(doc.text,new RegExp('^'+text));assert.deepEqual(doc.unloadedAssets,[name]);}
+ const far=pulledOut();assert.equal(replacing.absent(refusal('ENOENT'),far),false);await assert.rejects(sniff(far),{code:'ENOENT'});await assert.rejects(kind(far),{code:'ENOENT'});
 });
 test('Windows: a worker that is ended while it writes a file or holds it leaves it open to nobody',{skip:!windows},async t=>{
  const h=setup(t),file=path.join(h.dir,'Note.nm'),{Worker}=require('node:worker_threads'),warned=[];fs.writeFileSync(file,'words');const warn=warning=>warned.push(warning.message);process.on('warning',warn);t.after(()=>process.off('warning',warn));

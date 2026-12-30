@@ -127,8 +127,8 @@ async function fromRemoved(asset){
  return null;
 }
 // Whether that says for certain that the file does not have it any more: it is not there, is no archive, or holds something else. Every other error
-// (the file is busy, access is denied, the drive is away) says nothing about it.
-const isGone=(error,file)=>!error?.syscall&&error?.code!=='MOVED_ON'||require('./replace-file.cjs').absent(error,file);
+// (the file is busy, access is denied, the drive is away) says nothing about it. The error can be of another place it was moved to (placesOf).
+const isGone=(error,file)=>!error?.syscall&&error?.code!=='MOVED_ON'||require('./replace-file.cjs').absent(error,error.path||file);
 // The open archive that holds the asset, and its entry there; null when its file no longer has it. Throws when no file could be opened, or one that
 // may have it could not.
 async function fromFile(asset){

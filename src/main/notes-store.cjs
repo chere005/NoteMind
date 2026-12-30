@@ -466,8 +466,8 @@ class NotesStore {
    const waiting=doc.dirty!==false&&await this.copyState(path.join(this.recoveryRoot,registered.id)).then(state=>!!state&&state.dirty!==false,()=>true);
    if(!waiting)await this.removeRecovery(registered.id);return {...registered,recoveryId:randomUUID()};
   }
-  const before={...read,...(gone.length?await this.draftPictures(registered.id,gone):{})},missed=[...unread].find(([name])=>!Object.hasOwn(before,name));failed=missed||null;
-  const state={recoveryId:missed&&doc.recoveryId||randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle};
+  const before={...read,...(gone.length?await this.draftPictures(registered.id,gone):{})},missed=[...unread].filter(([name])=>!Object.hasOwn(before,name));failed=missed.length?missed:null;
+  const state={recoveryId:failed&&doc.recoveryId||randomUUID(),path:registered.path,visual:doc.visual!==false,dirty:!!doc.dirty,revision:doc.revision,initialFolder:doc.initialFolder,manualTitle:!!doc.manualTitle};
   const stored=left.size?{...registered,assets:Object.fromEntries(Object.entries(registered.assets).filter(([name])=>!left.has(name)||Object.hasOwn(before,name)).map(([name,value])=>[name,before[name]??value]))}:registered;
   // ... and the draft says which: without its file it is never taken for the whole note (loadDraft, nm-session.cjs withUnloaded).
   const unloaded=[...new Set([...(doc.unloadedAssets||[]),...Object.keys(registered.assets||{})])].filter(name=>!Object.hasOwn(stored.assets||{},name));if(unloaded.length)state.unloadedAssets=unloaded;
@@ -475,8 +475,15 @@ class NotesStore {
   record.recoveryRoot=this.recoveryRoot;return {...registered,recoveryId:state.recoveryId};});
   if(held)await this.seal(seal.containerOf(result.path)).catch(()=>{});
   this.written.set(result.id,result.recoveryId);if(failed&&!doc.recoveryId)this.unfinished.set(result.id,result.recoveryId);else this.unfinished.delete(result.id);
-  if(failed){const [name,error]=failed;throw Object.assign(Error('"'+path.basename(name)+'" could not be read or written: '+error.message.replace(/\.$/,'')+'. The recovery copy has the words without it.'),{code:error.code,syscall:error.syscall,id:result.id});}
+  if(failed){const [name,error]=failed[0];throw Object.assign(Error('"'+path.basename(name)+'" could not be read or written: '+error.message.replace(/\.$/,'')+'. The recovery copy has the words without it.'),{code:error.code,syscall:error.syscall,id:result.id,kept:result,notRead:this.notRead(doc,failed)});}
   return result; }
+ // What a window is told of pictures that are not in the recovery copy because they cannot be read just now (notes-ipc.cjs): their names, without those
+ // that are in the document's own file, and why, of the first.
+ notRead(doc,failed) {
+  const own=doc.path&&keyPath(seal.containerOf(doc.path)),others=failed.filter(([name])=>keyPath(doc.assets[name].file)!==own);if(!others.length)return {names:[],why:''};
+  const [name,error]=others[0],file=doc.assets[name].file,quoted='"'+path.basename(file)+'"',{unplugged}=require('../archive/replace-file.cjs');
+  return {names:others.map(([name])=>path.basename(name)),why:unplugged(error.path||file)?quoted+' is on a drive that is not connected.':['EBUSY','EPERM','EACCES'].includes(error.code)?quoted+' cannot be opened: another program is using it, or access is denied.':quoted+' could not be read: '+error.message.replace(/\.$/,'')+'.'};
+ }
  // Whether nothing of a document's text may be kept in the clear. Its file is protected; or the document was opened from it with its password, and the
  // file cannot be seen without one now: its drive is away, it is held, and the key may be forgotten by then (the eight hours ended on an unsaved tab).
  keptSealed(doc) {
