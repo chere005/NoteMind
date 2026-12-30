@@ -20,7 +20,7 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,behind
  // An autosave of a .nm goes into its working copy; that the file does not get it, since another program changed it, is said here.
  const autosave=async doc=>{const saved=await saveDocument(doc,false,true);if(saved?.path&&/[.](nm|wm)$/i.test(saved.path)&&await behind(saved.path).catch(()=>null)==='changed')saved.fileChanged=true;return saved;};
  // The words are kept although a picture could not be read: no failure for the window, which says what is not in the copy (notes-core.js tab.unread).
- const draft=async doc=>{const given=await place(doc);let next;try{next=await store.draft(given);}catch(error){if(!error.kept)throw error;next={...error.kept,notRead:error.notRead};}send();return next;};
+ const draft=async doc=>{let next;try{next=await store.draft(await place(doc));}catch(error){if(!error.kept)throw error;next={...error.kept,notRead:error.notRead};}send();return next;};
  ipcMain.handle('notes-draft',(_,doc)=>draft(doc));
  ipcMain.handle('notes-session',async(_,state)=>store.session(Array.isArray(state?.tabs)?{...state,tabs:await Promise.all(state.tabs.map(tab=>place(tab)))}:state));
  ipcMain.handle('notes-recover',(_,options)=>store.recover({compact:!!options?.compact}));
