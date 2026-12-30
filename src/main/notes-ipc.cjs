@@ -39,6 +39,12 @@ module.exports=function registerNotes({store,getWin,openPath,saveDocument,behind
    buttons:['Save As…','Keep Draft','Delete Permanently','Cancel'],defaultId:1,cancelId:3,noLink:true});
   return ['save','keep','delete','cancel'][response]||'cancel';
  });
+ // A picture that could not be read just now is not in what stays of a Notepad that is deleted or read again: `detail` says so (notes-core.js goAhead).
+ ipcMain.handle('notes-go-ahead',async(event,action,detail)=>{
+  const parent=BrowserWindow.fromWebContents(event.sender)||getWin(),word=action==='reload'?'Reload':'Delete';
+  const {response}=await dialog.showMessageBox(parent,{type:'warning',message:word+' anyway?',detail:String(detail||'').slice(0,8192),buttons:[word+' Anyway','Cancel'],defaultId:1,cancelId:1,noLink:true});
+  return response===0;
+ });
  ipcMain.handle('notes-versions',(_,id)=>store.versions(id));
  ipcMain.handle('notes-version',async(event,id,version)=>scope(event,()=>store.versionDoc(id,version)));
  ipcMain.handle('notes-snapshot',(_,doc,label)=>store.version(doc,label));

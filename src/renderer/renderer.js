@@ -125,7 +125,8 @@ function requestCloseTab(tab) {
   if(!tabs.includes(tab)||choice==='cancel')return false;
   if(choice==='delete')return notes.permanentlyDeleteDraft(tab);
   if(choice==='save'&&!await notes.saveTab(tab,true))return false;
-  if(choice==='keep'||choice==='save')return closeTab(tab,{confirmed:true});
+  // Keep Draft does not say what the draft is without: that is asked then.
+  if(choice==='keep'||choice==='save')return closeTab(tab,{confirmed:!notes.unsaved?.(tab)?.unread});
   return false;
  };
  const pending=choose().catch(error=>{$('status').textContent=error.message;return false;}).finally(()=>{if(tab.closeChoice===pending)delete tab.closeChoice;});
@@ -165,12 +166,13 @@ function closeTab(tab,{confirmed=false,looked=false,offered=false}={}) {
    const next=tabs.indexOf(after),previous=tabs.indexOf(before),at=next>=0?next:previous>=0?previous+1:Math.min(index,tabs.length);tabs.splice(at,0,tab);
   }
   if(!activeTab||!tabs.includes(activeTab)){activeTab=null;activateTab(tab);}else updateTitle();
-  tab.draftStamp=null;tab.saveError=error.message;$('status').textContent='Could not save closed Notepad: '+error.message;notes?.schedule();
+  tab.draftStamp=null;if(!error.unread){tab.saveError=error.message;$('status').textContent='Could not save closed Notepad: '+error.message;}notes?.schedule();
  };
  const attempt={};tab.closeAttempt=attempt;let saving;try{saving=notes?.closeDraft?notes.closeDraft(tab,captured,restore,{agreed:!!question?.agreed,told:!!question?.told}):Promise.resolve((notes?.api||window.notemind.notes).draft(captured)).catch(error=>{restore(error);throw error;});}
  catch(error){restore(error);return Promise.resolve(false);}
  const wasActive=tab===activeTab;tabs.splice(index,1);if(wasActive){activeTab=null;if(!tabs.length)addTab({path:null,text:'',assets:{}},{placeholder:true});else activateTab(tabs[Math.min(index,tabs.length-1)]);}else updateTitle();notes?.schedule();
- return saving.then(()=>{if(tab.closeAttempt===attempt&&tab.doc.path&&!tabs.includes(tab))closedTabs.push(tab.doc.path);return true;},()=>false);
+ return saving.then(()=>{if(tab.closeAttempt===attempt&&tab.doc.path&&!tabs.includes(tab))closedTabs.push(tab.doc.path);return true;},
+  error=>error?.unread&&tabs.includes(tab)?closeTab(tab):false);   // only now it turned out what the draft is without: that is the question
 }
 
 function escapeHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }

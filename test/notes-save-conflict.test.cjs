@@ -97,7 +97,7 @@ function reloading(steps={}){
  const reload=source.slice(source.indexOf('async function reloadFromDisk('),source.indexOf('function captureDurable('));
  const tab={doc:{id:'n',path:'/notes/Shared.nm',text:'old',assets:{},revision:'old',sealed:true},dirty:false,editVersion:1,draftStamp:'as drafted'};
  const type=()=>{tab.doc.text='typed meanwhile';tab.dirty=true;tab.editVersion++;};
- const saved=[],status={textContent:''},context={tab,tabs:[tab],activeTab:null,notePathKey:value=>value,serial:fn=>fn(),persistDraft:async()=>{},inFile(){},snapshot:()=>({}),assertDraftDurable:value=>value,updateTitle(){},structuredClone,$:()=>status,
+ const saved=[],status={textContent:''},context={tab,tabs:[tab],activeTab:null,notePathKey:value=>value,serial:fn=>fn(),persistDraft:async()=>{},unreadOf:()=>null,inFile(){},snapshot:()=>({}),assertDraftDurable:value=>value,updateTitle(){},structuredClone,$:()=>status,
   api:{draft:async()=>{if(steps.draft)type();return {recoveryId:'r'};}},NoteMindDocument:{mime:()=>null},
   window:{dispatchEvent(){},NoteMindDocumentSync:null,notemind:{openFreshPath:async()=>{if(steps.read)type();return {id:'n',path:'/notes/Shared.nm',text:'old',assets:{},revision:'new'};}}},CustomEvent:class{},Event:class{}};
  vm.createContext(context);

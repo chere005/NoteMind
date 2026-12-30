@@ -15,9 +15,14 @@
  async function reloadFromDisk(tab,file,{}={}){
   if(!tab||!tabs.includes(tab)||!tab.doc.path||notePathKey(tab.doc.path)!==notePathKey(file))return false;
   const document=tab.doc,edit=tab.editVersion||0;
-  await serial(async()=>{if(tabs.includes(tab)&&tab.doc===document)await persistDraft(tab,{requireDurable:true,whole:true});});
+  await serial(async()=>{if(tabs.includes(tab)&&tab.doc===document)await persistDraft(tab,{requireDurable:true});});
   if(!tabs.includes(tab)||tab.doc!==document||(tab.editVersion||0)!==edit)return false;
-  if(tab.dirty)await api.snapshot(snapshot(tab),'Before reloading newer file');
+  // The version that is kept of what is in the tab is without what cannot be read, and would not be written with it.
+  const unread=unreadOf(tab),before=tab.dirty?snapshot(tab):null;
+  if(unread&&!await goAhead('reload',[tab],'kept in Version History'))return false;
+  if(unread)for(const name of await unreadable(tab,unread))delete before.assets[name];
+  if(!tabs.includes(tab)||tab.doc!==document||(tab.editVersion||0)!==edit)return false;
+  if(before)await api.snapshot(before,'Before reloading newer file');
   let next,clean;
   try{
    next=await window.notemind.openFreshPath(file);
@@ -117,8 +122,7 @@
  }
  // Resolves to the error when only the recovery copy could not be written; it matters unless the file has everything, or an earlier copy does.
  const undraftedOf=(tab,error)=>error&&(tab.doc.path?tab.dirty:!blank(tab))&&!hasDraft(tab)?error:null;
- // `whole`: what is in the tab goes away after this, so a picture that could not be read is an error too.
- async function persistDraft(tab,{whole=false,...options}={}){const error=undraftedOf(tab,await persist(tab,false,options));if(error)throw error;const unread=whole&&unreadOf(tab);if(unread)throw Error(notKept(unread));}
+ async function persistDraft(tab,options){const error=undraftedOf(tab,await persist(tab,false,options));if(error)throw error;}
  // The list of open tabs on a full disk: the notes themselves are in their files or drafts, so it stops nothing.
  async function rememberTabs(){try{await session();}catch(error){if(!diskError(error))throw error;$('status').textContent='The list of open Notepads could not be kept: '+error.message;}}
  function reopenClosing(next){for(const job of closingDrafts.values()){const tab=job.tab;if(next.id&&next.id===tab.doc.id||next.path&&tab.doc.path&&notePathKey(next.path)===notePathKey(tab.doc.path)){job.reopened=true;return tab;}}return null;}
@@ -135,7 +139,7 @@
     const held=pinDurable(latest);try{const preparedEdit=tab.editVersion||0,prepared=await prepareDurable(tab,held);if(generation!==job.generation)continue;if(!reopened||preparedEdit===(tab.editVersion||0)){tab.doc={...prepared};if(reopened&&tab===activeTab)doc=tab.doc;}let saved=null;
     // No recovery copy can be written: the tab closes when nothing depends on one, or when the person was told what is lost.
     try{saved=assertDraftDurable(await api.draft(prepared));adoptDraft(tab,saved);drafted(tab,preparedEdit,saved);}catch(error){if(!diskError(error)||!job.agreed&&undraftedOf(tab,error))throw error;}
-    if(!job.told&&!job.agreed&&unreadOf(tab))throw Error(notKept(tab.unread));   // the tab comes back, and closing it again asks
+    if(!job.told&&!job.agreed&&unreadOf(tab))throw Object.assign(Error(notKept(tab.unread)),{unread:true});   // the tab comes back, and is asked about (renderer.js closeTab)
     if(generation!==job.generation)continue;job.persisted=true;
     await rememberTabs();if(generation===job.generation){if(!tabs.includes(tab)){closedDrafts.set(tab,{document:tab.doc,stamp:closeStamp(tab)});if(tab.doc.path&&/[.](nm|wm)$/i.test(tab.doc.path))void Promise.resolve(window.notemind.documentClosed?.(tab.doc.path)).catch(error=>{$('status').textContent='Could not finish saving '+NoteMindNames.name(tab.doc)+': '+error.message;});}return saved;}job.persisted=false;}finally{window.NoteMindDocumentSync?.releaseDocument?.(held);}
    }
@@ -258,6 +262,13 @@
  function drafted(tab,edit,saved=null){tab.draftEdit=edit;tab.draftError=null;tab.unread=saved?.notRead?{...saved.notRead,since:tab.unread?.since||Date.now()}:null;}
  const unreadOf=tab=>tab.unread?.names.length&&!tab.draftError&&!tab.placeholder&&!tab.unavailable&&(tab.doc.path?tab.dirty:!blank(tab))?tab.unread:null;
  const notKept=({names,why})=>linkNames(names)+' could not be read just now and '+(names.length>1?'are':'is')+' not in the recovered draft. '+why;
+ // What is in these tabs goes away from here: asked once, with Cancel as the default (notes-ipc.cjs). `where` their words stay.
+ const goAhead=(action,among,where)=>api.goAhead(action,capped(among.map(tab=>{const {names,why}=unreadOf(tab);return 'The words of “'+NoteMindNames.name(tab.doc)+'” are '+where+'. '+linkNames(names)+' could not be read just now and '+(names.length>1?'are':'is')+' not in it. '+why;}),andMore).join('\n\n'));
+ // The assets of a tab that go by the names in tab.unread, and really cannot be read: another folder can have a file of the same name.
+ async function unreadable(tab,{names}){
+  const found=[];for(const name of Object.keys(tab.doc.assets||{}))if(names.includes(name.split('/').pop()))try{await window.NoteMindDocumentSync.withAssetBytes(tab.doc.assets,name,{},()=>null);}catch{found.push(name);}
+  return found;
+ }
  // For a Notepad that is in no tab.
  const wholeDraft=saved=>{if(saved?.notRead?.names.length)throw Error(notKept(saved.notRead));return saved;};
  function notDrafted(tab,error){tab.draftError={reason:error.message.replace(/^The disk is (full|read only)\.$/,"The disk with NoteMind's own data is $1."),since:tab.draftError?.since||Date.now()};}
@@ -462,7 +473,8 @@
    if(lost.length&&!confirm('The last changes to '+lost.map(tab=>'“'+NoteMindNames.name(tab.doc)+'”').join(', ')+' could not be saved and will be lost. Delete anyway?'+(lost[0].saveError?'\n\n'+lost[0].saveError:'')))return false;
    return await serial(async()=>{
    const affected=tabs.filter(affects);
-   for(const tab of affected)await persistDraft(tab,{whole:true});
+   for(const tab of affected)await persistDraft(tab);
+   const short=affected.filter(unreadOf);if(short.length&&!await goAhead('delete',short,'in the recovered draft'))return false;
    let already=false;if(target.path)already=(await window.notemind.trashEntry(target.path))?.missing===true;else{await api.deleteDraft(target.id);window.NoteMindLibrary?.forgetDraft?.(target.id);}
    removeTrashedTabs(affected);await session();
    window.dispatchEvent(new Event('notes-files-changed'));await window.NoteMindLibrary?.refresh();
