@@ -94,7 +94,10 @@ ipcMain.handle = (name, job) => handle(name, name === 'project-tree' ? async (..
         const inside = (await listing()).rows[1].children[0].path;
         await js(file => window.dispatchEvent(new CustomEvent('notemind-open-path', {detail: file})), inside);
         await until('the group note to open', () => js(file => doc.path === file, inside));
-        const point = await js(() => { const row = document.querySelector('#sidebarTree .add-row'), r = row.getBoundingClientRect(), x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2); return document.elementFromPoint(x, y)?.closest('.add-row') === row ? {x, y} : null; });
+        const place = () => js(() => { const row = document.querySelector('#sidebarTree .add-row'), r = row.getBoundingClientRect(), x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2); return document.elementFromPoint(x, y)?.closest('.add-row') === row ? {x, y} : null; });
+        // The sidebar moves a little when the note has just opened: the click goes where the row stays.
+        let point = null, still = 0;
+        await until('the sidebar to be still', async () => { const next = await place(); still = next && point && next.x === point.x && next.y === point.y ? still + 1 : 0; point = next; return still >= 8; });
         check(!!point, 'the row is under its own centre');
         win.webContents.sendInputEvent({type: 'mouseMove', ...point}); await pause(80);
         win.webContents.sendInputEvent({type: 'mouseDown', button: 'left', clickCount: 1, ...point});
