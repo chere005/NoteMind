@@ -374,6 +374,12 @@ test('a file that cannot be read now is neither another file nor none',async t=>
  for(const [name,ask] of asks)await t.test(name,async t=>{const held=holding(t,n.file,Infinity,'EIO');await assert.rejects(ask(),{code:'EIO'});held.end();});
  assert.deepEqual(h.names(),['Note.nm']);fs.rmSync(n.file);assert.equal(await sniff(n.file),null);assert.equal(await kind(n.file),null);assert.equal(await working.matchesStamp(n.file,stamp),false);
 });
+test('a save of a file that stays held asks for it as often as it did, and does not wait twice',async t=>{
+ const h=setup(t,{platform:'win32'}),guard=require('../src/main/guarded-write.cjs'),file=path.join(h.dir,'Note.md');fs.writeFileSync(file,'before');const expected=await guard.fingerprintFile(file);
+ // Ten tries more, 1.1 s: with the 200 ms of every reading it was 3.6 s, and over a hundred.
+ let held=holding(t,file,Infinity);await assert.rejects(guard.replaceIfUnchanged(file,Buffer.from('after'),expected),{code:'EBUSY'});held.end();assert.equal(held.asked(),11);assert.equal(fs.readFileSync(file,'utf8'),'before');assert.deepEqual(h.names(),['Note.md']);
+ held=holding(t,file,4);await guard.replaceIfUnchanged(file,Buffer.from('after'),expected);held.end();assert.equal(fs.readFileSync(file,'utf8'),'after');
+});
 test('a draft never leaves out a picture without a word because its file cannot be read just now',async t=>{
  const h=setup(t),n=await note(h),name='assets/a.bin',asset=await picture(n),store=new NotesStore(path.join(h.data,'library'),path.join(h.data,'recovery')),read=file=>JSON.parse(fs.readFileSync(path.join(h.data,'recovery',file+'.json'),'utf8'));
  const draft=(id,text,more)=>store.draft({id,path:null,text:text+'\n\n[a]('+name+')',meta:{},assets:{[name]:asset},dirty:true,...more}),kept=async id=>{const doc=await store.loadDraft(id);return [doc.text.split('\n')[0],Object.keys(doc.assets).length,doc.unloadedAssets||null];};

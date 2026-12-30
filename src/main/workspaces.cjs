@@ -230,7 +230,7 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  if(extension!=='.nmpr'&&extension!=='.wmpr'&&extension!=='.wm'&&extension!=='.nm')throw Error('Choose a .nmpr project file.');
  const writing={...workspace,file:workspace.file===null?null:file,folders:workspace.folders.map(physicalReference),files:(workspace.files||[]).map(physicalReference),excluded:(workspace.excluded||[]).map(physicalReference)};
  const data=extension==='.nmpr'||extension==='.wmpr'?projects.write(writing):encode(workspace);
- const {readExisting}=require('./guarded-write.cjs'),previous=await readExisting(target);
+ const {readExisting,ONCE}=require('./guarded-write.cjs'),previous=await readExisting(target);
  const before=previous?revisionOf(previous):null;
  if(previous&&previous.length>1&&previous[0]===0x50&&previous[1]===0x4b&&(extension==='.nmpr'||extension==='.wmpr'))throw Error('This project is a container file; it is not written as a link list.');
  const revision=revisionOf(data);
@@ -238,7 +238,7 @@ async function save(file,workspace,{target=file,expectedRevision}={}){
  if(expectedRevision===undefined&&workspace.fileRevision?.path===keyPath(target))expectedRevision=workspace.fileRevision.hash;
  if(expectedRevision!==undefined&&before!==expectedRevision)throw conflict();
  const temp=require('../archive/short-names.cjs').beside(target,'.'+crypto.randomUUID()+'.tmp');
- try{await fs.writeFile(temp,data,{flag:'wx'});await require('../archive/replace-file.cjs').replaceFile(temp,target,{verify:async()=>{const current=await readExisting(target);if((current?revisionOf(current):null)!==before)throw conflict();}});}finally{await fs.unlink(temp).catch(()=>{});}
+ try{await fs.writeFile(temp,data,{flag:'wx'});await require('../archive/replace-file.cjs').replaceFile(temp,target,{verify:async()=>{const current=await readExisting(target,ONCE);if((current?revisionOf(current):null)!==before)throw conflict();}});}finally{await fs.unlink(temp).catch(()=>{});}
  workspace.fileRevision={path:keyPath(target),hash:revision};
  if(workspace.file)workspace.file=file;
  return true;

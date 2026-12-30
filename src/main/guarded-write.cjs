@@ -11,17 +11,19 @@ async function withPortableFileLock(file,run){
  try{return await run();}finally{await release();}
 }
 
-// A file that is replaced while it is read (a drive can answer ENOENT then) is not a missing one: the new one is read.
-async function readExisting(file){try{return await afresh(()=>fs.readFile(file));}catch(error){if(error.code==='ENOENT'&&!ended(error))return null;throw error;}}
+// A file that is replaced while it is read (a drive can answer ENOENT then) is not a missing one: the new one is read. A check that replaceFile repeats
+// anyway asks with ONCE: it waits for a file somebody holds, and both waits together made a refused save three times as long.
+const ONCE={patience:0};
+async function readExisting(file,options){try{return await afresh(()=>fs.readFile(file),options);}catch(error){if(error.code==='ENOENT'&&!ended(error))return null;throw error;}}
 const sameBytes=(a,b)=>a===null?b===null:b!==null&&(Buffer.isBuffer(a)?a:Buffer.from(a)).equals(b);
-async function matchesExisting(file,expected){
+async function matchesExisting(file,expected,options){
  if(expected===null){try{await fs.lstat(file);return false;}catch(error){if(error.code==='ENOENT')return true;throw error;}}
- if(Buffer.isBuffer(expected)||ArrayBuffer.isView(expected)||expected instanceof ArrayBuffer)return sameBytes(expected,await readExisting(file));
+ if(Buffer.isBuffer(expected)||ArrayBuffer.isView(expected)||expected instanceof ArrayBuffer)return sameBytes(expected,await readExisting(file,options));
  if(!expected||typeof expected!=='object')throw Error('Invalid expected file revision.');
  if(!Number.isSafeInteger(expected.bytes)||expected.bytes<0||typeof expected.sha256!=='string'||!/^[a-f0-9]{64}$/.test(expected.sha256))throw Error('Invalid expected file revision.');
- const current=await fingerprintFile(file);return current!==null&&current.bytes===expected.bytes&&current.sha256===expected.sha256;
+ const current=await fingerprintFile(file,options);return current!==null&&current.bytes===expected.bytes&&current.sha256===expected.sha256;
 }
-const fingerprintFile=file=>afresh(()=>fingerprintNow(file));
+const fingerprintFile=(file,options)=>afresh(()=>fingerprintNow(file),options);
 async function fingerprintNow(file){
  let handle;try{handle=await fs.open(file,'r');}catch(error){if(error.code==='ENOENT')return null;throw error;}
  try{
@@ -46,7 +48,7 @@ async function replaceIfUnchanged(file,bytes,expected,{beforeCommit,afterCommit}
    // Another program can hold the file for a moment. Every try compares it again.
    // The final cancellation fence is synchronous; verification remains the last asynchronous operation before the atomic publication.
    const sha256=expected&&(expected.sha256||createHash('sha256').update(Buffer.isBuffer(expected)?expected:expected instanceof ArrayBuffer?Buffer.from(expected):Buffer.from(expected.buffer,expected.byteOffset,expected.byteLength)).digest('hex'));
-   ({landed:publication.landed}=await require('../archive/replace-file.cjs').replaceFile(temp,file,{known:sha256?{sha256}:null,fence:beforeCommit,verify:async()=>{if(!await matchesExisting(file,expected))throw Error('The file changed while it was being saved. Your draft is safe. Reopen it or use Save As to keep both.');}}));
+   ({landed:publication.landed}=await require('../archive/replace-file.cjs').replaceFile(temp,file,{known:sha256?{sha256}:null,fence:beforeCommit,verify:async()=>{if(!await matchesExisting(file,expected,ONCE))throw Error('The file changed while it was being saved. Your draft is safe. Reopen it or use Save As to keep both.');}}));
    committed=true;
    const failures=[];try{await afterCommit?.(publication);}catch(error){failures.push(error);}try{await require('./fs-durability.cjs').syncDirectory(path.dirname(file));}catch(error){failures.push(error);}if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'The file was saved, but final durability or metadata work could not finish.');
   });
@@ -55,4 +57,4 @@ async function replaceIfUnchanged(file,bytes,expected,{beforeCommit,afterCommit}
  }finally{await fs.unlink(temp).catch(()=>{});}
 }
 
-module.exports={withFileLock,replaceIfUnchanged,readExisting,fingerprintFile};
+module.exports={withFileLock,replaceIfUnchanged,readExisting,fingerprintFile,ONCE};
