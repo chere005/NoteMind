@@ -51,8 +51,9 @@ for(const drive of ['swap','link'])test(`no version of another program is lost w
  assert.deepEqual(bad,[]);assert.ok(made.length>ENOUGH&&count.saved>ENOUGH);
  for(const file of files.slice(2)){const archive=await zip.openArchive(file).catch(()=>null);await archive?.close();}
  // Without a swap (Windows has none), a file put there between the last comparison and the rename leaves no trace (docs/NM-FORMAT-v2.md section 7.5),
- // and neither does what is written into it then.
- const put=new Set(made.filter(line=>line.put).map(line=>line.ino));assert.deepEqual(lost.filter(line=>drive==='swap'&&process.platform!=='win32'||!put.has(line.ino)),[]);
+ // and neither does what is written into it then. That is rare (1 of 389 seen): more than a few per cent are lost in another way.
+ const put=new Set(made.filter(line=>line.put).map(line=>line.ino)),excused=lost.filter(line=>(drive==='link'||process.platform==='win32')&&put.has(line.ino));assert.deepEqual(lost.filter(line=>!excused.includes(line)),[]);
+ assert.ok(excused.length<=Math.max(1,Math.ceil(made.length*.03)),excused.length+' of '+made.length);
 });
 // A second process that only reads, but holds what it reads for some ms (Windows: no rename and no removal then), while files are moved, renamed and
 // saved. A step may be refused; the words are somewhere under a name the person sees, whole, and nothing hidden is left.
