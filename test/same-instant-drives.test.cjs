@@ -338,6 +338,21 @@ test('a drive that goes away in the middle of an append has not changed the file
 test('a file or a folder that somebody deleted is a missing one, as before',async t=>{
  for(const what of ['file','folder'])await t.test(what,async t=>{const h=setup(t),n=await note(h);await n.type('two');fs.rmSync(what==='file'?n.file:h.dir,{recursive:true});await assert.rejects(pack.pack(n.options),{code:'TARGET_CHANGED',reason:'missing'});});
 });
+test('a file somebody holds for a moment is read all the same, and one that stays held says so soon',async t=>{
+ const h=setup(t,{platform:'win32'}),n=await note(h),asset=await picture(n);
+ for(const [name,read] of [['the archive',async()=>(await zip.openArchive(n.file)).close()],['its directory',async()=>(await zip.openArchiveCached(n.file)).close()],['a picture',()=>lazyAssets.readAll(asset)]])for(const code of ['EBUSY','EPERM'])await t.test(name+', '+code,async t=>{
+  let held=holding(t,n.file,3,code);await read();assert.ok(held.asked()>3);held.end();
+  held=holding(t,n.file,Infinity,code);const at=Date.now();await assert.rejects(read(),{code});const took=Date.now()-at;held.end();assert.ok(took>=180&&took<700,took+' ms');
+ });
+});
+test('a file that cannot be read now is neither another file nor none',async t=>{
+ const h=setup(t),n=await note(h),stamp={...n.state().source,mtimeMs:1};
+ const {sniff}=require('../src/archive/nm-project.cjs'),{kind}=require('../src/archive/nm-document.cjs'),{exportWorkingCopy}=require('../src/archive/nm-session.cjs');
+ const asks=[['its stamp',()=>working.matchesStamp(n.file,stamp)],['its stamp after an interrupted append',()=>working.matchesStamp(n.file,stamp,{packing:{from:stamp.size}})],['whether it is a project',()=>sniff(n.file)],['which version it is',()=>kind(n.file)],
+  ['its pictures for a copy',()=>{fs.rmSync(path.join(n.folder,'assets'),{recursive:true,force:true});return exportWorkingCopy({folder:n.folder,state:n.state(),target:path.join(h.dir,'Copy.nm')});}]];
+ for(const [name,ask] of asks)await t.test(name,async t=>{const held=holding(t,n.file,Infinity,'EIO');await assert.rejects(ask(),{code:'EIO'});held.end();});
+ assert.deepEqual(h.names(),['Note.nm']);fs.rmSync(n.file);assert.equal(await sniff(n.file),null);assert.equal(await kind(n.file),null);assert.equal(await working.matchesStamp(n.file,stamp),false);
+});
 test('Windows: a worker that is ended while it writes a file or holds it leaves it open to nobody',{skip:!windows},async t=>{
  const h=setup(t),file=path.join(h.dir,'Note.nm'),{Worker}=require('node:worker_threads'),warned=[];fs.writeFileSync(file,'words');const warn=warning=>warned.push(warning.message);process.on('warning',warn);t.after(()=>process.off('warning',warn));
  const run=`const {workerData:{file,ends},parentPort}=require('node:worker_threads'),fs=require('node:fs'),replacing=require(${JSON.stringify(path.join(__dirname,'../src/archive/replace-file.cjs'))});replacing.seams.alone=true;

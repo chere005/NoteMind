@@ -93,7 +93,7 @@ function sidecarFolder(file){const name=path.basename(file),stem=legacyFolder(fi
 const linkedBytes=async(file,name,root,identity)=>(await require('./archive-version-source.cjs').readLinkedAsset(file,{name,root},identity?{expectedIdentity:identity}:{})).bytes;
 async function read(file,text){
  const codec=require('./archive-codec.cjs'),{ENTRY_BYTES,GRAPHICS_BYTES,TOTAL_BYTES}=require('./archive-limits.cjs'),scoped=codec.hasRawAssetScope(),assets={},base=await fs.realpath(path.dirname(file));let total=0,metadata={};
- for(const folder of [sidecarFolder(file),legacyFolder(file)]){try{const input=await require('../main/read-limited.cjs').readLimited(path.join(base,folder,'notemind.json'),ENTRY_BYTES,'Notepad metadata is too large.'),value=await codec.parseJson(input);if(!value||typeof value!=='object'||Array.isArray(value))continue;if(value.sourceName&&value.sourceName!==path.basename(file))continue;if(folder===legacyFolder(file)&&!value.sourceName){const siblings=await fs.readdir(base);if(siblings.some(name=>name!==path.basename(file)&&/\.md$/i.test(name)&&legacyFolder(name)===folder))break;}metadata=value;break;}catch(error){if(scoped)codec.hasRawAssetScope();}}
+ for(const folder of [sidecarFolder(file),legacyFolder(file)]){try{const input=await require('../main/read-limited.cjs').readLimited(path.join(base,folder,'notemind.json'),ENTRY_BYTES,'Notepad metadata is too large.'),value=await codec.parseJson(input);if(!value||typeof value!=='object'||Array.isArray(value))continue;if(value.sourceName&&value.sourceName!==path.basename(file))continue;if(folder===legacyFolder(file)&&!value.sourceName){const siblings=await fs.readdir(base);if(siblings.some(name=>name!==path.basename(file)&&/\.md$/i.test(name)&&legacyFolder(name)===folder))break;}metadata=value;break;}catch(error){if(scoped)codec.hasRawAssetScope();if(error.code==='EBUSY')throw error;}}
  // The Markdown is the truth for what the person set (docs/NM-FORMAT-v2.md §3-§4); notemind.json only adds caches or an older layout's values.
  // A notemind.json without the format marker was written by an older NoteMind: its {…} after pictures is the person's text.
  const codecMeta=require('./markdown-metadata.cjs'),source=text,legacy=Object.keys(metadata).length&&!codecMeta.current(metadata.meta)?'markdown':undefined;
@@ -554,7 +554,7 @@ async function bringing(found,from,home,named=folder=>folder){
   const all=!shown||own.includes(fold(folder))&&await fs.stat(path.join(dir,folder,'notemind.json')).then(stat=>stat.isFile(),()=>false);
   for(const file of all?await fs.readdir(path.join(dir,folder),{recursive:true}):shown){
    const inside=path.normalize(file);if(inside.split(path.sep)[0]==='..'||path.isAbsolute(inside))continue;
-   const to=path.join(home,named(folder),inside),source=all?path.join(dir,folder,inside):(await ownFile(path.join(dir,folder,inside),dir))?.real;if(!source||!(await fs.stat(source).catch(()=>null))?.isFile())continue;
+   const to=path.join(home,named(folder),inside),source=all?path.join(dir,folder,inside):(await ownFile(path.join(dir,folder,inside),dir))?.real;if(!source||!(await fs.stat(source).catch(error=>{if(error.code==='ENOENT')return null;throw error;}))?.isFile())continue;
    const held=await readExisting(to);
    if(held===null)copies.set(to,source);
    else if(!held.equals(await fs.readFile(source)))throw refused(path.join(home,named(folder)));

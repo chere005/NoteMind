@@ -8,10 +8,10 @@ const FORMAT='notemind-project',VERSION=3;
 const isUuid=value=>typeof value==='string'&&zip.UUID_V4.test(value);
 const isRecord=value=>typeof value==='object'&&value!==null&&!Array.isArray(value);
 // ---------- sniffing (section 8.2, first paragraph) ----------
-// 'container' (first bytes PK 03 04), 'json' (first non-whitespace byte after an optional BOM is `{`), null (not a project).
+// 'container' (first bytes PK 03 04), 'json' (first non-whitespace byte after an optional BOM is `{`), null (not a project, or not there).
 const sniff=file=>require('./replace-file.cjs').afresh(()=>sniffNow(file));
 async function sniffNow(file){
- let handle;try{handle=await fsp.open(file,'r');}catch{return null;}
+ let handle;try{handle=await fsp.open(file,'r');}catch(error){if(error.code!=='EISDIR'&&error.syscall&&!require('./replace-file.cjs').absent(error,file))throw error;return null;}
  try{
   const buffer=Buffer.alloc(256),{bytesRead}=await handle.read(buffer,0,256,0),head=buffer.subarray(0,bytesRead);
   if(head.length>=4&&head[0]===0x50&&head[1]===0x4b&&head[2]===3&&head[3]===4)return 'container';

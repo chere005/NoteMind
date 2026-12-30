@@ -7,7 +7,7 @@
 const nodeFs=require('node:fs'),nodeFsp=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto'),{promisify}=require('node:util'),{beside,shortName}=require('./short-names.cjs');
 const MAGIC=Buffer.from([0x4e,0x4d,0x53,0x45,0x41,0x4c,0,1]);   // "NMSEAL" 0 1
 const HEADER=48,BLOCK=64*1024,TAG=16,KDF=Object.freeze({logN:17,r:8,p:1}),TTL_MS=8*60*60*1000;
-const scrypt=promisify(crypto.scrypt),{afresh,ended}=require('./replace-file.cjs');
+const scrypt=promisify(crypto.scrypt),{afresh,afreshSync,ended}=require('./replace-file.cjs');
 class SealError extends Error{constructor(message,code){super(message);this.name='SealError';this.code=code;}}
 const locked=()=>new SealError('This file is password protected. Open it and enter its password first.','SEAL_LOCKED');
 const damaged=()=>new SealError('The protected file is damaged.','SEAL_DAMAGED');
@@ -251,7 +251,7 @@ async function sealedId(file){
 // What tells a file from another one at the same path: the salt of its password (each save writes a protected file anew), else the
 // file itself. Null when it is not there.
 function identity(file){
- let fd;try{fd=nodeFs.openSync(file,'r');const {dev,ino}=nodeFs.fstatSync(fd,{bigint:true});return parseHeader(readFullySync(fd,0,HEADER))?.id||dev+':'+ino;}
+ let fd;try{fd=afreshSync(()=>nodeFs.openSync(file,'r'));const {dev,ino}=nodeFs.fstatSync(fd,{bigint:true});return parseHeader(readFullySync(fd,0,HEADER))?.id||dev+':'+ino;}
  catch{return null;}finally{if(fd!==undefined)nodeFs.closeSync(fd);}
 }
 const isUnlocked=(salt,now=Date.now())=>!!keys.get(salt)&&keys.get(salt).expires>now;
@@ -298,7 +298,7 @@ const containerOf=file=>/^(.*\.nmpr)[\\/]notes[\\/]/i.exec(file)?.[1]||file;
 function isProtected(file){
  if(typeof file!=='string'||!/\.(nm|wm|nmpr)$/i.test(file))return false;
  const target=containerOf(file);if(coverOf(target))return true;
- let fd;try{fd=nodeFs.openSync(target,'r');return readFullySync(fd,0,8).equals(MAGIC);}catch{return false;}finally{if(fd!==undefined)nodeFs.closeSync(fd);}
+ let fd;try{fd=afreshSync(()=>nodeFs.openSync(target,'r'));return readFullySync(fd,0,8).equals(MAGIC);}catch{return false;}finally{if(fd!==undefined)nodeFs.closeSync(fd);}
 }
 // Bring the cover of `file` in line with what is on disk: 'plain' (not protected), 'unlocked' (a key in memory opens it, so it is
 // covered; a renamed or copied file keeps its salt) or 'locked'.

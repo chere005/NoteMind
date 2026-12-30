@@ -62,7 +62,7 @@ async function completeTree(folder,project,source,removed){
  const nmproject=require('./nm-project.cjs'),has=name=>fs.existsSync(path.join(folder,...name.split('/'))),named=nmproject.references(project.items),notes=named.notes.filter(id=>!has('notes/'+id+'/document.md')),files=named.files.filter(ref=>!has('files/'+ref));
  if(!notes.length&&!files.length)return;
  const gone=new Set([...notes.map(id=>'n:'+id),...files.map(ref=>'f:'+ref)]);
- let archive=null;try{archive=fs.existsSync(source)?await zip.openArchive(source,{legacy:false}):null;}catch{}
+ let archive=null;try{archive=fs.existsSync(source)?await zip.openArchive(source,{legacy:false}):null;}catch(error){if(error.syscall&&!require('./replace-file.cjs').absent(error,source))throw error;}
  try{for(const entry of archive?.entries||[]){
   if(removed.has(entry.name))continue;
   const note=/^notes\/([^/]+)\/(.+)$/.exec(entry.name),wanted=note?notes.includes(note[1]):entry.name.startsWith('files/')&&files.includes(entry.name.slice(6));if(!wanted)continue;
@@ -440,7 +440,8 @@ class Session{
    for(let i=0;this.writing&&i<50;i++)await new Promise(done=>setTimeout(done,100));
    const state=this.closed||this.readOnly?null:this.state;if(!state||state.source.size===null||!later(state.changed,state.packed))return null;
    const there=fs.existsSync(this.file);
-   if(there&&await working.matchesStamp(this.file,state.source,{packing:state.packing}))return await this.fileReadOnly()?'readOnly':null;
+   // One that cannot be read now is no other program's: the next pack says what is wrong.
+   if(there&&await working.matchesStamp(this.file,state.source,{packing:state.packing}).catch(()=>true))return await this.fileReadOnly()?'readOnly':null;
    if(tries<3&&!this.closed&&(this.writing||JSON.stringify(this.state?.source)!==JSON.stringify(state.source)))continue;
    return there?'changed':'missing';
   }

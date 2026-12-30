@@ -4,9 +4,9 @@
 const fs=require('./nm-seal.cjs').fs,fsp=require('./nm-seal.cjs').fsp,path=require('node:path'),{randomUUID,createHash}=require('node:crypto');
 const zip=require('./nm-zip.cjs'),working=require('./nm-working.cjs'),pack=require('./nm-pack.cjs'),compat=require('./nm-compat.cjs'),replacing=require('./replace-file.cjs'),sdb=require('./strokes-db.cjs');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-// 'v2' | 'v1' | null (not an archive we can read)
+// 'v2' | 'v1' | null (not an archive, or not there). One that cannot be read now throws.
 async function kind(file){
- let archive;try{archive=await working.briefly(()=>zip.openArchiveCached(file));}catch{return null;}
+ let archive;try{archive=await zip.openArchiveCached(file,{patience:working.WAIT});}catch(error){if(error.syscall&&!replacing.absent(error,file))throw error;return null;}
  if(archive.profile==='project'){await archive.close();return null;}
  try{const entry=archive.byName.get('manifest.json');if(!entry)return 'v1';const manifest=JSON.parse((await zip.readEntry(archive,entry)).toString('utf8'));return manifest.version===2?'v2':'v1';}catch(error){if(error.syscall)throw error;return 'v1';}finally{await archive.close();}
 }
@@ -153,13 +153,13 @@ async function write(doc,file,{workRoot=defaultWorkRoot(),directory=require('nod
   const exists=fs.existsSync(file);
   if(!state){state=working.newState({id,source:{path:file,size:null,mtimeMs:null,directory:null}});}
   state={...state,removed:[]};delete state.packing;
-  if(exists&&!overwrite){try{state={...state,source:await working.takeStamp(file)};}catch{state={...state,source:{path:file,size:null,mtimeMs:null,directory:null}};}}
+  if(exists&&!overwrite){try{state={...state,source:await working.takeStamp(file)};}catch(error){if(error.syscall)throw error;state={...state,source:{path:file,size:null,mtimeMs:null,directory:null}};}}
   // `expected`: the revision the caller judged. The file may have changed since.
   if(expected&&(!state.source.directory||require('./nm-revision.cjs').revisionOfStamp(state.source)!==expected))throw new pack.PackConflict('The file changed while it was being saved. Your draft is safe. Reopen it or use Save As to keep both.',{reason:'changed'});
   await working.writeState(folder,{...state,changed:new Date().toISOString()});
   // Everything not in the document is removed from the file as well.
   let removedNames=new Set();
-  try{const archive=await zip.openArchive(file);try{for(const entry of archive.entries)removedNames.add(entry.name);}finally{await archive.close();}}catch{}
+  try{const archive=await zip.openArchive(file);try{for(const entry of archive.entries)removedNames.add(entry.name);}finally{await archive.close();}}catch(error){if(error.syscall&&!replacing.absent(error,file))throw error;}
   const result=await pack.pack({folder,target:file,removedNames,overwrite:overwrite||(exists&&!state.source.directory),hooks});
   await working.removeFolder(folder);   // a clean close deletes the working folder
   return {...result,problems:[...plan.problems,...problems]};
@@ -215,7 +215,7 @@ async function scan(workRoot=defaultWorkRoot(),{alive,only=null}={}){
   // A project's files that were open in another application: their edits are folded back in and count as unsaved changes.
   if(state?.profile==='project'&&(await working.foldOpenFiles(item.folder)).length){state={...state,changed:new Date().toISOString()};try{await working.writeState(item.folder,state);}catch{}}
   const target=state?.source?.path,exists=!!target&&fs.existsSync(target);
-  let matches=false;if(state&&exists&&state.source.size!==null)matches=await working.matchesStamp(target,state.source,{packing:state.packing});else if(state&&exists)matches=false;
+  let matches=false;if(state&&exists&&state.source.size!==null)try{matches=await working.matchesStamp(target,state.source,{packing:state.packing});}catch{continue;}   // it cannot be read now: nobody is asked about it
   const seen=target?replacing.look(target):null,stamp=exists?await heldFilesOnly(item.folder,state,target):null;
   if(stamp){state={...state,source:stamp,removed:[]};matches=true;try{await working.writeState(item.folder,state);}catch{}}
   found.push({folder:item.folder,state,target,status:working.classify({state,matches,exists}),seen,held:!!stamp});

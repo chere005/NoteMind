@@ -110,38 +110,43 @@ async function fromOriginal(asset){
    for(const name of (await fsp.readdir(root)).filter(name=>name.startsWith(stem)&&name.endsWith('.original')).sort().reverse())if(!found.includes(path.join(root,name)))found.push(path.join(root,name));}catch{}
   copies.push(...found.slice(0,4));
  }
+ let failure=null;
  for(const copy of new Set(copies)){
-  let archive;try{archive=await zip.openArchiveCached(copy,{legacy:false});}catch{continue;}
+  let archive;try{archive=await zip.openArchiveCached(copy,{legacy:false});}catch(error){if(!isGone(error,copy))failure||=error;continue;}
   const entry=archive.byName.get(asset.prefix+asset.entry);if(entry&&entry.crc===asset.crc&&entry.size===asset.bytes)return {archive,entry};
   await archive.close();
  }
- return null;
+ if(failure)throw failure;return null;
 }
 // What a save took out of a note that is still open, which Undo or a paste can bring back: copies kept by nm-session.cjs.
 const removed=new Map();   // CRC-32 and size -> the copies
 function rememberRemoved({crc,size},copy){const at=crc+'|'+size;removed.set(at,(removed.get(at)||new Set()).add(copy));}
 async function fromRemoved(asset){
  const copies=removed.get(asset.crc+'|'+asset.bytes);
- for(const copy of copies||[])try{const bytes=await require('./nm-seal.cjs').fsp.readFile(copy);if(bytes.length===asset.bytes&&zip.crc32(bytes)===asset.crc)return bytes;}catch(error){if(error.code==='ENOENT')copies.delete(copy);}
+ for(const copy of copies||[])try{const bytes=await require('./nm-seal.cjs').fsp.readFile(copy);if(bytes.length===asset.bytes&&zip.crc32(bytes)===asset.crc)return bytes;}catch(error){if(error.code==='ENOENT')copies.delete(copy);else if(error.syscall)throw error;}
  return null;
 }
-// The open archive that holds the asset, and its entry there; null when its file no longer has it. Throws when no file could be opened.
+// Whether that says for certain that the file does not have it any more: it is not there, is no archive, or holds something else. Every other error
+// (the file is busy, access is denied, the drive is away) says nothing about it.
+const isGone=(error,file)=>!error?.syscall&&error?.code!=='MOVED_ON'||require('./replace-file.cjs').absent(error,file);
+// The open archive that holds the asset, and its entry there; null when its file no longer has it. Throws when no file could be opened, or one that
+// may have it could not.
 async function fromFile(asset){
- let failure=null,opened=false;
+ let failure=null,unsure=null,opened=false;
  for(const file of placesOf(asset.file)){
-  let archive;try{archive=await zip.openArchiveCached(file,{legacy:false});}catch(error){failure||=error;continue;}
+  let archive;try{archive=await zip.openArchiveCached(file,{legacy:false});}catch(error){if(isGone(error,file))failure||=error;else unsure||=error;continue;}
   opened=true;const entry=located(archive,asset);if(entry)return {archive,entry};
   await archive.close();
  }
- if(!opened)throw failure;return null;
+ if(unsure||!opened)throw unsure||failure;return null;
 }
 // The asset's bytes in order, in pieces of at most 192 KiB, from a fresh read of the file. The archive is open only while the
 // generator runs, so a compaction's rename never meets a handle held for display (section 7.1).
 async function* stream(asset,{signal,offset=0,length=asset.bytes-offset}={}){
  if(!isLazy(asset))throw Error('Not a lazy asset.');
  const end=offset+length;let at=0,failure=null,found=await fromFile(asset).catch(error=>{failure=error;return null;});
- if(!found){const bytes=await fromRemoved(asset);if(bytes){for(at=offset;at<end;at+=CHUNK){signal?.throwIfAborted();yield Uint8Array.from(bytes.subarray(at,Math.min(end,at+CHUNK)));}return;}}
- if(!found){if(failure)throw failure;found=await fromOriginal(asset);if(!found)throw changed(asset);}
+ if(!found){const bytes=await fromRemoved(asset).catch(error=>{failure||=error;return null;});if(bytes){for(at=offset;at<end;at+=CHUNK){signal?.throwIfAborted();yield Uint8Array.from(bytes.subarray(at,Math.min(end,at+CHUNK)));}return;}}
+ if(!found){found=await fromOriginal(asset).catch(error=>{failure||=error;return null;});if(!found)throw failure||changed(asset);}
  const {archive,entry}=found;
  try{
   // A whole stored entry is checked against its CRC-32 before its last piece is given out (a deflated one is checked by inflating).
@@ -163,5 +168,5 @@ async function unreadable(assets){
  for(const asset of assets)if(away.has(asset.file))found.add(asset);else try{for await(const piece of stream(asset))void piece;}catch(error){found.add(asset);if(error.syscall)away.add(asset.file);}
  return found;
 }
-async function readAll(asset){const parts=[];for await(const piece of stream(asset))parts.push(Buffer.from(piece));return Buffer.concat(parts);}
-module.exports={isLazy,describe,textOrder,probeNow,fillSizes,cancelFill,FILL_AT_ONCE,onLearnedSizes,referenceHash,copyDigest,SIZED_FIRST,stream,unreadable,readAll,head,picture,key,located,rememberOriginal,rememberRemoved,rememberMove,HEAD_BYTES,CHUNK};
+const readAll=asset=>require('./replace-file.cjs').afresh(async()=>{const parts=[];for await(const piece of stream(asset))parts.push(Buffer.from(piece));return Buffer.concat(parts);},{patience:0});
+module.exports={isGone,isLazy,describe,textOrder,probeNow,fillSizes,cancelFill,FILL_AT_ONCE,onLearnedSizes,referenceHash,copyDigest,SIZED_FIRST,stream,unreadable,readAll,head,picture,key,located,rememberOriginal,rememberRemoved,rememberMove,HEAD_BYTES,CHUNK};

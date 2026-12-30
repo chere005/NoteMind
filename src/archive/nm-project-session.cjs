@@ -140,7 +140,7 @@ class ProjectSession extends Session{
    if(!exists&&!local)throw Object.assign(Error('That note is missing from the project.'),{code:'NOTE_MISSING'});
    let manifest=null,changed=false;
    if(exists&&!this.readOnly){for(const name of ['manifest.json','document.md'])if(entries.has(name))await pack.materialize(this.file,this.folder,'notes/'+id+'/'+name);}
-   try{manifest=JSON.parse(await this.readNoteFile(id,'manifest.json',entries));}catch{manifest=null;}
+   try{manifest=JSON.parse(await this.readNoteFile(id,'manifest.json',entries));}catch(error){if(error.syscall)throw error;manifest=null;}
    if(!manifest||manifest.version!==2||manifest.format!=='notemind'||manifest.id!==id){manifest={...(manifest&&typeof manifest==='object'?manifest:{}),format:'notemind',version:2,id,created:manifest?.created||this.manager.now().toISOString()};changed=true;}
    const note=new NoteSession(this,id,{manifest,exists});
    if(changed&&!this.readOnly){await fsp.mkdir(dir,{recursive:true});await working.atomicWrite(path.join(dir,'manifest.json'),JSON.stringify(manifest));note.dirty.add('manifest.json');if(!fs.existsSync(path.join(dir,'document.md')))await fsp.writeFile(path.join(dir,'document.md'),'');await this.markChanged();}
