@@ -23,7 +23,7 @@ try {
       assertMacArch(app, target);
       console.log(`${target}: ${auditMacSignature(app, { team })} signatures are Developer ID, hardened and timestamped`);
     }
-    console.log(`notarytool profile ${makeTools().checkCredentials()} works`);
+    console.log(`notarytool: ${makeTools().checkCredentials()} works`);
   } else {
     const made = packageRelease({ root, version, notarize: !flags.has('--no-notarize') });
     for (const [name, hash] of Object.entries(made.hashes)) console.log(`${name}  sha256 ${hash}`);

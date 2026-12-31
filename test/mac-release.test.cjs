@@ -109,6 +109,16 @@ test('Gatekeeper not calling the app notarized Developer ID is a failure',()=>{
 test('NOTEMIND_NOTARY_PROFILE chooses another keychain profile',()=>{
  const h=fixture({env:{NOTEMIND_CODESIGN_IDENTITY:'Developer ID Application: Example Dev (TEAMID0000)',NOTEMIND_NOTARY_PROFILE:'Other'}});h.run();assert.ok(h.calls.some(call=>call.includes('submit')&&call.includes('Other')));assert.ok(!h.calls.some(call=>call.includes('submit')&&call.includes('DisplayMind')));
 });
+test('an App Store Connect key is used instead of the profile, all three parts or none, and is never in what is said',()=>{
+ const base={NOTEMIND_CODESIGN_IDENTITY:'Developer ID Application: Example Dev (TEAMID0000)'},key={NOTEMIND_NOTARY_KEY:'/keys/Example.p8',NOTEMIND_NOTARY_KEY_ID:'KEYEXAMPLE',NOTEMIND_NOTARY_ISSUER:'issuer-example'},secret=/Example\.p8|KEYEXAMPLE|issuer-example/;
+ const h=fixture({env:{...base,...key}});h.run();const notary=h.calls.filter(call=>call.includes('notarytool'));assert.ok(notary.some(call=>call.includes('submit')));
+ for(const call of notary){assert.ok(!call.includes('--keychain-profile'));assert.deepEqual(call.slice(call.indexOf('--key'),call.indexOf('--key')+6),['--key','/keys/Example.p8','--key-id','KEYEXAMPLE','--issuer','issuer-example']);}
+ assert.doesNotMatch(h.log.join('\n'),secret);
+ for(const name of Object.keys(key)){const {[name]:_,...rest}=key,part=fixture({env:{...base,...rest}});assert.throws(part.run,/belong together/);assert.ok(!part.calls.some(call=>call.includes('submit')));}
+ const {makeTools}=require('../scripts/mac-release.cjs'),exec=(command,args)=>{throw Error('Command failed: '+[command,...args].join(' '));};
+ assert.throws(()=>makeTools({env:key,exec,log(){}}).checkCredentials(),error=>/App Store Connect key does not work/.test(error.message)&&!secret.test(error.message));
+ assert.throws(()=>makeTools({env:key,exec,log(){}}).notarize('/x/app.zip'),error=>/notarytool failed for app\.zip/.test(error.message)&&!secret.test(error.message));
+});
 test('a scratch run without notarization submits nothing and says so by skipping the Gatekeeper check',()=>{
  const h=fixture();h.run({notarize:false});assert.ok(!h.calls.some(call=>call.includes('notarytool')||call.includes('staple')));
 });

@@ -10,7 +10,8 @@ const { auditMacSignature, assertMacArch, resolveIdentity, requireReleaseIdentit
 const { packagedLicense } = require('./installer-license.cjs');
 const { dmgLicensePlist } = require('./dmg-license.cjs');
 
-/** The notarytool keychain profile (named `DisplayMind`); NOTEMIND_NOTARY_PROFILE overrides it. */
+/** The notarytool keychain profile (named `DisplayMind`); NOTEMIND_NOTARY_PROFILE overrides it. NOTEMIND_NOTARY_KEY (an App Store Connect key
+ *  file), NOTEMIND_NOTARY_KEY_ID and NOTEMIND_NOTARY_ISSUER are used instead when all are set: a locked screen hides the keychain profile. */
 const DEFAULT_PROFILE = 'DisplayMind';
 
 const { macTarget } = require('./mac-target.cjs');
@@ -32,33 +33,38 @@ const STAPLE_BACKOFF_MS = 8 * 1000;
 function makeTools({ exec = cp.execFileSync, env = process.env, log = console.log, sleep = pause } = {}) {
   const run = (command, args, options = {}) => exec(command, args, { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options });
   const profile = env.NOTEMIND_NOTARY_PROFILE?.trim() || DEFAULT_PROFILE;
-  const credentials = ['--keychain-profile', profile];
+  const [key, id, issuer] = ['KEY', 'KEY_ID', 'ISSUER'].map(name => env['NOTEMIND_NOTARY_' + name]?.trim());
+  if ((key || id || issuer) && !(key && id && issuer)) throw Error('NOTEMIND_NOTARY_KEY, NOTEMIND_NOTARY_KEY_ID and NOTEMIND_NOTARY_ISSUER belong together: set all three, or none.');
+  const credentials = key ? ['--key', key, '--key-id', id, '--issuer', issuer] : ['--keychain-profile', profile];
+  const login = key ? 'the App Store Connect key' : `profile ${profile}`;
+  // What a failed command says can have its arguments in it.
+  const said = error => [key, id, issuer].filter(Boolean).reduce((all, secret) => all.split(secret).join('…'), text(error.stderr || error.message).trim());
 
   /** The profile must exist and Apple must accept it before anything is built on it. */
   function checkCredentials() {
     try {
       run('/usr/bin/xcrun', ['notarytool', 'history', ...credentials, '--output-format', 'json']);
     } catch (error) {
-      throw Error(`The notarytool keychain profile "${profile}" does not work: ${text(error.stderr || error.message).trim()}`);
+      throw Error(`${key ? 'The App Store Connect key' : `The notarytool keychain profile "${profile}"`} does not work: ${said(error)}`);
     }
-    return profile;
+    return login;
   }
 
   /** Submit a zip or dmg and wait. Anything but Accepted throws with Apple's log. */
   function notarize(file) {
-    log(`Notarizing ${path.basename(file)} with profile ${profile}`);
+    log(`Notarizing ${path.basename(file)} with ${login}`);
     let result;
     try {
       result = JSON.parse(text(run('/usr/bin/xcrun', ['notarytool', 'submit', file, ...credentials, '--wait', '--timeout', '45m', '--output-format', 'json'])));
     } catch (error) {
       let parsed = null;
       try { parsed = JSON.parse(text(error.stdout)); } catch { /* not JSON */ }
-      if (!parsed) throw Error(`notarytool failed for ${path.basename(file)}: ${text(error.stderr || error.message).trim()}`);
+      if (!parsed) throw Error(`notarytool failed for ${path.basename(file)}: ${said(error)}`);
       result = parsed;
     }
     if (result.status !== 'Accepted') {
       let detail = '';
-      try { detail = text(run('/usr/bin/xcrun', ['notarytool', 'log', result.id, ...credentials])); } catch (error) { detail = `(no log: ${error.message})`; }
+      try { detail = text(run('/usr/bin/xcrun', ['notarytool', 'log', result.id, ...credentials])); } catch (error) { detail = `(no log: ${said(error)})`; }
       throw Error(`Apple did not accept ${path.basename(file)} (${result.status}, submission ${result.id}):\n${detail}`);
     }
     log(`Accepted (submission ${result.id})`);
