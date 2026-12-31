@@ -38,9 +38,11 @@ test('a tab whose picture cannot be read closes, is deleted or read again after 
 });
 test('NoteMind ends with a picture that cannot be read, and the box says what it is about', options, async t => {
   buildWorkers();
-  for (const way of ['quit', 'window', 'update', 'quit of markdown']) await t.test(way, t => {
+  for (const way of ['quit', 'window', 'update', 'quit of markdown', 'window of markdown']) await t.test(way, t => {
     const report = run(t, way), boxes = report.asked.filter(box => box.buttons?.includes('Close without saving'));
     assert.deepEqual([report.out.askedToEnd, report.out.stays, report.out.kept, report.ended], [true, true, words, true]); assert.deepEqual(boxes.map(box => box.answer), ['Keep editing', 'Close without saving']); assert.equal(report.asked.length, 2, JSON.stringify(report.asked));
-    for (const box of boxes) { assert.equal(box.message, way === 'quit of markdown' ? '"Note.md" does not have your latest changes.' : 'Something in "one" could not be read.'); assert.ok(box.detail.includes(UNREAD) && box.detail.includes(WHY)); assert.match(box.detail, /keeps the words in NoteMind, but not what could not be read\.$/); }
+    // The last window goes back to Welcome, and neither that nor the Quit after it asks again.
+    if (/^window/.test(way)) assert.deepEqual([report.out.hidden, report.out.welcome, report.out.askedAfter], [true, true, 2]);
+    for (const box of boxes) { assert.equal(box.message, / of markdown$/.test(way) ? '"Note.md" does not have your latest changes.' : 'Something in "one" could not be read.'); assert.ok(box.detail.includes(UNREAD) && box.detail.includes(WHY)); assert.match(box.detail, /keeps the words in NoteMind, but not what could not be read\.$/); }
   });
 });

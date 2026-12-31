@@ -1,6 +1,6 @@
 // One way out of a tab that has a picture whose file cannot be read, with the real commands: what was asked, and how it ended. Started by
 // keep-unread-app.test.cjs with a job in NOTEMIND_KEEP_JOB: {root, way}. Run by hand: NOTEMIND_KEEP_JOB='{…}' electron test/hidden-runner.cjs keep-unread-app
-const {app, dialog, shell, autoUpdater, Menu} = require('electron'), fs = require('node:fs'), path = require('node:path'), {randomUUID} = require('node:crypto');
+const {app, dialog, shell, autoUpdater, Menu, BrowserWindow} = require('electron'), fs = require('node:fs'), path = require('node:path'), {randomUUID} = require('node:crypto');
 const kinds = require('./helpers/keep-kinds.cjs'), pause = require('./helpers/app-pause.cjs');
 const {root, way} = JSON.parse(process.env.NOTEMIND_KEEP_JOB), docs = path.join(root, 'docs'), at = name => path.join(docs, name), J = JSON.stringify;
 process.env.NOTEMIND_DATA = path.join(root, 'data'); process.env.NOTEMIND_HOME = path.join(root, 'home'); process.env.NOTEMIND_TEST_NO_PAD = '1';
@@ -34,9 +34,13 @@ app.on('browser-window-created', (_, win) => {
     const there = () => js('tabs.includes(subject)'), settled = async () => { await until(async () => !await there(), 6000); await pause(1200); return !await there(); };
     const held = id => js(`NoteMindNotes.api.openDraft(${J(id)}).then(doc=>({words:/^Words of /.test(doc.text),picture:Object.keys(doc.assets||{}).length}),error=>error.message)`);
     const button = () => js(`(()=>{const label=document.querySelector('#documentTabs [role=tab][aria-selected=true]');label.parentElement.querySelector('.close-tab').click();})()`);
-    const tabMenu = label => js(`(()=>{document.querySelector('#documentTabs [role=tab][aria-selected=true]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));[...document.querySelectorAll('.context-actions button')].find(node=>node.textContent.trim()===${J(label)}).click();})()`);
+    const tabMenu = async label => {
+      const item = `[...([...document.querySelectorAll('[role=menu]')].pop()?.querySelectorAll('button')||[])].find(node=>node.textContent.trim()===${J(label)})`;
+      await js(`(()=>{document.querySelector('#documentTabs [role=tab][aria-selected=true]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:60}));})()`);
+      if (!await until(() => js(`!!${item}`), 8000)) throw Error('the menu of the tab has no ' + label); await js(`${item}.click();void 0`);
+    };
     const questions = async () => { for (const text of await js('asked.splice(0)')) report.asked.push({by: 'page', message: text}); write(); };
-    const end = async run => { const before = report.asked.length, shown = () => report.asked.slice(before).some(box => box.buttons?.includes('Close without saving')); run(); return until(async () => shown() || win.isDestroyed(), 25000); };
+    const end = async run => { const before = report.asked.length, shown = () => report.asked.slice(before).some(box => box.buttons?.includes('Close without saving')); win.show(); run(); await until(async () => shown() || win.isDestroyed() || !win.isVisible(), 25000); return shown(); };
     try {
       await until(() => js('!!window.NoteMindNotes?.ready')); await pause(400);
       await write2('Source.nm', '![p](assets/p.png)\n', {'assets/p.png': kinds.png(40, 90, 200).toString('base64')}); await write2('Note.nm', 'Start\n'); fs.writeFileSync(at('Note.md'), 'Start\n');
@@ -78,9 +82,12 @@ app.on('browser-window-created', (_, win) => {
       await questions();
       if (['quit', 'window', 'update'].includes(what)) {
         const run = {window: () => win.close(), quit: () => app.quit(), update: () => { autoUpdater?.emit?.('before-quit-for-update'); win.close(); }}[what];
-        out.askedToEnd = await end(run); await pause(500); out.stays = !win.isDestroyed() && await there(); out.kept = await held(id);
-        // It ends when the process does: the test looks at its exit.
-        ending = 'Close without saving'; report.ending = true; write(); app.on('will-quit', () => { report.ended = true; unlock(); write(); }); win.on('closed', () => { report.windowClosed = true; write(); if (what !== 'quit') setTimeout(() => app.quit(), 500); }); run(); return;
+        // Quit and an update end the process: the test looks at its exit. The last window only goes back to Welcome, and NoteMind ends with the Quit after that.
+        app.on('will-quit', () => { report.ended = true; unlock(); write(); });
+        out.askedToEnd = await end(run); await pause(500); if (out.askedToEnd) { out.stays = win.isVisible() && await there(); out.kept = await held(id); ending = 'Close without saving'; write(); run(); }
+        if (what !== 'window') return;
+        out.hidden = await until(async () => !win.isDestroyed() && !win.isVisible(), 15000); await until(() => js('!!window.NoteMindNotes?.ready')); await pause(3000);
+        out.welcome = BrowserWindow.getAllWindows().some(other => other !== win && /welcome/i.test(other.webContents.getURL())); out.askedAfter = report.asked.length; write(); app.quit(); return;
       }
       unlock(); report.done = true; write(); app.exit(0);
     } catch (error) { report.error = String(error?.stack || error); try { unlock(); } catch { /* it was never made */ } write(); app.exit(1); }
