@@ -115,6 +115,11 @@ test('ASC_KEY_ID and ASC_ISSUER_ID notarize with that App Store Connect key inst
  assert.ok(apple.some(call=>call.includes('history'))&&apple.some(call=>call.includes('submit')));
  for(const call of apple){assert.ok(!call.includes('--keychain-profile'));assert.ok(call[call.indexOf('--key')+1].endsWith(path.join('private_keys','AuthKey_KEY123.p8')));assert.equal(call[call.indexOf('--key-id')+1],'KEY123');assert.equal(call[call.indexOf('--issuer')+1],'issuer-1');}
 });
+test('a failed notarytool call never repeats the key IDs from its command line',()=>{
+ const {makeTools}=require('../scripts/mac-release.cjs'),env={ASC_KEY_ID:'KEY123',ASC_ISSUER_ID:'issuer-1'};
+ const failing=verb=>makeTools({env,log:()=>{},exec:(command,args)=>{if(args[1]===verb)throw Object.assign(Error('Command failed: '+args.join(' ')),{status:69,stderr:''});return JSON.stringify({id:'sub-1',status:'Invalid'});}});
+ for(const run of [()=>failing('history').checkCredentials(),()=>failing('submit').notarize('a.zip'),()=>failing('log').notarize('a.zip')])assert.throws(run,error=>/69/.test(error.message)&&!/KEY123|issuer-1/.test(error.message));
+});
 test('a scratch run without notarization submits nothing and says so by skipping the Gatekeeper check',()=>{
  const h=fixture();h.run({notarize:false});assert.ok(!h.calls.some(call=>call.includes('notarytool')||call.includes('staple')));
 });

@@ -39,31 +39,34 @@ function makeTools({ exec = cp.execFileSync, env = process.env, log = console.lo
     ? ['--key', path.join(os.homedir(), '.appstoreconnect', 'private_keys', `AuthKey_${keyId}.p8`), '--key-id', keyId, '--issuer', issuer]
     : ['--keychain-profile', profile];
 
+  /** Why a call failed, without its command line: that holds the key's IDs. */
+  const reason = error => text(error.stderr).trim() || `it stopped with ${error.status ?? error.code ?? 'no answer'}`;
+
   /** The key or profile must exist and Apple must accept it before anything is built on it. */
   function checkCredentials() {
     try {
       run('/usr/bin/xcrun', ['notarytool', 'history', ...credentials, '--output-format', 'json']);
     } catch (error) {
-      throw Error(`The ${useKey ? profile : `notarytool keychain profile "${profile}"`} does not work: ${text(error.stderr || error.message).trim()}`);
+      throw Error(`The ${useKey ? profile : `notarytool keychain profile "${profile}"`} does not work: ${reason(error)}`);
     }
     return profile;
   }
 
   /** Submit a zip or dmg and wait. Anything but Accepted throws with Apple's log. */
   function notarize(file) {
-    log(`Notarizing ${path.basename(file)} with profile ${profile}`);
+    log(`Notarizing ${path.basename(file)} with ${useKey ? 'the' : 'profile'} ${profile}`);
     let result;
     try {
       result = JSON.parse(text(run('/usr/bin/xcrun', ['notarytool', 'submit', file, ...credentials, '--wait', '--timeout', '45m', '--output-format', 'json'])));
     } catch (error) {
       let parsed = null;
       try { parsed = JSON.parse(text(error.stdout)); } catch { /* not JSON */ }
-      if (!parsed) throw Error(`notarytool failed for ${path.basename(file)}: ${text(error.stderr || error.message).trim()}`);
+      if (!parsed) throw Error(`notarytool failed for ${path.basename(file)}: ${reason(error)}`);
       result = parsed;
     }
     if (result.status !== 'Accepted') {
       let detail = '';
-      try { detail = text(run('/usr/bin/xcrun', ['notarytool', 'log', result.id, ...credentials])); } catch (error) { detail = `(no log: ${error.message})`; }
+      try { detail = text(run('/usr/bin/xcrun', ['notarytool', 'log', result.id, ...credentials])); } catch (error) { detail = `(no log: ${reason(error)})`; }
       throw Error(`Apple did not accept ${path.basename(file)} (${result.status}, submission ${result.id}):\n${detail}`);
     }
     log(`Accepted (submission ${result.id})`);
