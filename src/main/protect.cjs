@@ -39,8 +39,9 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  const originals=()=>path.join(userData(),'PDF Markup','Originals');
  // The small copies of pictures (picture-cache.cjs), of every window: a copy does not say which file it is from. They are made again when they are needed.
  async function dropPictures(){
-  const windows=[userData(),...(await Promise.resolve().then(workFolders).catch(()=>[])).map(folder=>path.dirname(folder))];
-  for(const folder of new Map(windows.map(folder=>[pathKey(folder),folder])).values())await nodeFsp.rm(path.join(folder,'Picture Cache'),{recursive:true,force:true}).catch(()=>{});
+  const windows=[userData(),...(await workFolders()).map(folder=>path.dirname(folder))];let failed=null;
+  for(const folder of new Map(windows.map(folder=>[pathKey(folder),folder])).values())await nodeFsp.rm(path.join(folder,'Picture Cache'),{recursive:true,force:true}).catch(error=>{if(error.code!=='ENOTDIR')failed||=error;});
+  if(failed)throw failed;
  }
  if(notesStore)notesStore.dropPictures=dropPictures;
 
@@ -259,7 +260,9 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   await release(file,sessions);
   const salt=password===null?null:await seal.create(password,{now:now()});
   await before?.(file);
-  try{await seal.rewrite(file,salt);}catch(error){forgetUnused(salt);throw error;}
+  const rewrite=()=>seal.rewrite(file,salt);
+  try{await(salt&&notesStore?notesStore.whileSealing(file,rewrite):rewrite());}catch(error){forgetUnused(salt);throw error;}
+  if(!salt)await notesStore?.unmark(file).catch(error=>log('protect: '+error.message));
   // A listing made meanwhile (the folder watcher) holds a working copy of the file as it was: it is not kept. It has no edits in it:
   // the saves in main.cjs and the calls of project-ipc.cjs wait for `changeOf`.
   await sessions.get(file)?.close({discard:true}).catch(error=>log('protect: '+error.message));
@@ -268,39 +271,33 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   let warning=null;
   if(salt){
    // The file is protected by now, so a library that is held does not end the change: what it kept of the file goes as soon as it can.
-   await dropPictures();   // also when the library does not know the file
+   await dropPictures().catch(error=>log('protect: '+error.message));   // also when the library does not know the file
    try{warning=keptText(await notesStore?.seal(file));}
-   catch(error){log('protect: '+error.message);sealLater(file);warning=[keptText(error.freed),'The Notepad library was busy: the old versions it keeps of this file are deleted in a moment.'].filter(Boolean).join(' ');}
+   catch(error){log('protect: '+error.message);owed=true;sealLater(retryMs,TRIES,true);warning=[keptText(error.freed),'The Notepad library was busy: the old versions it keeps of this file are deleted in a moment.'].filter(Boolean).join(' ');}
   }
   return warning;
  }
  const keptText=kept=>kept?.length?kept.map(title=>'"'+title+'"').join(' and ')+(kept.length>1?' were':' was')+' left from an earlier session and never saved. '+(kept.length>1?'They are unsaved Notepads':'It is an unsaved Notepad')+' without a password.':null;
- // Until it works or the app ends: the next start finds it in the library (sealLeft).
- const late=new Map(),sealing=new Set();   // late: timer -> the file it is for
- const track=job=>{const run=job.finally(()=>sealing.delete(run));sealing.add(run);return run;};
- function sealLater(file){
-  const timer=setTimeout(()=>{late.delete(timer);void track(sealAgain(file));},retryMs);timer.unref?.();late.set(timer,file);
- }
- async function sealAgain(file){
-  // A project's records may still be at the path it had: its move waits for the library too (projects.cjs).
-  try{const at=await idle(file);if(await seal.sealedId(at))for(const one of new Set([at,file]))tellLate(keptText(await notesStore.seal(one,{still:at})));
-   // It may be in Recently Deleted by now.
-   else{const {sealed,freed,error}=await notesStore.sealLeftovers({only:[at,file]});if(sealed||freed.length)tellLate(keptText(freed));if(error)throw error;}
-  }
-  catch(error){log('protect: '+error.message);if(error.freed?.length)tellLate(keptText(error.freed));if(!stopped)sealLater(file);}
- }
- // At a start: what the library still keeps of protected files (notes-store.cjs sealLeftovers), and again, each time after a longer while, as long as it is
- // held. Nothing waits for it. After `tries` the next start goes on.
- async function sealLeft(wait=leftMs,tries=10){
-  if(stopped)return;
-  let error;
-  await track((async()=>{
-   try{const done=await notesStore.sealLeftovers({stopped:()=>stopped});error=done.error;if(done.sealed||done.freed.length)tellLate(keptText(done.freed));}
+ // What the library still keeps of protected files (notes-store.cjs sealLeftovers): at a start of all of them, after a password was set while the library
+ // was held (`marked`) of those it was set for. While that cannot be done it is tried again, each time after a longer while. After TRIES the next start goes on.
+ const TRIES=10,sealing=new Set();let leftTimer=null,leftMarked=false,owed=false;   // owed: a password was set, and what was kept is still there
+ const openNow=file=>[...nmFiles.sessions().list(),...nmFiles.projectSessions().list()].some(session=>session.file&&pathKey(session.file)===pathKey(file));
+ function sealNow(options){
+  const run=(async()=>{
+   let error;
+   try{const done=await notesStore.sealLeftovers({keep:openNow,...options});error=done.error;if(done.sealed||done.freed.length)tellLate(keptText(done.freed));}
    catch(failed){error=failed;}
-  })());
-  if(!error||stopped)return;
-  log('protect: '+error.message);
-  if(tries>1){leftTimer=setTimeout(()=>void sealLeft(Math.min(wait*2,300000),tries-1),wait);leftTimer.unref?.();}
+   if(error)log('protect: '+error.message);else owed=false;
+   return !error;
+  })().finally(()=>sealing.delete(run));
+  sealing.add(run);return run;
+ }
+ function sealLater(wait,tries,marked){
+  if(leftTimer){clearTimeout(leftTimer);marked&&=leftMarked;}
+  leftMarked=marked;leftTimer=setTimeout(()=>{leftTimer=null;void sealLeft({wait:Math.min(wait*2,300000),tries,marked});},wait);leftTimer.unref?.();
+ }
+ async function sealLeft({wait=leftMs,tries=TRIES,marked=false}={}){
+  if(!stopped&&!await sealNow({stopped:()=>stopped,marked})&&!stopped&&tries>1)sealLater(wait,tries-1,marked);
  }
  // The project file takes another name; the key and everything that held its path follow. Resolves to where the file is.
  function move(file,stem){
@@ -445,15 +442,15 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  function sweep(){
   return locking||=(async()=>{for(const salt of seal.expired(now()))await run(()=>lock(salt)).catch(error=>log('protect: lock failed: '+error.message));})().finally(()=>{locking=null;});
  }
- let timer=null,leftTimer=null,stopped=false,stopping=null;
+ let timer=null,stopped=false,stopping=null;
  const start=()=>{timer||=setInterval(()=>void sweep(),SWEEP_MS);timer.unref?.();};
  // At quit: app copies of PDFs from protected files go (synchronous, the keys die with the process).
  // What still waits for the library is tried once more. Resolves when nothing of it writes any more, or after `quitMs`: the library can be held for much
  // longer, and what is cut short then is found at the next start.
  const stop=()=>stopping||=(()=>{
-  stopped=true;clearInterval(timer);clearTimeout(leftTimer);timer=null;const files=new Set(late.values());for(const later of late.keys())clearTimeout(later);late.clear();
+  stopped=true;clearInterval(timer);clearTimeout(leftTimer);timer=null;
   for(const hashes of copies.values())dropCopies(hashes);
-  for(const file of files)void track(sealAgain(file));
+  if(owed)void sealNow({marked:true});
   let bound;return Promise.race([Promise.all(sealing),new Promise(resolve=>{bound=setTimeout(resolve,quitMs);})]).then(()=>{},()=>{}).finally(()=>clearTimeout(bound));
  })();
 

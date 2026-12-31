@@ -136,7 +136,7 @@ test('quitting tries once more, and does not wait for a library that stays held'
  const from=Date.now(),first=h.protect.stop();assert.equal(h.protect.stop(),first,'asked twice, it is one try');await first;assert.ok(Date.now()-from<2000);assert.equal(held.mock.callCount(),1);
  free();await pause(100);await h.protect.sealLeft();assert.equal(held.mock.callCount(),1);
 });
-const inside=(h,name)=>everyFile(path.join(h.data,'notes-library',name)),copyOf=(h,id)=>path.join(h.store.recoveryRoot,id+'.wm'),clean=async h=>{await h.store.recover();await h.store.markSavedOver();await h.store.pruneStale();await h.protect.sealLeft();};
+const inside=(h,name)=>everyFile(path.join(h.data,'notes-library',name)),copyOf=(h,id)=>path.join(h.store.recoveryRoot,id+'.wm'),clean=async h=>{await h.store.recover();await h.store.markSavedOver();await h.store.pruneStale();await h.protect.sealLeft?.();};
 // What trashNotepad (main.cjs) does.
 async function trash(h,file){const item=await h.store.captureDeleted(file);await fsp.rm(file);zip.dropCached(file);await h.store.finishDeleted(item);return item;}
 test('a recovery copy that cannot be read is never deleted, and is said once',async t=>{
@@ -145,16 +145,16 @@ test('a recovery copy that cannot be read is never deleted, and is said once',as
   const h=await setup(t),{file,id}=await notepad(h,'Single',{dirty:true,text:'typed before a crash'}),copy=copyOf(h,id),whole=fs.readFileSync(copy),said=[];await outside(file);await h.start();if(known)await seal.unlock(file,'pw');
   const listen=()=>{h.store.onUnreadable=message=>{said.push(message);return true;};};listen();let bad;
   if(kind==='EIO'){const read=codec.readRecoveryState;bad=t.mock.method(codec,'readRecoveryState',async(at,...rest)=>{if(at===copy)throw Object.assign(Error('EIO: i/o error, read'),{code:'EIO'});return read.call(codec,at,...rest);});}else fs.writeFileSync(copy,whole.subarray(0,whole.length>>1));
-  await h.protect.sealLeft();assert.ok(fs.existsSync(copy),kind+' '+known);assert.deepEqual((await record(h,id)).versions,[],'work remains');assert.deepEqual(inside(h,'versions'),[]);
-  await h.start({keys:known});listen();await h.protect.sealLeft();assert.ok(fs.existsSync(copy));assert.equal(said.length,1,said.join('\n'));assert.ok(said[0].includes('"Single.nm"')&&said[0].includes(copy));
+  await h.protect.sealLeft();assert.ok(fs.existsSync(copy),kind+' '+known);assert.equal((await record(h,id)).versions,undefined,'done, or every scan and start would do it again');assert.deepEqual(inside(h,'versions'),[]);
+  await h.start({keys:known});listen();const again=t.mock.method(h.store,'seal');await h.protect.sealLeft();await h.store.register({path:file,text:'',assets:{}});assert.equal(again.mock.callCount(),0);again.mock.restore();assert.ok(fs.existsSync(copy));assert.equal(said.length,1,said.join('\n'));assert.ok(said[0].includes('"Single.nm"')&&said[0].includes(copy));
   // Once it can be read it is freed as ever.
-  bad?.mock.restore();fs.writeFileSync(copy,whole);if(!known)await seal.unlock(file,'pw');await h.store.sealLeftovers();assert.deepEqual(await drafts(h.store),['typed before a crash']);assert.equal(fs.existsSync(copy),false);
+  bad?.mock.restore();fs.writeFileSync(copy,whole);if(!known)await seal.unlock(file,'pw');await h.store.session({tabs:[]});await h.store.recover();assert.deepEqual(await drafts(h.store),['typed before a crash']);assert.equal(fs.existsSync(copy),false);
  }
 });
-test('a file that was renamed outside NoteMind before the next start leaves nothing, but unsaved words and what a tab has stay',async t=>{
+test('a protected file that was renamed outside NoteMind before the next start leaves nothing, but unsaved words stay',async t=>{
  {const h=await setup(t),{file}=await notepad(h),plain=await notepad(h,'Plain');await protectHeld(t,h,file);await fsp.rename(file,path.join(h.folder,'Renamed.nm'));
   await h.start();await clean(h);assert.deepEqual(holding(path.join(h.data,'note-recovery')).filter(line=>!line.startsWith(plain.id)),[]);assert.equal(inside(h,'versions').length,2,'of the other note');assert.equal(inside(h,'objects').length,1,'which has the same picture');
-  await fsp.rename(plain.file,path.join(h.folder,'Other.nm'));await h.store.pruneStale();assert.deepEqual(holding(h.data).filter(line=>!line.includes('Picture Cache')),[]);assert.deepEqual(inside(h,'objects'),[]);}
+  assert.deepEqual(shown(h),[]);assert.deepEqual(marksOf(h),[]);}
  {const h=await setup(t),open=await notepad(h,'Open'),typed=await notepad(h,'Typed',{dirty:true,text:'typed before a crash'});await h.store.session({tabs:[{id:open.id,path:open.file}],active:open.id});
   for(const {file} of [open,typed])await fsp.rename(file,file.replace('.nm',' 2.nm'));await h.start();await h.store.pruneStale();assert.ok(fs.existsSync(copyOf(h,open.id)));assert.deepEqual(await drafts(h.store),['typed before a crash']);}
 });
@@ -171,7 +171,7 @@ for(const [kind,make] of Object.entries({Notepad:notepad,project}))test('a prote
  {const h=await setup(t),{file}=await make(h,'Protected Project'),at=await protectHeld(t,h,file);await h.start();const item=await trash(h,at);assert.ok(left(h).length);await h.store.clearDeleted(item.id);assert.deepEqual(left(h),[]);assert.deepEqual(inside(h,'objects'),[]);}
 });
 test('one in Recently Deleted without a password keeps its history, and unsaved words stay',async t=>{
- const h=await setup(t),plain=await notepad(h,'Plain'),typed=await notepad(h,'Typed',{dirty:true,text:'typed before a crash'});await trash(h,plain.file);await outside(typed.file);await trash(h,typed.file);
+ const h=await setup(t),plain=await notepad(h,'Plain'),typed=await notepad(h,'Typed',{dirty:true,text:'typed before a crash'});await trash(h,plain.file);await protectHeld(t,h,typed.file);await h.start();await trash(h,typed.file);
  await h.start();await clean(h);const kept=await record(h,plain.id);assert.ok(kept.text.includes(WORDS));assert.equal(kept.versions.length,2);assert.equal(inside(h,'versions').length,2);
  assert.ok(fs.existsSync(copyOf(h,typed.id)));assert.equal((await record(h,typed.id)).sealed,true);
 });
@@ -194,7 +194,10 @@ test('the small copies of pictures go also when the folder scan lists the file f
 });
 test('they are cleared once for a file, however often the library is held',async t=>{
  const h=await setup(t),{file}=await notepad(h);await outside(file);await h.start({leftMs:10});await h.store.markSavedOver();const release=hold(t,h.store),rm=t.mock.method(fsp,'rm'),count=()=>rm.mock.calls.filter(({arguments:[at]})=>path.basename(at)==='Picture Cache').length;
- await h.protect.sealLeft();await until(()=>h.logged.length>=4);const cleared=count();assert.ok(cleared>=1&&cleared<=2,'one for each window: '+cleared);release();await until(()=>!holding(h.data).length);assert.equal(count(),cleared);
+ await h.protect.sealLeft();await until(()=>h.logged.length>=4);assert.equal(count(),0);
+ // The library is free, but something else of it is held.
+ const own=h.store.dropObjects;let tries=0;h.store.dropObjects=async function(hashes){if(hashes.size&&++tries<4)throw Object.assign(Error('EBUSY: resource busy'),{code:'EBUSY'});return own.call(this,hashes);};
+ release();await until(()=>!holding(h.data).length);assert.ok(tries>=4);const cleared=count();assert.ok(cleared>=1&&cleared<=2,'one for each window: '+cleared);
 });
 test('a copy of the index that never took its place is deleted',async t=>{
  const h=await setup(t),{file}=await notepad(h),index=path.join(h.data,'notes-library','index.json'),temp=index+'.'+randomUUID()+'.tmp';await fsp.copyFile(index,temp);await outside(file);
@@ -211,6 +214,108 @@ test('a file that is held for a moment is tried again, and one that is only in t
  const fails=(code,platform)=>sureSealed('x.nm',{platform,stat:async()=>{throw Object.assign(Error(code),{code});}});assert.equal(await fails('ENOENT','win32'),null);assert.equal(await fails('EACCES','darwin'),null);await assert.rejects(fails('EACCES','win32'));await assert.rejects(fails('EIO','darwin'));
 });
 test('a file that lost its password by the time the library is free keeps everything',async t=>{
- const h=await setup(t),{file,id}=await notepad(h);await outside(file);await seal.unlock(file,'pw');await h.start({keys:true});const drop=h.store.dropPictures;h.store.dropPictures=async()=>{await drop?.();await seal.rewrite(file,null);};
+ const h=await setup(t),{file,id}=await notepad(h);await outside(file);await seal.unlock(file,'pw');await h.start({keys:true});const own=h.store.seal;h.store.seal=async function(...args){await seal.rewrite(file,null);return own.apply(this,args);};
  const result=await h.store.sealLeftovers();assert.deepEqual([result.sealed,result.error],[0,null]);const kept=await record(h,id);assert.equal(kept.sealed,undefined);assert.ok(kept.text.includes(WORDS));assert.equal(kept.versions.length,2);assert.equal(inside(h,'versions').length,2);
+});
+
+// ----- what is known for sure, and what is not -----
+const marksOf=h=>fs.existsSync(path.join(h.data,'notes-library','sealing'))?everyFile(path.join(h.data,'notes-library','sealing')):[],sessionOf=folder=>path.join(folder,'session.json');
+const tidy=async h=>{await h.store.pruneStale();await h.protect.sealLeft?.();};
+const busy=(t,at,code='EBUSY')=>{const read=fsp.readFile;return t.mock.method(fsp,'readFile',async(file,...rest)=>{if(file===at)throw Object.assign(Error(code+': '+at),{code});return read(file,...rest);});};
+test('a stale ordinary note leaves what it always left: its recovery copy and pictures stay, also when no list of tabs can be read',async t=>{
+ for(const kind of ['closed','session held','in a window whose project is missing']){
+  const h=await setup(t),{file,id}=await notepad(h),copy=copyOf(h,id),kept=['.wm','.json'].map(ext=>fs.readFileSync(copy.replace('.wm',ext),'latin1'));let held;
+  if(kind==='session held'){await h.store.session({tabs:[{id,path:file}],active:id});held=busy(t,sessionOf(h.store.recoveryRoot));}
+  if(kind.startsWith('in a')){const other=path.join(h.data,'workspaces','gone');await fsp.mkdir(path.join(other,'note-recovery'),{recursive:true});await fsp.writeFile(path.join(other,'workspace.json'),JSON.stringify({file:path.join(h.dir,'missing.nmpr')}));await fsp.writeFile(sessionOf(path.join(other,'note-recovery')),JSON.stringify({tabs:[{id,path:file}]}));}
+  await fsp.rename(file,path.join(h.folder,'Renamed.nm'));await h.start();const cached=shown(h);await tidy(h);held?.mock.restore();
+  assert.equal(await record(h,id),undefined,kind);assert.deepEqual(['.wm','.json'].map(ext=>fs.readFileSync(copy.replace('.wm',ext),'latin1')),kept);
+  assert.deepEqual(inside(h,'versions'),[]);assert.equal(inside(h,'objects').length,1);assert.deepEqual(shown(h),cached);assert.equal((await h.store.readIndex()).deletedPurges,undefined);
+ }
+});
+test('of a protected file that is gone, too, nothing a tab may have is deleted, and nothing while that cannot be told',async t=>{
+ const h=await setup(t),{file,id}=await notepad(h),copy=copyOf(h,id);await h.store.session({tabs:[{id,path:file}],active:id});await protectHeld(t,h,file);await fsp.rename(file,path.join(h.folder,'Renamed.nm'));
+ await h.start({leftMs:60000});const held=busy(t,sessionOf(h.store.recoveryRoot));await tidy(h);assert.ok(fs.existsSync(copy));held.mock.restore();
+ await h.start();await clean(h);assert.ok(fs.existsSync(copy),'a tab has it');
+ await h.start();await h.store.session({tabs:[]});await clean(h);assert.equal(fs.existsSync(copy),false);assert.deepEqual(holding(h.data),[]);assert.equal((await h.store.readIndex()).deletedPurges,undefined);
+});
+test('a draft saved over another file that had the name later stays, with its history',async t=>{
+ for(const ends of ['deleted','renamed']){
+  const h=await setup(t),{file}=await notepad(h,'A');await protectHeld(t,h,file);await h.start();await trash(h,file);
+  // Another file takes the name, a draft is saved over it, and it goes too.
+  const next={id:randomUUID(),path:file,meta,assets:{}};await nmdoc.write({...next,text:'other words'},file,{workRoot:path.join(h.dir,'w')});await h.store.register({...next,text:'other words'},{meta});
+  const draft={id:randomUUID(),path:null,text:'draft words',meta,assets:{}};await h.store.draft({...draft,dirty:true});await h.store.version(draft,'Saved');await h.store.draftSaved(draft.id,file);
+  if(ends==='deleted')await trash(h,file);else await fsp.rename(file,path.join(h.folder,'B.nm'));
+  await h.start();await clean(h);await clean(h);assert.ok(fs.existsSync(copyOf(h,draft.id)),ends);assert.equal((await record(h,draft.id)).versions.length,1);assert.equal(inside(h,'versions').length,1);assert.equal((await h.store.loadDraft(draft.id)).text,'draft words');
+ }
+});
+test('a version that another window makes meanwhile keeps the picture it shares',async t=>{
+ const whole=async h=>{const {records}=await h.store.readIndex();for(const {versions} of Object.values(records))for(const version of versions||[])assert.ok((await h.store.storedVersion(version,version.id)).assets['assets/p.png']);};
+ for(const moment of ['published, not listed yet','just before the picture goes']){
+  const h=await setup(t),{file}=await notepad(h,'One'),two={id:randomUUID(),path:path.join(h.folder,'Two.nm'),meta,assets:{'assets/p.png':PNG.toString('base64')},text:'mine ![p](assets/p.png)'};
+  await nmdoc.write(two,two.path,{workRoot:path.join(h.dir,'w')});const other=new NotesStore(h.store.root,path.join(h.dir,'other'));await other.register(two,{meta});await outside(file);let made;
+  if(moment.startsWith('published')){const own=other.transaction;other.transaction=async function(...args){other.transaction=own;await h.store.sealLeftovers();return own.apply(this,args);};made=other.version(two,'Saved');}
+  else{const rm=fsp.rm;t.mock.method(fsp,'rm',async(at,...rest)=>{if(!made&&String(at).includes(path.sep+'objects'+path.sep)){made=other.version(two,'Saved');await Promise.race([made,pause(1500)]);}return rm(at,...rest);});await h.store.sealLeftovers();}
+  assert.ok(await made);t.mock.restoreAll();assert.equal((await record(h,two.id)).versions.length,1);await whole(h);
+ }
+});
+test('a version that cannot be read just now still counts for the pictures it shares',async t=>{
+ const codec=require('../src/archive/archive-codec.cjs');
+ for(const code of ['EACCES','EIO']){
+  const h=await setup(t),{file,id}=await notepad(h,'One'),plain=await notepad(h,'Two'),mine=new Set((await record(h,plain.id)).versions.map(({id})=>id)),read=codec.readSnapshot;await outside(file);
+  const bad=t.mock.method(codec,'readSnapshot',async(root,version,...rest)=>{if(mine.has(version))throw Object.assign(Error(code),{code});return read.call(codec,root,version,...rest);});
+  assert.equal((await h.store.sealLeftovers()).error.code,code);assert.equal(inside(h,'objects').length,1);assert.equal((await record(h,id)).versions.length,2,'still named');bad.mock.restore();
+  assert.equal((await h.store.sealLeftovers()).error,null);assert.equal((await record(h,id)).versions,undefined);assert.equal(inside(h,'objects').length,1,'the other note has it');
+ }
+});
+test('the last copy of a lost index is kept',async t=>{
+ for(const begun of [false,true]){
+  const h=await setup(t),{file}=await notepad(h);await outside(file);const root=path.join(h.data,'notes-library'),index=path.join(root,'index.json'),whole=fs.readFileSync(index);await fsp.rename(index,index+'.'+randomUUID()+'.tmp');
+  if(begun)await fsp.writeFile(index,JSON.stringify({records:{},smartFolders:[],deleted:[],sort:'manual'}));   // by an earlier version
+  await h.start();if(!begun)await h.store.sealLeftovers();await clean(h);await clean(h);
+  assert.ok(fs.readdirSync(root).some(name=>name.startsWith('index')&&name!=='index.json'&&fs.readFileSync(path.join(root,name)).equals(whole)));
+ }
+});
+test('what cannot be done is tried a number of times, not for ever',async t=>{
+ const h=await setup(t);await h.start({retryMs:1});const {file}=await notepad(h);let passes=0;const rewrite=seal.rewrite;
+ t.mock.method(seal,'rewrite',async(...args)=>{const result=await rewrite(...args);t.mock.method(h.store,'transaction',async()=>{throw Object.assign(Error('EPERM: not permitted'),{code:'EPERM'});});const own=h.store.sealLeftovers;h.store.sealLeftovers=async function(...args){passes++;return own.apply(this,args);};return result;});
+ h.answers=[set];await h.protect.manage(file);await pause(2500);const ended=passes;assert.ok(ended>2&&ended<=10,String(ended));await pause(1500);assert.equal(passes,ended);t.mock.restoreAll();assert.equal(marksOf(h).length,1);
+ await h.start();await h.protect.sealLeft();assert.deepEqual(holding(h.data),[]);assert.deepEqual(marksOf(h),[]);
+});
+test('the mark names no text and no file, and goes when the password was not set',async t=>{
+ const h=await setup(t),{file,id}=await notepad(h);let seen;
+ t.mock.method(seal,'rewrite',async()=>{seen=marksOf(h).map(at=>fs.readFileSync(at,'utf8'));throw Error('refused');});h.answers=[set];await assert.rejects(h.protect.manage(file),/refused/);t.mock.restoreAll();
+ assert.equal(seen.length,1);assert.deepEqual(JSON.parse(seen[0]).ids,[id]);assert.doesNotMatch(seen[0],/Single|Documents|quetzal|Zyzzyva|quokka/);assert.deepEqual(marksOf(h),[]);assert.equal((await record(h,id)).versions.length,2);
+});
+test('NoteMind ended before the file was encrypted: nothing is deleted and the mark goes',async t=>{
+ for(const renamed of [false,true]){
+  const h=await setup(t),{file,id}=await notepad(h),{file:at}=await h.store.mark(file),stamp=()=>fs.writeFileSync(at,JSON.stringify({...JSON.parse(fs.readFileSync(at,'utf8')),owner:{pid:2**30}}));
+  await h.store.sealLeftovers();assert.equal(marksOf(h).length,1,'it is being set now');stamp();if(renamed)await fsp.rename(file,path.join(h.folder,'Renamed.nm'));
+  await h.start();await clean(h);assert.deepEqual(marksOf(h),[]);assert.ok(fs.existsSync(copyOf(h,id)));assert.equal(inside(h,'objects').length,1);if(!renamed)assert.equal((await record(h,id)).versions.length,2);
+ }
+});
+test('a password that is taken off again before the library was free: all of it stays, wherever the file goes',async t=>{
+ for(const how of ['here','elsewhere'])for(const listed of [false,true]){
+  const h=await setup(t),{file,id}=await notepad(h);await protectHeld(t,h,file);assert.equal(marksOf(h).length,1);await seal.unlock(file,'pw');
+  if(how==='here'){const release=hold(t,h.store);h.answers=[{action:'remove',current:'pw'}];await h.protect.manage(file);release();}else{await seal.rewrite(file,null);if(listed)await h.store.register({path:file,text:textOf(''),meta,assets:{}},{meta});else{await h.start();await clean(h);}}
+  assert.deepEqual(marksOf(h),[],how);assert.equal((await record(h,id)).versions.length,2);await fsp.rename(file,path.join(h.folder,'Renamed.nm'));await h.start();await clean(h);assert.ok(fs.existsSync(copyOf(h,id)));assert.equal(inside(h,'objects').length,1);
+ }
+});
+test('an ordinary file that has the name of a protected one is not taken for it',async t=>{
+ const h=await setup(t),{file}=await notepad(h,'A');await protectHeld(t,h,file);await fsp.rename(file,path.join(h.folder,'B.nm'));await h.start();const next=await notepad(h,'A');
+ await fsp.rename(next.file,path.join(h.folder,'C.nm'));await h.start();await clean(h);assert.ok(fs.existsSync(copyOf(h,next.id)));assert.equal(inside(h,'objects').length,1);
+});
+test('what is cut short goes on at the next start: a protected file that is gone, and one cleared from Recently Deleted',async t=>{
+ const cut=h=>{const own=h.store.purgeNoteFiles;h.store.purgeNoteFiles=async()=>{throw Error('ended');};return ()=>{h.store.purgeNoteFiles=own;};};
+ {const h=await setup(t),{file}=await notepad(h);await protectHeld(t,h,file);await fsp.rename(file,path.join(h.folder,'Renamed.nm'));await h.start();cut(h);await h.store.pruneStale();assert.equal(inside(h,'versions').length,2);await h.start();await clean(h);assert.deepEqual(holding(h.data),[]);assert.deepEqual(inside(h,'versions'),[]);}
+ for(const older of [false,true]){
+  const h=await setup(t),{file,id}=await notepad(h);if(older)await outside(file);else await protectHeld(t,h,file);await h.start();
+  if(older)await h.store.transaction(index=>{const {versions}=index.records[id];index.records[id]={id,path:file,title:'Single',text:'',meta:{tags:[]},created:DAY,modified:DAY,attachments:[],sealed:true,versions};});   // as 3.10.0 leaves it
+  const item=await trash(h,file);cut(h);await assert.rejects(h.store.clearDeleted(item.id));assert.ok(holding(h.data).length);await h.start();await h.protect.sealLeft();assert.deepEqual(holding(h.data),[]);assert.deepEqual(inside(h,'versions'),[]);assert.deepEqual(inside(h,'objects'),[]);assert.equal((await h.store.readIndex()).deletedPurges,undefined);
+ }
+});
+test('a sealed record that 3.10.0 left with versions: the small copies of pictures go too, and unsaved words of a file that is gone stay',async t=>{
+ const h=await setup(t),{file,id}=await notepad(h);await outside(file);await h.store.transaction(index=>{const {versions}=index.records[id];index.records[id]={id,path:file,title:'Single',text:'',meta:{tags:[]},created:DAY,modified:DAY,attachments:[],sealed:true,versions};});
+ await h.start();await h.protect.sealLeft();assert.deepEqual(shown(h),[]);assert.deepEqual(holding(h.data),[]);
+ const typed=await notepad(h,'Typed',{dirty:true,text:'typed before a crash'});await protectHeld(t,h,typed.file);await fsp.rename(typed.file,path.join(h.folder,'Renamed.nm'));
+ await h.start();await clean(h);assert.deepEqual(await drafts(h.store),['typed before a crash']);assert.deepEqual(holding(h.data).filter(line=>!line.startsWith('note-recovery'+path.sep+typed.id)),[]);assert.deepEqual(inside(h,'versions'),[]);assert.deepEqual(inside(h,'objects'),[]);assert.equal((await record(h,typed.id)).versions,undefined);
 });
