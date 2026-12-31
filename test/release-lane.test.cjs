@@ -21,7 +21,7 @@ function appImage(arch, body = 'squashfs') {
 }
 const linuxFeed = (version, name, bytes) => { const sum = crypto.createHash('sha512').update(bytes).digest('base64'); return `version: ${version}\nfiles:\n  - url: ${name}\n    sha512: ${sum}\n    size: ${bytes.length}\npath: ${name}\nsha512: ${sum}\n`; };
 
-function lane({losesContent = false, branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, intelCpu = 'x86_64', omitIntelFeed = false, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, linux = 'ready', linuxBytes = {}, linuxFeeds = {}, env: extraEnv = {}} = {}) {
+function lane({losesContent = false, branch = 'main', dirty = '', behind = false, tagExists = false, releaseExists = false, latestTag = 'v1.1.0', lockVersion = VERSION, windows = 'ready', scan = 0, scanOutput = 'public-scan: RESULT: hits in 2 class(es): literals=300, tree=60', baseline = {tree: 50, literals: 123, personal: 1}, version = VERSION, spctl = NOTARIZED, publishedZip = null, intelCpu = 'x86_64', omitIntelFeed = false, sums = null, feed = null, apiLatest = TAG, running = false, options = {}, pushFails = null, createFails = false, staleFeed = 0, installedTeam = 'TEAMID0000', headMoved = false, windowsBranches = {}, linux = 'ready', linuxBytes = {}, linuxFeeds = {}, env: extraEnv = {}, copy = null} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notemind-lane-'));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({version}));
   fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({version: lockVersion, packages: {'': {version: lockVersion}}}));
@@ -47,6 +47,7 @@ function lane({losesContent = false, branch = 'main', dirty = '', behind = false
     const key = [path.basename(command), ...args].join(' ');
     const ok = (stdout = '', status = 0) => ({status, stdout, stderr: ''});
     const fail = (stdout = '') => { if (!opts.allowFail) throw new ReleaseError(`${key} failed`); return {status: 1, stdout, stderr: ''}; };
+    if (command === 'git' && copy && opts.cwd === '/copy') return ok(args[0] === 'status' ? copy.dirty || '' : (copy.head || 'abc123') + '\n');
     if (command === 'git') {
       if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') return ok(branch + '\n');
       if (args[0] === 'status') return ok(dirty);
@@ -92,6 +93,8 @@ function lane({losesContent = false, branch = 'main', dirty = '', behind = false
       if (args[0] === 'run') return ok('[]');
       if (args[0] === 'workflow') return ok();
     }
+    if (command === 'bash' && args[1]?.includes('keep-everything')) state.checkedIn = opts.cwd;
+    if (command === 'bash' && args[1]?.includes('npm run build')) state.builtIn = opts.cwd;
     if (command === 'bash' && args[0] === '-c') return losesContent && args[1].includes('keep-everything') ? fail() : ok();
     if (command === 'sh') return scan === 0 ? ok('public-scan: RESULT: clean') : {status: scan, stdout: scanOutput, stderr: ''};
     if (command === 'npm') return ok();
@@ -125,7 +128,7 @@ function lane({losesContent = false, branch = 'main', dirty = '', behind = false
   fs.writeFileSync(path.join(installDestination, 'old'), 'old');
   fs.mkdirSync(path.join(root, 'docs'));
   if (baseline) fs.writeFileSync(path.join(root, 'docs', 'public-scan-baseline.json'), JSON.stringify(baseline));
-  const env = {NOTEMIND_PUBLIC_SCAN: __filename, NOTEMIND_HEAVY_LOCK_SCRIPT: __filename, NOTEMIND_CODESIGN_IDENTITY: 'Developer ID Application: Example Dev (TEAMID0000)', ...extraEnv};
+  const env = {NOTEMIND_PUBLIC_SCAN: __filename, NOTEMIND_HEAVY_LOCK_SCRIPT: __filename, NOTEMIND_CODESIGN_IDENTITY: 'Developer ID Application: Example Dev (TEAMID0000)', ...(copy ? {NOTEMIND_CHECK_ROOT: '/copy'} : {}), ...extraEnv};
   const run = (extra = {}) => release({root, sh, spawn, packageRelease, env, log: message => logs.push(message), options: {installDestination, ...options, ...extra}, platform: 'darwin', arch: 'arm64', now: () => state.clock, sleep: async ms => { state.clock += ms; }});
   return {root, calls, logs, state, run, installDestination, win, file};
 }
@@ -136,6 +139,15 @@ test('a release that would lose any of a note is not built', async () => {
   const h = lane({losesContent: true});
   await assert.rejects(h.run(), /keep-everything.*would be lost/);
   assert.ok(!h.calls.some(call => call.some(value => String(value).includes('npm run build')) || call[0] === 'packageRelease' || call[0] === 'git' && ['tag', 'push'].includes(call[1])), 'nothing built, tagged or pushed');
+});
+
+test('the check runs in another checkout when one is given, and only in a clean one of the same commit', async () => {
+  const h = lane({copy: {}}); await h.run(); assert.equal(h.state.checkedIn, '/copy'); assert.equal(h.state.builtIn, h.root);
+  for (const copy of [{head: 'def456'}, {dirty: ' M src/main/main.cjs\n'}]) {
+    const other = lane({copy}); await assert.rejects(other.run(), /NOTEMIND_CHECK_ROOT is not a clean checkout of the commit to release/);
+    assert.equal(other.state.checkedIn, undefined); assert.equal(other.state.builtIn, undefined);
+  }
+  const plain = lane(); await plain.run(); assert.equal(plain.state.checkedIn, plain.root);
 });
 
 test('the lane builds, notarizes, tags, scans, pushes, drafts, waits for Windows, verifies the draft, publishes, checks the feed and installs in that order', async () => {

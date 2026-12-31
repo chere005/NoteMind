@@ -194,7 +194,13 @@ function release({ root, sh = defaultSh, log = console.log, options = {}, env = 
     const lockScript = heavyLockScript(root, fileSystem.existsSync, env);
     if (!lockScript) throw new ReleaseError('The shared heavy-build lock script is missing.');
     step('Checking that no save, copy or conversion loses any of a note');
-    const kept = sh('bash', ['-c', '. "$1" && heavy_lock "NoteMind release check" && node --test test/keep-everything.test.cjs', 'lane', lockScript], { cwd: root, allowFail: true });
+    // The app may not run from the drive a release is built on (a disk image): NOTEMIND_CHECK_ROOT is another checkout of the very same commit.
+    const checkRoot = env.NOTEMIND_CHECK_ROOT?.trim() || root;
+    if (checkRoot !== root) {
+      const head = cwd => sh('git', ['rev-parse', 'HEAD'], { cwd }).stdout.trim();
+      if (head(checkRoot) !== head(root) || sh('git', ['status', '--porcelain'], { cwd: checkRoot }).stdout.trim()) throw new ReleaseError('NOTEMIND_CHECK_ROOT is not a clean checkout of the commit to release.');
+    }
+    const kept = sh('bash', ['-c', '. "$1" && heavy_lock "NoteMind release check" && node --test test/keep-everything.test.cjs', 'lane', lockScript], { cwd: checkRoot, allowFail: true });
     if (kept.status !== 0) throw new ReleaseError('test/keep-everything.test.cjs failed: something a note holds would be lost. Nothing was built.\n' + String(kept.stdout || kept.stderr).slice(-3000));
 
     step('Building the signed app');
