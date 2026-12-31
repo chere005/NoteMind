@@ -261,7 +261,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   const salt=password===null?null:await seal.create(password,{now:now()});
   await before?.(file);
   const rewrite=()=>seal.rewrite(file,salt);
-  try{await(salt&&notesStore?notesStore.whileSealing(file,rewrite):rewrite());}catch(error){forgetUnused(salt);throw error;}
+  try{await(salt&&notesStore?notesStore.whileSealing(file,rewrite,salt):rewrite());}catch(error){forgetUnused(salt);throw error;}
   if(!salt)await notesStore?.unmark(file).catch(error=>log('protect: '+error.message));
   // A listing made meanwhile (the folder watcher) holds a working copy of the file as it was: it is not kept. It has no edits in it:
   // the saves in main.cjs and the calls of project-ipc.cjs wait for `changeOf`.
@@ -278,7 +278,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   return warning;
  }
  const keptText=kept=>kept?.length?kept.map(title=>'"'+title+'"').join(' and ')+(kept.length>1?' were':' was')+' left from an earlier session and never saved. '+(kept.length>1?'They are unsaved Notepads':'It is an unsaved Notepad')+' without a password.':null;
- // What the library still keeps of protected files (notes-store.cjs sealLeftovers): at a start of all of them, after a password was set while the library
+ // What the library still keeps of protected files (notes-store.cjs sealLeftovers): at a start of all that is known, after a password was set while the library
  // was held (`marked`) of those it was set for. While that cannot be done it is tried again, each time after a longer while. After TRIES the next start goes on.
  const TRIES=10,sealing=new Set();let leftTimer=null,leftMarked=false,owed=false;   // owed: a password was set, and what was kept is still there
  const openNow=file=>[...nmFiles.sessions().list(),...nmFiles.projectSessions().list()].some(session=>session.file&&pathKey(session.file)===pathKey(file));
