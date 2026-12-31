@@ -126,7 +126,8 @@ function requestCloseTab(tab) {
   if(choice==='delete')return notes.permanentlyDeleteDraft(tab);
   if(choice==='save'&&!await notes.saveTab(tab,true))return false;
   // Keep Draft does not say what the draft is without: that is asked then.
-  if(choice==='keep'||choice==='save')return closeTab(tab,{confirmed:!notes.unsaved?.(tab)?.unread});
+  // closeChoice is this very choice: closing would wait for it, and it for closing.
+  if(choice==='keep'||choice==='save'){delete tab.closeChoice;return closeTab(tab,{confirmed:!notes.unsaved?.(tab)?.unread});}
   return false;
  };
  const pending=choose().catch(error=>{$('status').textContent=error.message;return false;}).finally(()=>{if(tab.closeChoice===pending)delete tab.closeChoice;});
@@ -172,7 +173,7 @@ function closeTab(tab,{confirmed=false,looked=false,offered=false}={}) {
  catch(error){restore(error);return Promise.resolve(false);}
  const wasActive=tab===activeTab;tabs.splice(index,1);if(wasActive){activeTab=null;if(!tabs.length)addTab({path:null,text:'',assets:{}},{placeholder:true});else activateTab(tabs[Math.min(index,tabs.length-1)]);}else updateTitle();notes?.schedule();
  return saving.then(()=>{if(tab.closeAttempt===attempt&&tab.doc.path&&!tabs.includes(tab))closedTabs.push(tab.doc.path);return true;},
-  error=>error?.unread&&tabs.includes(tab)?closeTab(tab):false);   // only now it turned out what the draft is without: that is the question
+  error=>{if(!error?.unread||!tabs.includes(tab))return false;delete tab.closeChoice;return closeTab(tab);});   // only now it turned out what the draft is without: that is the question
 }
 
 function escapeHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }

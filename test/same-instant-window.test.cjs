@@ -27,8 +27,8 @@ async function setup(t){
  vm.createContext(c);
  vm.runInContext(read('note-names.js')+';var NoteMindNames=window.NoteMindNames;'+['notePathKey','belongsTo','removeTrashedTabs','closeTab','requestCloseTab'].map(own).join(''),c);vm.runInContext(read('notes-core.js'),c);
  // A note in a folder of its own, and what the window has of its picture.
- const note=async folder=>{
-  const file=path.join(root,folder,'Note.nm');await fsp.mkdir(path.dirname(file),{recursive:true});await nmdoc.write({id:randomUUID(),text:'![P](assets/a.png)\n',meta:{},assets:{'assets/a.png':PICTURE}},file,{workRoot:path.join(root,'seed')});
+ const note=async (folder,picture=PICTURE)=>{
+  const file=path.join(root,folder,'Note.nm');await fsp.mkdir(path.dirname(file),{recursive:true});await nmdoc.write({id:randomUUID(),text:'![P](assets/a.png)\n',meta:{},assets:{'assets/a.png':picture}},file,{workRoot:path.join(root,'seed')});
   const archive=await zip.openArchive(file);try{return {file,dir:path.dirname(file),asset:await lazyAssets.describe({file,archive,name:'assets/a.png',entryName:[...archive.byName.keys()].find(name=>name.endsWith('.png'))})};}finally{await archive.close();}
  };
  const open=(n,text,more={})=>{const tab=c.addTab({path:null,text:text+'\n\n![P](assets/a.png)\n',assets:{'assets/a.png':n.asset},...more});tab.dirty=c.dirty=true;return tab;};
@@ -82,6 +82,26 @@ test('a draft is deleted without a picture after one question, with Cancel as it
  assert.equal(await h.N.trash({id:tab.doc.id,title:'one'},false),false);assert.ok(h.c.tabs.includes(tab));assert.deepEqual(await h.kept(tab),['one',0]);
  const [box]=h.boxes;assert.deepEqual([box.message,box.buttons,box.defaultId,box.cancelId],['Delete anyway?',['Delete Anyway','Cancel'],1,1]);assert.match(box.detail,/^The words of “[^”]*” are in the recovered draft\. "a\.png" could not be read just now and is not in it\. "Note\.nm" cannot be opened/);
  h.answers.box='Delete Anyway';assert.equal(await h.N.trash({id:tab.doc.id,title:'one'},false),true);assert.ok(!h.c.tabs.includes(tab));assert.equal(h.boxes.length,2);assert.equal((await h.store.deleted()).length,1);
+});
+test('a draft without a picture is still said to be that when the next one cannot be written',async t=>{
+ const h=await setup(t),n=await h.note('Trip'),tab=h.open(n,'one');locked(t,n.file);await h.N.flush();
+ const full=t.mock.method(h.store,'draft',async()=>{throw Error('The disk is full.');});await h.N.flush();assert.ok(full.mock.callCount()>0);assert.ok(tab.draftError);h.later(5000);await h.N.flush();
+ assert.match(h.bar(),/^The words are kept\. "a\.png" could not be read just now/);const question=h.N.closeQuestion(tab);assert.match(question.text,/"a\.png" could not be read just now/);assert.doesNotMatch(question.text,LOST);assert.equal(question.told,true);
+ await assert.rejects(h.quit(),/^Error: Something in "[^"]*" could not be read\./);assert.equal(await h.N.trash({id:tab.doc.id,title:'one'},false),false);assert.equal(h.boxes.length,1);
+});
+test('a tab that is opened again while it closes is not asked about',async t=>{
+ const h=await setup(t),n=await h.note('Trip'),tab=h.open(n,'one');locked(t,n.file);
+ const {draft}=h.store;t.mock.method(h.store,'draft',async function(doc){if(h.N.reopenClosing({id:tab.doc.id})&&!h.c.tabs.includes(tab))h.c.tabs.push(tab);return draft.call(this,doc);});
+ await h.c.closeTab(tab,{confirmed:true});assert.ok(h.c.tabs.includes(tab));assert.deepEqual(h.asked,[]);assert.deepEqual(await h.kept(tab),['one',0]);assert.deepEqual(h.N.unsaved(tab).unread.names,['a.png']);
+});
+// Save As… of the question at closing: what is typed meanwhile, with a picture nobody can read, is not in the file. Known by then, or only when the tab closes.
+for(const known of [true,false])test('a tab that is saved as a Markdown file while it closes asks about its picture and closes'+(known?'':', also when nobody knew before'),async t=>{
+ const h=await setup(t),n=await h.note('Trip'),other=await h.note('Other',Buffer.from('another picture').toString('base64')),tab=h.open(n,'one'),file=path.join(h.root,'Saved.md');await fsp.writeFile(file,'one\n');locked(t,other.file);h.c.window.notemind.notes.closeDraftChoice=async()=>'save';
+ const more=()=>{h.type(tab,'two');tab.doc.assets={...tab.doc.assets,'assets/b.png':other.asset};};
+ h.c.window.notemind.save=async doc=>{if(known)more();return {...doc,path:file,revision:'1',recoverySaved:true};};
+ const {saveTab}=h.N;h.N.saveTab=async(...args)=>{const saved=await saveTab(...args);if(!known)more();return saved;};
+ let timer;const ended=await Promise.race([h.c.requestCloseTab(tab),new Promise(resolve=>{timer=setTimeout(resolve,8000,'waits for itself');})]);clearTimeout(timer);
+ assert.equal(ended,true,h.status.textContent);assert.ok(!h.c.tabs.includes(tab));assert.equal(h.asked.length,1);assert.match(h.asked[0],/"b\.png" could not be read just now/);assert.equal((await h.kept(tab))[0],'two');
 });
 test('the title of the box is the first line of what the window says, for every sentence it has',()=>{
  const main=fs.readFileSync(path.join(__dirname,'../src/main/main.cjs'),'utf8'),pattern=vm.runInNewContext(/= (\/\^\(\(.*\/)\.exec\(reason\)/.exec(main)[1]);

@@ -139,7 +139,8 @@
     const held=pinDurable(latest);try{const preparedEdit=tab.editVersion||0,prepared=await prepareDurable(tab,held);if(generation!==job.generation)continue;if(!reopened||preparedEdit===(tab.editVersion||0)){tab.doc={...prepared};if(reopened&&tab===activeTab)doc=tab.doc;}let saved=null;
     // No recovery copy can be written: the tab closes when nothing depends on one, or when the person was told what is lost.
     try{saved=assertDraftDurable(await api.draft(prepared));adoptDraft(tab,saved);drafted(tab,preparedEdit,saved);}catch(error){if(!diskError(error)||!job.agreed&&undraftedOf(tab,error))throw error;}
-    if(!job.told&&!job.agreed&&unreadOf(tab))throw Object.assign(Error(notKept(tab.unread)),{unread:true});   // the tab comes back, and is asked about (renderer.js closeTab)
+    // The tab comes back, and is asked about (renderer.js closeTab); not one that was opened again meanwhile.
+    if(!job.told&&!job.agreed&&!(job.reopened&&tabs.includes(tab))&&unreadOf(tab))throw Object.assign(Error(notKept(tab.unread)),{unread:true});
     if(generation!==job.generation)continue;job.persisted=true;
     await rememberTabs();if(generation===job.generation){if(!tabs.includes(tab)){closedDrafts.set(tab,{document:tab.doc,stamp:closeStamp(tab)});if(tab.doc.path&&/[.](nm|wm)$/i.test(tab.doc.path))void Promise.resolve(window.notemind.documentClosed?.(tab.doc.path)).catch(error=>{$('status').textContent='Could not finish saving '+NoteMindNames.name(tab.doc)+': '+error.message;});}return saved;}job.persisted=false;}finally{window.NoteMindDocumentSync?.releaseDocument?.(held);}
    }
@@ -260,7 +261,7 @@
  const hasDraft=tab=>!tab.doc.sealed&&tab.draftEdit===(tab.editVersion||0);
  // A recovery copy that failed half way may already have a number of its own: the save is then sent without one, or main would take the copy for a newer one.
  function drafted(tab,edit,saved=null){tab.draftEdit=edit;tab.draftError=null;tab.unread=saved?.notRead?{...saved.notRead,since:tab.unread?.since||Date.now()}:null;}
- const unreadOf=tab=>tab.unread?.names.length&&!tab.draftError&&!tab.placeholder&&!tab.unavailable&&(tab.doc.path?tab.dirty:!blank(tab))?tab.unread:null;
+ const unreadOf=tab=>tab.unread?.names.length&&(!tab.draftError||hasDraft(tab))&&!tab.placeholder&&!tab.unavailable&&(tab.doc.path?tab.dirty:!blank(tab))?tab.unread:null;
  const notKept=({names,why})=>linkNames(names)+' could not be read just now and '+(names.length>1?'are':'is')+' not in the recovered draft. '+why;
  // What is in these tabs goes away from here: asked once, with Cancel as the default (notes-ipc.cjs). `where` their words stay.
  const goAhead=(action,among,where)=>api.goAhead(action,capped(among.map(tab=>{const {names,why}=unreadOf(tab);return 'The words of “'+NoteMindNames.name(tab.doc)+'” are '+where+'. '+linkNames(names)+' could not be read just now and '+(names.length>1?'are':'is')+' not in it. '+why;}),andMore).join('\n\n'));
