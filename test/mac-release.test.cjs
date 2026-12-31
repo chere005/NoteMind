@@ -109,15 +109,16 @@ test('Gatekeeper not calling the app notarized Developer ID is a failure',()=>{
 test('NOTEMIND_NOTARY_PROFILE chooses another keychain profile',()=>{
  const h=fixture({env:{NOTEMIND_CODESIGN_IDENTITY:'Developer ID Application: Example Dev (TEAMID0000)',NOTEMIND_NOTARY_PROFILE:'Other'}});h.run();assert.ok(h.calls.some(call=>call.includes('submit')&&call.includes('Other')));assert.ok(!h.calls.some(call=>call.includes('submit')&&call.includes('DisplayMind')));
 });
-test('an App Store Connect key is used instead of the profile, all three parts or none, and is never in what is said',()=>{
- const base={NOTEMIND_CODESIGN_IDENTITY:'Developer ID Application: Example Dev (TEAMID0000)'},key={NOTEMIND_NOTARY_KEY:'/keys/Example.p8',NOTEMIND_NOTARY_KEY_ID:'KEYEXAMPLE',NOTEMIND_NOTARY_ISSUER:'issuer-example'},secret=/Example\.p8|KEYEXAMPLE|issuer-example/;
- const h=fixture({env:{...base,...key}});h.run();const notary=h.calls.filter(call=>call.includes('notarytool'));assert.ok(notary.some(call=>call.includes('submit')));
- for(const call of notary){assert.ok(!call.includes('--keychain-profile'));assert.deepEqual(call.slice(call.indexOf('--key'),call.indexOf('--key')+6),['--key','/keys/Example.p8','--key-id','KEYEXAMPLE','--issuer','issuer-example']);}
- assert.doesNotMatch(h.log.join('\n'),secret);
- for(const name of Object.keys(key)){const {[name]:_,...rest}=key,part=fixture({env:{...base,...rest}});assert.throws(part.run,/belong together/);assert.ok(!part.calls.some(call=>call.includes('submit')));}
- const {makeTools}=require('../scripts/mac-release.cjs'),exec=(command,args)=>{throw Error('Command failed: '+[command,...args].join(' '));};
- assert.throws(()=>makeTools({env:key,exec,log(){}}).checkCredentials(),error=>/App Store Connect key does not work/.test(error.message)&&!secret.test(error.message));
- assert.throws(()=>makeTools({env:key,exec,log(){}}).notarize('/x/app.zip'),error=>/notarytool failed for app\.zip/.test(error.message)&&!secret.test(error.message));
+test('ASC_KEY_ID and ASC_ISSUER_ID notarize with that App Store Connect key instead of a keychain profile',()=>{
+ const h=fixture({env:{NOTEMIND_CODESIGN_IDENTITY:'Developer ID Application: Example Dev (TEAMID0000)',NOTEMIND_NOTARY_PROFILE:'Other',ASC_KEY_ID:'KEY123',ASC_ISSUER_ID:'issuer-1'}});h.run();
+ const apple=h.calls.filter(call=>call.includes('notarytool'));
+ assert.ok(apple.some(call=>call.includes('history'))&&apple.some(call=>call.includes('submit')));
+ for(const call of apple){assert.ok(!call.includes('--keychain-profile'));assert.ok(call[call.indexOf('--key')+1].endsWith(path.join('private_keys','AuthKey_KEY123.p8')));assert.equal(call[call.indexOf('--key-id')+1],'KEY123');assert.equal(call[call.indexOf('--issuer')+1],'issuer-1');}
+});
+test('a failed notarytool call never repeats the key IDs from its command line',()=>{
+ const {makeTools}=require('../scripts/mac-release.cjs'),env={ASC_KEY_ID:'KEY123',ASC_ISSUER_ID:'issuer-1'};
+ const failing=verb=>makeTools({env,log:()=>{},exec:(command,args)=>{if(args[1]===verb)throw Object.assign(Error('Command failed: '+args.join(' ')),{status:69,stderr:''});return JSON.stringify({id:'sub-1',status:'Invalid'});}});
+ for(const run of [()=>failing('history').checkCredentials(),()=>failing('submit').notarize('a.zip'),()=>failing('log').notarize('a.zip')])assert.throws(run,error=>/69/.test(error.message)&&!/KEY123|issuer-1/.test(error.message));
 });
 test('a scratch run without notarization submits nothing and says so by skipping the Gatekeeper check',()=>{
  const h=fixture();h.run({notarize:false});assert.ok(!h.calls.some(call=>call.includes('notarytool')||call.includes('staple')));
