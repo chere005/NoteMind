@@ -240,12 +240,13 @@ const fs=Object.assign(Object.create(nodeFs),{openSync,readSync,closeSync,readFi
 
 // ---------- whole files ----------
 // The salt (hex) of a protected file, or null for any other or missing file. One that cannot be read now, because another program holds it,
-// is what it was when it was last read: its password is not forgotten, and nothing is written beside or over it in the clear.
-async function sealedId(file){
+// is what it was when it was last read: its password is not forgotten, and nothing is written beside or over it in the clear. With `sure` that is an error:
+// for what is deleted because of the answer.
+async function sealedId(file,{sure=false}={}){
  let head;
  // Replaced while it was read: the answer is about the file that is there now.
  try{head=await afresh(async()=>{const handle=await nodeFsp.open(file,'r');try{return await readFully(handle,0,HEADER);}finally{await handle.close().catch(()=>{});}});}
- catch(error){return ['ENOENT','ENOTDIR'].includes(error.code)&&!ended(error)?null:coverOf(file);}
+ catch(error){if(['ENOENT','ENOTDIR'].includes(error.code)&&!ended(error))return null;if(sure)throw error;return coverOf(file);}
  return head.subarray(0,8).equals(MAGIC)?parseHeader(head)?.id??null:null;
 }
 // What tells a file from another one at the same path: the salt of its password (each save writes a protected file anew), else the

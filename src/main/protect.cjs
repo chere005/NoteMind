@@ -42,6 +42,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   const windows=[userData(),...(await Promise.resolve().then(workFolders).catch(()=>[])).map(folder=>path.dirname(folder))];
   for(const folder of new Map(windows.map(folder=>[pathKey(folder),folder])).values())await nodeFsp.rm(path.join(folder,'Picture Cache'),{recursive:true,force:true}).catch(()=>{});
  }
+ if(notesStore)notesStore.dropPictures=dropPictures;
 
  async function pdfHashes(file){
   const found=[];let archive;
@@ -267,8 +268,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   let warning=null;
   if(salt){
    // The file is protected by now, so a library that is held does not end the change: what it kept of the file goes as soon as it can.
-   // The pictures go first: once the record is sealed, nothing would say that they are still here (sealLeft).
-   await dropPictures();
+   await dropPictures();   // also when the library does not know the file
    try{warning=keptText(await notesStore?.seal(file));}
    catch(error){log('protect: '+error.message);sealLater(file);warning=[keptText(error.freed),'The Notepad library was busy: the old versions it keeps of this file are deleted in a moment.'].filter(Boolean).join(' ');}
   }
@@ -283,7 +283,10 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  }
  async function sealAgain(file){
   // A project's records may still be at the path it had: its move waits for the library too (projects.cjs).
-  try{const at=await idle(file);if(await seal.sealedId(at))for(const one of new Set([at,file]))tellLate(keptText(await notesStore.seal(one)));}
+  try{const at=await idle(file);if(await seal.sealedId(at))for(const one of new Set([at,file]))tellLate(keptText(await notesStore.seal(one,{still:at})));
+   // It may be in Recently Deleted by now.
+   else{const {sealed,freed,error}=await notesStore.sealLeftovers({only:[at,file]});if(sealed||freed.length)tellLate(keptText(freed));if(error)throw error;}
+  }
   catch(error){log('protect: '+error.message);if(error.freed?.length)tellLate(keptText(error.freed));if(!stopped)sealLater(file);}
  }
  // At a start: what the library still keeps of protected files (notes-store.cjs sealLeftovers), and again, each time after a longer while, as long as it is
@@ -292,7 +295,7 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   if(stopped)return;
   let error;
   await track((async()=>{
-   try{const done=await notesStore.sealLeftovers({stopped:()=>stopped,before:dropPictures});error=done.error;if(done.sealed||done.freed.length)tellLate(keptText(done.freed));}
+   try{const done=await notesStore.sealLeftovers({stopped:()=>stopped});error=done.error;if(done.sealed||done.freed.length)tellLate(keptText(done.freed));}
    catch(failed){error=failed;}
   })());
   if(!error||stopped)return;

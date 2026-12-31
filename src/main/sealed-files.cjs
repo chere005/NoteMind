@@ -22,5 +22,14 @@ function createSealedFiles({stat=file=>fsp.stat(file),read=file=>require('../arc
  }
  return {isSealed,forget:file=>known.delete(file),size:()=>known.size};
 }
+// For the library's clean-up (notes-store.cjs sealLeftovers), which deletes by the answer: true or false, null for a file that is missing, that nobody here
+// may read or that is only in the cloud (opening it would download it), and an error for one that cannot be read just now. Windows keeps a very small
+// file without blocks of its own.
+async function sureSealed(file,{stat=at=>fsp.stat(at),read=at=>require('../archive/nm-seal.cjs').sealedId(at,{sure:true}),platform=process.platform}={}){
+ try{
+  const info=await stat(file);if(!info.isFile()||info.blocks===0&&info.size>(platform==='win32'?1024:0))return null;
+  return !!await read(file);
+ }catch(error){if(/^(ENOENT|ENOTDIR)$/.test(error.code)||platform!=='win32'&&/^(EPERM|EACCES)$/.test(error.code))return null;throw error;}
+}
 const shared=createSealedFiles();
-module.exports={createSealedFiles,isSealed:shared.isSealed,LIMIT};
+module.exports={createSealedFiles,sureSealed,isSealed:shared.isSealed,LIMIT};
