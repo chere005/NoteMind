@@ -46,8 +46,8 @@ for(const drive of ['swap','link'])test(`no version of another program is lost w
  const lines=fs.readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line)),found=new Map(names.map(name=>[name,new Set(told.get(name))]));
  for(const line of lines)if(line.saw)for(const id of line.saw)found.get(line.file).add(id);
  let copies=0;for(const item of fs.readdirSync(dir)){const name=names.find(name=>item.startsWith(name.split('.')[0]));if(item.includes('(from another program'))copies++;for(const id of ids(fs.readFileSync(path.join(dir,item))))found.get(name).add(id);}
- const made=lines.filter(line=>line.made),lost=made.filter(line=>!found.get(line.file).has(line.made)),by=list=>JSON.stringify(list.reduce((sum,line)=>({...sum,[line.way+' '+line.file]:(sum[line.way+' '+line.file]||0)+1}),{}));
- t.diagnostic(`${made.length} versions of the other program, ${count.saved} saves, ${count.noticed} noticed, ${copies} kept beside, ${lost.length} lost ${by(lost)}`);
+ const made=lines.filter(line=>line.made),lost=made.filter(line=>!found.get(line.file).has(line.made)),counts=list=>JSON.stringify(list.reduce((sum,line)=>({...sum,[line.way+' '+line.file]:(sum[line.way+' '+line.file]||0)+1}),{}));
+ t.diagnostic(`${made.length} versions of the other program, ${count.saved} saves, ${count.noticed} noticed, ${copies} kept beside, ${lost.length} lost ${counts(lost)}`);
  assert.deepEqual(bad,[]);assert.ok(made.length>ENOUGH&&count.saved>ENOUGH);
  for(const file of files.slice(2)){const archive=await zip.openArchive(file).catch(()=>null);await archive?.close();}
  // Without a swap (Windows has none), a file put there between the last comparison and the rename leaves no trace (docs/NM-FORMAT-v2.md section 7.5),
