@@ -121,6 +121,9 @@ let cameraPersistenceService=null;const cameraPersistence=()=>cameraPersistenceS
 const sheetLoads=require('../ink/sheet-load-transport.cjs').shared;
 const sheetReads=new(require('../ink/sheet-read-requests.cjs').SheetReadRequests)({loads:sheetLoads});
 let coreQuitReady=false,coreQuitWaiting=null,coreQuitRetry=null,coreQuitRequestedAgain=false;const quitPending=new Set();
+// Quit goes on in a turn of its own. Right after a start there is nothing to wait for, so the steps below end while Electron is still inside the 'will-quit'
+// they held back. It ignores a quit() from there, and NoteMind stayed on without a window.
+const quitAgain=()=>setImmediate(()=>app.quit());
 app.on('will-quit',event=>{
  if(coreQuitReady)return;event?.preventDefault?.();if(coreQuitWaiting){coreQuitRequestedAgain=true;coreQuitRetry?.();return;}
  const invoke=run=>{const label=String(run).replace(/^\(\)=>/,'').slice(0,80);quitPending.add(label);return Promise.resolve().then(run).finally(()=>quitPending.delete(label));},settle=async runs=>{const results=await Promise.allSettled(runs.map(invoke)),errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);if(errors.length)throw new AggregateError(errors,'Core cleanup could not finish.');},retry=runs=>{void Promise.allSettled(runs.map(invoke));};
@@ -131,7 +134,7 @@ app.on('will-quit',event=>{
   await settle([()=>sheetWrite,()=>cameraWrite]);
   const persistence=[()=>sheetPersistenceService?.dispose(),()=>cameraPersistenceService?.dispose()];coreQuitRetry=()=>retry(persistence);await settle(persistence);
   const archive=[()=>require('../archive/archive-codec.cjs').dispose()];coreQuitRetry=()=>retry(archive);await settle(archive);
-  coreQuitRetry=null;coreQuitReady=true;app.quit();
+  coreQuitRetry=null;coreQuitReady=true;quitAgain();
  }).catch(error=>{
   const retryRequested=coreQuitRequestedAgain;coreQuitRequestedAgain=false;
   coreQuitWaiting=null;coreQuitRetry=null;console.error('Core cleanup could not finish:',error);app.emit('notemind-quit-failed','Core cleanup',error);
@@ -168,7 +171,7 @@ app.on('will-quit',()=>closeFlush.dispose());
 let nmQuitReady=false,nmQuitWaiting=null;
 app.on('will-quit',event=>{
  if(nmQuitReady)return;event?.preventDefault?.();if(nmQuitWaiting)return;
- nmQuitWaiting=Promise.resolve().then(()=>Promise.all([nmFiles.sessions().closeAll(),nmFiles.projectSessions().closeAll()])).then(reports=>nmFiles.offerKept(reports.flatMap(report=>report.kept).filter(item=>!closeFlush.named.has(keyPath(item.file))))).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;app.quit();});
+ nmQuitWaiting=Promise.resolve().then(()=>Promise.all([nmFiles.sessions().closeAll(),nmFiles.projectSessions().closeAll()])).then(reports=>nmFiles.offerKept(reports.flatMap(report=>report.kept).filter(item=>!closeFlush.named.has(keyPath(item.file))))).catch(error=>{console.error('Saving open documents could not finish:',error?.message||error);}).then(()=>{nmQuitReady=true;nmQuitWaiting=null;quitAgain();});
 });
 app.on('quit',()=>quitNotice?.stop());
 // Files asked for while NoteMind is quitting. The NoteMind that brought one has ended already, so it is opened by a NoteMind
