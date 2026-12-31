@@ -88,7 +88,9 @@ const pdfReferences=require('../pdf/pdf-reference-service.cjs').register();
 const documentIO=require('../document/document-io.cjs');documentIO.register(()=>win,()=>padController?.contents(),(event,doc)=>notesIPC.seed(event,doc),(event,run,{signal}={})=>notesIPC.scope(event,()=>run(async doc=>{signal?.throwIfAborted();await notesStore.preflightDraft({...doc,visual:true,dirty:true,manualTitle:true},{signal});signal?.throwIfAborted();}),{signal}));
 const notepadFormat=require('../archive/notepad-format.cjs');
 // Password protection: the password window, opening, setting and the eight-hour lock (protect.cjs).
-const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,moved:(from,to)=>projectService.moved(from,to),relocate:(...args)=>projectService.relocate(...args),workFolders:()=>projectService.workFolders(),getWindow:()=>win,companion:(focused,window)=>window===win&&!!padController?.contents()&&focused.webContents===padController.contents(),settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:logLine});
+const protect=require('./protect.cjs').installProtect({app,BrowserWindow,ipcMain,nativeTheme,dialog,powerMonitor:()=>require('electron').powerMonitor,nmFiles,notesStore,moved:(from,to)=>projectService.moved(from,to),relocate:(...args)=>projectService.relocate(...args),workFolders:()=>projectService.workFolders(),getWindow:()=>win,companion:(focused,window)=>window===win&&!!padController?.contents()&&focused.webContents===padController.contents(),settle:file=>settleDocumentWrites(file),run:job=>fileOperationRequests.run(job),log:logLine,
+ // Text that left the library after the password window had closed. The message names a Notepad by its words, so it is not written to the log.
+ late:message=>{notesIPC.send();if(message&&win&&!win.isDestroyed())win.webContents.send('status:say',message);}});
 const notesIPC=require('./notes-ipc.cjs')({store:notesStore,getWin:()=>win,openPath,resolveProjectNote:id=>projectIpc.resolveNote(id),saveDocument:(...args)=>saveDocument(...args),behind:file=>nmFiles.behind(file),place:doc=>placed(doc),isOpenFile:file=>{try{return nmFiles.sessions().list().some(item=>item.file&&keyPath(item.file)===keyPath(file));}catch{return false;}},onForgotten:file=>projectService.recents.forget(file),clearDeleted:id=>fileOperationRequests.run(()=>fileActions.clearDeleted(id)),documentIO,pdfReferences});
 // The library records of a project's notes follow its file (virtual paths under it).
 projectService.onMoved((from,to,{late}={})=>notesStore.rename(from,to,{late}));
@@ -124,7 +126,7 @@ app.on('will-quit',event=>{
  const invoke=run=>{const label=String(run).replace(/^\(\)=>/,'').slice(0,80);quitPending.add(label);return Promise.resolve().then(run).finally(()=>quitPending.delete(label));},settle=async runs=>{const results=await Promise.allSettled(runs.map(invoke)),errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);if(errors.length)throw new AggregateError(errors,'Core cleanup could not finish.');},retry=runs=>{void Promise.allSettled(runs.map(invoke));};
  coreQuitWaiting=Promise.resolve().then(async()=>{
   const producers=[()=>fileOperationRequests.dispose(),()=>features.dispose(),()=>notesIPC.stop(),()=>sheetReads.dispose(),()=>sheetLoads.dispose(),()=>imagePickerIPC.dispose(),()=>sheetUploads.dispose(),()=>cameraUploads.dispose(),()=>documentIO.dispose(),()=>pdfReferences.dispose()];coreQuitRetry=()=>retry(producers);await settle(producers);
-  const noteAssets=[()=>notesIPC.dispose()];coreQuitRetry=()=>retry(noteAssets);await settle(noteAssets);
+  const noteAssets=[()=>notesIPC.dispose(),()=>protect.stop()];coreQuitRetry=()=>retry(noteAssets);await settle(noteAssets);
   coreQuitRetry=null;
   await settle([()=>sheetWrite,()=>cameraWrite]);
   const persistence=[()=>sheetPersistenceService?.dispose(),()=>cameraPersistenceService?.dispose()];coreQuitRetry=()=>retry(persistence);await settle(persistence);
@@ -455,7 +457,7 @@ if (instance&&!closeOnly) app.whenReady().then(async () => {
     const marked=await notesStore.markSavedOver(),removed=await notesStore.pruneStale({keep:open}),recent=await projectService.recents.pruneMissing();
     if(removed.length||recent)logLine('library: dropped '+removed.length+' stale records and '+recent+' recent entries');
     if(marked||removed.length)for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.webContents.send('library:changed');
-  })().catch(error=>logLine('library cleanup failed: '+error.message));},2500).unref?.();
+  })().catch(error=>logLine('library cleanup failed: '+error.message)).then(()=>protect.sealLeft());},2500).unref?.();
 
   win.webContents.on('console-message', (...args) => logLine(`renderer: ${JSON.stringify(args.slice(1).map(value=>typeof value==='string'?startupLog.scrub(value):value))}`));
 

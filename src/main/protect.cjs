@@ -18,7 +18,7 @@ const lockedError=file=>new seal.SealError('"'+nameOf(file)+'" is locked.','SEAL
 // `relocate(file,stem,follow)` gives a project file another name and runs `follow(to)` (projects.cjs writes it down first), which
 // resolves to the warnings of `moved`.
 // `workFolders()`: where every window keeps its working copies (projects.cjs).
-function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,notesStore=null,userData,moved=async()=>[],relocate=async(file,stem,follow)=>{const to=await hidden.moveFree(file,stem);if(to!==file)await follow(to);return to;},workFolders=async()=>[],settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now(),retryMs=5000}){
+function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()=>{},nmFiles,notesStore=null,userData,moved=async()=>[],relocate=async(file,stem,follow)=>{const to=await hidden.moveFree(file,stem);if(to!==file)await follow(to);return to;},workFolders=async()=>[],settle=async()=>{},run=job=>job(),log=()=>{},now=()=>Date.now(),retryMs=5000,leftMs=15000,quitMs=1500,late:tellLate=()=>{}}){
  const waiting=new Map(),asked=new Set(),copies=new Map();   // copies: salt -> hashes of the PDFs inside, whose app copies go when it locks
  // Salts of protected files locked in place (renderer/protect.js): the key stays for the copies already open, but anything else
  // that opens the same content (the file again, a copy, a duplicate, another note of the project) asks for the password first.
@@ -37,7 +37,11 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  }
  const idle=async file=>{await changeOf(file);return where(file);};
  const originals=()=>path.join(userData(),'PDF Markup','Originals');
- const pictures=()=>path.join(userData(),'Picture Cache');
+ // The small copies of pictures (picture-cache.cjs), of every window: a copy does not say which file it is from. They are made again when they are needed.
+ async function dropPictures(){
+  const windows=[userData(),...(await Promise.resolve().then(workFolders).catch(()=>[])).map(folder=>path.dirname(folder))];
+  for(const folder of new Map(windows.map(folder=>[pathKey(folder),folder])).values())await nodeFsp.rm(path.join(folder,'Picture Cache'),{recursive:true,force:true}).catch(()=>{});
+ }
 
  async function pdfHashes(file){
   const found=[];let archive;
@@ -263,21 +267,37 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
   let warning=null;
   if(salt){
    // The file is protected by now, so a library that is held does not end the change: what it kept of the file goes as soon as it can.
-   try{const kept=await notesStore?.seal(file);if(kept?.length)warning=kept.map(title=>'"'+title+'"').join(' and ')+(kept.length>1?' were':' was')+' left from an earlier session and never saved. '+(kept.length>1?'They are unsaved Notepads':'It is an unsaved Notepad')+' without a password.';}
-   catch(error){log('protect: '+error.message);sealLater(file);warning='The Notepad library was busy: the old versions it keeps of this file are deleted in a moment.';}
-   await nodeFsp.rm(pictures(),{recursive:true,force:true}).catch(()=>{});
+   // The pictures go first: once the record is sealed, nothing would say that they are still here (sealLeft).
+   await dropPictures();
+   try{warning=keptText(await notesStore?.seal(file));}
+   catch(error){log('protect: '+error.message);sealLater(file);warning=[keptText(error.freed),'The Notepad library was busy: the old versions it keeps of this file are deleted in a moment.'].filter(Boolean).join(' ');}
   }
   return warning;
  }
- // Until it works or the app ends: the library then does it when it lists the file again (notes-store.cjs register).
- const late=new Set(),sealing=new Set();
+ const keptText=kept=>kept?.length?kept.map(title=>'"'+title+'"').join(' and ')+(kept.length>1?' were':' was')+' left from an earlier session and never saved. '+(kept.length>1?'They are unsaved Notepads':'It is an unsaved Notepad')+' without a password.':null;
+ // Until it works or the app ends: the next start finds it in the library (sealLeft).
+ const late=new Map(),sealing=new Set();   // late: timer -> the file it is for
+ const track=job=>{const run=job.finally(()=>sealing.delete(run));sealing.add(run);return run;};
  function sealLater(file){
-  const timer=setTimeout(()=>{late.delete(timer);const run=again().finally(()=>sealing.delete(run));sealing.add(run);},retryMs);timer.unref?.();late.add(timer);
-  const again=async()=>{
-   // A project's records may still be at the path it had: its move waits for the library too (projects.cjs).
-   try{const at=await idle(file);if(await seal.sealedId(at)){await notesStore.seal(at);if(at!==file)await notesStore.seal(file);}}
-   catch(error){log('protect: '+error.message);if(!stopped)sealLater(file);}
-  };
+  const timer=setTimeout(()=>{late.delete(timer);void track(sealAgain(file));},retryMs);timer.unref?.();late.set(timer,file);
+ }
+ async function sealAgain(file){
+  // A project's records may still be at the path it had: its move waits for the library too (projects.cjs).
+  try{const at=await idle(file);if(await seal.sealedId(at))for(const one of new Set([at,file]))tellLate(keptText(await notesStore.seal(one)));}
+  catch(error){log('protect: '+error.message);if(error.freed?.length)tellLate(keptText(error.freed));if(!stopped)sealLater(file);}
+ }
+ // At a start: what the library still keeps of protected files (notes-store.cjs sealLeftovers), and again, each time after a longer while, as long as it is
+ // held. Nothing waits for it. After `tries` the next start goes on.
+ async function sealLeft(wait=leftMs,tries=10){
+  if(stopped)return;
+  let error;
+  await track((async()=>{
+   try{const done=await notesStore.sealLeftovers({stopped:()=>stopped,before:dropPictures});error=done.error;if(done.sealed||done.freed.length)tellLate(keptText(done.freed));}
+   catch(failed){error=failed;}
+  })());
+  if(!error||stopped)return;
+  log('protect: '+error.message);
+  if(tries>1){leftTimer=setTimeout(()=>void sealLeft(Math.min(wait*2,300000),tries-1),wait);leftTimer.unref?.();}
  }
  // The project file takes another name; the key and everything that held its path follow. Resolves to where the file is.
  function move(file,stem){
@@ -422,17 +442,23 @@ function createProtect({ask,dismiss=()=>{},tell=async()=>{},told=()=>{},shown=()
  function sweep(){
   return locking||=(async()=>{for(const salt of seal.expired(now()))await run(()=>lock(salt)).catch(error=>log('protect: lock failed: '+error.message));})().finally(()=>{locking=null;});
  }
- let timer=null,stopped=false;
+ let timer=null,leftTimer=null,stopped=false,stopping=null;
  const start=()=>{timer||=setInterval(()=>void sweep(),SWEEP_MS);timer.unref?.();};
  // At quit: app copies of PDFs from protected files go (synchronous, the keys die with the process).
- // Resolves when nothing of it writes any more.
- const stop=()=>{stopped=true;clearInterval(timer);timer=null;for(const later of late)clearTimeout(later);late.clear();for(const hashes of copies.values())dropCopies(hashes);return Promise.all(sealing);};
+ // What still waits for the library is tried once more. Resolves when nothing of it writes any more, or after `quitMs`: the library can be held for much
+ // longer, and what is cut short then is found at the next start.
+ const stop=()=>stopping||=(()=>{
+  stopped=true;clearInterval(timer);clearTimeout(leftTimer);timer=null;const files=new Set(late.values());for(const later of late.keys())clearTimeout(later);late.clear();
+  for(const hashes of copies.values())dropCopies(hashes);
+  for(const file of files)void track(sealAgain(file));
+  let bound;return Promise.race([Promise.all(sealing),new Promise(resolve=>{bound=setTimeout(resolve,quitMs);})]).then(()=>{},()=>{}).finally(()=>clearTimeout(bound));
+ })();
 
  const wasAsked=file=>asked.has(seal.containerOf(file).toLowerCase());
  // The password window for this file is open now.
  const isAsking=file=>waiting.has(seal.containerOf(file).toLowerCase());
 
- return {open,idle,where,changeOf,isLocked,verify,leave,isAway,wasAsked,isAsking,manage,newProject,sweep,start,stop,onChange:fn=>{changes.push(fn);}};
+ return {open,idle,where,changeOf,isLocked,verify,leave,isAway,wasAsked,isAsking,manage,newProject,sweep,sealLeft,start,stop,onChange:fn=>{changes.push(fn);}};
 }
 
 // ----- the app side: the password window and the windows' replies -----

@@ -368,7 +368,7 @@ for(const later of ['a moment later','when the app starts again'])test('a passwo
  h.answers=[set];const done=await h.protect.manage(file);assert.deepEqual(h.errors,[]);assert.equal(done.action,'set');assert.match(done.warning,/library was busy/);assert.ok(await seal.sealedId(file));
  const library=path.join(h.home,'notes-library'),kept=()=>[...holds(library,'quetzal'),...holds(path.join(h.home,'note-recovery'),'quetzal')];
  if(again){
-  assert.ok(kept().length);t.mock.restoreAll();await h.protect.stop();
+  assert.ok(kept().length);await h.protect.stop();t.mock.restoreAll();   // the library is held until the end: the last try at quitting fails too
   // Nothing of it writes after that: the retry would work into the next start, and into the folder this test removes.
   const sealed=t.mock.method(h.store,'seal');await new Promise(resolve=>setTimeout(resolve,500));assert.equal(sealed.mock.callCount(),0);t.mock.restoreAll();
   const store=new NotesStore(library,path.join(h.home,'note-recovery'));await store.register({path:file,text:'',meta:{},assets:{}});

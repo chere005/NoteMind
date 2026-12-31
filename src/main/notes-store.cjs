@@ -8,7 +8,7 @@ const projects=()=>require('../archive/nm-project.cjs');
 const PERMANENT='permanently-deleted';
 const WHOLE_VERSION='Before saving as another kind of file';   // all of a Notepad, in the history of the file that could not hold it (main.cjs)
 const refusedNow=process.platform==='win32'?/^(EBUSY|EPERM|EACCES|EMFILE|ENFILE)$/:/^(EBUSY|EMFILE|ENFILE)$/;   // elsewhere the other two are about the rights to a file, and stay
-const held=error=>refusedNow.test(error?.code||'')||require('../archive/busy-retry.cjs').isBusy(error);   // for a moment, by another program or by other work here
+const held=error=>refusedNow.test(error?.code||'')||/^Archive (?:tools are closing|tools could not stop|work timed out|worker )/.test(error?.message||'')||require('../archive/busy-retry.cjs').isBusy(error);   // for a moment, by another program or by other work here, or NoteMind is quitting: not damaged
 const validId=id=>typeof id==='string'&&/^[\w-]{1,80}$/.test(id);
 const notePurge=(record,...roots)=>({
  roots:[...new Set([...roots,record?.recoveryRoot].filter(Boolean))],
@@ -748,11 +748,11 @@ class NotesStore {
    const record=index.records[id];
    if(record?.path)throw Error('Use Move to Trash for a saved Notepad.');
    if(record?.deleted&&record.deleted!==PERMANENT)throw Error('This draft is no longer available.');
-   index.records[id]={id,path:null,deleted:PERMANENT,purge:record?.purge||notePurge(record,this.recoveryRoot)};
+   index.records[id]={id,path:null,deleted:PERMANENT,purge:record?.purge||notePurge(record,this.recoveryRoot),...(record?.savedOver?{savedOver:record.savedOver}:{})};   // for sealLeftovers, until the files are gone
    return index.records[id].purge;
   });
   await this.purgeNoteFiles(id,cleanup);
-  await this.transaction(index=>{const record=index.records[id];if(record?.deleted===PERMANENT)delete record.purge;});
+  await this.transaction(index=>{const record=index.records[id];if(record?.deleted===PERMANENT){delete record.purge;delete record.savedOver;}});
   return true;
  }
  async purgeNoteFiles(id,{roots,versions}) {
@@ -827,7 +827,7 @@ class NotesStore {
   // `copies`: the draft that was saved over the file holds the same words. A draft whose deletion never ended goes along.
   const copies=[],gone=await this.transaction(index=>{
    const found=[];copies.length=0;
-   for(const record of Object.values(index.records))if(!record.path&&(record.deleted?record.deleted===PERMANENT&&record.purge:record.savedOver&&keyPath(record.savedOver)===key))copies.push({id:record.id,versions:(record.purge||record).versions||[]});
+   for(const record of Object.values(index.records))if(!record.path&&(record.deleted?record.deleted===PERMANENT&&record.purge:record.savedOver&&keyPath(seal.containerOf(record.savedOver))===key))copies.push({id:record.id,versions:(record.purge||record).versions||[]});
    else if(inside(record)){
     const versions=record.versions||[];found.push({id:record.id,path:record.path,versions});
     index.records[record.id]={id:record.id,path:record.path,title:path.basename(file,path.extname(file)),text:'',meta:metadata({pinned:record.meta?.pinned}),created:record.created,modified:record.modified,attachments:[],sealed:true,versions};
@@ -848,8 +848,41 @@ class NotesStore {
   this.snapshotObjects.clear();
   // `versions` stays, also when it is empty, while something of the text is still here: the next call goes on with it.
   if(gone.length)await this.transaction(index=>{for(const {id} of gone){const record=index.records[id];if(!record?.sealed||!record.versions)continue;const left=record.versions.filter(version=>!deleted.has(version.id));if(left.length||waiting.has(id))record.versions=left;else delete record.versions;}});
-  if(failed)throw Object.assign(failed,{freed});
-  const {records}=await this.readIndex();return freed.map(id=>records[id]?.title||'Untitled');
+  const titles=async()=>{const {records}=await this.readIndex();return freed.map(id=>records[id]?.title||'Untitled');};
+  if(failed)throw Object.assign(failed,{freed:freed.length?await titles().catch(()=>[]):[]});
+  return titles();
+ }
+ // What the library still keeps in the clear of files that have a password by now: it was held when the password was set and NoteMind ended before the
+ // next try (protect.cjs), or an earlier version left it. The index itself says which, so that no list of them can be lost: a record that is not sealed,
+ // or whose `versions` say that work remains, and a draft that was saved over such a file. Of each file only the first bytes are read. One that is
+ // missing, or away, or only in the cloud, says nothing: nothing of it changes, also not its unsaved words (pruneStale has the ones that are gone).
+ // `before` runs ahead of the first try at a file, while its record still tells. Resolves to {sealed, freed, error}: how many files were sealed, the titles
+ // of the unsaved Notepads that came of it, and why another pass is needed, if it is.
+ async sealLeftovers({stopped=()=>false,before=async()=>{}}={}) {
+  await this.markSavedOver();   // it goes by the text of the records that are sealed here
+  const {records}=await this.readIndex(),left=new Map(),drafts=Object.values(records).some(record=>!record.path&&record.savedOver),open=drafts?await this.openTabs(await this.copyFolders()):null;
+  for(const record of Object.values(records)){
+   const file=record.path?!record.deleted&&!record.replaced&&(!record.sealed||record.versions)&&record.path:(record.deleted?record.purge:!open?.has(record.id))&&record.savedOver;
+   if(!file)continue;
+   const container=seal.containerOf(file),key=pathText(container);if(!path.isAbsolute(container)||!/\.(nm|wm|nmpr)$/i.test(container))continue;
+   left.set(key,{file:container,fresh:!record.sealed||!!left.get(key)?.fresh});
+  }
+  const result={sealed:0,freed:[],error:null};if(!left.size)return result;
+  // A project on its way to another name is sealed there, when its records have followed (projects.cjs).
+  if((await this.leaving?.()||[]).some(file=>left.has(pathText(file))))result.error=Error('A project is still on its way to another name.');
+  // A drive is asked once: each file on a share that is away could take the system a long time.
+  const {volumeOf}=require('./file-presence.cjs'),{isSealed}=require('./sealed-files.cjs').createSealedFiles(),volumes=new Map();
+  const there=file=>{const volume=volumeOf(file);if(volume&&!volumes.has(volume))volumes.set(volume,fs.stat(volume).then(()=>true,()=>false));return !volume||volumes.get(volume);};
+  for(const {file,fresh} of left.values()){
+   if(stopped())break;
+   if(!await there(file)||!await isSealed(file)||stopped())continue;
+   try{if(fresh)await before(file);result.freed.push(...await this.seal(file));result.sealed++;}
+   catch(error){
+    result.error=error;result.freed.push(...error.freed||[]);
+    if(error.code==='NOTEMIND_LOCK_BUSY'||/library is busy/.test(error.message))break;   // the next ones would wait as long, and what the windows save waits behind them
+   }
+  }
+  return result;
  }
  // The picture files a version names. One that cannot be read just then is no version without pictures: another note may still need them.
  async references(version) {
