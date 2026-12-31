@@ -109,6 +109,12 @@ test('Gatekeeper not calling the app notarized Developer ID is a failure',()=>{
 test('NOTEMIND_NOTARY_PROFILE chooses another keychain profile',()=>{
  const h=fixture({env:{NOTEMIND_CODESIGN_IDENTITY:'Developer ID Application: Example Dev (TEAMID0000)',NOTEMIND_NOTARY_PROFILE:'Other'}});h.run();assert.ok(h.calls.some(call=>call.includes('submit')&&call.includes('Other')));assert.ok(!h.calls.some(call=>call.includes('submit')&&call.includes('DisplayMind')));
 });
+test('ASC_KEY_ID and ASC_ISSUER_ID notarize with that App Store Connect key instead of a keychain profile',()=>{
+ const h=fixture({env:{NOTEMIND_CODESIGN_IDENTITY:'Developer ID Application: Example Dev (TEAMID0000)',NOTEMIND_NOTARY_PROFILE:'Other',ASC_KEY_ID:'KEY123',ASC_ISSUER_ID:'issuer-1'}});h.run();
+ const apple=h.calls.filter(call=>call.includes('notarytool'));
+ assert.ok(apple.some(call=>call.includes('history'))&&apple.some(call=>call.includes('submit')));
+ for(const call of apple){assert.ok(!call.includes('--keychain-profile'));assert.ok(call[call.indexOf('--key')+1].endsWith(path.join('private_keys','AuthKey_KEY123.p8')));assert.equal(call[call.indexOf('--key-id')+1],'KEY123');assert.equal(call[call.indexOf('--issuer')+1],'issuer-1');}
+});
 test('a scratch run without notarization submits nothing and says so by skipping the Gatekeeper check',()=>{
  const h=fixture();h.run({notarize:false});assert.ok(!h.calls.some(call=>call.includes('notarytool')||call.includes('staple')));
 });

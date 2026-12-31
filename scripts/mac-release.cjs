@@ -10,7 +10,8 @@ const { auditMacSignature, assertMacArch, resolveIdentity, requireReleaseIdentit
 const { packagedLicense } = require('./installer-license.cjs');
 const { dmgLicensePlist } = require('./dmg-license.cjs');
 
-/** The notarytool keychain profile (named `DisplayMind`); NOTEMIND_NOTARY_PROFILE overrides it. */
+/** The notarytool keychain profile (named `DisplayMind`); NOTEMIND_NOTARY_PROFILE overrides it. ASC_KEY_ID and
+ * ASC_ISSUER_ID name an App Store Connect key to use instead: a locked screen hides the keychain profile. */
 const DEFAULT_PROFILE = 'DisplayMind';
 
 const { macTarget } = require('./mac-target.cjs');
@@ -31,15 +32,19 @@ const STAPLE_BACKOFF_MS = 8 * 1000;
 
 function makeTools({ exec = cp.execFileSync, env = process.env, log = console.log, sleep = pause } = {}) {
   const run = (command, args, options = {}) => exec(command, args, { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options });
-  const profile = env.NOTEMIND_NOTARY_PROFILE?.trim() || DEFAULT_PROFILE;
-  const credentials = ['--keychain-profile', profile];
+  const { ASC_KEY_ID: keyId, ASC_ISSUER_ID: issuer } = env;
+  const useKey = Boolean(keyId && issuer);
+  const profile = useKey ? 'App Store Connect key' : env.NOTEMIND_NOTARY_PROFILE?.trim() || DEFAULT_PROFILE;
+  const credentials = useKey
+    ? ['--key', path.join(os.homedir(), '.appstoreconnect', 'private_keys', `AuthKey_${keyId}.p8`), '--key-id', keyId, '--issuer', issuer]
+    : ['--keychain-profile', profile];
 
-  /** The profile must exist and Apple must accept it before anything is built on it. */
+  /** The key or profile must exist and Apple must accept it before anything is built on it. */
   function checkCredentials() {
     try {
       run('/usr/bin/xcrun', ['notarytool', 'history', ...credentials, '--output-format', 'json']);
     } catch (error) {
-      throw Error(`The notarytool keychain profile "${profile}" does not work: ${text(error.stderr || error.message).trim()}`);
+      throw Error(`The ${useKey ? profile : `notarytool keychain profile "${profile}"`} does not work: ${text(error.stderr || error.message).trim()}`);
     }
     return profile;
   }
